@@ -96,6 +96,12 @@ class DownloadError(ValueError):
         self.transient = transient
 
 
+def masked(text):
+    """Em uma linha, sem endereço nem credencial. Cortar vem depois: o pedaço de uma credencial não seria reconhecido."""
+    text = re.sub(r'https?://[^\s"<>]+', '[URL]', text)
+    return ' '.join(re.sub(r'\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+', '[credencial]', text).split())
+
+
 def download_attempt(command, output):
     with tempfile.TemporaryFile() as stderr:
         env = dict(os.environ)
@@ -129,10 +135,7 @@ def download_attempt(command, output):
                 raise DownloadError(f'Download do pacote remoto excedeu {DOWNLOAD_TIMEOUT:g} segundos', transient=True)
             if code:
                 stderr.seek(0)
-                detail = stderr.read(4096).decode('utf-8', errors='replace')
-                detail = re.sub(r'https?://[^\s"<>]+', '[URL]', detail)
-                detail = re.sub(r'\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+', '[credencial]', detail)
-                detail = ' '.join(detail.split())[:500]
+                detail = masked(stderr.read(4096).decode('utf-8', errors='replace'))[:500]
                 reason = detail or f'GitHub CLI saiu com código {code}'
                 raise DownloadError(f'Não foi possível baixar o pacote remoto: {reason}',
                                     transient=bool(TRANSIENT_ERROR.search(detail)))
@@ -238,5 +241,12 @@ if __name__ == '__main__':
         parser.error('--versao espera o formato 0.82.5')
     try:
         print(json.dumps(update(apply=args.apply, version=args.versao), ensure_ascii=False))
-    except DownloadError as error:
+    except FileNotFoundError as error:
+        parser.exit(1, f'Falta neste PC: {error.filename or "um programa da atualização (gh, rtk ou codex)"}\n')
+    except subprocess.TimeoutExpired:
+        parser.exit(1, 'Um dos programas da atualização não respondeu a tempo\n')
+    except subprocess.CalledProcessError as error:
+        detail = error.stderr.decode('utf-8', 'replace') if isinstance(error.stderr, bytes) else error.stderr or ''
+        parser.exit(1, f'O programa {error.cmd[0]} falhou: {masked(detail)[-250:] or "sem dizer o motivo"}\n')
+    except (OSError, ValueError, RuntimeError) as error:
         parser.exit(1, f'{error}\n')

@@ -1593,7 +1593,7 @@ function docsPages(detail, editable) {
       if (result.confirmar) return result;
       app.docsAviso = { id, texto: result.aviso || "" };
       // Quem já abriu outro card não é trazido de volta.
-      if (status.isConnected) await openTask(id);
+      if (status.isConnected) await openTask(id, null, { recarga: true });
       announce(result.aviso || "Docs atualizado.");
       return result;
     } catch (error) {
@@ -1975,7 +1975,7 @@ function taskMemories(detail) {
         body: JSON.stringify({ acao: action, tarefa: detail.data.id, memoria: id, revision: detail.revision }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Não foi possível salvar o vínculo.");
-      await openTask(detail.data.id);
+      await openTask(detail.data.id, null, { recarga: true });
     } catch (error) {
       status.textContent = error.message;
     }
@@ -2020,10 +2020,17 @@ function taskMemories(detail) {
     add, picker, status);
 }
 
-async function openTask(id, detail = null) {
+// `recarga`: o próprio código relê o card aberto (salvou, descartou). Sem ela é a pessoa: o mesmo card, clicado de novo, fecha.
+async function openTask(id, detail = null, { recarga = false } = {}) {
+  if (!recarga) {
+    const open = cardOpen(id);
+    if (open && app.gestoVezes > 1) return;  // o segundo clique de um clique duplo
+    if (!leaveCard()) return;
+    if (open && !app.gesto?.closest?.("#painel, dialog")) return closePanel();
+  }
   app.painelLembretes = false;
   const panel = document.getElementById("painel");
-  const request = beginPanel();
+  const request = beginPanel("card", "card:" + id, recarga);
   if (!detail) {
     panel.setAttribute("aria-busy", "true");
     fill(panel, panelHeader("Carregando tarefa…"), h("div", { class: "painel-corpo" }, loadingState()));
@@ -2061,14 +2068,9 @@ async function openTask(id, detail = null) {
     const goTo = (target, text) => h("button", { class: "link", type: "button", onclick: () => openTask(target.id) }, text || target.titulo);
     let editAction = null;
     if (editing) {
-      editAction = draftExitButton({ id: "painel-descartar", class: "botao pequeno", onclick: async () => {
-        if (await discardDraft() && request === app.painelRequest) await openTask(id);
-      } });
+      editAction = draftExitButton({ id: "painel-descartar", class: "botao pequeno" });
     } else if (canEdit) {
-      editAction = h("button", { class: "botao pequeno", type: "button", onclick: () => {
-        startEditing();
-        openTask(id);  // lê de novo: o card pode ter mudado desde que o painel foi aberto
-      } }, icon("editar"), "Editar");
+      editAction = h("button", { class: "botao pequeno", type: "button", onclick: startEditing }, icon("editar"), "Editar");
     }
     fill(panel,
       panelHeader([
@@ -2169,8 +2171,11 @@ async function openTask(id, detail = null) {
     focusPanel();
   } catch (error) {
     if (request !== app.painelRequest) return;
-    showPanel(h("h2", {}, "Não foi possível abrir a tarefa"), h("p", { class: "aviso erro", role: "alert" }, error.message),
-      h("button", { class: "botao", type: "button", onclick: () => openTask(id) }, "Tentar novamente"));
+    // Na mesma folha: o "Voltar" continua valendo.
+    fill(panel, panelHeader("Não foi possível abrir a tarefa"), h("div", { class: "painel-corpo" }, h("p", { class: "aviso erro", role: "alert" }, error.message),
+      h("button", { class: "botao", type: "button", onclick: () => openTask(id) }, "Tentar novamente")));
+    panel.setAttribute("aria-busy", "false");
+    focusPanel();
   }
 }
 
@@ -2329,7 +2334,7 @@ function reminderEntry(item, { compact = false } = {}) {
       announce(action === "concluir" ? "Lembrete concluído" : "Lembrete marcado como lido; continua pendente até concluir");
       await loadReminders();
       if (!compact && app.painelLembretes) openReminders(false);
-      else if (compact && app.painelTarefa) openTask(app.painelTarefa);
+      else if (compact && app.painelTarefa && !unapplied()) openTask(app.painelTarefa, null, { recarga: true });
     } catch (error) {
       announce("Falha no lembrete: " + error.message);
     }
@@ -2374,6 +2379,7 @@ function notificationControl() {
 function openReminders(fromBell) {
   const panel = document.getElementById("painel");
   if (fromBell) {
+    if (!leaveCard()) return;
     beginPanel();
     postReminder({ acao: "sino" }).catch(() => {});
   }
@@ -2396,6 +2402,7 @@ function openReminders(fromBell) {
 
 // Ficha do agente (#738): frente, tarefas recentes, chats e lembretes.
 async function openAgent(key, origin = "") {
+  if (!leaveCard()) return;
   app.painelLembretes = false;
   app.painelTarefa = null;
   const panel = document.getElementById("painel");
@@ -2738,23 +2745,45 @@ function usagePanel(data) {
 }
 
 function panelHeader(title, action = null) {
-  const close = h("button", { class: "botao-icone discreto", type: "button", title: "Fechar", "aria-label": "Fechar painel", onclick: closePanel }, icon("fechar"));
-  return h("div", { class: "painel-topo" }, h("h2", { id: "painel-titulo", tabindex: "-1" }, title),
+  const close = h("button", { class: "botao-icone discreto", type: "button", title: "Fechar", "aria-label": "Fechar painel", onclick: leavePanel }, icon("fechar"));
+  const back = app.voltar ? h("div", { class: "painel-voltar" }, h("button", { class: "botao pequeno", type: "button", onclick: backToSheet }, "‹ Voltar")) : null;
+  return h("div", { class: "painel-topo" }, back, h("h2", { id: "painel-titulo", tabindex: "-1" }, title),
     action ? h("div", { class: "painel-topo-acoes" }, action, close) : close);
 }
 
-function beginPanel() {
+function backToSheet() {
+  const { chave, nos, rolagem, alvo } = app.voltar, panel = document.getElementById("painel");
+  if (!leaveCard()) return;
+  beginPanel("folha", chave);
+  panel.setAttribute("aria-busy", "false");
+  panel.replaceChildren(...nos);
+  panel.scrollTop = rolagem;
+  if (alvo?.isConnected) alvo.focus({ preventScroll: true }); else focusPanel();
+}
+
+// `same`: a mesma folha, lida de novo. A origem do foco, o lado e o "Voltar" ficam como estavam.
+function beginPanel(kind = "", key = "", same = false) {
   const panel = document.getElementById("painel");
   holdReminderToast();
   const focused = document.activeElement;
-  if (focused && focused !== document.body && !panel.contains(focused)) app.painelOrigem = focused;
+  if (!same && focused && focused !== document.body && !focused.closest("#painel, #painel-borda")) app.painelOrigem = focused;
+  // Um link de dentro do card, ou de um anexo aberto por cima, não muda o painel de onde a pessoa veio.
+  const inside = same || app.gesto?.closest?.("#painel, dialog") && !panel.hidden;
+  if (!inside) app.painelDe = app.gesto?.closest?.(".pn")?.id || "";
+  // O card aberto de dentro dos detalhes de um agente guarda a volta: os mesmos nós, com a rolagem e o que estava aberto.
+  if (!inside || kind !== "card") app.voltar = null;
+  else if (panel.dataset.tipo === "folha") app.voltar = { chave: app.folha, nos: [...panel.childNodes], rolagem: panel.scrollTop, alvo: app.gesto };
+  panel.dataset.tipo = kind;
+  app.folha = key;
   app.painelRequest = (app.painelRequest || 0) + 1;
   clearTimeout(app.painelFechando);
   app.abrindoPainel = true;
   setTimeout(() => { app.abrindoPainel = false; }, 0);
   panel.hidden = false;
+  placePanel();
   panel.scrollTop = 0;
   panel.classList.remove("fechando");
+  markOpened();
   requestAnimationFrame(() => { if (!panel.hidden && !panel.classList.contains("fechando")) panel.classList.add("aberto"); });
   return app.painelRequest;
 }
@@ -2773,6 +2802,9 @@ function closePanel(restoreFocus = true) {
   panel.setAttribute("aria-busy", "false");
   panel.classList.remove("aberto");
   panel.classList.add("fechando");
+  document.getElementById("painel-borda")?.remove();
+  app.cardLargura = undefined;
+  markOpened();
   const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180;
   app.painelFechando = setTimeout(() => {
     panel.hidden = true; panel.classList.remove("fechando");
@@ -2780,10 +2812,182 @@ function closePanel(restoreFocus = true) {
     if (app.rascunhoDigitado) { app.rascunhoDigitado = false; render(); }  // só agora: refazer a tela antes perderia o clique em Salvar
   }, duration);
   if (restoreFocus !== false) {
-    const target = app.painelOrigem && app.painelOrigem.isConnected ? app.painelOrigem : document.getElementById("conteudo");
+    const { foco, focus } = app.painelOrigem?.dataset || {};  // a lista refeita enquanto o card estava aberto tem o mesmo botão, em outro nó
+    const again = foco ? `[data-foco="${CSS.escape(foco)}"]` : focus ? `[data-focus="${CSS.escape(focus)}"]` : "";
+    const target = app.painelOrigem?.isConnected ? app.painelOrigem : again && document.querySelector(again) || document.getElementById("conteudo");
     target.focus({ preventScroll: true });
   }
 }
+
+// Lugar e largura do card (@1189) --------------------------------------------------
+// O card abre do lado oposto ao painel de onde veio o clique; vindo de fora dos painéis, oposto ao de Agentes. A posição
+// deles é lida na hora (`.pn`, de paineis.js). Sem CARD_MIN de espaço livre, o card cobre a borda do painel; nunca o empurra.
+const CARD_MIN = 380, CARD_MAX = 1200;
+const CARD_WIDTH = { card: 940, folha: 500 };  // `folha`: os detalhes de um agente, o uso e os recados (`teamPanel`)
+const usualWidth = () => CARD_WIDTH[document.getElementById("painel").dataset.tipo];
+
+// A largura que a pessoa escolheu neste navegador, uma para o card e outra para a folha, ou null.
+const widthPref = () => document.getElementById("painel").dataset.tipo + ".largura";
+function chosenCardWidth() {
+  const width = Number(pref(widthPref(), ""));
+  return width >= CARD_MIN && width <= CARD_MAX ? width : null;
+}
+
+// { lado, inicio, fim } do espaço do card. Sem painel à vista, o lado direito inteiro.
+function panelSpace() {
+  const total = document.documentElement.clientWidth;
+  const boards = [...document.querySelectorAll(".pn:not([hidden])")];
+  if (!boards.length) return { lado: "dir", inicio: 0, fim: total, sozinho: true };
+  const nav = document.querySelector(".navegacao")?.offsetWidth || 0, left = nav < total / 2 ? nav : 0;
+  const placed = boards.map((node) => {
+    const { left: inicio, right: fim } = node.getBoundingClientRect(), { onde, lado } = node.dataset;
+    // O solto conta pelo lado em que está a maior parte dele: o card fica com o de mais espaço.
+    return { id: node.id, inicio, fim, lado: onde !== "livre" && lado ? lado : inicio + fim < left + total ? "esq" : "dir" };
+  });
+  const same = placed.every((item) => item.lado === placed[0].lado) ? placed[0] : null;
+  const from = placed.find((item) => item.id === app.painelDe) || placed.find((item) => item.id === "pn-agentes") || same;
+  const lado = from?.lado === "dir" ? "esq" : "dir";
+  // Vai da beira da janela até os painéis do outro lado. Um painel que já esteja no lado do card fica embaixo dele.
+  const across = placed.filter((item) => item.lado !== lado);
+  if (lado === "dir") return { lado, inicio: Math.max(0, Math.min(total - CARD_MIN, Math.max(left, ...across.map((item) => item.fim)))), fim: total };
+  const start = Math.max(0, Math.min(left, total - CARD_MIN));
+  return { lado, inicio: start, fim: Math.min(total, Math.max(start + CARD_MIN, Math.min(total, ...across.map((item) => item.inicio)))) };
+}
+
+// Só estilo: o conteúdo, a rolagem e o foco ficam como estavam quando um painel muda com o card aberto.
+function placePanel() {
+  const panel = document.getElementById("painel");
+  if (panel.hidden || panel.classList.contains("fechando") && !app.abrindoPainel) return;
+  let handle = document.getElementById("painel-borda");
+  if (NARROW()) {  // no celular o card ocupa a tela toda
+    handle?.remove();
+    delete panel.dataset.lado;
+    for (const name of ["left", "right", "width", "max-width", "--painel-fora"]) panel.style.removeProperty(name);
+    return;
+  }
+  const { lado, inicio, fim, sozinho } = panelSpace(), room = Math.floor(fim - inicio), card = panel.dataset.tipo in CARD_WIDTH;
+  const width = Math.min(app.cardLargura === undefined ? chosenCardWidth() ?? usualWidth() : app.cardLargura ?? usualWidth(), room);
+  panel.dataset.lado = lado;
+  Object.assign(panel.style, { left: lado === "esq" ? inicio + "px" : "auto", right: lado === "dir" ? document.documentElement.clientWidth - fim + "px" : "auto",
+    width: card ? width + "px" : "", maxWidth: room + "px" });
+  // Encostado na janela, entra por fora dela; entre a navegação e um painel, só desliza um pouco, sem passar por cima.
+  panel.style.setProperty("--painel-fora", sozinho ? "100%" : lado === "esq" ? "-24px" : "24px");
+  if (!card) return handle?.remove();
+  if (!handle) {
+    handle = cardHandle();
+    panel.after(handle);
+  }
+  handle.style.left = (lado === "esq" ? inicio + width : fim - width) + "px";
+  for (const [name, value] of [["now", width], ["min", Math.min(CARD_MIN, room)], ["max", Math.min(CARD_MAX, room)]]) handle.setAttribute("aria-value" + name, Math.round(value));
+}
+
+// A borda do lado solto, como a dos painéis: arrastar, setas (Shift anda mais) e duplo clique para o padrão.
+function cardHandle() {
+  const handle = h("div", { id: "painel-borda", class: "painel-borda", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-controls": "painel",
+    "aria-label": "Largura do painel aberto: use as setas", title: "Arraste para mudar a largura. Duplo clique volta ao padrão." });
+  const shown = () => document.getElementById("painel").offsetWidth;
+  const sign = () => (document.getElementById("painel").dataset.lado === "esq" ? 1 : -1);
+  // Encostar no limite da janela não é escolher uma largura menor: vale a que a pessoa já tinha.
+  const wanted = (asked, before) => {
+    const { inicio, fim } = panelSpace(), width = Math.round(Math.max(CARD_MIN, Math.min(CARD_MAX, asked)));
+    return width >= Math.floor(fim - inicio) && (before ?? usualWidth()) >= width ? before : width;
+  };
+  const save = () => {
+    if (app.cardLargura !== undefined) setPref(widthPref(), app.cardLargura ?? "");
+    app.cardLargura = undefined;
+    placePanel();
+  };
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const start = shown(), before = chosenCardWidth(), x = event.clientX;
+    const move = (now) => {
+      if (now.clientX === x && app.cardLargura === undefined) return;
+      app.cardLargura = wanted(start + (now.clientX - x) * sign(), before);
+      placePanel();
+    };
+    const drop = () => {
+      stop();
+      save();
+    };
+    const stop = () => {
+      handle.classList.remove("ativa");
+      window.removeEventListener("keydown", quit, true);
+      for (const [name, action] of [["pointermove", move], ["pointerup", drop], ["pointercancel", drop]]) handle.removeEventListener(name, action);
+    };
+    // Esc no meio do arraste desiste dele: nada é guardado e o card continua aberto.
+    const quit = (now) => {
+      if (!handle.isConnected) return stop();
+      if (now.key !== "Escape") return;
+      now.preventDefault();
+      now.stopPropagation();
+      stop();
+      app.cardLargura = undefined;
+      placePanel();
+    };
+    window.addEventListener("keydown", quit, true);
+    try { handle.setPointerCapture(event.pointerId); } catch (error) { /* sem captura: segue pela borda */ }
+    handle.classList.add("ativa");
+    for (const [name, action] of [["pointermove", move], ["pointerup", drop], ["pointercancel", drop]]) handle.addEventListener(name, action);
+  });
+  handle.addEventListener("keydown", (event) => {
+    const way = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (!way) return;
+    event.preventDefault();
+    app.cardLargura = wanted(shown() + way * sign() * (event.shiftKey ? 80 : 16), chosenCardWidth());
+    save();
+  });
+  handle.addEventListener("dblclick", () => { app.cardLargura = null; save(); });
+  return handle;
+}
+
+const sheetOpen = () => { const panel = document.getElementById("painel"); return !panel.hidden && !panel.classList.contains("fechando"); };
+const cardOpen = (id) => app.folha === "card:" + id && sheetOpen();
+
+// O formulário do card guarda o que se digita no rascunho. A anotação, o link, o anexo ou o motivo de arquivar ainda não
+// aplicado se perderia: conta o campo em que a pessoa mexeu, que não está vazio nem voltou ao que era.
+const UNAPPLIED = "#painel :is(.material-form, .material-editar form) :is(input, textarea, select)";
+const typed = new WeakSet(), valueBefore = new WeakMap();
+document.addEventListener("focusin", ({ target }) => { if (target.matches?.(UNAPPLIED) && !valueBefore.has(target)) valueBefore.set(target, target.value); });
+document.addEventListener("input", ({ target }) => { if (target.matches?.(UNAPPLIED)) typed.add(target); });
+function unapplied() {
+  return Boolean(app.folha?.startsWith("card:")) && sheetOpen() && [...document.querySelectorAll(UNAPPLIED)].some((field) => typed.has(field)
+    && field.value.trim() && field.value !== (valueBefore.get(field) ?? field.defaultValue ?? ""));
+}
+
+// Antes de trocar ou fechar o card a pedido da pessoa; `false` quando ela prefere ficar.
+function leaveCard() {
+  if (!unapplied()) return true;
+  if (window.confirm("Descartar o texto não aplicado deste card?")) return true;
+  app.abrindoPainel = true;  // este clique não é um clique fora
+  setTimeout(() => { app.abrindoPainel = false; }, 0);
+  return false;
+}
+function leavePanel(restoreFocus) {
+  if (leaveCard()) closePanel(restoreFocus);
+}
+
+// De onde saiu o último clique ou tecla: diz de que painel o card foi aberto.
+for (const name of ["click", "keydown"]) document.addEventListener(name, (event) => { app.gesto = event.target; app.gestoVezes = event.detail || 0; }, true);
+window.addEventListener("mesa:mudou", () => { placePanel(); markOpened(); });
+
+// Marca na lista de Agentes o coordenador ou o card aberto ao lado. A lista se refaz sozinha: enquanto há folha, a marca volta.
+const MARKED = '[data-a="detalhe"], .ap-co > button, .ap-parado, .ap-espera > button';
+let listWatch;
+function markOpened() {
+  const panel = document.getElementById("painel"), list = document.getElementById("pn-agentes");
+  if (!list) return;
+  listWatch ||= new MutationObserver(() => markOpened());
+  listWatch.disconnect();
+  const open = !panel.hidden && !panel.classList.contains("fechando"), card = panel.dataset.tipo === "card";
+  const key = !open ? null : card ? app.folha.slice("card:".length) : panel.dataset.tipo === "folha" ? app.folhaDe : null;
+  for (const node of list.querySelectorAll("[data-k]")) {
+    const on = Boolean(key) && node.dataset.k === key && node.matches(card ? '[data-a="card"]' : MARKED);
+    if (on) node.setAttribute("aria-current", "true"); else node.removeAttribute("aria-current");
+  }
+  if (open) listWatch.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-current", "data-k"] });
+}
+window.addEventListener("resize", placePanel);
 
 // Visões ------------------------------------------------------------------------
 // Cada visão: { titulo, render(estado) -> Node | Promise<Node> }.
@@ -3343,6 +3547,7 @@ function fillPlansPanel() {
 
 // `chosen`: o plano que já abre expandido, sem filtrar o quadro.
 function openPlans(chosen) {
+  if (!leaveCard()) return;
   app.planoAberto = typeof chosen === "string" ? chosen : null;
   app.painelLembretes = false;
   beginPanel();
@@ -3422,11 +3627,6 @@ async function renderReviews() {
     linkTaskMentions(h("article", { class: "metrica-cartao markdown revisao-documento" }, markdown(review.documento))));
 }
 
-// Aba Testes: os duelos deste computador, ao vivo. Só leitura; quem roda, julga e faz a conta é o programa dos duelos.
-const DUEL_STATES = { rodando: ["Rodando", "blue"], parado: ["Parado", "yellow"], interrompido: ["Parou no meio", "yellow"], pronto: ["Não começou", "gray"],
-  "inválido": ["Não vale", "red"], terminado: ["Terminado", "green"] };
-const dollars = (value) => value == null ? "—" : "US$ " + value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
 // Um pedido por vez, com espera que cresce (2, 4, 8, 16 e 30 s) enquanto o servidor ainda relê.
 const retries = {};
 function retryLater(key, pending, again) {
@@ -3441,95 +3641,6 @@ function retryLater(key, pending, again) {
 function readNote(data, kind) {
   if (!data.atualizando && !data.falhou) return null;
   return h("small", { class: kind, role: "status" }, data.falhou ? `Não foi possível atualizar. Lido ${when(data.lido_em)}` : `Lido ${when(data.lido_em)}; atualizando`);
-}
-
-const duelSize = (duel) => Math.max(0, ...duel.lados.map((side) => side.julgadas || 0));
-const duelName = (duel) => duel.texto?.nome || duel.nome;
-const sentence = (text) => text[0].toUpperCase() + text.slice(1) + ".";
-
-// Quem rodou, quem terminou com vencedor e o resto, que fica recolhido no fim.
-function groupDuels(duels) {
-  const running = duels.filter((duel) => duel.situacao === "rodando");
-  const done = duels.filter((duel) => duel.situacao === "terminado" && duel.ganho && duelSize(duel))
-    .sort((a, b) => String(b.concluido).localeCompare(String(a.concluido)));
-  const won = done.filter((duel) => duel.ganho.vencedor && duelSize(duel) > 1);
-  return { running, won, tied: done.filter((duel) => !duel.ganho.vencedor && duelSize(duel) > 1),
-    small: done.filter((duel) => duelSize(duel) === 1), rest: duels.filter((duel) => !running.includes(duel) && !done.includes(duel)) };
-}
-
-// O primeiro lado é o de comparação. O nome curto do arquivo é do que se testa; se venceu o outro lado, trocam de lugar.
-function duelWinner(duel) {
-  const [base, tried] = duel.lados, other = duel.texto?.contra || base.nome, name = duel.texto?.nome || tried.nome;
-  return duel.ganho.vencedor === tried.nome ? { nome: name, contra: other } : { nome: other, contra: name };
-}
-
-// O que só aparece ao abrir o cartão: placar, gasto, data e os números de cada lado.
-function duelDetails(duel) {
-  const row = (name, value) => h("tr", {}, h("th", { scope: "row" }, name), duel.lados.map((side) => h("td", {}, value(side))));
-  const measured = duel.lados.some((side) => side.custo != null);
-  return [h("p", {}, duel.pergunta),
-    h("div", { class: "teste-tabela" }, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", { scope: "col" }, ""), duel.lados.map((side) => h("th", { scope: "col" }, side.nome)))),
-      h("tbody", {}, row("Entregas aprovadas", (side) => `${side.aprovadas} de ${side.julgadas}`),
-        measured ? row("Custo médio por entrega", (side) => dollars(side.custo)) : null,
-        measured ? row("Tempo médio do modelo", (side) => side.tempo == null ? "—" : `${Math.round(side.tempo)} s`) : null))),
-    [duel.resultado, ...duel.porque, duel.aviso].filter(Boolean).map((text) => h("p", {}, sentence(text.replace(/\.$/, "")))),
-    h("small", {}, [dollars(duel.gasto) + " gastos", duel.concluido ? `terminou em ${when(duel.concluido)}` : null,
-      duel.falta_gastar != null && duel.prontos < duel.pares ? `faltam cerca de ${dollars(duel.falta_gastar)}` : null,
-      `nome no programa: ${duel.id}`].filter(Boolean).join(" · "))];
-}
-
-// O cartão abre no lugar: a face resume.
-function duelCard(duel, kind) {
-  const opened = app.duelosAbertos = app.duelosAbertos || new Set();
-  const [label] = DUEL_STATES[duel.situacao], phrase = duel.texto?.frase;
-  const face = kind === "rodando" ? [h("span", { class: "teste-pulso" }, h("i", { "aria-hidden": "true" }), "Rodando"),
-      h("strong", {}, duelName(duel)), h("span", {}, phrase || duel.pergunta),
-      h("span", { class: "duelo-blocos", role: "img", "aria-label": `${duel.prontos} de ${duel.pares} pares` },
-        Array.from({ length: duel.pares }, (_, n) => h("i", { "data-bloco": n < duel.prontos ? "pronto" : n === duel.prontos ? "agora" : null }))),
-      h("span", {}, h("b", {}, `${duel.prontos} de ${duel.pares} pares`), duel.prontos < duel.pares ? `, fazendo o ${duel.prontos + 1}º` : ""),
-      duel.criado ? h("small", {}, "começou " + when(duel.criado)) : null]
-    : kind === "ganhou" ? [h("small", { class: "teste-selo" }, "Ganhou"), h("strong", {}, duelWinner(duel).nome),
-      h("span", { class: "duelo-ganho" }, duel.ganho.destaque), duel.ganho.tambem ? h("span", {}, duel.ganho.tambem) : null,
-      h("small", {}, "contra " + duelWinner(duel).contra)]
-    : [h("small", { class: "teste-selo" }, kind === "resto" ? label : duel.ganho?.vencedor ? "Ganhou: " + duelWinner(duel).nome : duel.ganho.destaque),
-      h("strong", {}, duelName(duel)), phrase ? h("span", {}, phrase) : null,
-      h("small", {}, kind === "resto" ? [`${duel.prontos} de ${duel.pares} pares`, duel.motivo ? sentence(duel.motivo) : null].filter(Boolean).join(" · ")
-        : duel.lados.map((side) => `${side.nome} ${side.aprovadas} de ${side.julgadas}`).join(" · "))];
-  return h("li", { class: "teste" }, h("details", { open: opened.has(duel.id),
-      ontoggle: (event) => { if (event.target.open) opened.add(duel.id); else opened.delete(duel.id); } },
-    h("summary", {}, face), h("div", { class: "teste-mais" }, duelDetails(duel))));
-}
-
-async function renderTests() {
-  if (SNAPSHOT) return emptyState("Testes indisponíveis", "Os testes aparecem só no painel local do Tasks.");
-  let data;
-  try {
-    data = await chatRequest("/api/testes");
-  } catch (error) {
-    return emptyState("Testes indisponíveis", error.message);
-  }
-  // o placar é calculado por trás; a tela busca de novo até ele chegar
-  retryLater("testes", data.calculando || data.atualizando || data.falhou, () => { if (location.hash === "#testes") render(); });
-  const next = data.a_seguir || [];
-  if (!data.duelos.length && !data.ilegiveis?.length && !next.length) return emptyState("Nenhum teste neste computador", "Quando um teste for preparado, ele aparece aqui.");
-  const { running, won, tied, small, rest } = groupDuels(data.duelos);
-  const grid = (duels, kind) => h("ul", { class: "testes-grade", "data-grade": kind }, duels.map((duel) => duelCard(duel, kind)));
-  const section = (title, content) => h("section", { "aria-label": title }, h("h2", {}, title), content);
-  const folded = [["Sem diferença clara", tied, "empate"], ["Provas pequenas", small, "empate"], ["Parados e sem resultado", rest, "resto"]]
-    .filter(([, list]) => list.length);
-  return h("div", { class: "testes" },
-    readNote(data, "testes-lido"),
-    h("p", { class: "testes-alvo" }, "Todos comparam um jeito de trabalhar contra o Claude puro, nas mesmas tarefas, com um juiz conferindo. Quando não, o cartão diz."),
-    data.ilegiveis?.length ? h("p", { class: "aviso", role: "status" }, "Não foi possível ler: " + data.ilegiveis.join(", ")) : null,
-    running.length ? section("Rodando", grid(running, "rodando")) : null,
-    next.length ? section("A seguir, na ordem", h("ol", { class: "testes-grade", "data-grade": "a-seguir" }, next.map((item, at) =>
-      h("li", { class: "teste" + (at ? "" : " proximo") }, h("div", { class: "teste-face" },
-        h("small", { class: "teste-selo" }, at ? `${at + 1}º` : "Próximo · 1º"), h("strong", {}, item.nome), h("span", {}, item.frase)))))) : null,
-    won.length ? section("Terminados · quem ganhou e por quanto", grid(won, "ganhou")) : null,
-    folded.length ? h("details", { class: "recolhivel testes-resto" },
-      h("summary", {}, folded.map(([title, list]) => `${title} (${list.length})`).join(" · ")),
-      folded.map(([title, list, kind]) => section(title, grid(list, kind)))) : null);
 }
 
 // Caixa de decisões: o que espera pela pessoa em todos os chats, nos cards e na fila. "Já resolvi" vale neste navegador.
@@ -3652,8 +3763,11 @@ const TEAM_ICONS = {
   metricas: "M4 4v16h17M9 16v-4M13.5 16V7M18 16v-6",
   design: "M4 20l1.5-5.5L16 4l4 4L9.5 18.5zM13.5 6.5l4 4M5.5 14.5l4 4",
   desenvolvedor: "M7 7l-4 5 4 5M17 7l4 5-4 5M14 5l-4 14",
+  desenhista: "M12 3a9 9 0 1 0 0 18c1.3 0 2-.8 2-1.8 0-1-1-1.4-1-2.4s.8-1.8 1.8-1.8H17c2.2 0 4-1.7 4-4C21 6.5 17 3 12 3z",
   ia: "M6 6h12v12h-12zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3",
 };
+// As partes cheias do desenho.
+const TEAM_FILLS = { ia: "M10 10h4v4h-4z", desenhista: ["6.15 12", "8.15 7.8", "13.15 7.5"].map((ponto) => `M${ponto}a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0-2.7 0z`).join("") };
 const TEAM_ICON = "M8 4h8v7H8zM4 20l2-6h12l2 6z";  // frente sem desenho próprio e chat sem frente
 
 // `gira`: trabalhando, a luz percorre a borda; `acesa`: espera a pessoa. Só o coordenador tem a cor da frente.
@@ -3663,7 +3777,7 @@ function agentIcon(face, size, state = "") {
     // atraso pelo número, em múltiplos de 1/60 s: cada luz começa num ponto, e todas mudam no mesmo quadro
     style: `--l:${size}px;--atraso:${(-((face.numero || 0) * 50 % 192) / 60).toFixed(6)}s` },
     state === "gira" ? [h("span", { class: "halo" }, h("i")), h("span", { class: "volta" }, h("i"))] : null);
-  mark.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 24 24"><path d="${TEAM_ICONS[name] || TEAM_ICON}"/>${name === "ia" ? '<path class="cheio" d="M10 10h4v4h-4z"/>' : ""}</svg>`);
+  mark.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 24 24"><path d="${TEAM_ICONS[name] || TEAM_ICON}"/>${TEAM_FILLS[name] ? `<path class="cheio" d="${TEAM_FILLS[name]}"/>` : ""}</svg>`);
   return mark;
 }
 
@@ -3705,7 +3819,7 @@ function teamModel(data, found, reading) {
   const people = data.coordenadores.map((item) => {
     const face = { nome: item.frente, cor: item.cor, numero: item.numero, papel: "coordenador" }, work = teamWork(item);
     const its = of((wait) => wait.frente === item.frente || item.desenvolvedores.some((person) => person.referencia === wait.agente));
-    const working = [item.agente, ...item.desenvolvedores].find((person) => person?.turno), text = JSON.stringify(item.desenvolvedores.map((person) => [person.area, person.titulo, (person.fila || []).map(teamCard)]));
+    const working = [item.agente, ...item.desenvolvedores].find((person) => person?.turno), text = JSON.stringify(item.desenvolvedores.map((person) => [person.area, otherRole(person) ? person.cargo : "", person.titulo, (person.fila || []).map(teamCard)]));
     return { key: "f" + item.numero, face, item, person: item.agente, waits: its, work, working: Boolean(working), workingSince: working?.desde, group: its.length ? "precisa" : working ? "trabalhando" : "parado",
       since: its.length ? its[0].em : working ? working.desde : item.agente?.ultimo,
       developers: item.desenvolvedores.map((person) => ({ person, waits: of((wait) => wait.agente === person.referencia) })),
@@ -3800,7 +3914,14 @@ const teamItem = (entry, ...content) => h("button", { type: "button", hidden: !e
 const teamSeen = (list) => list.filter((entry) => entry.shown).length;
 
 // O cargo: o plano "$8: telas" faz do $8 desenvolvedor de telas; "$9: especialista em testes" já diz o cargo.
-const teamRole = (person) => (/^especialista\b/i.test(person.area || "") ? person.area.replace(/^./, (letter) => letter.toUpperCase()) : ["Desenvolvedor", person.area].filter(Boolean).join(" · "));
+// Outro cargo, assumido pelo agente, vale mais que o plano; a área só aparece se o nome do cargo não a disser.
+const TEAM_ROLE = "Desenvolvedor";
+const otherRole = (person) => Boolean(person.cargo && person.cargo !== TEAM_ROLE);
+function teamRole(person) {
+  const area = person.area || "";
+  if (otherRole(person)) return [person.cargo, ` ${person.cargo}`.toLowerCase().endsWith(" " + area.toLowerCase()) ? "" : area].filter(Boolean).join(" · ");
+  return /^especialista\b/i.test(area) ? area.replace(/^./, (letter) => letter.toUpperCase()) : [TEAM_ROLE, area].filter(Boolean).join(" · ");
+}
 const PLAIN_HELPERS = ["", "general-purpose", "claude", "fork", "explore", "plan", "web-fetch"];  // sem especialidade própria
 const helperRole = (type) => (PLAIN_HELPERS.includes(type.toLowerCase()) ? "Ajudante" : "Especialista · " + type.split(":").pop().replace(/-/g, " "));
 const itself = (person) => Boolean(person?.turno && person.proprio !== false);  // o chat dele trabalha, e não só os ajudantes
@@ -3827,7 +3948,7 @@ const queueSize = (cards) => h("small", {}, cards.length ? `${cards.length} na f
 function teamMember(entry, person) {
   const name = "$" + person.numero, queue = person.fila || [];
   return h("details", { class: "agt-membro", "data-chave": "m" + person.referencia }, h("summary", { "data-focus": `agt:m:${entry.key}:${person.referencia}` },
-    agentIcon({ nome: "desenvolvedor", numero: person.numero, papel: "desenvolvedor", cor: "" }, 30, itself(person) ? "gira" : ""),
+    agentIcon({ nome: /desenhista/i.test(person.cargo || "") ? "desenhista" : "desenvolvedor", numero: person.numero, papel: "desenvolvedor", cor: "" }, 30, itself(person) ? "gira" : ""),
     h("span", { class: "agt-quem-e" }, h("b", {}, name, " ", h("span", { class: "agt-cargo" }, teamRole(person))),
       h("span", { class: "agt-situacao" }, person.turno ? h("span", { class: "agt-selo azul" }, "trabalhando ", teamAgo(person.desde)) : h("span", { class: "agt-tempo" }, "parado ", teamAgo(person.ultimo)), queueSize(queue)),
       person.turno ? h("span", { class: "agt-oque" }, queue.find((card) => card.fazendo)?.titulo || personWork(person).texto || teamChatName(person) || "Sem descrição do trabalho") : null)),
@@ -4016,15 +4137,24 @@ function teamLights() {
 }
 
 // Painel: partes definidas, o mais útil primeiro.
-function startPanel() {
+// Ocupa o lugar do card, uma folha por vez. O mesmo nome, clicado de novo, fecha: aí, ou se a pessoa desistir, devolve 0.
+function startPanel(key) {
+  const panel = document.getElementById("painel");
+  if (app.folha === key && panel.classList.contains("aberto") && !app.gesto?.closest?.("#painel")) {
+    if (!(app.gestoVezes > 1)) closePanel();
+    return 0;
+  }
+  if (!leaveCard()) return 0;
   app.painelLembretes = false;
   app.painelTarefa = null;
-  return beginPanel();
+  const from = app.gesto?.closest?.("[data-k], [data-de], [data-chave]")?.dataset || {};
+  app.folhaDe = from.k || from.de || from.chave;
+  return beginPanel("folha", key);
 }
 
 function teamPanel(mark, title, note, ...body) {
   fill(document.getElementById("painel"), h("header", { class: "agt-topo" }, mark, h("div", {}, h("h2", { id: "painel-titulo", tabindex: "-1" }, title), note ? h("p", {}, note) : null),
-    h("button", { type: "button", class: "botao-icone discreto", title: "Fechar", "aria-label": "Fechar painel", onclick: closePanel }, icon("fechar"))), h("div", { class: "agt-corpo" }, body));
+    h("button", { type: "button", class: "botao-icone discreto", title: "Fechar", "aria-label": "Fechar painel", onclick: leavePanel }, icon("fechar"))), h("div", { class: "agt-corpo" }, body));
   focusPanel();
 }
 
@@ -4033,7 +4163,7 @@ const teamTask = (card, text = teamCard(card)) => h("button", { type: "button", 
 const teamList = (items) => h("ul", { class: "agt-linhas" }, items.map((item) => h("li", {}, item)));
 
 function openUsage(usage) {
-  startPanel();
+  if (!startPanel("uso")) return;
   teamPanel(null, "Uso", "Quanto já foi usado de cada conta", teamAccounts(usage).map((account) => teamPart(account.nome, account.antiga,
     account.limites.map(({ nome, usado, nota }) => h("div", { class: "agt-janela" }, h("div", {}, h("span", {}, nome), h("span", {}, usado === null ? "sem leitura" : Math.round(usado) + "%")),
       usado === null ? null : teamBar(usado), nota ? h("small", {}, nota) : null)))));
@@ -4062,7 +4192,8 @@ function showDecision(key) {
 }
 
 function openTeamPanel(face, person, waits, developers = [], queue = [], work = null) {
-  const request = startPanel(), name = shortFront(face.nome), boss = face.papel === "orquestrador", said = h("div", {});
+  if (!startPanel(["agente", face.papel, face.numero || face.nome, person?.fora ? "fora" : ""].join(":"))) return;
+  const name = shortFront(face.nome), boss = face.papel === "orquestrador", said = h("div", {});
   const show = (data) => {
     if (!data.mensagem) return;
     const fields = (data.campos || []).filter(([label]) => ["Resultado", "Mudou", "Próxima etapa"].includes(label));
@@ -4075,10 +4206,10 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
     h("div", { class: "agt-pe" }, teamChat(wait.link, name), h("button", { type: "button", class: "botao discreto",
       onclick: () => { closePanel(false); showDecision(wait.chave); } }, "Ver em Decisões"))));
   const chat = person?.link && !waits.length ? h("div", { class: "agt-pe" }, teamChat(person.link, name)) : null;
-  const hands = developers.filter((item) => item.person.turno).length, helpers = (person?.abertos || []).filter((text) => text && text !== work?.texto);
+  const mixed = developers.some((item) => otherRole(item.person)), hands = developers.filter((item) => item.person.turno).length, helpers = (person?.abertos || []).filter((text) => text && text !== work?.texto);
   const doing = work ? teamPart("Fazendo agora", "", h("p", { class: "agt-fala" }, work.texto || "Sem descrição do trabalho"),
     work.card?.numero || hands ? h("p", { class: "agt-nota" }, work.card?.numero ? teamTask(work.card, "@" + work.card.numero) : null, work.card?.numero && hands ? " · " : null,
-      hands ? `${hands} ${hands > 1 ? "desenvolvedores" : "desenvolvedor"}` : null) : null,
+      hands ? `${hands} ${mixed ? "da equipe" : hands > 1 ? "desenvolvedores" : "desenvolvedor"}` : null) : null,
     helpers.length ? h("p", { class: "agt-nota" }, "Ajudantes: " + helpers.join(", ")) : null, chat) : waits.length ? null : teamPart("", "", h("p", { class: "agt-nota" }, "Sem trabalho em andamento."), chat);
   const places = (app.equipe?.dados?.orquestradores || []).map((item) => h("section", { class: "agt-parte agt-lugar" + (item.fora ? "" : " aqui") },
     h("h3", {}, teamBoss(item.nome).replace("Orquestrador ", ""), item.fora ? null : h("span", { class: "agt-selo acento" }, "neste PC")), h("p", {}, personState(item)), item.fora ? null : teamChat(item.link, name)));
@@ -4097,12 +4228,11 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
     } }, `Ver todas (${lined.length})`) : null) : null,
     talks.length ? teamPart("Conversas recentes", "", teamList(talks.map((talk) => h("button", { type: "button", class: "agt-card", onclick: () => openTalk(talk) },
       h("span", { class: "agt-par" }, teamPair(talk.entre), h("span", { class: "agt-tempo" }, agentAgo(talk.em))), h("span", { class: "agt-sobre" }, talk.assunto))))) : null,
-    developers.length ? teamPart("Desenvolvedores", "", teamDevelopers(face, developers)) : null,
+    developers.length ? teamPart(mixed ? "Equipe" : "Desenvolvedores", "", teamDevelopers(face, developers)) : null,
     arrived.length ? teamPart("Pronto, chega na próxima sincronização", "", teamList(arrived.map((item) => (item.card ? teamTask(item.card, item.titulo) : item.titulo)))) : null, said);
   if (person?.mensagem) show({ mensagem: person.mensagem, campos: person.campos });
   else if (person?.referencia) chatRequest("/api/tela-agentes/" + encodeURIComponent(person.referencia)).then(
-    (data) => { if (request === app.painelRequest) show(data); },
-    () => { if (request === app.painelRequest) fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a última mensagem.")); });
+    show, () => fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a última mensagem.")));  // só no próprio nó: vale também para a folha guardada pelo "Voltar"
 }
 
 // Recado longo mostra as primeiras linhas; o resto abre no próprio lugar.
@@ -4113,10 +4243,10 @@ function talkText(text) {
 }
 
 function openTalk(talk) {
-  const request = startPanel(), said = h("div", { class: "agt-lido" }, loadingState());
+  if (!startPanel("conversa:" + talk.chave)) return;
+  const said = h("div", { class: "agt-lido" }, loadingState());
   teamPanel(null, talk.entre.map((face) => shortFront(face.nome) + (face.papel === "desenvolvedor" && face.numero ? " $" + face.numero : "")).join(" e "), "Recados das últimas 24 horas", said);
   chatRequest("/api/tela-agentes/conversa/" + talk.chave).then((data) => {
-    if (request !== app.painelRequest) return;
     const all = data.assuntos.flatMap((subject) => subject.mensagens.map((message) => ({ ...message, card: subject.card })))
       .sort((a, b) => Date.parse(b.em) - Date.parse(a.em));
     const draw = (many) => {
@@ -4132,7 +4262,7 @@ function openTalk(talk) {
           `Ver anteriores (${all.length - many})`) : null);
     };
     draw(TEAM_MESSAGES);
-  }, () => { if (request === app.painelRequest) fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a conversa.")); });
+  }, () => fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a conversa.")));
 }
 
 // O que espera uma resposta: pergunta de chat ou card sem marca. Tarefa confidencial bloqueada neste computador fica de fora.
@@ -4149,9 +4279,9 @@ function decisionsWaiting() {
   return app.decisoes ? openDecisions().filter(fromTeam).length : SNAPSHOT ? app.estado.perguntas.length : 0;
 }
 
-// A cor é da frente; o CSS a lê pelo nome. `-quadrado`: da décima frente em diante, com traço interrompido.
+// A cor é da frente; o CSS a lê pelo nome. `-quadrado` é só a cor repetida, da décima frente em diante: o ícone e o nome dizem de quem é.
 function frontColor(front) {
-  return { "data-cor": (front.cor || "").replace("-quadrado", ""), "data-forma": front.cor?.endsWith("-quadrado") ? "quadrado" : null };
+  return { "data-cor": (front.cor || "").replace("-quadrado", "") };
 }
 
 // Card de um coordenador: linha da cor no topo.
@@ -4161,7 +4291,7 @@ function frontCard(front) {
 
 // Coordenador ou desenvolvedor de uma frente: a cor dela, sempre junto do número e do nome.
 function frontTag(front, text) {
-  return h("span", { class: "frente-tag", "data-papel": front.papel, title: front.papel === "desenvolvedor" ? "Desenvolvedor do " + front.nome : null, ...frontColor(front) },
+  return h("span", { class: "frente-tag", "data-papel": front.papel, title: front.papel === "desenvolvedor" ? `${front.cargo || TEAM_ROLE} do ${front.nome}` : null, ...frontColor(front) },
     h("b", {}, front.numero ? (front.papel === "coordenador" ? "%" : "$") + front.numero : front.nome.replace(/^\+/, "")[0]),
     h("span", {}, text?.replace(/^[$%]\d+[\s·]*/, "") || front.nome));
 }
@@ -4202,6 +4332,9 @@ function openLinkedDecision() {
   if (!app.decisoes.itens.some((item) => item.chave === key)) { announce("Essa decisão já não espera por você."); return; }
   (app.decisoesTexto = app.decisoesTexto || new Set()).add(key);
   app.decisoesAbrir = key;
+}
+
+function focusDecision(key) {
   setTimeout(() => {
     const card = document.querySelector(`[data-focus="decisao${key}"]`);
     card?.scrollIntoView({ block: "center" });
@@ -4212,13 +4345,18 @@ function openLinkedDecision() {
 async function renderDecisions() {
   if (!app.decisoes) await loadDecisions();
   openLinkedDecision();
-  const { itens, erro } = app.decisoes, text = (app.busca || "").trim().toLowerCase();
-  const items = itens.filter((item) => !text || [item.nome, item.texto, item.recomendacao, item.tarefa_titulo, item.numero ? "@" + item.numero : ""].join(" ").toLowerCase().includes(text));
+  const { itens, erro } = app.decisoes;
+  const found = (item, text) => !text || [item.nome, item.texto, item.recomendacao, item.tarefa_titulo, item.numero ? "@" + item.numero : ""].join(" ").toLowerCase().includes(text);
+  const wanted = itens.find((item) => item.chave === app.decisoesAbrir);
+  // A busca ligada não esconde a decisão pedida.
+  if (wanted && !found(wanted, (app.busca || "").trim().toLowerCase())) app.busca = document.getElementById("filtro").value = "";
+  const text = (app.busca || "").trim().toLowerCase(), items = itens.filter((item) => found(item, text));
   // A que veio por "Ver em Decisões" ou pelo aviso, se for de outro chat, abre com a linha deles.
-  if (app.decisoesAbrir && itens.some((item) => item.chave === app.decisoesAbrir && !fromTeam(item))) app.decisoesGrupo = "outros";
+  if (wanted && !fromTeam(wanted)) app.decisoesGrupo = "outros";
+  if (wanted) focusDecision(wanted.chave);
   app.decisoesAbrir = null;
   const open = items.filter((item) => !item.marca), from = (origin) => open.filter((item) => item.origem === origin);
-  const asked = open.filter((item) => ["chat", "card"].includes(item.origem)), now = asked.filter(fromTeam), others = asked.filter((item) => !fromTeam(item)), local = from("entrega"), later = items.filter((item) => item.marca === "depois");
+  const asked = openDecisions().filter((item) => items.includes(item)), now = asked.filter(fromTeam), others = asked.filter((item) => !fromTeam(item)), local = from("entrega"), later = items.filter((item) => item.marca === "depois");
   const groups = [["fila", "Da fila", from("fila")], ["resolvidas", "Já resolvi", items.filter((item) => item.marca === "resolvida")], ["outros", "Outros chats", others]].filter(([, , list]) => list.length);
   const cards = (list) => h("ul", { class: "decisoes" }, list.map(decisionCard));
   const section = (title, note, list) => list.length ? h("section", { class: "decisoes-secao", "aria-label": title },
@@ -5905,6 +6043,14 @@ const VIEWS = {
         data.total > limit ? h("p", {}, h("button", { class: "botao", type: "button", onclick: () => { app.historicoLimite = limit + 200; render(); } }, "Carregar mais")) : null);
     },
   },
+  equipe: {  // desenho e leitura em equipe.js
+    titulo: "Equipe",
+    descricao: "Os coordenadores, quem trabalha com cada um e os cargos do YABook.",
+    icone: "relacoes",
+    semEstado: true,
+    foraDoMenu: () => !app.estado?.tela_equipe,  // a versão instalada ainda não tem a lista de cargos
+    render: () => (SNAPSHOT ? emptyState("Equipe indisponível", "A equipe aparece só no painel local do Tasks.") : window.Equipe.render()),
+  },
   mapa: {
     titulo: "Mapa",
     descricao: "Para que serve cada frente, o que faz agora e o que espera por você.",
@@ -5913,10 +6059,11 @@ const VIEWS = {
   },
   testes: {
     titulo: "Testes",
-    descricao: "Duelos entre jeitos de trabalhar: quem entrega certo gastando menos.",
+    descricao: "O que está sendo testado, o que o último teste concluiu, quem testa e o que vem depois.",
     icone: "alvo",
     semEstado: true,
-    render: () => renderTests(),
+    esperando: () => Testes.lendo(),
+    render: () => (SNAPSHOT ? emptyState("Testes indisponíveis", "Os testes aparecem só no painel local do Tasks.") : Testes.render()),
   },
   metricas: {
     titulo: "Análises",
@@ -6269,6 +6416,7 @@ function drawQueue() {
 }
 
 function openQueueChat(job) {
+  if (!leaveCard()) return;
   const view = createChatColumn(job.id);
   view.chat = { agente: job.agente || "claude", conversa: job.conversa, estado: job.situacao === "rodando" ? "trabalhando" : "terminou" };
   app.fila.chat = view;
@@ -6426,20 +6574,21 @@ async function removeNote() {
 
 // Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
 const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha", "documentos"];
-const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "mapa"];
+const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"];
+const inMenu = (name) => ORDER.includes(name) && !VIEWS[name].foraDoMenu?.();
 
 // As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
 function pinnedViews() {
   try {
     const saved = JSON.parse(pref("menu.fixas", "null"));
-    if (Array.isArray(saved)) return [...new Set(saved)].filter((name) => ORDER.includes(name));
+    if (Array.isArray(saved)) return [...new Set(saved)].filter(inMenu);
   } catch (error) { /* preferência ilegível: usa o padrão */ }
   return DEFAULT_PINNED;
 }
 
 function menuOrder() {
   const pinned = pinnedViews();
-  return [...pinned, ...ORDER.filter((name) => !pinned.includes(name))];
+  return [...pinned, ...ORDER.filter((name) => inMenu(name) && !pinned.includes(name))];
 }
 
 // Alt+1 a Alt+0 seguem as dez primeiras telas do menu, na ordem que a pessoa escolheu.
@@ -6997,11 +7146,14 @@ function renderTabs() {
   if (!app.menu) buildMenu(nav);
   const { buttons, toggle, organize, sum } = app.menu;
   const pinned = pinnedViews(), order = menuOrder(), open = !!app.maisTelas;
-  if (app.menu.order !== pinned.join()) {
+  if (!order.includes(current)) order.push(current);  // aberta pelo endereço: continua no menu, para o teclado ter onde parar
+  const arranged = [pinned.length, ...order].join();
+  if (app.menu.order !== arranged) {
+    for (const name of ORDER) if (!order.includes(name)) buttons[name].hidden = true;
     // Move os mesmos botões, sem recriar: o foco volta para "Organizar menu" ao fechar o painel.
     app.menu.pinned.append(...pinned.map((name) => buttons[name]));
     app.menu.more.append(toggle, ...order.slice(pinned.length).map((name) => buttons[name]), organize);
-    app.menu.order = pinned.join();
+    app.menu.order = arranged;
   }
   app.menu.pinned.hidden = !pinned.length;
   toggle.setAttribute("aria-expanded", String(open));
@@ -7062,6 +7214,7 @@ function showMenuOrganizer() {
       h("button", { type: "button", class: "botao pequeno", onclick: () => save(DEFAULT_PINNED, DEFAULT_PINNED[0]) }, "Voltar ao menu inicial"));
   };
   draw();
+  if (!leaveCard()) return;
   showPanel(h("h2", {}, "Organizar menu"), h("p", { class: "vazio" }, "A escolha vale só neste computador. As teclas Alt+número seguem a ordem do menu."), list);
 }
 
@@ -7156,7 +7309,7 @@ async function render(updating) {
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
-  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa";
+  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa" || name === "equipe";
   document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : name === "documentos" ? "Buscar documentos por título ou texto" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : name === "documentos" ? "Buscar por título ou texto…" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = app.estado ? effectiveState() : null;
@@ -7453,7 +7606,7 @@ function listen() {
 }
 
 // O botão Voltar do navegador também troca de tela: o card aberto não fica por cima dela.
-window.addEventListener("hashchange", () => { closePanel(false); render(); });
+window.addEventListener("hashchange", () => { leavePanel(false); render(); });
 
 // `?tarefa=<id>` abre o painel da tarefa na carga (link da extensão do VS Code); o hash continua das visões.
 function openFromLink() {
@@ -7503,6 +7656,7 @@ function shortcutIconLegend() {
 }
 
 function showShortcuts() {
+  if (!leaveCard()) return;
   showPanel(h("h2", {}, "Atalhos de teclado"), h("p", { class: "vazio" }, "Disponíveis quando você não estiver preenchendo um campo."),
     h("dl", { class: "atalhos" },
       h("dt", {}, h("kbd", {}, "/")), h("dd", {}, "Focar o filtro da visão"),
@@ -7523,27 +7677,48 @@ document.addEventListener("keydown", (event) => {
   // Com o visualizador aberto, o próprio <dialog> trata Esc e as setas; o painel por trás fica intacto.
   if (app.visualizador) return;
   if (event.key === "Escape" && app.menuOpen) { event.preventDefault(); setMenuOpen(false, true); return; }
-  if (event.key === "Escape" && !document.getElementById("painel").hidden) { event.preventDefault(); closePanel(); return; }
+  if (event.key === "Escape" && !document.getElementById("painel").hidden) {
+    // Uma coisa por vez: o menu e os filtros abertos fecham antes da folha.
+    if (document.querySelector(":popover-open, .barra-filtro.filtros-abertos")) return;
+    event.preventDefault();
+    if (!closeListMenu()) leavePanel();
+    return;
+  }
   const target = event.target instanceof Element ? event.target : null;
   if (target && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
   if (event.ctrlKey || event.metaKey) return;
   if (event.altKey) {
     if (!event.shiftKey && /^[0-9]$/.test(event.key)) {
-      event.preventDefault(); setMenuOpen(false); closePanel(false); location.hash = menuOrder()[(Number(event.key) + 9) % 10];
+      event.preventDefault();
+      if (!leaveCard()) return;
+      setMenuOpen(false); closePanel(false); location.hash = menuOrder()[(Number(event.key) + 9) % 10];
     }
     return;
   }
   if (event.key === "/" && !event.shiftKey) {
     const filter = document.getElementById("filtro");
-    if (!filter.closest(".filtro").hidden) { event.preventDefault(); closePanel(false); filter.focus(); filter.select(); }
+    if (!filter.closest(".filtro").hidden) { event.preventDefault(); if (!leaveCard()) return; closePanel(false); filter.focus(); filter.select(); }
   } else if (event.key === "?") { event.preventDefault(); showShortcuts(); }
 });
-// Clique fora do painel fecha; clique que abre outra tarefa apenas troca o conteúdo.
+// O menu aberto num painel (Opções ou Trocar). Ele já fecha com o toque fora dele; aqui, com Esc e a folha aberta.
+function closeListMenu() {
+  const menu = document.querySelector(".pn:not([hidden]) :is(.pn-menu, .pn-troca):not([hidden])");
+  if (!menu) return false;
+  const opener = menu.closest(".pn").querySelector('[aria-haspopup="menu"][aria-expanded="true"]');
+  document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: -1 }));
+  opener?.focus();
+  return true;
+}
+
+// Clicar numa área vazia da tela fecha a folha. Um controle só faz o que é dele, e num painel nada a fecha.
+const KEEPS_SHEET = "#painel-borda, .pn, .pn-atalho, .card, a, button, input, select, textarea, label, summary, .quadro-ocultas, #opcoes, "
+  + "[role=button], [role=menu], [role=menuitem], [role=menuitemradio], [role=option], [role=tab], [popover]";
 document.addEventListener("click", (event) => {
   const panel = document.getElementById("painel");
   if (app.abrindoPainel) { app.abrindoPainel = false; return; }
   if (app.visualizador || event.composedPath().some(node => node instanceof Element && node.matches("dialog.visualizador, .menu-codigo-tarefa"))) return;
-  if (!panel.hidden && !event.composedPath().includes(panel)) closePanel(false);
+  if (panel.hidden || event.composedPath().includes(panel) || event.composedPath().some((node) => node instanceof Element && node.matches(KEEPS_SHEET))) return;
+  leavePanel(false);
 });
 document.addEventListener("DOMContentLoaded", () => {
   renderTheme();
@@ -7570,6 +7745,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.documentElement.dataset.nav = next;
     renderNavigation();
   });
+  new ResizeObserver(placePanel).observe(document.querySelector(".navegacao"));
   matchMedia("(max-width: 1190px)").addEventListener("change", renderNavigation);
   matchMedia("(max-width: 760px)").addEventListener("change", renderNavigation);
   const skip = document.querySelector(".pular-conteudo");
@@ -7710,7 +7886,7 @@ async function moveCard(id, columnId, cards = [], position = 0) {
   if (!moving) return;
   if (app.rascunho.tarefas[id]?.arquivar) return;
   if (roleOf(columnId) === "arquivado" && moving.papel !== "arquivado") {
-    openTask(id);
+    if (!cardOpen(id)) openTask(id);
     announce("Use Arquivar no card e informe o motivo.");
     return;
   }
@@ -7770,7 +7946,7 @@ function movedNotice(task, columnId) {
 }
 
 function renameColumn(column) {
-  if (app.salvando) return;
+  if (app.salvando || !leaveCard()) return;
   const input = h("input", { name: "nome-coluna", value: column.nome, required: true, autocomplete: "off" });
   const form = h("form", { class: "formulario", onsubmit: async (event) => {
     event.preventDefault();
@@ -7809,7 +7985,8 @@ function archiveAction(task, base) {
       const reason = input.value.trim();
       if (!reason || !app.editando || app.salvando) return;
       draftTask(task.id, {}, { arquivar: reason }, base);
-      closePanel();
+      input.value = "";
+      leavePanel();
       render();
       announce("Arquivamento no rascunho. Use Salvar para gravar.");
     } },
@@ -7881,7 +8058,7 @@ function editForm(task, originalReport, base) {
     e.preventDefault();
     if (app.salvando) return;
     stage(e.target);
-    closePanel();
+    leavePanel();
     render();
     announce("Rascunho atualizado. Use Salvar para gravar as alterações.");
   } },
@@ -7960,9 +8137,16 @@ function moveWindow(day, entry, target) {
   render();
 }
 
+// Relê o card aberto quando a tela entra na edição ou sai dela. Também lê o que mudou desde que ele foi aberto.
+function reloadCard() {
+  if (app.folha?.startsWith("card:") && sheetOpen()) return openTask(app.folha.slice("card:".length), null, { recarga: true });
+}
+
 function startEditing() {
+  if (!leaveCard()) return;
   app.editando = true;
   render();
+  reloadCard();
 }
 
 function draftExitLabel(count) {
@@ -7995,24 +8179,25 @@ function renderToolbar() {
     h("span", { class: "selo cor-orange" }, count ? `${count} ${count === 1 ? "alteração" : "alterações"} no rascunho` : "Modo Editar"),
     draftExitButton({ id: "descartar" }, count),
     h("button", { id: "salvar", class: "botao primario", type: "button", disabled: !count || !!app.salvando, onclick: saveDraft }, icon("salvar"), app.salvando ? "Salvando…" : "Salvar"),
-  ] : ["anotacoes", "agentes", "documentos", "mapa"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
+  ] : ["anotacoes", "agentes", "documentos", "mapa", "testes"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
   bar.replaceChildren(...items.filter(Boolean));
 }
 
 async function discardDraft() {
   if (app.salvando) return false;
-  if (draftCount() && !window.confirm("Descartar as alterações não salvas?")) return false;
+  if ((draftCount() || unapplied()) && !window.confirm("Descartar as alterações não salvas?")) return false;
   app.rascunho = emptyDraft();
   app.anexosRascunho = {};
   persistDraft();
   app.editando = false;
   app.pendente = false;
   await refresh();
+  await reloadCard();
   return true;
 }
 
 async function saveDraft() {
-  if (app.salvando || !draftCount()) return;
+  if (app.salvando || !draftCount() || !leaveCard()) return;
   app.salvando = true;
   renderToolbar();
   announce("Salvando alterações…");

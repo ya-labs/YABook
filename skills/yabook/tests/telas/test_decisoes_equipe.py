@@ -1,4 +1,5 @@
 """Decisões só da equipe, com "Outros chats" no fim, e "Ver em Decisões" abrindo a decisão no painel ao lado."""
+import time
 import unittest
 
 from exemplo import Exemplo
@@ -146,6 +147,32 @@ class DecisoesDaEquipeTest(unittest.TestCase):
         self.web.ver("Essa decisão já não espera por você.", ".pn-recado")
         self.assertEqual(self.web.js(ABERTA), "")
 
+    # A primeira leitura depois do clique volta sem a pergunta: guardada (o servidor ainda lê), falha ou já marcada.
+    LEITURA = "(() => { window.cheias = window.lidas; const sem = window.lidas.filter((i) => i.chave !== 'q1'); app.decisoes = { itens: sem }; window.loadDecisions = async () => { app.decisoes = %s; }; })(); 0"
+
+    def pedir_com_a_leitura(self, leitura):
+        self.preparar()
+        self.lados("agentes")
+        self.web.esperar("document.querySelector('#pn-agentes .ap-espera button')", "a pergunta em Agentes")
+        self.web.js(self.LEITURA % leitura)
+        self.pedir()
+
+    def test_leitura_que_demora_mantem_o_pedido(self):
+        self.pedir_com_a_leitura("{ itens: sem, atualizando: true }")
+        time.sleep(1.5)
+        self.assertEqual(self.web.js("[(%s), document.querySelector('.pn-recado')?.textContent || '']" % ABERTA), ["", ""])
+        self.web.js("app.decisoes = { itens: window.cheias }; 0")
+        self.conferir_aberta("")
+
+    def test_leitura_que_falha_ou_decisao_para_depois_nao_diz_que_saiu(self):
+        casos = {"Não consegui ler as decisões": "{ itens: sem, erro: 'sem rede' }",
+                 "deixada para depois": "{ itens: window.cheias.map((i) => i.chave === 'q1' ? { ...i, marca: 'depois' } : i) }"}
+        for frase, leitura in casos.items():
+            with self.subTest(frase):
+                self.pedir_com_a_leitura(leitura)
+                self.web.ver(frase, ".pn-recado")
+                self.assertNotIn("já não espera", self.web.texto(".pn-recado"))
+
     def test_pelo_detalhe_do_agente_e_sem_paineis(self):
         botao = "openTeamPanel({ nome: '+Jardim', cor: 'verde', numero: 56, papel: 'coordenador' }, null, [app.equipe.esperas[0]]); 0"
         self.preparar()
@@ -157,6 +184,12 @@ class DecisoesDaEquipeTest(unittest.TestCase):
         self.web.js(botao)
         self.web.clicar(".agt-pe button", "Ver em Decisões")
         self.web.esperar("location.hash === '#perguntas'", "a tela Decisões")
+        self.web.esperar("document.activeElement?.dataset?.focus === 'decisaoq1'", "o foco na decisão pedida")
+        self.web.js("location.hash = 'quadro'; app.busca = document.getElementById('filtro').value = 'zzz'; 0")
+        self.web.js(botao)
+        self.web.clicar(".agt-pe button", "Ver em Decisões")
+        self.web.esperar("document.activeElement?.dataset?.focus === 'decisaoq1'", "a busca não esconder a pedida")
+        self.assertEqual(self.web.js("app.busca"), "")
         self.web.js("localStorage.clear(); 0")
 
 
