@@ -6,7 +6,9 @@ Fica fora da suíte comum, que não entra nesta pasta. Precisa do Chrome, do Edg
 
 `YABOOK_TELAS_IMAGENS=<pasta>` guarda a imagem do fim de cada teste; sem ela, só a falha deixa imagem.
 """
+import contextlib
 import datetime
+import io
 import json
 import os
 import re
@@ -15,10 +17,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import CHATS, Exemplo, dia
-from tasks_runtime import routines
+import yabook_tasks as cli
+from tasks_runtime import agents, fronts, routines, team
 from navegador import Navegador, encontrar
 from test_paineis import AGENTES
 
@@ -108,6 +112,17 @@ class TelasTest(unittest.TestCase):
         self.web.ver("Histórias (2)", "#painel")
         self.web.tecla("Escape")
         self.web.esperar(FECHADO, "o card fechar")
+
+    def test_frente_com_cor_repetida_fica_igual_a_uma_comum_no_card(self):
+        desenho = """(() => { const no = document.querySelector('.card-frente'), itens = [no, ...no.querySelectorAll('*')], props = [...getComputedStyle(no)];
+          return itens.map((item) => { const estilo = getComputedStyle(item); return [...item.attributes].map((campo) => campo.name + '=' + campo.value).join() + props.map((nome) => estilo.getPropertyValue(nome)).join('|'); }); })()"""
+        self.dar_dono_e_issue()
+        vistos = [self.web.js(desenho)]
+        self.web.js("app.estado = { ...app.estado, frentes: app.estado.frentes.map((frente) => ({ ...frente, cor: 'azul-quadrado' })) }; document.querySelector('.card-frente').remove(); render()")
+        self.web.ver("Tasks", ".card-frente")
+        vistos.append(self.web.js(desenho))
+        self.assertIn("data-cor=azul", vistos[0][0])
+        self.assertEqual(*vistos)
 
     def test_teclado_abre_o_card_e_devolve_o_foco(self):
         foco = "document.activeElement.dataset.id"
@@ -879,16 +894,59 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".agt-quatro button", "Curso")
         self.web.ver("Fazendo agora", "#painel")
 
+    def test_agentes_mostra_o_cargo_assumido_na_tela_ja_aberta(self):
+        base, casa = self.base.base, self.base.casa
+        (casa / "config.json").write_text(json.dumps(dict(tasks=dict(root=str(base.root), machine="casa"))), encoding="utf-8")
+        dono, gente = agents.create(base, "claude", "casa", "c-dono", None), agents.create(base, "claude", "casa", CHATS["antiga"], self.base.id["pessoal"])
+        conversa = casa / ".claude/projects/exemplo" / (CHATS["antiga"] + ".jsonl")  # em turno: a equipe só aparece com alguém trabalhando
+        conversa.write_text(json.dumps(dict(type="user", timestamp=datetime.datetime.now().astimezone().isoformat(), message=dict(role="user", content="Comece")),
+                                       separators=(",", ":")) + "\n", encoding="utf-8")
+        fronts.define(base, "Loja", agent=agents.reference(dono))
+        fronts.create_plan(base, "Loja", "$%d: telas" % gente["numero"])
+        fronts.link(base, "Loja", 2, self.base.id["pessoal"])
+
+        def cargo(*nome):
+            with patch("tasks_runtime.sync_worker.schedule"), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["--config", str(casa / "config.json"), "agente", "cargo", "$%d" % gente["numero"], *nome]), 0)
+
+        def reler(texto):
+            self.web.js("app.equipe.em = 0; teamAgain()")
+            self.web.ver(texto, ".agt-membro .agt-cargo")
+
+        self.web.js("location.hash = 'agentes'")
+        self.web.clicar(".agt-equipe > summary")
+        self.web.ver("Desenvolvedor · telas", ".agt-membro .agt-cargo")
+        desenho = "document.querySelector('.agt-membro .agt-icone svg').innerHTML"
+        antes = self.web.js(desenho)
+        cargo("desenhista", "de", "telas")
+        reler(team.NAMES["desenhista"])
+        self.assertEqual(self.web.js("document.querySelector('.agt-membro .agt-cargo').innerText"), team.NAMES["desenhista"])  # sem repetir "telas"
+        self.assertNotEqual(self.web.js(desenho), antes)
+        self.assertTrue(self.web.js("document.querySelector('.agt-equipe').open"))
+        self.assertIn("1 na fila", self.web.texto(".agt-membro"))
+        self.assertEqual(self.web.js("(() => { const face = app.equipeTela.model.everyone.find((item) => item.item).item.desenvolvedores[0];"
+                                     " return frontTag({ papel: 'desenvolvedor', nome: '+Loja', numero: 1, cor: 'azul', cargo: face.cargo }).title; })()"), team.NAMES["desenhista"] + " do +Loja")
+        self.web.clicar(".agt-frente > button, .agt-vagas button", "Loja")
+        self.web.ver("Equipe", "#painel")
+        self.assertNotIn("Desenvolvedores", self.web.texto("#painel"))
+        self.web.tecla("Escape")
+        cargo("desenvolvedor")
+        reler("Desenvolvedor · telas")
+        self.assertEqual(self.web.js(desenho), antes)
+
     def test_agentes_cabe_na_janela_e_abrir_o_chat_usa_o_botao_do_tema(self):
         self.web.js("location.hash = 'agentes'")
         self.web.esperar("document.querySelector('.agt-tela')", "a tela Agentes")
-        self.web.js(AGENTES + "; app.equipe.uso.contas.forEach((conta) => { conta.leitura.lido = new Date(Date.now() - 9e6).toISOString(); }); render()")
-        self.web.ver("86% usado", ".agt-usos")
-        for largura, altura in ((1366, 630), (1440, 900), (1600, 900)):
-            self.web.tamanho(largura, altura)
-            sobra = self.web.js("(() => { const tela = document.getElementById('conteudo'), direita = tela.getBoundingClientRect().left + tela.clientWidth;"
-                                " return [tela.scrollWidth - tela.clientWidth, [...document.querySelectorAll('.agt-uso')].filter((conta) => conta.getBoundingClientRect().right > direita).length]; })()")
-            self.assertEqual(sobra, [0, 0], largura)
+        for contas in (1, 2, 3):
+            for nome in ("Casa", "Claude da empresa de exemplo com nome bem comprido"):
+                self.web.js(AGENTES + "; app.equipe.uso.contas = Array.from({ length: %d }, (_, n) => ({ ...app.equipe.uso.contas[1], conta: 'c' + n, nome: %s + ' ' + n,"
+                                      " leitura: { lido: new Date(Date.now() - 9e6).toISOString() } })); render()" % (contas, json.dumps(nome)))
+                self.web.esperar("document.querySelectorAll('.agt-uso').length === %d && document.querySelector('.agt-uso').innerText.includes(%s)" % (contas, json.dumps(nome)), "as contas")
+                for largura in (1024, 1280, 1366, 1440, 1536, 1600, 1700, 1920):
+                    self.web.tamanho(largura, 900)
+                    sobra = self.web.js("(() => { const tela = document.getElementById('conteudo'), direita = tela.getBoundingClientRect().left + tela.clientWidth;"
+                                        " return [tela.scrollWidth - tela.clientWidth, [...document.querySelectorAll('.agt-uso, .agt-orq')].filter((item) => item.getBoundingClientRect().right > direita).length]; })()")
+                    self.assertEqual(sobra, [0, 0], (contas, nome, largura))
         cores = """((no) => { const prova = document.createElement('i'); prova.style.cssText = 'background: var(--tema-plano-acao); color: var(--tema-plano-acao-texto)'; no.after(prova);
           const [a, b] = [no, prova].map((item) => [getComputedStyle(item).backgroundColor, getComputedStyle(item).color].join()); prova.remove(); return [no.innerText.startsWith('Abrir o chat'), a === b]; })(document.querySelector('%s'))"""
         self.assertEqual(self.web.js(cores % ".agt-ficha .botao.primario"), [True, True])
