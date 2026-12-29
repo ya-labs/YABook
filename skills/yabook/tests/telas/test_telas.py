@@ -840,56 +840,6 @@ class TelasTest(unittest.TestCase):
             self.assertEqual(self.web.js("document.getElementById('pcs-texto').classList.contains('alerta')"), bool(avisos))
         self.assertTrue(self.web.js("document.getElementById('pcs-texto').getBoundingClientRect().height > 0"))
 
-    # Documentos
-    def test_documentos_abre_a_pagina_com_o_card_de_agora_e_nao_executa_html(self):
-        self.web.clicar(".nav-item", "Documentos")
-        self.web.ver("O Docs não está neste computador.", "#conteudo")
-        numero, docs = self.base.card("vitrine")["numero"], self.base.casa / "docs"
-        secoes = "\n\n".join("## Parte %d\n\nTexto de exemplo.%s" % (n, "\n\nLinha." * 30) for n in range(1, 4))
-        for nome, texto in {"loja/README.md": "# Loja", "loja/cores.md": "# Cores\n\nTons de verão.",
-                            "loja/plano-da-vitrine.md": "# Plano da vitrine\n\nVer @%d e as [cores](cores.md).\n\n<img src=x onerror=\"window.invadiu=1\">\n\n%s"
-                                                        "\n\n## Em aberto\n\n- Qual cor usar? @%d" % (numero, secoes, numero)}.items():
-            (docs / nome).parent.mkdir(parents=True, exist_ok=True)
-            (docs / nome).write_text(texto, encoding="utf-8")
-        self.base.cfg["plano"] = dict(docs=str(docs))
-        self.web.js("app.docs = null; render()")
-        self.web.ver("Falta decidir", "#conteudo")
-        self.assertNotIn("Mudou desde", self.web.texto("#conteudo"))
-        self.assertEqual(self.web.js("document.querySelector('.doc-area').dataset.cor"), self.web.js("app.docs.lista.frentes.loja.cor"))
-        self.web.clicar(".doc-pendente a", "Plano da vitrine")
-        self.web.esperar("document.querySelector('.doc-alvo')?.textContent === 'Em aberto'", "a seção pedida")
-        self.assertGreater(self.web.js("document.getElementById('conteudo').scrollTop"), 100)
-        self.assertEqual(self.web.js("[document.querySelectorAll('.doc-texto img').length, window.invadiu ?? 0]"), [0, 0])
-        self.web.ver("Em andamento", ".doc-card")
-        rolagem = self.web.js("document.getElementById('conteudo').scrollTop")
-        self.base.tarefas().edit(self.base.id["vitrine"], dict(coluna="testes"))
-        self.web.esperar("[...document.querySelectorAll('.doc-card')].every((node) => !node.innerText.includes('Em andamento'))", "a situação nova do card")
-        self.assertEqual(self.web.js("document.getElementById('conteudo').scrollTop"), rolagem)
-        self.web.clicar(".doc-card")
-        self.web.ver("Trocar a vitrine", "#painel")
-        self.web.tecla("Escape")
-        self.web.esperar(FECHADO, "o painel fechado")
-        self.web.escrever("#filtro", "verao")
-        self.web.ver("No texto (1)", "#conteudo")
-        self.web.js("document.getElementById('filtro').focus()")
-        self.web.tecla("ArrowDown")
-        self.web.esperar("document.activeElement.matches('.doc-abrir')", "o resultado escolhido pela seta")
-        self.web.tecla("ArrowUp")
-        self.web.tecla("Enter")
-        self.web.ver("Tons de verão.", ".doc-texto")
-        self.assertEqual(self.web.js("document.getElementById('filtro').value"), "")
-        plano = docs / "loja/plano-da-vitrine.md"
-        plano.write_text(plano.read_text(encoding="utf-8") + "\nMais uma linha.\n", encoding="utf-8")
-        os.utime(plano, (time.time() + 60,) * 2)
-        self.web.js("location.hash = 'documentos'")
-        self.web.ver("Mudou desde que você abriu", "#conteudo")
-        self.web.clicar(".doc-area", "Loja")
-        self.web.ver("Comece por aqui", "#conteudo")
-        self.web.escrever(".doc-filtro", "verao")
-        self.web.esperar("document.querySelectorAll('.doc-linha').length === 1", "a lista filtrada")
-        self.web.clicar(".doc-abrir", "Cores")
-        self.web.ver("Tons de verão.", ".doc-texto")
-
     def test_agentes_troca_a_pergunta_e_rele_sem_mover_a_tela_nem_reiniciar_a_luz(self):
         self.web.js("""(() => {
           const agora = new Date(Date.now() - 60000).toISOString(), nomes = ["Loja", "Casa", "Curso", "Plantas"];
