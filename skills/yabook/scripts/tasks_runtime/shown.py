@@ -1,4 +1,4 @@
-"""O que um agente mostrou à pessoa: página deste PC, imagem, desenho, artefato ou arquivo enviado.
+"""O que um agente mostrou à pessoa: página deste PC, imagem, desenho, texto, artefato ou arquivo enviado.
 
 O hook do fim de resposta grava uma linha por item em `mostras.jsonl`, ao lado do config do YABook: fora dos dados
 sincronizados, só neste PC. A última linha de cada alvo vale. Quem lê para a tela é `shown_screen.py`; nada varre as
@@ -23,7 +23,7 @@ from .store import _patient, atomic_write
 
 NAME = "mostras.jsonl"
 BOARD_PORT = 8765
-TYPES = {".svg": "desenho", ".html": "tela", ".htm": "tela",
+TYPES = {".svg": "desenho", ".html": "tela", ".htm": "tela", ".md": "texto", ".txt": "texto",
          **dict.fromkeys((".png", ".jpg", ".jpeg", ".gif", ".webp"), "imagem")}
 ROLES = ("coordenador", "orquestrador")  # estes valem em qualquer turno
 LOOPBACK = ("localhost", "127.0.0.1")  # os que a tela embute; `[::1]` pode ser outro serviço na mesma porta
@@ -35,6 +35,12 @@ ADDRESS = 4096  # endereço maior que isto não é gravado
 CODE = re.compile(r"^(```|~~~).*?(?:^\1|\Z)", re.M | re.S)
 # Nenhuma parte atravessa o começo de outro link: numa resposta com milhares de "[" sem par, o custo segue o tamanho dela.
 LINK = re.compile(r"\[([^\[\]\n]*)\]\(\s*(<[^<>\n]+>|(?:[^\s()]|\([^\s()]*\))+)(?:\s+[\"'][^\"'\n]*[\"'])?\s*\)")
+# Imagem com o caminho só escrito: entre crases ou aspas; a partir da raiz, com ou sem espaço no nome; ou uma palavra só.
+PICTURE = r"\.(?:%s)(?![\w-]|\.\w)" % "|".join(kind[1:] for kind, name in TYPES.items() if name in ("imagem", "desenho"))
+WRITTEN = [re.compile(text % PICTURE, re.I) for text in (
+    r"([`\"'])(?P<path>[^`\"'\n]{1,400}?%s)\1", r"(?<![\w/\\.~:-])(?P<path>(?:file:///|[a-z]:[\\/]|~?/)[^`\"<>|*?\n]{0,400}?%s)",
+    r"(?<![^\s`\"'(\[*])(?P<path>[^\s`\"'<>|*?()\[\]]{1,400}%s)")]
+WRITTEN_MAX, WRITTEN_TEXT = 100, 100 * 1024  # caminhos que uma resposta confere no disco, e até onde se procura nela
 BARE = re.compile(r"https?://[^\s<>()\[\]\"'`*]+", re.I)
 # Nomes que costumam levar segredo, sem acento e em minúsculas. SECRET vale em qualquer parte do nome já sem separador.
 SECRET = re.compile(r"token|secret|segredo|passw|passphrase|senha|credential|credencia|signature|assinatura|session|sessao|bearer|jwt|cookie|saml"
@@ -231,7 +237,7 @@ def _named(item, text, known):
 
 
 def links(message, cwd, ports=(BOARD_PORT,)):
-    """Itens da última resposta: link de Markdown e endereço solto. Trecho de código não mostra nada."""
+    """Itens da última resposta: link de Markdown, endereço solto e imagem com o caminho só escrito. Bloco de código não mostra nada."""
     text = CODE.sub("", message or "")
     raws = [(match.group(2).strip("<>"), match.group(1)) for match in LINK.finditer(text)]
     raws += [(match.group(0).rstrip(".,;:!?"), "") for match in BARE.finditer(LINK.sub(" ", text))]
@@ -243,6 +249,11 @@ def links(message, cwd, ports=(BOARD_PORT,)):
             continue
         if item:
             found[item["alvo"]] = _named(item, title, found.get(item["alvo"], {}))
+    rest = BARE.sub(" ", LINK.sub(" ", text))[:WRITTEN_TEXT]
+    paths = dict.fromkeys(match.group("path") for form in WRITTEN for match in form.finditer(rest))
+    for raw in list(paths)[:WRITTEN_MAX]:
+        if (item := _file(raw, cwd)) and item["alvo"] not in found:
+            found[item["alvo"]] = _named(item, "", {})
     return found
 
 
@@ -302,22 +313,27 @@ def _row(row):
 
 
 def _versioned(items):
-    """Alvos que o Git acompanha: citar o arquivo do projeto não é mostrar. O prazo é um só: o que não coube nele entra."""
+    """Alvos que o Git acompanha: citar o arquivo do projeto não é mostrar. O prazo é um só: o que não coube nele entra, menos
+    o texto, que quase sempre é citação. O texto enviado como arquivo foi mostrado, e entra mesmo sendo do projeto."""
     from .capture import _git
     found, folders = set(), {}
     for key, item in items.items():
-        if key.startswith("arquivo|"):
+        if key.startswith("arquivo|") and not (item["tipo"] == "texto" and item.get("envio")):
             folder, name = os.path.split(item["fonte"])
             folders.setdefault(folder, {}).setdefault(os.path.normcase(name), []).append((key, name))
     until = time.monotonic() + GIT_TIME
     for folder, names in folders.items():
-        left = until - time.monotonic()
+        left, texts = until - time.monotonic(), {key for same in names.values() for key, _ in same if items[key]["tipo"] == "texto"}
         if left <= 0:
-            break
+            found |= texts
+            continue
         try:
             done = _git(folder, "--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files", "-z", "--",
                         *(same[0][1] for same in names.values()), timeout=left)
-        except (OSError, subprocess.TimeoutExpired):
+        except subprocess.TimeoutExpired:
+            found |= texts
+            continue
+        except OSError:
             continue
         if not done.returncode:  # fora de um repositório, o Git recusa
             found.update(key for name in done.stdout.split("\0") for key, _ in names.get(os.path.normcase(name), ()))

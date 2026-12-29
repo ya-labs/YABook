@@ -2,7 +2,7 @@
 
 O conteúdo sai só por id gravado, nunca por caminho. HTML e SVG de agente não são confiáveis: vão com `sandbox`, que
 dá a eles uma origem própria, e sem rede. `<img>` e `<iframe>` não mandam o token da página: a lista, que o exige, dá a
-cada item um endereço assinado, que abre só aquele arquivo e vence.
+cada item um endereço assinado, que abre só aquele arquivo e vence. O texto vai como texto puro: quem o formata é a tela.
 """
 import datetime
 import hashlib
@@ -20,18 +20,23 @@ from chat_title import plain_title
 
 from . import shown, tree
 from .company import Company
+from .precommit_hook import find_terms
 
 PORT_WAIT = 0.3
 MAX_FILE = 30 * 1024 * 1024
 VALID = 3600  # o endereço assinado vale de uma a duas horas e só muda a cada hora: atualizar a lista não recarrega a obra
 MIMES = {".svg": "image/svg+xml", ".html": "text/html", ".htm": "text/html", ".png": "image/png", ".jpg": "image/jpeg",
-         ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+         ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+         ".md": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
+MAX_TEXT = 512 * 1024  # do texto, só o começo vai para a tela
+INVISIBLE = re.compile(r"[\xad\u200b-\u200f\u2060-\u206f\ufeff]")
 CLOSED = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; "
 END = "form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 POLICIES = {"tela": "sandbox allow-scripts; " + CLOSED + "script-src 'unsafe-inline'; media-src data: blob:; " + END}
 STILL = "sandbox; " + CLOSED + END  # desenho e imagem não rodam script
 ID = re.compile(r"[0-9a-f]{32}")
 _sizes = {}  # {caminho: (data e tamanho, medidas)}
+_texts = {}  # {caminho: (data, tamanho e termos, se o conteúdo cita algum)}
 
 
 def _signature(key, identifier, until):
@@ -89,15 +94,67 @@ def _hidden(cfg, index):
     return hidden
 
 
+def _is_text(path):
+    return shown.TYPES.get(Path(path).suffix.lower()) == "texto"
+
+
+def _text(path):
+    """(o começo do texto, se foi cortado). UTF-8, UTF-16 com a marca do começo ou a codificação antiga do Windows."""
+    with path.open("rb") as stream:
+        data = stream.read(MAX_TEXT + 1)
+    cut, data = len(data) > MAX_TEXT, data[:MAX_TEXT]
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace").replace("\0", ""), cut
+    if cut:  # em fim de linha; numa linha só, sem o caractere que ficou pela metade
+        data = data[:data.rfind(b"\n") + 1] or re.sub(rb"[\xc0-\xff][\x80-\xbf]{0,2}\Z", b"", data)
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", "replace")
+    return text.replace("\0", ""), cut
+
+
+def _citing(cfg, company):
+    """(a conta que diz se um conteúdo tem termo que não pode aparecer neste PC, os termos dela); (None, ()) sem termo nenhum."""
+    terms = tuple(map(str, cfg.get("documentos_ocultos") or ())), company.terms
+    if not any(terms):
+        return None, terms
+    match = _matcher(cfg)
+
+    def cites(text):
+        text = INVISIBLE.sub("", text)
+        return match([text]) or bool(company.terms and find_terms(text + "\n" + _words(text), company.terms))
+    return cites, terms
+
+
+def _content_filter(cfg, company):
+    """Se o conteúdo do texto pode aparecer. Relido só quando o arquivo ou os termos mudam; o que não se lê não aparece."""
+    cites, terms = _citing(cfg, company)
+
+    def allowed(item):
+        path = _real(item) if cites and item["alvo"].startswith("arquivo|") and _is_text(item["fonte"]) else None
+        if not path:
+            return True
+        try:
+            stat = path.stat()
+            mark, known = (stat.st_mtime_ns, stat.st_size, terms), _texts.get(path)
+            if not known or known[0] != mark:
+                known = _texts[path] = mark, cites(_text(path)[0])
+        except OSError:
+            return False
+        return not known[1]
+    return allowed
+
+
 def _allowed(store, cfg):
     """Regra da empresa: fora do PC do trabalho, sai o que a cita no link, no título, no caminho ou no card. Na dúvida, sai.
     Em qualquer PC, sai o que `tasks.documentos_ocultos` esconde."""
     company = Company(tree.index_of(store.view()), store.terms, cfg.get("machine"))
-    hidden = _hidden(cfg, company.index)
+    hidden, readable = _hidden(cfg, company.index), _content_filter(cfg, company)
     listed = bool(cfg.get("terms"))
     unread = listed and store.terms is None  # a lista de termos existe na configuração e não pôde ser lida
 
-    def allowed(item):
+    def about(item):
         if hidden(item):
             return False
         # Nome anulado pelo filtro de segredo, ou cortado: um termo posto depois na lista não teria onde ser achado.
@@ -117,7 +174,7 @@ def _allowed(store, cfg):
         folder = str(item.get("pasta") or "")
         ours = "yabook" in folder.lower() or bool(folder) and Path(folder, "skills/yabook").is_dir()
         return ours or not (listed or company.terms)
-    return allowed
+    return lambda item: about(item) and readable(item)
 
 
 def visible(store, cfg, port=None, people=None):
@@ -263,7 +320,9 @@ def overview(store, cfg, port=None, key=b""):
         failure = ("sumiu" if not path else None) if item["alvo"].startswith("arquivo|") else (
             "fora-do-ar" if item.get("porta") and item["porta"] not in alive else None)
         width, height, letter = _measures(path, item["tipo"]) if path else (None, None, None)
-        found.append(dict(id=item["id"], agente=item["agente"], hora=item["hora"], tipo=item["tipo"], titulo=item.get("titulo"),
+        kind = "texto" if item["alvo"].startswith("arquivo|") and _is_text(item["fonte"]) else item["tipo"]
+        found.append(dict(id=item["id"], alvo=hashlib.sha256(item["alvo"].encode()).hexdigest()[:32],  # o mesmo quando o arquivo é mandado de novo
+                          agente=item["agente"], hora=item["hora"], tipo=kind, titulo=item.get("titulo"),
                           fonte=item["fonte"], largura=width, altura=height, menorLetra=letter, miniatura=None, falha=failure,
                           visto=bool(item.get("visto")), chat=plain_title(item.get("chat")) or None, conversa=item.get("conversa"),
                           arquivo=address(key, item["id"]) if path and path.suffix.lower() in MIMES else None))
@@ -280,6 +339,16 @@ def content(store, cfg, identifier, port=None):
     mime = MIMES.get(path.suffix.lower())
     if not mime:
         raise ValueError("Tipo de arquivo que o Mapa não abre")
+    extra = {"Content-Security-Policy": POLICIES.get(item["tipo"], STILL), "Cross-Origin-Resource-Policy": "same-origin"}
+    if _is_text(path):
+        try:
+            text, cut = _text(path)
+        except OSError as error:
+            raise KeyError("O arquivo não pôde ser lido") from error
+        cites = _citing(cfg, Company(tree.index_of(store.view()), store.terms, cfg.get("machine")))[0]
+        if cites and cites(text):  # mudou depois da lista: confere o que vai sair
+            raise KeyError("Item inexistente no Mapa")
+        return mime, text.encode("utf-8", "replace"), dict(extra, **{"X-YABook-Cortado": "1"} if cut else {})
     try:
         with path.open("rb") as stream:
             data = stream.read(MAX_FILE + 1)
@@ -293,7 +362,7 @@ def content(store, cfg, identifier, port=None):
             mime += "; charset=utf-8"
         except UnicodeDecodeError:  # a própria página diz a codificação
             pass
-    return mime, data, {"Content-Security-Policy": POLICIES.get(item["tipo"], STILL), "Cross-Origin-Resource-Policy": "same-origin"}
+    return mime, data, extra
 
 
 def handle(store, cfg, body, port=None):
