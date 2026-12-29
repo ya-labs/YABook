@@ -8068,6 +8068,13 @@ function formFields(form, detail, id) {
     return entry && name in entry.campos ? fieldText(name, entry.campos[name]) : saved(name);
   };
   const halfDate = (name) => name === "prazo" && form.elements.prazo.validity.badInput;
+  const focused = (name) => document.activeElement?.name === name && form.contains(document.activeElement);
+  // Tudo o que o card guarda e este formulário não refaz: anotações, links, anexos, histórico e o que vier a existir.
+  // `ordem` vem do Quadro, relido junto, e `atualizada` muda em toda gravação.
+  const redone = new Set([...names.filter((name) => name !== "registro"), "ordem", "atualizada"]);
+  const outside = ({ data, body }) => JSON.stringify([body || "", Object.entries(data).filter(([key]) => !redone.has(key)).sort(([a], [b]) => a < b ? -1 : 1)]);
+  const opened = outside(detail);
+  let next = null, stuck = false;  // a revisão nova espera todos os campos a mostrarem; `stuck`: a pessoa escreveu sobre um valor que não viu
   const write = (name, text) => {
     const field = form.elements[name], chosen = text.split("\n");
     if (name === "assuntos_secundarios") {
@@ -8104,22 +8111,34 @@ function formFields(form, detail, id) {
       const touched = names.filter((name) => !halfDate(name) && read(name) !== shown[name]);
       if (!touched.length) return;
       for (const name of touched) {
+        if (wanted(name) !== known[name]) stuck = true;
         shown[name] = read(name);
         stageField(name, shown[name]);
         known[name] = wanted(name);  // o texto fica como a pessoa digitou, com o espaço do fim
       }
+      if (stuck) app.rascunho.tarefas[id].revision = detail.base;  // salvar avisa do conflito
       dropEmptyEntry(id);
       persistDraft();
     },
+    // O card foi relido. A base do rascunho só avança se nada fora do formulário mudou.
+    reread(fresh) {
+      next = outside(fresh) === opened ? fresh.revision : null;
+      detail.data.relatorio_conclusao = fresh.data.relatorio_conclusao;
+      this.sync();
+    },
+    // O campo com o cursor não muda debaixo da pessoa: espera ela sair dele.
     sync() {
       if (app.salvando) return;
+      let waiting = false;
       for (const name of names) {
         const text = wanted(name);
-        if (text === known[name] || halfDate(name)) continue;
+        if (text === known[name]) continue;
+        if (halfDate(name) || focused(name)) { waiting = true; continue; }
         known[name] = text;
         write(name, text);
         shown[name] = read(name);
       }
+      if (next && !waiting && !stuck) { detail.base = next; next = null; }
     },
   };
 }
@@ -8138,14 +8157,10 @@ function readOpenForm() {
       const task = state.tarefas.find((t) => t.id === open.id);
       if (!task || !current()) return;
       if (task.revision !== fresh.revision) return readOpenForm();  // gravaram entre as duas leituras
-      // Links, anexos e documentos do card não se refazem aqui. Se mudaram, a revisão antiga fica, e salvar avisa do conflito.
-      const outside = ({ data }) => JSON.stringify([data.links, data.anexos, data.documentos]);
-      if (outside(fresh) === outside(open.detail)) open.detail.base = task.revision;
-      open.detail.data.relatorio_conclusao = fresh.data.relatorio_conclusao;
       app.estado = { ...app.estado, tarefas: app.estado.tarefas.map((t) => t.id === open.id ? task : t) };
       app.cache = {};
       app.rascunhoDigitado = true;  // o Quadro acompanha ao fechar o card
-      open.sync();
+      open.reread(fresh);
     } catch (error) { /* sem leitura, os campos ficam como estão, e salvar confere a revisão */ }
   }, Math.max(300, (app.formularioLidoEm || 0) + REFRESH_GAP - Date.now()));
 }
@@ -8163,7 +8178,7 @@ function editForm(task, detail) {
     app.formulario.stage();
     app.rascunhoDigitado = true;
     renderToolbar();
-  }, onsubmit: (e) => {
+  }, onfocusout: () => app.formulario.sync(), onsubmit: (e) => {
     e.preventDefault();
     if (app.salvando) return;
     app.formulario.stage();
@@ -8310,6 +8325,7 @@ function saveFailed(...children) {
   document.querySelector("#painel .card-falha")?.remove();
   body.before(notice);
   notice.scrollIntoView({ block: "nearest" });
+  app.formulario?.sync();
   if (app.pendente) readOpenForm();  // o que chegou durante a gravação
 }
 
@@ -8409,6 +8425,7 @@ async function saveDraft() {
 }
 
 function moveToComplement(hit) {
+  if (!leaveCard()) return;
   const entry = app.rascunho.tarefas[hit.id];
   if (entry) {
     if (hit.campo === "registro") delete entry.registro;

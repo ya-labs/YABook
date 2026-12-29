@@ -442,6 +442,64 @@ class LugarDoCardTest(unittest.TestCase):
         gravado = self.base.tarefas().store.get(id)["data"]
         self.assertEqual((gravado["prioridade"], gravado["proximo_passo"]), (5, "Medir a parede"))
 
+    def outra_ponta(self, id, mudar):
+        """Outra ponta grava enquanto o card está aberto; volta quando a tela já releu o card."""
+        self.web.js("window.releu = 0; if (!window.lerAntes) { lerAntes = app.formulario.reread; } app.formulario.reread = function (novo) { lerAntes.call(this, novo); releu += 1; }; 0")
+        mudar()
+        self.web.esperar("releu", "a tela reler o card", 20)
+
+    def conflito(self):
+        self.web.js("document.querySelector('#salvar').click()")
+        self.web.ver("alterada", "#painel-titulo")
+        self.assertTrue(all("409" in erro for erro in self.web.erros), self.web.erros)
+        self.web.erros.clear()
+
+    def test_anotacao_mudada_por_outra_ponta_nao_e_apagada(self):
+        for operacao in ("editar", "excluir"):
+            with self.subTest(operacao):
+                base = self.base.tarefas()
+                id = next(tarefa["data"]["id"] for tarefa in base.store.view() if tarefa["data"]["titulo"] == "Trocar a vitrine")
+                base.edit(id, dict(anotacoes=[dict(numero=1, titulo="Medida", texto="Texto antigo")], anotacoes_seq=1))
+                self.carregar()
+                self.da_lista()
+                self.web.clicar("#painel button", "Editar")
+                self.web.ver("Editar tarefa", "#painel")
+                self.outra_ponta(id, lambda: base.edit(id, dict(anotacoes=[dict(numero=1, titulo="Medida", texto="Texto de outra ponta")])))
+                self.web.js("draftTask('%s', {}, { anotacoes: [%s] }, app.formulario.detail.base); renderToolbar()" % (id, json.dumps(
+                    dict(acao="editar", numero=1, titulo="Medida", texto="Texto da pessoa") if operacao == "editar" else dict(acao="excluir", numero=1))))
+                self.conflito()
+                self.assertEqual([nota["texto"] for nota in base.store.get(id)["data"]["anotacoes"]], ["Texto de outra ponta"])
+
+    def test_qualquer_outro_dado_do_card_que_muda_segura_a_base(self):
+        self.editar()
+        base = self.web.js("app.formulario.detail.base")
+        for mudanca in ("data.campo_que_ainda_nao_existe = 1", "data.anotacoes_seq = 9", "data.documentos_gerais = [1]", "data.links = ['https://exemplo.com']", "body = 'Outro histórico'"):
+            self.web.js("(() => { const novo = structuredClone(app.formulario.detail); novo.revision = 'nova'; novo.%s; app.formulario.reread(novo); })()" % mudanca)
+            self.assertEqual(self.web.js("app.formulario.detail.base"), base, mudanca)
+        self.web.js("(() => { const novo = structuredClone(app.formulario.detail); novo.revision = 'nova'; novo.data.atualizada = 'depois'; novo.data.titulo = 'Outro'; app.formulario.reread(novo); })()")
+        self.assertEqual(self.web.js("app.formulario.detail.base"), "nova")
+
+    def test_campo_com_o_cursor_so_muda_quando_a_pessoa_sai_dele(self):
+        self.editar()
+        id = self.card()
+        antes, base = self.valor("proximo_passo"), self.web.js("app.formulario.detail.base")
+        self.web.js("document.querySelector('#painel [name=proximo_passo]').focus()")
+        self.outra_ponta(id, lambda: self.base.tarefas().edit(id, dict(proximo_passo="Texto de outra ponta", ficha="Ficha nova")))
+        self.assertEqual([self.valor("proximo_passo"), self.valor("ficha"), self.web.js("app.formulario.detail.base")], [antes, "Ficha nova", base])
+        self.web.js("document.querySelector('#painel [name=titulo]').focus()")
+        self.assertEqual(self.valor("proximo_passo"), "Texto de outra ponta")
+        self.assertEqual(self.web.js("app.formulario.detail.base"), self.base.tarefas().store.get(id)["revision"])
+
+    def test_escrever_sobre_um_valor_que_nao_apareceu_acusa_conflito(self):
+        self.editar()
+        id = self.card()
+        self.web.js("document.querySelector('#painel [name=proximo_passo]').focus()")
+        self.outra_ponta(id, lambda: self.base.tarefas().edit(id, dict(proximo_passo="Texto de outra ponta")))
+        self.web.js("draftPriority('%s', 4)" % id)  # o rascunho do Quadro já nasce com a revisão nova
+        self.web.chamar("Input.insertText", text="Da pessoa")
+        self.conflito()
+        self.assertEqual(self.base.tarefas().store.get(id)["data"]["proximo_passo"], "Texto de outra ponta")
+
     def test_link_de_outra_ponta_nao_e_apagado_por_um_card_ja_aberto(self):
         self.editar()
         self.web.js("app.formulario.detail.base = 'antiga'; draftTask(app.folha.slice(5), { prioridade: 4 }); draftTask(app.folha.slice(5), { links: [] }, {}, 'antiga')")
@@ -471,6 +529,19 @@ class LugarDoCardTest(unittest.TestCase):
                 self.assertEqual([self.valor("proximo_passo"), self.valor("titulo")], ["Medir a parede", "Trocar a vitrine"])
                 self.web.escrever("#painel [name=proximo_passo]", "Medir de novo")
                 self.assertEqual(self.rascunho(), {"proximo_passo": "Medir de novo"})
+
+    def test_mover_para_o_complemento_pergunta_antes_de_perder_a_anotacao(self):
+        self.editar()
+        id = self.card()
+        self.web.escrever("#painel [name=proximo_passo]", "Medir a parede")
+        self.anotar()
+        mover = "moveToComplement({ id: '%s', campo: 'proximo_passo', texto: 'Medir a parede' })" % id
+        self.web.js(mover)
+        self.ficou(1, "o complemento")
+        self.assertEqual(self.web.js("[app.rascunho.complementos.length, app.rascunho.tarefas['%s'].campos.proximo_passo]" % id), [0, "Medir a parede"])
+        self.web.js("resposta = true; " + mover)
+        self.fechada("fechar depois do sim")
+        self.assertEqual(self.web.js("app.rascunho.complementos.length"), 1)
 
     def test_card_aberto_durante_a_gravacao_tambem_fica_bloqueado(self):
         self.editar()
