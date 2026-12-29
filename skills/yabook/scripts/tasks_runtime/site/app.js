@@ -4184,6 +4184,8 @@ const personState = (person) => (person?.turno ? "trabalhando " + agentAgo(perso
 // Com os painéis ligados, a decisão abre no painel Decisões, sem trocar de tela; sem eles, na tela.
 function showDecision(key) {
   if (window.Paineis?.mesa && window.Paineis.conteudos.some((panel) => panel.id === "decisoes")) {
+    if (!leaveCard()) return;  // o painel abriria atrás da folha de detalhes
+    closePanel(false);
     return window.dispatchEvent(new CustomEvent("mesa:abrir", { detail: { id: "decisoes", foco: key } }));
   }
   (app.decisoesTexto = app.decisoesTexto || new Set()).add(key);

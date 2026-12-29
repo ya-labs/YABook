@@ -174,13 +174,13 @@
 .ap .ap-titulo:hover .ap-nome { text-decoration: underline; text-underline-offset: 3px; }
 .ap .ap-recolher { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 9px; background: light-dark(var(--tema-hover), var(--tema-linha-forte)); }
 .ap .ap-recolher:hover { background: color-mix(in oklab, var(--tema-texto) 14%, var(--tema-hover)); }
-.ap-faz { display: -webkit-box; padding: 0 6px; overflow: hidden; color: var(--tema-texto-2); font-size: 13px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.ap-faz { display: -webkit-box; padding: 0 6px 0 58px; overflow: hidden; color: var(--tema-texto-2); font-size: 13px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .ap .ap-parou { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 4px; padding: 8px 10px; border: 1px solid rgba(var(--c-orange), .5); border-radius: 9px; font-size: 13px; }
 
 /* Equipe em faixas: uma coluna por pessoa com fila, um título por etapa para todas e uma rolagem só. */
 .ap-equipe { margin-top: 10px; }
 .ap-equipe:empty { display: none; }
-.ap-quadro { --fundo: light-dark(var(--tema-sutil), var(--tema-pagina)); --colunas: repeat(var(--n), minmax(0, 1fr)); height: var(--alto, 420px); overflow: hidden auto; border: 1px solid var(--tema-linha-forte); border-radius: 10px; background: var(--fundo); scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
+.ap-quadro { --fundo: light-dark(var(--tema-sutil), var(--tema-pagina)); --colunas: repeat(var(--n), minmax(0, 1fr)); height: var(--alto, 420px); overflow: hidden auto; scrollbar-gutter: stable; border: 1px solid var(--tema-linha-forte); border-radius: 10px; background: var(--fundo); scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
 .ap-quadro:is(.so, .baixo) { height: auto; overflow: visible; }
 .ap-cabs { position: sticky; z-index: 2; top: 0; display: grid; grid-template-columns: var(--colunas); border-bottom: 1px solid var(--tema-linha-forte); background: var(--fundo); }
 .ap-quadro:is(.so, .baixo) .ap-cabs { top: calc(var(--presa, 0px) + var(--cab, 56px)); }
@@ -252,6 +252,10 @@
 .ap .ap-espera > :is(button, a) { background: var(--tema-card); --fundo: var(--tema-card); }
 .ap .ap-espera > :is(button, a):hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
 .ap-espera + .ap-espera { margin-top: 4px; }
+/* Recolhido, são dois alvos como no aberto: o nome abre os detalhes, a seta abre. */
+.ap-co { display: flex; align-items: center; gap: 6px; }
+.ap .ap-co > button:first-child { flex: 1; width: auto; min-width: 0; }
+.ap .ap-co > .ap-recolher { flex: none; width: 36px; min-height: 36px; padding: 0; justify-content: center; }
 .ap-curta { display: -webkit-box; overflow: hidden; color: var(--tema-texto-2); line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* Parados: linha presa embaixo, acima do uso das contas. */
 .ap-paradas { flex: none; border-top: 1px solid var(--tema-linha); }

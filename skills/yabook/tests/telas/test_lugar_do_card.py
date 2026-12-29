@@ -75,7 +75,7 @@ class LugarDoCardTest(unittest.TestCase):
 
     def expandir(self, nome):
         if not self.web.js("[...document.querySelectorAll('#pn-agentes .ap-titulo')].some((no) => no.textContent.includes(%s))" % json.dumps(nome)):
-            self.web.clicar("#pn-agentes .ap-co button", nome)
+            self.web.clicar("#pn-agentes .ap-co button[data-a=abrir]", nome)
 
     def da_lista(self):
         """Pela lista de Agentes, como a pessoa: a frente, quem trabalha nela e um card da fila."""

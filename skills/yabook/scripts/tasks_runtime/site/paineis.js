@@ -817,22 +817,23 @@
 
     function linha(entrada) {
       const nome = shortFront(entrada.face.nome), faz = entrada.work.texto, ativos = equipeDe(entrada).filter((pessoa) => pessoa.turno).map(teamRole).concat((entrada.item.agente?.ajudantes || []).map((ajuda) => helperRole(ajuda.tipo || "")));
-      return h("div", { class: "ap-co", "data-chave": "l" + entrada.key }, h("button", { type: "button", "data-a": "abrir", "data-k": entrada.key, "data-foco": "a" + entrada.key, "aria-expanded": "false", "data-dica": [faz, "Trabalhando " + ha(entrada.workingSince), resumo(entrada.item)].filter(Boolean).join("\n") },
-        icone(entrada, 40), h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome), h("span", { class: "ap-oque" }, [tempo(entrada.workingSince), faz].filter(Boolean).join(" · "))),
-        h("span", { class: "ap-ativos" }, ativos.slice(0, 4).map((quem) => cargo(quem, entrada.face.cor)), ativos.length > 4 ? h("small", {}, "+" + (ativos.length - 4)) : null, h("span", { class: "sr-only" }, ativos.join(", "))), seta()));
+      return h("div", { class: "ap-co", "data-chave": "l" + entrada.key },
+        h("button", { type: "button", "data-a": "detalhe", "data-k": entrada.key, "data-foco": "d" + entrada.key, "data-dica": [faz, "Trabalhando " + ha(entrada.workingSince), resumo(entrada.item)].filter(Boolean).join("\n") },
+          icone(entrada, 40), h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome), h("span", { class: "ap-oque" }, [tempo(entrada.workingSince), faz].filter(Boolean).join(" · ")))),
+        h("span", { class: "ap-ativos" }, ativos.slice(0, 4).map((quem) => cargo(quem, entrada.face.cor)), ativos.length > 4 ? h("small", {}, "+" + (ativos.length - 4)) : null, h("span", { class: "sr-only" }, ativos.join(", "))),
+        h("button", { type: "button", class: "ap-recolher", "data-a": "abrir", "data-k": entrada.key, "data-foco": "a" + entrada.key, "aria-expanded": "false", title: "Abrir" }, seta(), h("span", { class: "sr-only" }, "Abrir " + nome)));
     }
 
     // A linha leva à pergunta em Decisões. A que não está lá abre o chat: nenhum clique fica sem efeito.
     function esperando(entrada) {
       const pergunta = entrada.waits[0], nome = shortFront(entrada.face.nome), mais = teamMore(entrada.waits);
-      const fora = !pergunta.chave || app.decisoes && !openDecisions().some((item) => item.chave === pergunta.chave);
       const dentro = [icone(entrada, 40), h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome, h("small", {}, tempo(pergunta.em)), mais ? h("small", {}, "+" + mais) : null),
         h("span", { class: "ap-curta" }, teamAsked(pergunta)))];
       const chave = { "data-foco": "w" + entrada.key };
+      // Na lista, o painel Decisões responde por ela, mesmo que saia até o clique. Fora dela, o destino é decidido no clique.
+      const conhecida = pergunta.chave && (!app.decisoes || openDecisions().some((item) => item.chave === pergunta.chave));
       return h("div", { class: "ap-espera", "data-chave": "w" + entrada.key },
-        !fora ? h("button", { type: "button", "data-a": "decisoes", "data-k": pergunta.chave, ...chave }, dentro)
-          : pergunta.link ? h("a", { href: pergunta.link, title: "Abrir o chat", ...chave }, dentro)
-            : h("button", { type: "button", "data-a": "detalhe", "data-k": entrada.key, ...chave }, dentro));
+        h("button", { type: "button", "data-a": conhecida ? "decisoes" : "espera", "data-k": conhecida ? pergunta.chave : entrada.key, ...chave }, dentro));
     }
 
     // O título é a alça da seção: arrasta-se por ele; os seis pontos levam o teclado e o dedo.
@@ -946,7 +947,7 @@
       rola.querySelector(".ap-presa")?.classList.toggle("fora", ui.longe);
       rola.style.setProperty("--presa", ui.longe ? "34px" : "0px");
     }
-    const cabecas = new win.ResizeObserver((vistos) => vistos.forEach(({ target }) => medirCabeca(target)));
+    const cabecas = new win.ResizeObserver((vistos) => { vistos.forEach(({ target }) => target.matches("header") && medirCabeca(target)); medirPainel(); });
     const medirCabeca = (cabeca) => cabeca.parentElement?.style.setProperty("--cab", cabeca.offsetHeight + "px");
     const olhados = new WeakSet();
     const olhar = (observador, alvo) => { if (alvo && !olhados.has(alvo)) { olhados.add(alvo); observador.observe(alvo); } };
@@ -963,6 +964,7 @@
       patchChildren(uso, h("div", {}, rodape(teamAccounts(leitura.uso))));
       encaixar();
       rola.querySelectorAll(".ap-aberto > header").forEach((cabeca) => { medirCabeca(cabeca); olhar(cabecas, cabeca); });
+      rola.querySelectorAll(".ap-cabs").forEach((nomes) => olhar(cabecas, nomes));
       rola.querySelectorAll(".agt-icone.gira").forEach((marca) => teamAway?.observe(marca));
       rola.scrollTop = alto;
       olharPre();
@@ -1020,6 +1022,19 @@
       if (!pessoa) return;
       openTeamPanel({ ...face, nome: teamRole(pessoa), numero: pessoa.numero, papel: "desenvolvedor" }, pessoa, modelo.esperas.filter((espera) => espera.agente === referencia), [], pessoa.fila || [], pessoa.turno ? personWork(pessoa) : null);
     }
+    // A lista de Decisões pode estar atrás da pergunta que acabou de chegar: relê antes de mandar para o chat.
+    async function irParaPergunta(k) {
+      const entrada = modelo.todos.get(k), pergunta = entrada?.waits[0];
+      if (!pergunta) return;
+      const naLista = () => openDecisions().some((item) => item.chave === pergunta.chave);
+      if (pergunta.chave && app.decisoes && !naLista()) await loadDecisions().catch(() => {});
+      if (pergunta.chave && (!app.decisoes || naLista())) return showDecision(pergunta.chave);
+      if (!pergunta.link) return detalhe(k);
+      const link = h("a", { href: pergunta.link, hidden: true });
+      raiz.append(link);
+      link.click();
+      link.remove();
+    }
     const inverter = (campo_, foco) => { ui[campo_] = !ui[campo_]; desenhar(foco); };
     const ACOES = {
       pessoa: detalharPessoa,
@@ -1055,6 +1070,7 @@
       conversa: (k) => openTalk(modelo.falas.find((fala) => fala.chave === k)),
       detalhe,
       decisoes: (k) => showDecision(k),
+      espera: irParaPergunta,
     };
     raiz.addEventListener("click", (e) => {
       const alvo = e.target.closest("[data-a]");

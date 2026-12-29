@@ -539,12 +539,59 @@ class PaineisTest(unittest.TestCase):
         self.web.esperar("document.querySelector('.ap-parado[aria-label^=Pintura]')", "Pintura ir para Parados")
         self.assertEqual(self.web.js("document.activeElement.dataset.foco"), "af98")
 
+    SEGUIDO = "document.addEventListener('click', (e) => { const a = e.target.closest?.('a[href^=\"claude:\"]'); if (a) { e.preventDefault(); window.seguido = a.getAttribute('href'); } }, true)"
+
     def test_pergunta_que_nao_esta_em_decisoes_abre_o_chat(self):
-        linha = "document.querySelector('#pn-agentes .ap-espera > *')"
-        self.assertEqual(self.web.js("[%s.tagName, %s.getAttribute('href')]" % (linha, linha)), ["A", "claude://exemplo/56"])
-        self.assertEqual(self.web.js("document.querySelectorAll('.ap-resposta').length"), 0)
+        self.web.js(self.SEGUIDO)
+        self.web.clicar(".ap-espera button")
+        self.web.esperar("window.seguido === 'claude://exemplo/56'", "o chat")
         self.web.js("app.equipe.esperas[0].link = ''; document.dispatchEvent(new Event('visibilitychange'))")
-        self.assertEqual(self.web.js("[%s.tagName, %s.dataset.a]" % (linha, linha)), ["BUTTON", "detalhe"])
+        self.web.clicar(".ap-espera button")
+        self.web.esperar("!document.getElementById('painel').hidden", "os detalhes")
+
+    def test_pergunta_mais_nova_que_a_lista_vai_para_decisoes(self):
+        self.web.js(self.SEGUIDO)
+        self.web.js("""app.decisoes = { itens: [] }; app.equipe.esperas[0].chave = 'nova';
+          window.loadDecisions = async () => { app.decisoes = { itens: [{ chave: 'nova', origem: 'chat', tarefa: null }] }; };
+          window.addEventListener('mesa:abrir', (e) => { window.aberto = e.detail.foco; }); document.dispatchEvent(new Event('visibilitychange'))""")
+        self.web.clicar(".ap-espera button")
+        self.web.esperar("window.aberto === 'nova'", "a pergunta em Decisões")
+        self.assertIsNone(self.web.js("window.seguido || null"))
+
+    def test_pergunta_nao_abre_atras_da_folha_de_detalhes(self):
+        self.largura(400, (1920, 1080))
+        self.web.js("""app.decisoes = { itens: [{ chave: 'nova', origem: 'chat', tarefa: null }] }; app.equipe.esperas[0].chave = 'nova';
+          window.loadDecisions = async () => {}; window.addEventListener('mesa:abrir', (e) => { window.aberto = [e.detail.foco, document.getElementById('painel').classList.contains('aberto')]; }); document.dispatchEvent(new Event('visibilitychange'))""")
+        self.web.clicar(".ap-aberto .ap-titulo")
+        self.web.esperar("document.getElementById('painel').classList.contains('aberto')", "a folha")
+        self.web.js("app.decisoes = { itens: [{ chave: 'nova', origem: 'chat', tarefa: null }] }; document.querySelector('.ap-espera button').click()")
+        self.web.esperar("!!window.aberto", "a pergunta")
+        self.assertEqual(self.web.js("window.aberto"), ["nova", False])
+
+    def test_recolhido_o_nome_abre_os_detalhes_e_a_seta_abre(self):
+        antes = self.web.js("document.querySelectorAll('.ap-aberto').length")
+        self.web.clicar(".ap-co button[data-a=detalhe]", "Pintura")
+        self.web.ver("Pintura", "#painel")
+        self.assertEqual(self.web.js("document.querySelectorAll('.ap-aberto').length"), antes)
+        self.web.tecla("Escape")
+        self.web.clicar(".ap-co button[data-a=abrir]", "Pintura")
+        self.assertEqual(self.web.js("document.querySelectorAll('.ap-aberto').length"), antes + 1)
+
+    def test_parado_aberto_e_recolhido_volta_para_parados(self):
+        self.largura(700)
+        self.web.clicar(".ap-trocar")
+        self.web.clicar(".pn-troca button", "Telhado")
+        self.assertIn("interrompido", self.web.texto(".ap-aberto .ap-parou"))
+        self.web.clicar(".ap-aberto .ap-recolher")
+        self.assertEqual(self.web.js("[[...document.querySelectorAll('.ap-co')].filter((no) => no.textContent.includes('Telhado')).length, !!document.querySelector('.ap-parado[aria-label^=Telhado]')]"), [0, True])
+
+    def test_a_altura_do_bloco_acompanha_o_cabecalho(self):
+        self.largura(1100, (1920, 1080))
+        self.equipe((2, 2), (1, 1))
+        alto = "parseInt(document.querySelector('.ap-aberto').style.getPropertyValue('--alto'), 10)"
+        antes = self.web.js(alto)
+        time.sleep(1)  # o desenho que segue a troca da equipe
+        self.web.esperar("(document.querySelector('.ap-aberto > header').style.minHeight = '140px', %s < %d)" % (alto, antes), "a altura diminuir")
 
     def largura(self, largura, tela=(1440, 900), modo="livre"):
         self.web.tamanho(*tela)
@@ -559,7 +606,7 @@ class PaineisTest(unittest.TestCase):
     def test_a_seta_so_recolhe_ou_abre_e_o_vizinho_fica_onde_esta(self):
         for largura in (400, 700, 1100):
             self.largura(largura)
-            self.web.clicar(".ap-co button", "Pintura")
+            self.web.clicar(".ap-co button[data-a=abrir]", "Pintura")
             antes = self.web.js(self.LUGARES)
             abertos = [chave for chave, lugar in antes.items() if not lugar[0]]
             self.assertEqual(len(abertos), 2, largura)  # quantos a pessoa quiser, um embaixo do outro
@@ -569,7 +616,7 @@ class PaineisTest(unittest.TestCase):
                 agora = self.web.js(self.LUGARES)
                 self.assertEqual(agora[chave], [True] + antes[chave][1:], largura)
                 self.assertEqual({k: v for k, v in agora.items() if k != chave}, {k: v for k, v in antes.items() if k != chave})
-                self.web.js("document.querySelector('.ap-co button[data-k=%s]').click()" % chave)
+                self.web.js("document.querySelector('.ap-co [data-a=abrir][data-k=%s]').click()" % chave)
                 self.assertEqual(self.web.js(self.LUGARES), antes)
 
     def test_sem_escolha_abre_so_o_primeiro_que_trabalha(self):
@@ -735,7 +782,7 @@ class PaineisTest(unittest.TestCase):
           window.fora.aoMostrar(true);
         })()""")
         self.assertEqual(self.web.js("""(() => {
-          const no = window.foraNo, botao = [...no.querySelectorAll(".ap-co button")].find((item) => item.textContent.includes("Pintura"));
+          const no = window.foraNo, botao = [...no.querySelectorAll(".ap-co [data-a=abrir]")].find((item) => item.textContent.includes("Pintura"));
           botao.click();
           return [botao.ownerDocument === no.ownerDocument, no.querySelectorAll(".ap-aberto").length, document.querySelectorAll("#pn-agentes .ap-aberto").length];
         })()"""), [True, 2, 1])
