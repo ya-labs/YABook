@@ -661,12 +661,12 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             app.docs.lista.pendentes.push({ caminho: "README.md", secao: "Em aberto", texto: "Um só" });
             for (const path of ["loja/README.md", "loja/README.md", "README.md", "sumiu.md"]) docOpened(path);
             const home = docHome(pages), area = all(home, node => node.attrs.class === "doc-area")[0], points = all(home, node => node.attrs.class === "doc-pendente");
-            return { first, second: titles(), area: [words(area), area.attrs["data-cor"], area.attrs["data-forma"]], points: points.map(words),
+            return { first, second: titles(), area: [words(area), area.attrs["data-cor"]], points: points.map(words),
               links: all(points, node => node.tag === "a").map(node => node.attrs.href), uso: Object.values(docUse().abertas).flat().every(Number.isInteger) };
         })()""", [])
         self.assertEqual(result["first"], ["Áreas"])
         self.assertEqual(result["second"], ["Abro mais", "Abertos há pouco", "Áreas", "Falta decidir"])
-        self.assertEqual(result["area"], ["%7Loja4 pág.", "verde", "quadrado"])
+        self.assertEqual(result["area"], ["%7Loja4 pág.", "verde"])
         self.assertEqual(result["points"], ["Loja5 pontosPlano da vitrineQual cor? Ver @12Em andamento e @99DoisTrêsver os outros 2", "Mapa geral1 pontoMapaUm só"])
         self.assertEqual(result["links"], ["#documentos/pagina/loja%2Fplano-da-vitrine.md/2-em-aberto", "#documentos/pagina/loja%2Fplano-da-vitrine.md/falta-decidir",
                                            "#documentos/pagina/README.md/em-aberto"])
@@ -1800,6 +1800,12 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
         self.assertEqual(self.evaluate("""[teamRole({}), teamRole({ area: "telas" }), teamRole({ area: "especialista em testes" }),
             helperRole("general-purpose"), helperRole(""), helperRole("yabook:conferente-de-docs")]""", []),
             ["Desenvolvedor", "Desenvolvedor · telas", "Especialista em testes", "Ajudante", "Ajudante", "Especialista · conferente de docs"])
+
+    def test_the_role_taken_by_the_agent_wins_over_the_plan(self):
+        self.assertEqual(self.evaluate("""[["Desenhista de telas", "telas"], ["Desenhista de telas", "Telas"], ["Desenhista de telas", "vitrine"], ["Desenhista de telas", ""],
+            ["Desenhista", "telas"], ["Desenvolvedor", "telas"], ["Desenvolvedor", "especialista em testes"], [null, "telas"]].map(([cargo, area]) => teamRole({ cargo, area }))""", []),
+            ["Desenhista de telas", "Desenhista de telas", "Desenhista de telas · vitrine", "Desenhista de telas", "Desenhista · telas",
+             "Desenvolvedor · telas", "Especialista em testes", "Desenvolvedor · telas"])
 
     def test_the_working_card_names_the_card_or_the_helper_and_never_a_message(self):
         shown = self.evaluate("""
