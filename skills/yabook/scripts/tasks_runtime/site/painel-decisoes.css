@@ -28,7 +28,7 @@
 
 /* A lista: o mesmo peso para cada uma. Na primeira, só o tempo fica mais forte. */
 .dc-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); align-content: start; gap: 8px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
-.dc-item { --fundo: var(--peca); position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: start; column-gap: 12px; padding: 11px 12px 13px; border-radius: 12px; background: var(--fundo); box-shadow: var(--peca-fio); }
+.dc-item { --fundo: var(--peca); position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto 1fr; align-content: start; column-gap: 12px; padding: 11px 12px 13px; border-radius: 12px; background: var(--fundo); box-shadow: var(--peca-fio); }
 .dc-item:hover { --fundo: var(--peca-h); } .dc-item:hover :is(.dc-quem small:not(.forte, .pede), .dc-rec span) { color: var(--t2); }
 .dc-item > :not(.dc-alvo, .dc-lado) { pointer-events: none; }
 .dc .dc-alvo { position: absolute; inset: 0; border-radius: inherit; } .dc-alvo:focus-visible { outline-width: 2px; outline-offset: -2px; }
@@ -41,14 +41,14 @@
 .dc .dc-bt:hover { background: var(--tema-plano-acao); box-shadow: inset 0 0 0 1px var(--tema-plano-acao-fio, transparent); color: var(--tema-plano-acao-texto); }
 .dc-item > p { display: -webkit-box; grid-column: 2 / -1; overflow: hidden; font-size: 15px; font-weight: 500 !important; line-height: 21px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; text-wrap: pretty; }
 /* Ao apontar para Responder, o que vai ser copiado aparece no lugar da pergunta. */
-.dc-item > .dc-q { grid-row: 2; transition: opacity .15s; } .nv-duas .dc-q { min-height: 42px; }
+.dc-item > .dc-q { grid-row: 2; align-self: start; transition: opacity .15s; }
 .dc-item > .dc-rec { grid-row: 2; opacity: 0; transition: opacity .15s; } .dc-rec span { color: var(--t3); }
 .dc-item:is(.ve, :has(.dc-bt:hover, .dc-bt:focus-visible)) > .dc-rec { opacity: 1; } .dc-item:is(.ve, :has(.dc-bt:hover, .dc-bt:focus-visible)) > .dc-q { opacity: 0; }
-.dc-lista:not(.nv-rec) .dc-rec.sem, .nv-uma .dc-rec span { display: none; }
+.nv-uma .dc-rec span { display: none; }
 .dc-lista.nv-uma { gap: 6px; } .nv-uma .dc-item { padding-block: 6px 9px; } .nv-uma .dc-item > p { -webkit-line-clamp: 1; } .nv-uma .dc-item.ve > .dc-rec { -webkit-line-clamp: 3; } .nv-uma .pn-forma { --l: 36px !important; }
-.nv-rec .dc-item > .dc-q { opacity: 1; } .amp .nv-rec .dc-q { min-height: 42px; }
+.nv-rec .dc-item > .dc-q { opacity: 1; }
 .nv-rec .dc-item > .dc-rec { grid-row: 3; margin-top: 4px; opacity: 1; color: var(--t2); font-size: 13.5px; font-weight: 400 !important; line-height: 19px; }
-.sobra-um .dc-item:last-child { grid-column: 1 / -1; } .dc .sobra-um .dc-item:last-child > .dc-q { min-height: 0; }
+.sobra-um .dc-item:last-child { grid-column: 1 / -1; }
 
 /* Uma aberta: ocupa o painel inteiro. */
 .dc-uma { z-index: 2; display: flex; flex-direction: column; background: var(--chao); }
@@ -70,7 +70,7 @@
 .dc-bloco { padding: 12px; border-radius: 12px 12px 12px 3px; background: var(--bloco); }
 .dc-bloco small { display: block; color: var(--t2); font-size: 12.5px; line-height: 18px; } .dc-bloco > span { display: block; font-size: 15px; font-weight: 500 !important; letter-spacing: -.012em; line-height: 22px; overflow-wrap: anywhere; text-wrap: pretty; }
 .dc .dc-feito { display: flex; align-items: center; min-height: 42px; font-size: 14px; } .dc-feito, .dc-feito span { font-weight: 500 !important; }
-.dc-pe { display: flex; margin-top: 4px; } .dc-pe.reserva { min-height: 34px; } .dc-pe .botao { flex: 1; }
+.dc-pe { display: flex; justify-content: center; margin-top: 4px; }
 .dc-ladob { display: grid; flex: none; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 8px; }
 .dc-seja { display: grid; grid-template-columns: 58px minmax(0, 1fr); padding: 12px 16px; border-radius: 12px; background: var(--peca); box-shadow: var(--peca-fio); color: var(--t2); font-size: 14px; line-height: 21px; overflow-wrap: anywhere; text-wrap: pretty; } .dc-seja b { color: var(--texto); font-weight: 600 !important; }
 .dc-sobre { max-width: 74ch; color: var(--t2); font-size: 14px; line-height: 21px; overflow-wrap: anywhere; text-wrap: pretty; } .dc-ladob .dc-sobre { padding: 4px 16px; }

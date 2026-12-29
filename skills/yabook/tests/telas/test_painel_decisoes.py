@@ -102,17 +102,46 @@ class PainelDecisoesTest(unittest.TestCase):
     # Lista
     def test_ordem_contagem_e_uma_entrada_por_coordenador(self):
         self.assertEqual(self.web.js(NOMES), ["Rotinas até amanhã", "Docs 3 dias", "Tasks 1 dia +1", "Design 5 h", "IA Pede permissão"])
-        self.assertEqual(self.web.texto("#pn-decisoes .pn-nome"), "Decisões 6")
+        self.assertEqual(self.web.js("document.querySelector('#pn-decisoes .pn-nome').textContent"), "Decisões 6")
+        self.assertNotIn("Sem recomendação", self.web.js("document.getElementById('pn-decisoes').textContent"))
+        self.assertEqual(self.web.js("""(() => { const conta = document.querySelector('#pn-decisoes .pn-conta'), faixa = document.createRange(); faixa.selectNode(conta.previousSibling);
+            return [Math.round(conta.getBoundingClientRect().left - faixa.getBoundingClientRect().right), getComputedStyle(conta).color === getComputedStyle(document.querySelector('#pn-decisoes .pn-bt')).color, getComputedStyle(conta).color !== getComputedStyle(conta.parentNode).color]; })()"""), [8, True, True])
         self.assertEqual(self.web.js("[...document.querySelectorAll('.dc-quem .forte')].map((item) => item.innerText)"), ["até amanhã"])
         self.assertEqual(self.web.js("[...document.querySelectorAll('.dc-item')].map((item) => Boolean(item.querySelector('.dc-bt')))"), [True, True, True, True, False])
         self.assertEqual(self.web.js("document.querySelectorAll('.dc-item .ap-pausa').length"), 1)
         self.assertEqual(self.web.js("[...document.querySelectorAll('#pn-decisoes .dc button')].filter((botao) => !botao.dataset.a).length"), 0)
 
+    def test_altura_do_cartao_acompanha_o_texto(self):
+        """Em uma coluna, cada cartão tem a altura do próprio texto; em duas, só os da mesma fileira se igualam."""
+        self.web.js("""Object.assign(window.lidas[0].campos, { recomendacao: 'r' }); window.lidas[0].recomendacao = 'Sim, no tom claro, porque a sala pega pouca luz de manhã e o escuro deixaria tudo apagado.';
+            window.lidas[3].campos.pergunta = 'Planto a rosa na frente da casa, que pega sol de manhã, ou nos fundos, perto do muro?'; window.reler()""")
+        altos = "Object.fromEntries([...document.querySelectorAll('.dc-item')].map((item) => [item.dataset.chave, item.offsetHeight]))"
+        self.web.esperar("%s.muda > %s.piso" % (altos, altos), "o de duas linhas mais alto")
+        medidas = self.web.js(altos)
+        self.assertEqual({medidas[chave] for chave in ("prazo", "piso", "cor", "luz")}, {medidas["piso"]})  # nem a resposta longa e escondida estica
+        self.assertEqual(medidas["muda"] - medidas["piso"], 21)
+        self.web.clicar(".dc-item[data-chave=muda] .dc-bt")
+        self.web.ver("Copiada", ".dc-item[data-chave=muda]")
+        self.assertEqual(self.web.js(altos), medidas)  # copiar não mexe nos de baixo
+        self.largura(760)
+        self.web.js("window.lidas[3].campos.pergunta = 'Planto a rosa na frente da casa, que pega sol de manhã, ou nos fundos, perto do muro?'; window.reler()")
+        fileiras = "Object.values(Object.groupBy([...document.querySelectorAll('.dc-item')].map((item) => item.getBoundingClientRect()), (caixa) => caixa.top)).map((fila) => fila.map((caixa) => Math.round(caixa.height)))"
+        self.web.esperar("%s[0]?.[0] > %s[1]?.[0]" % (fileiras, fileiras), "a primeira fileira mais alta")
+        self.assertEqual([len(set(fila)) for fila in self.web.js(fileiras)], [1, 1, 1])
+
+    def test_sem_coordenador_o_alto_da_aberta_mostra_so_o_numero(self):
+        self.web.js("window.lidas.push({ ...window.lidas[1], chave: 'solta', origem: 'card', frente: null, nome: 'Trocar o rodapé da sala', chat: null, link: null, tarefa: 'c9', tarefa_titulo: 'Trocar o rodapé da sala', numero: 9, campos: { pergunta: 'Troco?', recomendacao: 'Sim.' }, recomendacao: 'Sim.' }); window.reler()")
+        self.web.ver("Trocar o rodapé da sala", ".dc-item[data-chave=solta]")
+        self.abrir("solta")
+        self.assertEqual(self.web.texto(".dc-cab-t b"), "@9")
+        self.web.ver("Trocar o rodapé da sala", ".dc-card")
+        self.assertEqual(self.web.js("document.querySelectorAll('.dc-pe').length"), 0)  # sem chat, nada reservado
+
     def test_confidencial_bloqueada_nao_aparece(self):
         self.web.js("app.estado = { ...app.estado, tarefas: [...app.estado.tarefas, { id: 'c12', titulo: 'x', confidencial: 'bloqueado' }] }; window.reler()")
         self.web.esperar("document.querySelectorAll('.dc-item').length === 5 && !document.querySelector('.dc-item[data-chave=piso]')", "a decisão sumir")
         self.assertNotIn("piso", self.web.js("document.getElementById('pn-decisoes').textContent").lower())
-        self.assertEqual(self.web.texto("#pn-decisoes .pn-nome"), "Decisões 5")
+        self.assertEqual(self.web.js("document.querySelector('#pn-decisoes .pn-nome').textContent"), "Decisões 5")
         self.web.js("app.estado = { ...app.estado, tarefas: app.estado.tarefas.map((item) => ({ ...item, confidencial: item.id === 'c12' ? 'disponivel' : item.confidencial })) }")
         self.web.esperar("document.querySelector('.dc-item[data-chave=piso]')", "a disponível voltar")
         self.web.js("app.estado = { ...app.estado, mapa_ocultos: ['c12'] }")
@@ -139,7 +168,7 @@ class PainelDecisoesTest(unittest.TestCase):
     # Decisão aberta
     def test_aberta_mostra_os_campos_e_as_outras_do_coordenador(self):
         self.abrir("piso")
-        self.assertRegex(self.web.texto(".dc-uma"), r"^Tasks Espera há 1 dia Trocar Troco o piso antes da pintura\? Recomendado Sim, o piso vem antes\. Responder com o recomendado"
+        self.assertRegex(self.web.texto(".dc-uma"), r"^Tasks Espera há 1 dia Trocar Troco o piso antes da pintura\? Recomendado Sim, o piso vem antes\. Responder com o recomendado Abrir o chat"
                          r" Se sim A pintura começa na quinta\. Se não O rodapé precisa ser refeito depois\. Resposta inteira Buscando O piso novo solta pó\. Trocar o piso @12 Tasks também pergunta Uso o rodapé branco\?$")
         self.web.clicar(".dc-tambem button")
         self.assentar()
@@ -181,7 +210,7 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.ver("Já não espera por você.", ".dc-resolve")
         self.assertEqual(self.web.texto(".dc-uma h2"), "Planto a rosa na frente ou nos fundos?")
         self.assertEqual(self.web.js("document.querySelectorAll('.dc-resolve button').length"), 0)
-        self.assertEqual(self.web.texto("#pn-decisoes .pn-nome"), "Decisões 5")
+        self.assertEqual(self.web.js("document.querySelector('#pn-decisoes .pn-nome').textContent"), "Decisões 5")
         self.web.clicar(".dc-pe button", "Ver as outras")
         self.web.esperar("document.querySelector('.dc-uma').hidden && document.querySelectorAll('.dc-item').length === 4", "a lista sem ela")
 
@@ -223,6 +252,8 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.ver("Cole no chat com Ctrl+V.", ".dc-item[data-chave=muda]")
         self.assertEqual(self.web.js("[window.copiado, window.abertos, window.pedidos]"), ["Na frente, que pega sol.", ["claude://exemplo/muda"], []])
         self.abrir("piso")
+        self.web.ver("Abrir o chat", ".dc-pe")
+        self.assertLess(self.web.js("(() => { const meio = (alvo) => { const r = document.querySelector(alvo).getBoundingClientRect(); return r.left + r.width / 2; }; return Math.abs(meio('.dc-pe .botao') - meio('.dc-resolve .botao')); })()"), 1)
         abaixo = "document.querySelector('.dc-resposta').getBoundingClientRect().top"
         antes = self.web.js(abaixo)
         self.web.clicar(".dc-resolve button")
@@ -285,7 +316,7 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.js("window.reler([])")
         self.abrir_painel()
         self.web.ver("Nenhuma decisão esperando você", ".dc-vazio")
-        self.assertEqual(self.web.texto("#pn-decisoes .pn-nome"), "Decisões")
+        self.assertEqual(self.web.js("document.querySelector('#pn-decisoes .pn-nome').textContent"), "Decisões")
 
     def test_sem_leitura_nao_diz_que_nao_ha_decisao(self):
         self.web.js("window.loadDecisions = async () => { app.decisoes = { itens: [], erro: 'sem rede' }; }; app.decisoes = null; Paineis.mesa.fechar('decisoes')")

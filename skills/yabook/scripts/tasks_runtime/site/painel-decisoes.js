@@ -67,7 +67,7 @@
     const certo = (texto) => h("span", { class: "dc-ok", "data-chave": "ok" }, desenho(CERTO), texto);
 
     function cartao(grupo, i) {
-      const item = grupo.itens[0], { copia } = estadoDe(item.chave), quando = prazoDe(item) || tempo(item.em), primeira = !i && grupos.length > 1, frase = longa(item) ? assunto(item) : pergunta(item);
+      const item = grupo.itens[0], { copia, alto } = estadoDe(item.chave), quando = prazoDe(item) || tempo(item.em), primeira = !i && grupos.length > 1, frase = longa(item) ? assunto(item) : pergunta(item);
       const texto = copia === "ok" ? `Cole no ${destino(item) || "chat"} com Ctrl+V.` : copia ? "Não copiou. Abra a decisão e copie a resposta." : frase;
       return h("div", { class: "dc-item" + (tocada === item.chave ? " ve" : ""), "data-chave": item.chave },
         h("button", { type: "button", class: "dc-alvo", "data-a": "abrir", "data-k": item.chave, "data-foco": "a" + item.chave, "aria-label": `${nomeDe(item)}, ${permissao(item) ? "pede permissão" : quando}: ${frase}` }), balao(item, 40),
@@ -75,8 +75,8 @@
           grupo.itens.length > 1 && !copia ? h("small", { class: "extra" }, "+" + (grupo.itens.length - 1)) : null),
         h("div", { class: "dc-lado" }, copia === "ok" ? certo("Copiada") : item.recomendacao && !copia
           ? h("button", { type: "button", class: "dc-bt", "data-a": "responder", "data-k": item.chave, "data-foco": "r" + item.chave, "aria-label": "Responder com o recomendado: " + item.recomendacao }, tocada === item.chave ? "Copiar" : "Responder") : desenho(SETA)),
-        h("p", { class: "dc-q" }, texto),
-        copia ? null : h("p", { class: "dc-rec" + (item.recomendacao ? "" : " sem") }, item.recomendacao ? [h("span", {}, "Resposta: "), item.recomendacao] : "Sem recomendação"));
+        h("p", { class: "dc-q", style: copia && alto ? `min-height:${alto}px` : null }, texto),  // copiar não encolhe o cartão
+        copia || !item.recomendacao ? null : h("p", { class: "dc-rec" }, h("span", {}, "Resposta: "), item.recomendacao));
     }
 
     function motivo(item) {
@@ -85,18 +85,19 @@
       return h("small", {}, prazo ? (primeira ? "A mais urgente, " + prazo : prazo.startsWith("até") ? "Responder " + prazo : prazo.replace("v", "V")) : primeira ? "A mais antiga, " + quando : quando === "agora" ? "Chegou agora" : quando ? "Espera há " + quando : "");
     }
 
-    // Todo estado ocupa a mesma altura: ao responder, o que está embaixo não se move.
+    // Todo estado ocupa a mesma altura: ao responder, o que está embaixo não se move. "Abrir o chat" fica sempre à vista,
+    // menos quando o botão principal já é ele; decisão sem chat não reserva o lugar.
     function resolver(item, saiu) {
       const { copia } = estadoDe(item.chave), onde = destino(item), feito = (dentro) => h("p", { class: "dc-feito", "data-chave": "feito" }, dentro);
       const recomendado = item.recomendacao ? h("div", { class: "dc-bloco", "data-chave": "rec" }, h("small", {}, "Recomendado"), h("span", {}, item.recomendacao)) : null;
-      const abrir = !onde ? null : item.link ? h("a", { class: "botao discreto", "data-chave": "ir", "data-foco": "ir", href: item.link }, "Abrir o chat")
-        : h("button", { type: "button", class: "botao discreto", "data-chave": "ir", "data-foco": "ir", "data-a": "ir", "data-k": item.chave }, "Abrir o " + onde);
+      const abrir = onde !== "chat" || !item.recomendacao ? null : item.link ? h("a", { class: "botao discreto", "data-chave": "ir", "data-foco": "ir", href: item.link }, "Abrir o chat")
+        : h("button", { type: "button", class: "botao discreto", "data-chave": "ir", "data-foco": "ir", "data-a": "ir", "data-k": item.chave }, "Abrir o chat");
       const sair = h("button", { type: "button", class: "botao discreto", "data-chave": "sair", "data-foco": "ir", "data-a": "recolher" }, grupos.length ? "Ver as outras" : "Fechar a decisão");
       const acao = (nome, texto) => h("button", { type: "button", class: "botao primario", "data-chave": "faz", "data-a": nome, "data-k": item.chave, "data-foco": "faz" }, texto);
       return [h("div", { class: "dc-resolve" }, recomendado,
         saiu ? feito("Já não espera por você.") : copia === "ok" ? feito(certo(`Copiada. Cole no ${onde || "chat"} com Ctrl+V`)) : copia ? feito("Não copiou. Copie o texto acima.")
           : item.recomendacao ? acao("responder", "Responder com o recomendado") : onde ? acao("ir", "Responder no " + onde) : null),
-      h("div", { class: "dc-pe" + (item.recomendacao ? " reserva" : "") }, saiu ? sair : copia ? abrir : null)];
+      saiu || abrir ? h("div", { class: "dc-pe" }, saiu ? sair : abrir) : null];
     }
 
     function decisao({ item, saiu }) {
@@ -107,7 +108,7 @@
       const fim = [largo ? null : porque, item.tarefa && item.tarefa_titulo ? h("button", { type: "button", class: "dc-card", "data-a": "card", "data-k": item.tarefa, "data-foco": "card" }, h("b", {}, item.tarefa_titulo), item.numero ? h("span", {}, "@" + item.numero) : null) : null,
         outras.length ? h("div", { class: "dc-tambem" }, h("p", {}, nomeDe(item) + " também pergunta"), outras.map((outra) => h("button", { type: "button", "data-chave": outra.chave, "data-a": "outra", "data-k": outra.chave, "data-foco": "o" + outra.chave }, desenho(SETA), h("span", {}, longa(outra) ? assunto(outra) : pergunta(outra))))) : null].filter(Boolean);
       const voltar = grupos.length > 1 || saiu;
-      return [h("header", { class: "dc-cab" }, balao(item, 42), h("div", { class: "dc-cab-t" }, h("b", {}, nomeDe(item)), motivo(item)),
+      return [h("header", { class: "dc-cab" }, balao(item, 42), h("div", { class: "dc-cab-t" }, h("b", {}, item.frente?.nome || !item.numero || !item.tarefa_titulo ? nomeDe(item) : "@" + item.numero), motivo(item)),  // sem coordenador, o título já está embaixo
         grupos.length > 1 ? h("button", { type: "button", class: "dc-trocar", "data-a": "trocar", "data-trocar": true, "data-foco": "trocar", "aria-haspopup": "menu", "aria-expanded": String(troca.aberta()) }, h("span", { class: "dc-quadros", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i")), "Trocar") : null,
         voltar ? h("button", { type: "button", class: "dc-recolhe", "data-a": "recolher", "data-foco": "recolher", "aria-label": "Fechar a decisão e ver todas" }, desenho(SETA)) : null),
       h("div", { class: "dc-rola" }, h("div", { class: "dc-pg" },
@@ -156,6 +157,14 @@
       if (!linhas) texto.style.maxHeight = cabe - LER + "px";  // tabela ou código: o corte por linha não alcança
     }
 
+    // A resposta que troca de lugar com a pergunta usa as linhas dela: escondida, não pode dar altura ao cartão.
+    function medirCartoes(nivel) {
+      for (const cartao of lista.querySelectorAll(".dc-item")) {
+        const rec = cartao.querySelector(".dc-rec");
+        if (rec) rec.style.webkitLineClamp = nivel === "nv-rec" || cartao.matches(".ve") ? "" : Math.max(1, Math.round(cartao.querySelector(".dc-q").offsetHeight / 21));
+      }
+    }
+
     // Tela
     function vazio() {
       const lendo = !app.decisoes || !app.estado, falhou = app.decisoes?.erro;
@@ -179,6 +188,7 @@
       for (const nivel of largo ? ["nv-rec", "nv-duas", "nv-uma"] : ["nv-duas", "nv-uma"]) {
         lista.classList.remove("nv-rec", "nv-duas", "nv-uma");
         lista.classList.add(nivel);
+        medirCartoes(nivel);
         if (lista.scrollHeight <= lista.clientHeight + 1) break;
       }
       lista.classList.toggle("sobra-um", colunas(lista) === 2 && grupos.length % 2 === 1);
@@ -251,6 +261,7 @@
     // Responder: copia e abre o chat. Sem cópia, o chat não abre sozinho: a pessoa ainda precisa do texto que está aqui.
     async function responder(item) {
       let copiou = true;
+      estadoDe(item.chave).alto = aberta ? 0 : lista.querySelector(`[data-chave="${CSS.escape(item.chave)}"] .dc-q`)?.offsetHeight;
       try { await win.navigator.clipboard.writeText(item.recomendacao); } catch (falha) { copiou = false; }
       estadoDe(item.chave).copia = copiou ? "ok" : "falhou";
       tocada = "";
