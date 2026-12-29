@@ -158,6 +158,8 @@ class Board:
                 self.screen(name)
             except Exception as error:  # a tela pede de novo e mostra o erro
                 print("tela %s: %s" % (name, error), file=sys.stderr, flush=True)
+        if not self.docs() and not self.screens.stored("documentos"):
+            return  # sem Docs neste PC, nem carrega a parte dele
         try:
             from . import docs_screen
             docs_screen.prepare(self.store, self.cfg)  # só o que a lista usa, em disco: a memória continua leve
