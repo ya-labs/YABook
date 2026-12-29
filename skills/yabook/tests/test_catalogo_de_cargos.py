@@ -79,6 +79,32 @@ class CatalogoTest(unittest.TestCase):
         why.write_text("## Pesquisador\nCurto.\n" + "y" * role_sheet.LOCAL_SIZE, encoding="utf-8")
         self.assertIsNone(self.by_name(why=why)["Pesquisador"]["porque"])  # arquivo grande não é lido
 
+    def test_frontmatter_strips_quotes_and_joins_blocks(self):
+        meta, body = role_sheet.frontmatter(
+            "---\nname: 'critico'\ndescription: \"Critica: um plano.\"\nfolded: >\n  primeira\n  segunda\n"
+            "literal: |\n  um\n  dois\nsolta:\n  continua: nao\nmodel: opus\n---\nCorpo.\n")
+        self.assertEqual(meta, dict(name="critico", description="Critica: um plano.", folded="primeira segunda",
+                                    literal="um\ndois", solta="", model="opus"))
+        self.assertNotIn("continua", meta)  # linha de continuação não vira chave
+        self.assertEqual(body, "Corpo.")
+
+    def test_folded_description_is_one_line(self):
+        (self.agents / "critico.md").write_text("---\ndescription: >-\n  Critica um\n  plano.\n---\nCorpo.\n", encoding="utf-8")
+        self.assertEqual(self.by_name()["Crítico"]["frase"], "Critica um plano.")
+
+    def test_fence_must_be_alone_on_the_line(self):
+        for text in ("---\nname: x\nCorpo sem fechamento.\n", "----\nname: x\n----\nCorpo.\n",
+                     "--- \u00e9\nname: x\n---\nCorpo.\n"):
+            self.assertEqual(role_sheet.frontmatter(text), ({}, text.strip()))
+        self.assertEqual(role_sheet.frontmatter("--- \nname: x\n---\t\nCorpo.")[0], dict(name="x"))
+
+    def test_bom_is_ignored(self):
+        (self.agents / "critico.md").write_bytes("---\ndescription: Critica.\n---\nCorpo.\n".encode("utf-8-sig"))
+        why = self.root / "porque.md"
+        why.write_bytes("## Crítico\nMotivo.\n".encode("utf-8-sig"))
+        item = self.by_name(why=why)["Crítico"]
+        self.assertEqual((item["frase"], item["texto"], item["porque"]), ("Critica.", "Corpo.", "Motivo."))
+
     def test_fields_always_present(self):
         (self.agents / "sem-frontmatter.md").write_text("Só corpo.\n", encoding="utf-8")
         found = role_sheet.catalogo(agents_dir=self.agents)

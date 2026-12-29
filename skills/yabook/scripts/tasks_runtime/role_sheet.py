@@ -226,7 +226,7 @@ def why_sections(path=None):
         path = Path(path or why_path())
         if not path.is_file() or path.stat().st_size > LOCAL_SIZE:
             return {}
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, ValueError):
         return {}
     found, key = {}, None
@@ -244,18 +244,49 @@ def why_sections(path=None):
     return result
 
 
+def _unquote(value):
+    value = value.strip()
+    return value[1:-1] if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"" else value
+
+
+def frontmatter(text):
+    """(frontmatter, corpo) de um texto; `---` sozinho na linha abre e fecha, senão é tudo corpo.
+
+    Só `chave: valor`, com aspas tiradas; `>` junta as linhas indentadas seguintes com espaço, `|` com quebra."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, text.strip()
+    close = next((index for index, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
+    if close is None:
+        return {}, text.strip()
+    meta, key, block, joined = {}, None, None, []
+
+    def finish():
+        if key is not None and block:
+            meta[key] = (" " if block == ">" else "\n").join(joined).strip()
+
+    for line in lines[1:close]:
+        if line[:1] in (" ", "\t"):  # continuação: nunca vira chave
+            if block:
+                joined.append(line.strip())
+            continue
+        finish()
+        name, sep, value = line.partition(":")
+        key, block, joined = None, None, []
+        if not sep or not name.strip():
+            continue
+        key, value = name.strip(), value.strip()
+        if value[:1] in (">", "|") and value[1:].strip("+-") == "":
+            block = value[0]
+        else:
+            meta[key] = _unquote(value)
+    finish()
+    return meta, "\n".join(lines[close + 1:]).strip()
+
+
 def helper_file(path):
-    """(frontmatter, corpo) de um arquivo de agents/; o frontmatter só com `chave: valor`."""
-    text = Path(path).read_text(encoding="utf-8")
-    meta, body = {}, text
-    if text.startswith("---"):
-        head, _, body = text[3:].partition("\n---")
-        body = body.split("\n", 1)[1] if "\n" in body else ""
-        for line in head.splitlines():
-            name, sep, value = line.partition(":")
-            if sep and name.strip():
-                meta[name.strip()] = value.strip()
-    return meta, body.strip()
+    """(frontmatter, corpo) de um arquivo de agents/."""
+    return frontmatter(Path(path).read_text(encoding="utf-8-sig"))
 
 
 def _role(cargo, icone, frase, texto, ganho, chat, estado="ativo"):
