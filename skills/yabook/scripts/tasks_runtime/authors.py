@@ -4,7 +4,6 @@ Serve ao commit (o assunto dele aparece no comando que o gravou) e ao duelo (o n
 segundo plano: a primeira busca pode passar por muitos arquivos, e a resposta de um trabalho pronto não muda.
 """
 import json
-import re
 import threading
 import time
 
@@ -91,12 +90,8 @@ def answered():
 
 
 def identity(people, agent, record):
-    """Frente do agente de um chat. O Orquestrador não tem frente nem cor: o chat dele leva a bússola no nome."""
-    title = str((record or {}).get("titulo") or "")
-    if title.startswith("\U0001F9ED"):
-        number = re.search(r"[$%](\d+)", title)
-        return dict(nome="Orquestrador", cor=None, numero=agent["numero"] if agent else int(number.group(1)) if number else None, papel="orquestrador")
-    return people.get(conversations.agents.reference(agent)) if agent else None
+    """Frente do agente de um chat, pela regra de `agents.chat_identity`."""
+    return conversations.agents.chat_identity(people, agent, str((record or {}).get("titulo") or ""))
 
 
 def sign(store, duels):

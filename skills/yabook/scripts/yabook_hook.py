@@ -1943,8 +1943,58 @@ TASKS_WAIT = 3.0  # espera pela trava dos cards
 CATCH_UP_WAIT = 1.0  # a mesma espera depois de cada ferramenta, só quando há pedido adiado
 PROMPT_LIMIT = 9_800  # o Claude entrega até 10.000 caracteres por hook
 LATE_PROMPT = "YABook: computador ocupado; parte das pistas deste pedido não ficou pronta a tempo. Se precisar, use retrieve."
-OPENING_PARTS = ("regras", "direto", "inicio", "tarefas", "avisos", "memoria")
+OPENING_PARTS = ("regras", "papel", "direto", "inicio", "tarefas", "avisos", "memoria")
 OPENING_THREAD = "yabook-abertura"
+
+
+def role_sheet(event, session):
+    """Ficha do papel do chat (#1103), em toda abertura e depois de cada compactação; sem Tasks, nada."""
+    started = time.monotonic()
+    try:
+        cfg = config()
+        if by_subagent(event) or not cfg.get("tasks"):
+            return ""
+        from tasks_runtime import capture, role_sheet as sheet
+        store, tasks_cfg = capture.open_store(cfg)
+        if store is None:
+            return ""
+        text, role = sheet.text(store, tasks_cfg.get("machine"), session, host(event), event.get("session_id", ""),
+                                sheet.chat_title(event), config_path().parent / sheet.LOCAL_NAME)
+        details = dict(result="ok", papel=role or "sem")
+    except Exception as error:  # a ficha nunca atrapalha a abertura
+        text, details = "", dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+    record_stats("Papel", len(text), ms=round((time.monotonic() - started) * 1000, 1), **details)
+    return "\n" + text if text else ""
+
+
+def team_prompt(event, session, prompt):
+    """"YABook assume <cargo>" no começo da mensagem (#1103), ou a ficha que o coordenador mandou: o texto para o agente."""
+    started, asked = time.monotonic(), None
+    try:
+        cfg = config()
+        if by_subagent(event) or not cfg.get("tasks"):
+            return ""
+        from tasks_runtime import capture, role_sheet, team
+        asked = team.command(prompt)
+        store, tasks_cfg = capture.open_store(cfg)
+        if store is None:
+            return "" if asked is None else "YABook assume: o YABook Tasks não está configurado; nada mudou."
+        local, machine = config_path().parent / role_sheet.LOCAL_NAME, tasks_cfg.get("machine")
+        if asked is None:
+            text = team.pending(store, machine, session, host(event), event.get("session_id", ""), local, TASKS_WAIT)
+            details = dict(result="pendente")
+            if not text:
+                return ""
+        else:
+            text = team.assume(store, machine, session, host(event), event.get("session_id", ""), asked,
+                               role_sheet.chat_title(event), local, TASKS_WAIT)
+            details = dict(result="assumiu" if text.startswith("YABook: o chat") else "recusado")
+    except BlockingIOError:
+        text, details = "" if asked is None else "YABook assume: os dados do Tasks estão em uso; repita o comando.", dict(result="trava_ocupada")
+    except Exception as error:  # o cargo nunca atrapalha o pedido
+        text, details = "", dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+    record_stats("Cargo", len(text), ms=round((time.monotonic() - started) * 1000, 1), **details)
+    return text
 
 
 def opening_rules(cfg):
@@ -1972,6 +2022,8 @@ def opening(event, state, session, root, ready, done=(), apart=False):
     apart: há prazo, e o hook pode sair no meio; o que grava em várias etapas vai para outro processo."""
     cfg, source = config(), event.get("source", "startup")
     ready.setdefault("regras", opening_rules(cfg))
+    if "papel" not in done:
+        ready["papel"] = role_sheet(event, session.path.stem)
     if "inicio" not in done:
         sync_notice = tasks_capture("sync_notice")
         saved, notice = autosave(cfg, event)
@@ -2046,7 +2098,7 @@ def opening(event, state, session, root, ready, done=(), apart=False):
 def opening_text(ready):
     """O corte do texto das regras e das tarefas nunca chega ao Direto nem à memória."""
     text = "".join(ready.get(name, "") for name in ("regras", "falta", "inicio", "tarefas", "avisos"))
-    return text[:CONTEXT_OTHER_LIMIT] + ready.get("direto", "") + ready.get("memoria", "")
+    return text[:CONTEXT_OTHER_LIMIT] + ready.get("papel", "") + ready.get("direto", "") + ready.get("memoria", "")
 
 
 def missing_notice(missing, cfg):
@@ -2062,7 +2114,8 @@ def opening_output(ready, cfg):
         ready = dict(ready, falta=missing_notice(missing, cfg))
         details = dict(abertura="incompleta", faltou=missing)
     text = opening_text(ready)
-    parts = dict(tarefa=max(0, len(ready.get("tarefas", "")) - 1), memoria=len(ready.get("memoria", "")))
+    parts = dict(tarefa=max(0, len(ready.get("tarefas", "")) - 1), memoria=len(ready.get("memoria", "")),
+                 papel=max(0, len(ready.get("papel", "")) - 1))
     parts["regras"] = max(0, len(text) - sum(parts.values()))
     output = context("SessionStart", text, parts=parts, **details)
     # a pessoa vê, não só o agente
@@ -2393,6 +2446,8 @@ def run(event, ready=None):
         # O Tasks vem antes da busca, que é a parte lenta: o registro do pedido não depende dela.
         ready["registro"] = tasks_record(with_time(event), prompt)
         tasks_text = tasks_capture("prompt", path.stem, *ready["registro"], TASKS_WAIT)
+        if team_text := team_prompt(event, path.stem, prompt):  # depois do registro: o agente do chat já existe
+            lines.append(team_text)
 
         def so_far():
             return "\n".join(lines + [tasks_text] if tasks_text else lines)
