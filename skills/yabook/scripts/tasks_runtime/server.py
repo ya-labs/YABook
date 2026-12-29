@@ -783,6 +783,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.NOT_FOUND, str(error).strip("'\""))
         except ValueError as error:
             return self._error(HTTPStatus.BAD_REQUEST, str(error))
+        except PermissionError:
+            if not url.path.startswith("/api/mostras"):
+                raise
+            return self._error(HTTPStatus.SERVICE_UNAVAILABLE, "O registro do Mapa está em uso; tente de novo")
         return self._static(url.path)
 
     def _valid_token(self):
