@@ -5,6 +5,7 @@ e termina de novo. O mês é o do começo. Card, frente, cargo e tipo são os da
 
 Com a base ocupada, a linha espera em `local/participacoes/` e entra no próximo fim de ajudante ou hook da conversa.
 """
+import collections
 import contextlib
 import datetime
 import hashlib
@@ -20,7 +21,7 @@ DIRECTORY = "participacoes"
 PENDING = Path("local", DIRECTORY)
 NO_ROLE = "sem cargo"
 # Tabela fechada: os agentes do plugin. Fora dela, "sem cargo"; o texto do pedido nunca decide.
-ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhista", "yabook:pesquisador": "Pesquisador",
+ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhista de telas", "yabook:pesquisador": "Pesquisador",
          "yabook:revisor-as-cegas": "Revisor", "yabook:critico": "Crítico", "yabook:provador-real": "Provador real",
          "yabook:conferente-de-docs": "Conferente de documentação", "yabook:analista-de-gravacoes": "Analista de gravações"}
 OPENING = ("tarefa", "sessao", "tool_use_id_pai", "frente", "cargo", "agent_type", "tipo_tarefa", "size", "comeco")
@@ -161,6 +162,12 @@ def _recorded(store, machine):
                 merged = dict(joined(old, row), **{field: old.get(field) for field in OPENING}) if old else row
                 found[key] = dict(merged, maquina=origin)
     return found
+
+
+def uses(store, machine=None):
+    """{cargo: quantos ajudantes terminaram}. None enquanto nada foi gravado: a conta ainda não começou."""
+    found = collections.Counter(row.get("cargo") or NO_ROLE for row in _recorded(store, machine).values())
+    return dict(found) or None
 
 
 def of_task(store, task, machine=None):

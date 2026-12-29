@@ -188,7 +188,7 @@ CHAT_ROLES = (
      "Cada frente com plano, prioridade e alguém que responde por ela."),
     ("desenvolvedor", "Desenvolvedor", "\U0001F4BB", "Faz a tarefa inteira, com testes, branch, commit e PR.",
      "Tarefa entregue pronta para revisão, sem a pessoa programar."),
-    ("desenhista", "Desenhista", "\U0001F3A8", "Desenha a tela e, depois de aprovada, programa a tela inteira.",
+    ("desenhista", "Desenhista de telas", "\U0001F3A8", "Desenha a tela e, depois de aprovada, programa a tela inteira.",
      "Tela aprovada antes do código e programada por quem a desenhou."),
 )
 HELPERS = {  # arquivo em agents/: (cargo, ícone, ganho)
@@ -200,7 +200,8 @@ HELPERS = {  # arquivo em agents/: (cargo, ícone, ganho)
     "analista-de-gravacoes": ("Analista de gravações", "\U0001F4CA", "Números tirados do histórico em vez de impressão."),
 }
 HELPER_ICON = "\U0001F916"
-CHAT_HELPERS = {"desenhista-de-telas": "Desenhista"}  # arquivo em agents/ que é o mesmo cargo do chat: marca `ajudante`
+CHAT_HELPERS = {"desenhista-de-telas": "Desenhista de telas"}  # arquivo em agents/ que é o mesmo cargo do chat: marca `ajudante`
+WHY_ALIASES = {"desenhista de telas": "desenhista"}  # seção antiga do `cargos-porque.md` que ainda vale; a do nome completo ganha
 PLANNED = ()  # (arquivo em agents/, cargo, ícone, frase, ganho): vira ativo sozinho quando o arquivo existir
 PAUSED = (
     ("Cliente YABook", "\U0001F464", "Usa o YABook como quem chega de fora e conta onde travou.",
@@ -320,7 +321,8 @@ def catalogo(store=None, agents_dir=None, why=None):
     found += [_role(name, icon, line, "", gain, True, "pausado") for name, icon, line, gain in PAUSED]
     reasons = why_sections(why)
     for item in found:
-        item["porque"] = reasons.get(_fold(item["cargo"]))
+        key = _fold(item["cargo"])
+        item["porque"] = reasons.get(key) or reasons.get(WHY_ALIASES.get(key, key))
     return found
 
 

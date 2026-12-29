@@ -181,8 +181,9 @@ class DocumentosTest(unittest.TestCase):
         self.titulo("Plano da vitrine")
         self.web.ver("Cores da vitrine", ".doc-trilha")
         self.base.cfg["documentos_ocultos"] = ["Cores"]
+        self.web.js("window.velha = 1, 0")
         self.web.chamar("Page.reload")
-        self.web.esperar("window.Documentos?.pronta() && " + TITULO % "Plano da vitrine", "o plano de novo")
+        self.web.esperar("!window.velha && window.Documentos?.pronta() && " + TITULO % "Plano da vitrine", "o plano de novo")
         self.assertNotIn("Cores", self.web.texto(".doc-trilha"))
         self.assertNotIn("Cores da vitrine", self.web.js("JSON.stringify(history.state)"))
 
@@ -384,6 +385,35 @@ class DocumentosTest(unittest.TestCase):
         self.web.clicar(".doc-voltar", "Mapa")
         self.web.esperar("document.documentElement.dataset.visao === 'mapa'", "a volta ao Mapa")
 
+    def test_texto_que_chega_com_o_botao_apertado_nao_perde_o_clique(self):
+        self.ligar()
+        self.web.abrir(self.base.url + "#mapa")
+        self.web.esperar("document.documentElement.dataset.visao === 'mapa'", "o Mapa")
+        self.web.js("""window.pedido = window.fetch, window.fetch = (url, ...resto) => String(url).startsWith('/api/docs/pagina') ? new Promise((ok) => { window.responder = () => pedido(url, ...resto).then((r) => { ok(r); setTimeout(() => { window.chegou = true; }, 300); }); }) : pedido(url, ...resto), 0""")
+        self.web.js("location.hash = 'documentos/pagina/%s'" % PLANO.replace("/", "%2F"))
+        self.titulo("Plano da vitrine")
+        self.web.esperar("!!window.responder && !!app.estado", "o pedido do texto")
+        onde = self.web.js("(() => { const r = document.querySelector('.doc-voltar').getBoundingClientRect(); return { x: r.x + 20, y: r.y + 15 }; })()")
+        rato = lambda tipo: self.web.chamar("Input.dispatchMouseEvent", type=tipo, button="left", clickCount=1, **onde)
+        rato("mousePressed")
+        self.web.js("responder(), 0")
+        self.web.esperar("window.chegou", "a resposta")
+        rato("mouseReleased")
+        self.web.esperar("document.documentElement.dataset.visao === 'mapa'", "a volta ao Mapa")
+
+    def test_soltar_fora_do_botao_mostra_o_texto_que_chegou(self):
+        self.ligar()
+        self.web.abrir(self.base.url + "#mapa")
+        self.web.js("""window.pedido = window.fetch, window.fetch = (url, ...resto) => String(url).startsWith('/api/docs/pagina') ? new Promise((ok) => { window.responder = () => ok(pedido(url, ...resto)); }) : pedido(url, ...resto), 0""")
+        self.web.js("location.hash = 'documentos/pagina/%s'" % PLANO.replace("/", "%2F"))
+        self.titulo("Plano da vitrine")
+        self.web.esperar("!!window.responder", "o pedido do texto")
+        onde = self.web.js("(() => { const r = document.querySelector('#doc-titulo').getBoundingClientRect(); return { x: r.x + 20, y: r.y + 15 }; })()")
+        self.web.chamar("Input.dispatchMouseEvent", type="mousePressed", button="left", clickCount=1, **onde)
+        self.web.js("responder(), 0")
+        self.web.chamar("Input.dispatchMouseEvent", type="mouseReleased", button="left", clickCount=1, x=5, y=5)
+        self.web.esperar("!!document.querySelector('.doc-doc .doc-texto')", "o texto")
+
     def test_origem_no_card_reabre_o_card(self):
         self.ligar()
         self.base.tarefas().edit(self.base.id["caixa"], dict(proximo_passo="Ler o plano"))
@@ -398,6 +428,26 @@ class DocumentosTest(unittest.TestCase):
         self.web.clicar(".doc-voltar")
         self.web.ver("Trocar a vitrine", "#painel")
         self.web.esperar("document.documentElement.dataset.visao === 'quadro'", "o Quadro")
+
+    def test_origem_no_card_vale_com_a_pagina_travada(self):
+        self.ligar()
+        self.web.abrir(self.base.url)
+        self.web.ver("Trocar a vitrine")
+        self.web.clicar(".card .card-titulo", "Trocar a vitrine")
+        self.web.ver("Trocar a vitrine", "#painel")
+        self.web.js("""document.querySelector('#painel .painel-corpo, #painel').insertAdjacentHTML('beforeend', '<a id="teste" href="#documentos/pagina/%s">Plano</a>')""" % PLANO.replace("/", "%2F"))
+        self.web.js("document.getElementById('teste').click(); for (const fim = performance.now() + 3500; performance.now() < fim;); 0")
+        self.titulo("Plano da vitrine")
+        self.assertEqual(self.web.texto(".doc-voltar"), "Tarefa @%d" % self.numero)
+
+    def test_titulo_da_versao_antiga_sai_do_historico(self):
+        self.ligar()
+        self.ler()
+        self.web.js("""(() => { const antes = history.state; antes.documentos.trilha = antes.documentos.trilha.map((passo) => ({ ...passo, t: 'Titulo guardado' })); history.replaceState(antes, ''); })(), 0""")
+        self.web.js("window.velha = 1, 0")
+        self.web.chamar("Page.reload")
+        self.web.esperar("!window.velha && window.Documentos?.pronta() && " + TITULO % "Plano da vitrine", "o plano de novo")
+        self.assertNotIn("Titulo guardado", self.web.js("JSON.stringify(history.state)"))
 
     def test_origem_num_painel_leva_o_nome_dele(self):
         self.ligar()

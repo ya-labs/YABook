@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_tasks as cli
-from tasks_runtime import agents as cli_agents, decisions
+from tasks_runtime import agents as cli_agents, capture, decisions, fronts
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -73,7 +73,8 @@ class DecisionsTest(unittest.TestCase):
         self.home = Path(tmp.name)
         for item in (patch.object(Path, "home", return_value=self.home),
                      patch.dict(os.environ, dict(CLAUDE_CONFIG_DIR=str(self.home / ".claude"), CODEX_HOME=str(self.home / ".codex"))),
-                     patch.object(decisions, "_app_folders", return_value=[self.home / "app"])):
+                     patch.object(decisions, "_app_folders", return_value=[self.home / "app"]),
+                     patch.object(cli_agents, "app_folders", return_value=[self.home / "app"])):
             item.start()
             self.addCleanup(item.stop)
         for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):  # o chat que roda o teste não é autor de nada
@@ -109,6 +110,58 @@ class DecisionsTest(unittest.TestCase):
 
     def found(self):
         return decisions.overview(self.store, self.cfg)["decisoes"]
+
+    def test_only_chats_of_a_front_the_orchestrator_and_front_cards_are_from_the_team(self):
+        ours, loose = (self.tasks.add("issue", name)["id"] for name in ("Trocar o piso", "Lavar o carro"))
+        agent = lambda number, card=None: cli_agents.reference(cli_agents.create(self.store, "claude", "casa", CHAT % number, card))
+        coordinator, developer = agent(1), agent(2)
+        fronts.define(self.store, "+Obra", agent=coordinator, developer=developer, plan=dict(cards=[ours]))
+        agent(3, ours)  # sem nome na frente: entra pelo card em que trabalha
+        agent(4, loose)
+        titles = {6: cli_agents.ORCHESTRATOR_MARK + " Orquestrador"}
+        for number, name in enumerate(("coordenador", "desenvolvedor", "pelo card", "agente sem frente", "avulso", "orquestrador"), 1):
+            self.app(number, title=titles.get(number, name))
+            self.chat(number, "P: oi", "Pronto.\n\nPosso seguir com %s?" % name)
+        # o chat avulso trabalha num card da frente, e mesmo assim não é dela
+        capture._session_file(self.store, CHAT % 5).parent.mkdir(parents=True, exist_ok=True)
+        capture._session_file(self.store, CHAT % 5).write_text(json.dumps(dict(ativa=ours)), encoding="utf-8")
+        for card, question in ((ours, "Qual piso?"), (loose, "Qual cera?")):
+            self.tasks.edit(card, dict(aguardando="Você", proximo_passo=question))
+
+        items = self.found()
+        team = {item["chat"]["conversa"][-1]: item["equipe"] for item in items if item["chat"]}
+        self.assertEqual(team, {"1": True, "2": True, "3": True, "4": False, "5": False, "6": True})
+        self.assertEqual({item["texto"]: item["equipe"] for item in items if not item["chat"]}, {"Qual piso?": True, "Qual cera?": False})
+        self.assertEqual(next(item["tarefa"] for item in items if item["chat"] and item["chat"]["conversa"] == CHAT % 5), ours)
+
+    def test_a_card_question_and_the_front_of_the_card_it_is_about(self):
+        card = self.tasks.add("issue", "Pintar o muro")["id"]
+        fronts.define(self.store, "+Obra", plan=dict(cards=[card]))
+        self.tasks.ask("Qual cor?", card)
+        item, = self.found()
+        self.assertEqual((item["texto"], item["equipe"], item["frente"]["nome"]), ("Qual cor?", True, "+Obra"))
+
+    def test_a_card_wait_asked_by_a_loose_chat_and_the_repeated_one_keep_the_team(self):
+        card = self.tasks.add("issue", "Pintar o muro")["id"]
+        fronts.define(self.store, "+Obra", plan=dict(cards=[card]))
+        self.app(1)
+        self.chat(1, "P: oi", "Pronto.\n\nPosso pintar o muro?")
+        capture._session_file(self.store, CHAT % 1).parent.mkdir(parents=True, exist_ok=True)
+        capture._session_file(self.store, CHAT % 1).write_text(json.dumps(dict(ativa=card)), encoding="utf-8")
+        item, = self.found()
+        self.assertFalse(item["equipe"])
+        self.tasks.edit(card, dict(aguardando="Você", proximo_passo="Posso pintar o muro?"))
+        item, = self.found()  # a do card repete a do chat e sai: a que fica é da equipe
+        self.assertEqual((item["origem"], item["equipe"], item["frente"]["nome"]), ("chat", True, "+Obra"))
+        self.tasks.edit(card, dict(perguntado_por=dict(provedor="claude", conversa=CHAT % 2), proximo_passo="Qual tinta?"))
+        self.assertEqual({item["texto"]: item["equipe"] for item in self.found()}, {"Posso pintar o muro?": False, "Qual tinta?": True})
+
+    def test_the_coordinator_chat_that_changed_id_is_still_from_the_team(self):
+        fronts.define(self.store, "+Obra", agent=cli_agents.reference(cli_agents.create(self.store, "claude", "casa", CHAT % 1, None)))
+        self.app(1, cliSessionId=CHAT % 2, priorCliSessionIds=[CHAT % 1])
+        self.chat(2, "P: oi", "Pronto.\n\nPosso publicar?")
+        item, = self.found()
+        self.assertTrue(item["equipe"])
 
     def test_the_same_question_asked_again_is_open_and_warns_again(self):
         self.app(1)

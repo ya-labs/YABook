@@ -22,7 +22,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import CHATS, Exemplo, dia
 import yabook_tasks as cli
-from tasks_runtime import agents, fronts, routines, team
+from tasks_runtime import agents, fronts, routines, team, tree
 from navegador import Navegador, encontrar
 from test_paineis import AGENTES
 
@@ -785,6 +785,15 @@ class TelasTest(unittest.TestCase):
 
     # Decisões
     def test_decisao_abre_o_card_e_sai_da_lista_quando_resolvida(self):
+        # As duas perguntas vêm do coordenador de uma frente; a vitrine sai do plano, que neste PC a esconderia.
+        base, chat = self.base.base, CHATS["pedido"]
+        coordenador = agents.reference(agents.create(base, "claude", "casa", chat, None))
+        fronts.define(base, "+Obra", agent=coordenador)
+        fronts.define(base, "Loja", plan=dict(frente="Loja", assunto="loja", documentos=[], cards=[dict(card=self.base.card("teste")["numero"], titulo="x")]))
+        pergunta = next(card["id"] for card in tree.index_of(base.view()).values() if card.get("tipo") == "pergunta")
+        self.base.tarefas().edit(pergunta, dict(perguntado_por=dict(provedor="claude", conversa=chat)))
+        self.web.abrir(self.base.url)  # a página já estava aberta: abre de novo com a frente e a pergunta criadas
+        self.web.ver("Trocar a vitrine")
         self.web.clicar(".nav-mais")
         self.ir("Decisões")
         self.web.ver("Qual cor usar na vitrine?", ".decisoes")
@@ -884,10 +893,13 @@ class TelasTest(unittest.TestCase):
                 self.assertEqual(cli.main(["--config", str(casa / "config.json"), "agente", "cargo", "$%d" % gente["numero"], *nome]), 0)
 
         def reler(texto):
+            # com uma leitura em andamento, pedir outra não faz nada; com o computador ocupado, cada uma demora
+            self.web.esperar("!app.equipe.andando", "a leitura em andamento terminar", 60)
             self.web.js("app.equipe.em = 0; teamAgain()")
-            self.web.ver(texto, ".agt-membro .agt-cargo")
+            self.web.esperar("document.querySelector('.agt-membro .agt-cargo')?.innerText.toLowerCase().includes(%s)" % json.dumps(texto.lower()), "o cargo " + texto, 60)
 
         self.web.js("location.hash = 'agentes'")
+        self.web.esperar("document.querySelector('.agt-equipe > summary')", "a equipe", 60)
         self.web.clicar(".agt-equipe > summary")
         self.web.ver("Desenvolvedor · telas", ".agt-membro .agt-cargo")
         desenho = "document.querySelector('.agt-membro .agt-icone svg').innerHTML"

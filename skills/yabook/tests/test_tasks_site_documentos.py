@@ -31,6 +31,11 @@ class DocumentosSiteTest(unittest.TestCase):
         result = subprocess.run(["node", "-e", SCRIPT, str(SITE), "(() => {%s})()" % expression], check=True, capture_output=True, text=True, encoding="utf-8")
         return json.loads(result.stdout)
 
+    def test_card_mark_leaves_only_when_alone_at_the_end_or_in_parentheses(self):
+        cases = {"Qual cor? @12": "Qual cor?", "Qual cor? @12.": "Qual cor?", "Qual cor? (@2)": "Qual cor?", "Qual cor (@2, @3)?": "Qual cor (@2, @3)?", "Qual cor? (@2 e @3).": "Qual cor?",
+                 "Ver com a @2, @3.": "Ver com a @2, @3.", "Ver a @2 e @3": "Ver a @2 e @3", "Falar com ana@2": "Falar com ana@2", "A @2 muda?": "A @2 muda?", "@2": "@2", "(@2)": "(@2)"}
+        self.assertEqual(self.js("return %s.map(D.semCard);" % json.dumps(list(cases))), list(cases.values()))
+
     def test_changed_shows_five_pages_and_at_most_two_of_the_same_folder(self):
         result = self.js("""
             const page = (caminho, days, more) => ({ caminho, titulo: caminho, alterada: at(days), ...more });

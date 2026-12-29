@@ -239,7 +239,7 @@
   // Estado e histórico -----------------------------------------------------------
   // Cada passo é uma entrada do histórico, com o estado inteiro: o Voltar do navegador e o da tela fazem a mesma coisa.
   // `trilha` guarda os documentos do caminho ({c: caminho, p: posição em que abriu}); `origem`, a tela de onde a pessoa veio.
-  let E = null, dentro = false, tela = null, marcada = null, aoVoltar = null, relogioRolagem = 0, porChegar = false, desenhado = "", pedida = "";
+  let E = null, dentro = false, tela = null, marcada = null, aoVoltar = null, relogioRolagem = 0, porChegar = false, desenhado = "", pedida = "", apertado = false, adiado = null;
   const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const inicio = () => ({ id: novoId(), pos: 0, aba: "frentes", frente: null, item: null, assunto: null, mais: null, filtro: "", busca: "", origem: null, trilha: [], parte: "", y: 0, foco: null });
   const buscando = () => palavrasDe(E.busca).length > 1;
@@ -279,12 +279,14 @@
   const ORIGENS = { mapa: "Mapa", perguntas: "Decisões", agentes: "Agentes" };
   function entrar(salvo, era) {
     const rota = rotaDe(location.hash), antes = era ? E : null;
-    if (salvo) E = { ...inicio(), ...salvo };
-    else {
+    if (salvo) {
+      E = { ...inicio(), ...salvo, trilha: (salvo.trilha || []).map(({ c, p }) => ({ c, p })) };  // a versão antiga guardava também o título
+      history.replaceState({ ...history.state, documentos: E }, "");
+    } else {
       E = { ...inicio(), pos: antes ? antes.pos + 1 : 0 };
       if (rota.tipo === "pagina") {
         const passo = { c: rota.alvo, p: E.pos }, mesma = antes?.trilha.at(-1)?.c === rota.alvo;
-        const de = !antes && marcada && Date.now() - marcada.em < 3000 ? marcada : { nome: antes ? null : ORIGENS[app.viewAntes] };
+        const de = !antes && marcada ? marcada : { nome: antes ? null : ORIGENS[app.viewAntes] };
         E = { ...(antes || E), id: E.id, pos: E.pos, y: 0, foco: null, busca: "", parte: rota.secao || "", trilha: mesma ? antes.trilha : [...(antes?.trilha || []), passo],
           origem: antes ? antes.origem : de.nome ? { nome: de.nome, tarefa: de.tarefa || null } : null };
       } else if (rota.tipo === "area") Object.assign(E, rota.alvo === "aprender" ? { aba: "estudos" } : { frente: rota.alvo });
@@ -411,8 +413,8 @@
       total > itens.length ? h("p", { class: "doc-nota fim" }, `Mostrando os ${itens.length} primeiros. Escreva mais uma palavra para achar melhor.`) : null];
   }
 
-  // O número do card no fim não diz nada na lista; na leitura ele vira a etiqueta.
-  const semCard = (texto) => texto.replace(/(?:[\s,;(]*@\d+\)?)+\.?\s*$/, "") || texto;
+  // O número do card sozinho no fim, ou entre parênteses, não diz nada na lista; no meio de uma frase ele fica.
+  const semCard = (texto) => texto.replace(/(?:(?<!@\d+\s*(?:,|;|e|ou)?)\s+@\d+|\s*\(@\d+(?:(?:\s*[,;]\s*|\s+e\s+)@\d+)*\))\.?\s*$/, "") || texto;
 
   // Coluna da direita --------------------------------------------------------------
   function telaLado() {
@@ -486,6 +488,7 @@
 
   // `foco`: a chave de quem recebe o foco; sem ela, quem tinha continua com ele.
   function desenhar(foco) {
+    if (apertado) { adiado = { foco: foco || adiado?.foco }; return; }  // trocar o botão entre apertar e soltar perderia o clique
     if (D.comQuadro !== !!app.estado) { D.comQuadro = !!app.estado; for (const pagina of D.paginas.values()) pagina.corpo = pagina.partes = null; }
     const lendo = E.trilha.length > 0 && !semLista(), { y, foco: _, ...visivel } = E;
     const pagina = lendo ? D.paginas.get(E.trilha.at(-1).c) : D.paginas.get(E.item), chave = JSON.stringify([visivel, D.versao, !!app.estado, !!D.erro, new Date().toDateString(), pref("documentos.uso", ""), pagina && [pagina.lida, pagina.falha], !lendo && buscando() && D.achados]);
@@ -648,6 +651,9 @@
     tela = h("div", { class: "doc-tela" }, h("div", { class: "doc-alto" }, h("nav", { class: "doc-abas", "aria-label": "Jeitos de achar" })), h("div", { id: "doc-principal" }), h("aside", { id: "doc-lado", "aria-label": "O que mudou e o que falta decidir" }), h("p", { class: "doc-velha", role: "status", hidden: true }));
     tela.limpa = limpa;
     tela.addEventListener("click", clicou);
+    tela.addEventListener("pointerdown", (ev) => { apertado = ev.button === 0; });
+    const soltou = () => { apertado = false; if (adiado) setTimeout(() => { const { foco } = adiado || {}; if (adiado && dentro && !apertado) { adiado = null; desenhar(foco); } }); };
+    for (const nome of ["pointerup", "pointercancel", "blur"]) window.addEventListener(nome, soltou);
     rolo().addEventListener("scroll", () => { if (!dentro) return; espiar(); clearTimeout(relogioRolagem); relogioRolagem = setTimeout(guardar, 150); }, { passive: true });
     new ResizeObserver(() => { if (!dentro) return; if ($(".doc-painel")) porPainel(); espiar(); }).observe(tela);
   }
@@ -670,7 +676,8 @@
   // Chamada pelo `app.js` antes de desenhar outra tela.
   function sair() {
     if (!dentro) return;
-    dentro = false;
+    dentro = apertado = false;
+    adiado = null;
     clearTimeout(relogioRolagem);
     tela.limpa.remove();
     const filtro = document.querySelector(".filtro");
@@ -688,9 +695,9 @@
     // De onde a pessoa vem, quando o link está num painel por cima da tela.
     document.addEventListener("click", (ev) => {
       const link = ev.target instanceof Element && ev.target.closest('a[href^="#documentos/pagina/"]');
-      if (!link || tela?.contains(link)) return;
+      if (!link || tela?.contains(link) || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;  // em outra aba, esta não sai do lugar
       const card = link.closest("#painel") && cardDe(app.painelTarefa), nome = card ? "Tarefa @" + card.numero : link.closest(".pn")?.querySelector(".pn-nome").textContent.trim();
-      marcada = nome ? { nome, tarefa: card?.id, em: Date.now() } : null;
+      marcada = nome ? { nome, tarefa: card?.id } : null;
     }, true);
     const virou = () => { if (dentro && !document.hidden) { conferir(); desenhar(); } };  // "hoje" virou "ontem"
     setInterval(virou, 60000);

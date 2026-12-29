@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from tasks_runtime import duels, fronts, routines, server
@@ -133,6 +134,25 @@ class DuelsTest(unittest.TestCase):
                          (0, dict(vencedor="Atual", contra="Novo", destaque="12% mais barato", tambem=None, mas=None, medida="custo")))
         self.assertEqual((self.root.parent / "chamadas").read_text(), "x")
 
+    def test_a_result_saved_during_the_count_never_keeps_the_old_score(self):
+        cfg = dict(self.cfg, placar_duelos=str(self.root.parent / "guardado.json"))
+        self.duel("um", done=("1A", "1B", "2A", "2B"), concluido="2026-12-02T10:00:00-03:00")
+        real = duels._score
+
+        def count(root, path):
+            found = real(root, path)
+            os.utime(path / "resultados/p_1-A-r1.json", ns=(1, 1))  # julgado de novo enquanto o programa respondia
+            return found
+        with patch.object(duels, "_score", count):
+            duels.overview(cfg, wait=False)
+            with duels._computing:
+                pass
+        duels._scores.clear()
+        self.assertEqual(duels.overview(cfg, wait=False)["calculando"], 1)
+        with duels._computing:
+            pass
+        self.assertEqual(duels.overview(cfg, wait=False)["calculando"], 0)
+
     def test_no_clear_difference_is_never_a_victory(self):
         self.duel("um", done=("1A", "1B", "2A", "2B"), concluido="2026-12-02T10:00:00-03:00")
         for counted, expected in (((2, 2), "Sem diferença clara"), ((1, 2), "Sem diferença clara")):
@@ -183,6 +203,12 @@ class DuelsTest(unittest.TestCase):
         self.assertEqual(gain("perdeu", 0.004, None), ("Puro", "Diferença abaixo de 1%", "custo", None, None))
         self.assertEqual(gain("venceu", None, -0.001), ("Novo", "Diferença abaixo de 1%", "tempo", None, None))
         self.assertEqual(gain("perdeu", -1, None), ("Puro", "Sem medida do ganho", None, None, None))
+        self.assertEqual(gain("venceu", 0, 0.1), ("Novo", "Diferença abaixo de 1%", "custo", None, "foi 10% mais lento"))
+        self.assertEqual(gain("venceu", 0.2, 0), ("Novo", "Diferença abaixo de 1%", "tempo", None, "saiu 20% mais caro"))
+        self.assertEqual(gain("perdeu", 0, -0.5), ("Puro", "Diferença abaixo de 1%", "custo", None, "foi 100% mais lento"))
+        self.assertEqual(gain("venceu", None, 0.1), ("Novo", "Sem ganho de custo ou tempo", "tempo", None, "foi 10% mais lento"))
+        self.assertEqual(gain("venceu", 0.2, 0.1), ("Novo", "Sem ganho de custo ou tempo", "custo", None, "saiu 20% mais caro e 10% mais lento"))
+        self.assertEqual(gain("venceu", None, None), ("Novo", "Sem medida do ganho", None, None, None))
 
     def test_the_effect_is_only_read_and_only_when_it_is_text(self):
         for value, expected in ((None, None), ("", None), ("  ", None), (7, None), (["x"], None), ("Nada muda.", "Nada muda."), ("x" * 300, "x" * 300)):

@@ -69,10 +69,10 @@ class Duelos:
                     medidas=dict(equivalente_usd=dict(dif=custo, de=0.6, para=round(0.6 * (1 + custo), 4)), api_seg=dict(dif=tempo, de=100, para=100 * (1 + tempo)))))
 
     def terminado(self, nome, titulo, horas, veredito="venceu", efeito=None, **placar):
+        self.placar(nome, veredito, **placar)  # antes das entregas: a conta feita no meio da gravação já acha o placar novo
         self.duelo(nome, titulo, prontos=9, criado=horas + 3, concluido=atras(horas), **({} if efeito is None else dict(efeito=efeito)))
         for n in range(1, 10):  # as entregas dizem o mesmo que o placar
             self.par(nome, n, (placar.get("base", (9, 9))[0], placar.get("novo", (9, 9))[0]))
-        self.placar(nome, veredito, **placar)
 
     def comum(self):
         """O caso de todo dia: um rodando, o último resultado e outros seis antes."""
@@ -134,8 +134,17 @@ class TestesTest(unittest.TestCase):
     def abrir(self, espera=".ts-ultimo"):
         self.calcular()
         self.web.abrir("about:blank")
+        # aberta de novo, a tela mostra a leitura guardada até a nova chegar; aqui interessa a nova
+        self.quadro().screens.drop("testes")
         self.web.abrir(self.base.url + "#testes")
         self.web.esperar("document.querySelector(%s)" % json.dumps(espera), espera)
+
+    def quadro(self):
+        return self.base.servidor.RequestHandlerClass.board
+
+    def ver_na_faixa(self, texto):
+        """A releitura descansa entre uma e outra: no computador ocupado, a tela leva mais que a espera comum."""
+        self.web.esperar("document.querySelector('.ts-faixa')?.innerText.includes(%s)" % json.dumps(texto), texto, 60)
 
     def observador(self):
         routines.define(self.base.base, "casa", "Observador da semana", "qua 20:00", "agente")
@@ -195,6 +204,8 @@ class TestesTest(unittest.TestCase):
                  ((0.2, -0.1, 9), "10% mais rápido, com os mesmos acertos, mas saiu 20% mais caro", "Com os mesmos acertos, mas saiu 20% mais caro."),
                  ((-0.3, 0.1, 6), "30% mais barato, mas foi 10% mais lento", "Mas foi 10% mais lento."),
                  ((0, 0, 9), "diferença abaixo de 1%, com os mesmos acertos", "Com os mesmos acertos."),
+                 ((0, 0.1, 9), "diferença abaixo de 1%, com os mesmos acertos, mas foi 10% mais lento", "Com os mesmos acertos, mas foi 10% mais lento."),
+                 ((0.2, 0.1, 9), "sem ganho de custo ou tempo, com os mesmos acertos, mas saiu 20% mais caro e 10% mais lento", "Com os mesmos acertos, mas saiu 20% mais caro e 10% mais lento."),
                  ((-0.3, 0, 6), "30% mais barato", None))
         for (custo, tempo, outro), linha, complemento in casos:
             for nome, horas in (("um", 2), ("dois", 9)):
@@ -309,13 +320,13 @@ class TestesTest(unittest.TestCase):
         self.assertGreater(rolagem, 0)
         self.assertEqual(foco, "antes:lugar")
         self.duelos.par("indice", 5)
-        self.web.ver("5 de 9 prontos", ".ts-faixa")
+        self.ver_na_faixa("5 de 9 prontos")
         self.assertEqual([self.web.js(x) for x in ("document.getElementById('conteudo').scrollTop", FOCO, ABERTOS)], [rolagem, foco, abertos])
         self.assertFalse(self.web.js("document.getElementById('ts-porque').hidden"))
         self.assertTrue(self.web.js("window.linha.isConnected"), "a linha que não mudou foi redesenhada")
         self.web.js("document.querySelector('.ts-faixa summary').focus()")
         self.duelos.par("indice", 6)
-        self.web.ver("6 de 9 prontos", ".ts-faixa")
+        self.ver_na_faixa("6 de 9 prontos")
         self.assertEqual(self.web.js(FOCO), "agora:indice")
 
     def test_falha_tenta_de_novo_e_guarda_a_ultima_leitura(self):
