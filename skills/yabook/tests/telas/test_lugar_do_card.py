@@ -92,8 +92,8 @@ class LugarDoCardTest(unittest.TestCase):
     def largura(self):
         return self.web.js("document.getElementById('painel').offsetWidth")
 
-    def guardada(self):
-        return self.web.js("localStorage['yabook.card.largura'] || null")
+    def guardada(self, tipo="card"):
+        return self.web.js("localStorage['yabook.%s.largura'] || null" % tipo)
 
     def puxar(self, distancia):
         x = self.web.js("document.getElementById('painel-borda').getBoundingClientRect().left + 4")
@@ -289,13 +289,73 @@ class LugarDoCardTest(unittest.TestCase):
                     " window.rolagem = document.getElementById('painel').scrollTop; app.equipe = { ...app.equipe, em: Date.now() }; Paineis.mesa.fechar('agentes'); Paineis.mesa.abrir('agentes'); render()")
         self.assertEqual(self.web.js("[titulo.isConnected, document.getElementById('painel').scrollTop === rolagem, [...document.querySelectorAll('#painel details')].every((no) => no.open)]"), [True, True, True])
 
-    def test_a_largura_vale_para_o_card_e_para_os_detalhes(self):
+    def test_o_card_e_os_detalhes_guardam_cada_um_a_sua_largura(self):
         self.carregar()
         self.detalhes()
         self.puxar(120)
-        self.assertEqual((self.largura(), self.guardada()), (620, "620"))
+        self.assertEqual((self.largura(), self.guardada("folha"), self.guardada()), (620, "620", None))
         self.da_lista()
+        self.assertEqual(self.largura(), 940)
+        self.puxar(-140)
+        self.assertEqual((self.largura(), self.guardada("folha"), self.guardada()), (800, "620", "800"))
+        self.detalhes()
         self.assertEqual(self.largura(), 620)
+
+    def arrastar(self, x, y, dx, dy):
+        self.web._mouse("mouseMoved", x, y)
+        self.web._mouse("mousePressed", x, y, button="left", clickCount=1)
+        for passo in range(1, 6):
+            self.web._mouse("mouseMoved", x + dx * passo / 5, y + dy * passo / 5, button="left", buttons=1)
+        self.web._mouse("mouseReleased", x + dx, y + dy, button="left", clickCount=1)
+
+    def test_a_borda_de_puxar_e_a_barra_de_rolagem_nao_se_misturam(self):
+        """Nos dois lados, com a folha encostada no painel: cada pixel da barra rola e cada pixel da borda puxa."""
+        ALVO = "document.elementFromPoint(%s, 300).id"
+        for lado in ("dir", "esq"):
+            with self.subTest(agentes=lado):
+                self.carregar((1366, 630), agentes=lado)
+                esquerda, direita = self.da_lista()["card"]
+                borda = self.web.js("(() => { const r = document.getElementById('painel-borda').getBoundingClientRect(); return [r.left, r.right, getComputedStyle(document.getElementById('painel-borda')).cursor]; })()")
+                solta = direita if lado == "dir" else esquerda
+                self.assertEqual(borda, [solta, solta + 8, "ew-resize"])
+                for ponto in range(8):
+                    self.assertEqual(self.web.js(ALVO % (solta + ponto + .5)), "painel-borda")
+                    self.assertEqual(self.web.js(ALVO % (direita - (2 if lado == "dir" else 1) - ponto)), "painel", "a barra do card")  # à esquerda, a linha de 1 px fica entre as duas
+                antes = self.largura()
+                self.arrastar(direita - 5, 60, 0, 150)
+                self.assertGreater(self.web.js("document.getElementById('painel').scrollTop"), 50)
+                self.assertEqual(self.largura(), antes)
+                rolagem = self.web.js("document.getElementById('painel').scrollTop")
+                self.arrastar(solta + 4, 300, -100 if lado == "dir" else 100, 0)
+                self.assertEqual(self.largura(), antes - 100)
+                self.assertGreater(rolagem, 0)
+
+    def test_o_traco_aparece_ao_apontar_e_no_foco(self):
+        self.carregar()
+        self.da_lista()
+        traco = "getComputedStyle(document.getElementById('painel-borda'), '::after').opacity === '%d'"
+        self.web._mouse("mouseMoved", 700, 500)
+        self.web.esperar(traco % 0, "o traço sumir")
+        self.web._mouse("mouseMoved", self.web.js("document.getElementById('painel').getBoundingClientRect().right + 4"), 500)
+        self.web.esperar(traco % 1, "o traço aparecer com o mouse")
+        self.web._mouse("mouseMoved", 700, 500)
+        self.web.esperar(traco % 0, "o traço sumir de novo")
+        self.web.tecla("Tab")
+        self.web.js("document.getElementById('painel-borda').focus()")
+        self.web.esperar(traco % 1, "o traço aparecer no foco")
+
+    def test_a_lista_marca_o_que_esta_aberto_na_folha(self):
+        marcados = "[...document.querySelectorAll('#pn-agentes [aria-current]')].map((no) => no.dataset.a + ':' + no.textContent.replace(/\\d+ min/, '').trim())"
+        self.carregar()
+        self.assertEqual(self.web.js(marcados), [])
+        self.detalhes()
+        self.assertEqual(self.web.js(marcados), ["detalhe:Obra"])
+        self.web.js("Paineis.mesa.fechar('agentes'); Paineis.mesa.abrir('agentes')")
+        self.web.esperar(marcados + ".join() === 'detalhe:Obra'", "a marca voltar com a lista refeita")
+        self.da_lista()
+        self.web.esperar("document.querySelector('#pn-agentes .ap-tarefa[aria-current]') && !document.querySelector('#pn-agentes .ap-titulo[aria-current]')", "a marca passar para o card")
+        self.web.tecla("Escape")
+        self.web.esperar(marcados + ".length === 0", "a marca sair")
 
     def test_trocar_a_folha_nao_perde_o_que_foi_escrito(self):
         self.carregar()

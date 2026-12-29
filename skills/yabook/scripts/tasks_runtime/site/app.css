@@ -1880,19 +1880,23 @@ tbody tr:hover td { background: var(--tema-sutil); }
 /* Atalhos de colunas acompanham as superfícies novas. */
 
 /* Painel lateral do card. */
-.painel { background: var(--tema-superficie); border-left: 1px solid var(--tema-linha); box-shadow: var(--sombra-painel); }
-.painel[data-lado="esq"] { border-right: 1px solid var(--tema-linha); border-left: 0; }
+.painel { background: var(--tema-superficie); border-left: 1px solid var(--tema-linha-forte); box-shadow: var(--sombra-painel); }
+.painel[data-lado="esq"] { border-right: 1px solid var(--tema-linha-forte); border-left: 0; }
 .painel-topo { background: var(--tema-superficie); }
 @container cartao (max-width: 640px) {
   .painel .painel-principal { padding: 24px 20px; }
   .painel .painel-lateral { border: 0; border-top: 1px solid var(--tema-linha); padding: 24px 20px; }
 }
-/* A borda que muda a largura do card: invisível até o mouse ou o foco chegarem, como a dos painéis. */
-.painel-borda { position: fixed; z-index: 31; top: 0; bottom: 0; width: 8px; margin-left: -4px; cursor: ew-resize; touch-action: none; }
-.painel[data-lado="esq"] + .painel-borda { margin-left: 0; }  /* fora do card: a barra de rolagem dele fica desse lado */
+/* A borda que muda a largura do card: invisível até o mouse ou o foco chegarem, como a dos painéis.
+   Começa na linha entre os dois: nem a barra de rolagem do card nem a do painel vizinho ficam embaixo dela. */
+.painel-borda { position: fixed; z-index: 31; top: 0; bottom: 0; width: 8px; cursor: ew-resize; touch-action: none; }
 .painel-borda::after { content: ""; position: absolute; inset: 0 2.5px; border-radius: 3px; background: var(--tema-acento); opacity: 0; transition: opacity .15s; }
 .painel-borda:is(:hover, :focus-visible, .ativa)::after { opacity: 1; }
 .painel-borda:focus-visible { outline: none; }
+/* O que está aberto na folha, marcado na lista de Agentes. */
+#pn-agentes :is(.ap-tarefa, .ap-outro, .ap-parado, .ap-orq)[aria-current="true"] { border-radius: 9px; background: color-mix(in oklab, var(--tema-acento) 16%, var(--tema-card)); }
+#pn-agentes :is(.ap-tarefa, .ap-outro, .ap-parado, .ap-orq)[aria-current="true"], #pn-agentes :is(.ap-aberto, .ap-co, .ap-espera):has([aria-current="true"]:not(.ap-tarefa)) { box-shadow: 0 0 0 2px var(--tema-acento); }
+#pn-agentes .ap-co { border-radius: 12px; }
 .painel-topo h2 { font-size: 22px; font-weight: 750; letter-spacing: -.5px; }
 .campo input, .campo select, .campo textarea { border: 1px solid var(--tema-linha); border-radius: 8px; background: var(--tema-sutil); }
 .campo :is(input, select, textarea):focus { outline: 0; border-color: var(--tema-marca); box-shadow: 0 0 0 3px color-mix(in oklab, var(--tema-marca) 22%, transparent); }

@@ -2776,6 +2776,7 @@ function beginPanel(kind = "", key = "") {
   placePanel();
   panel.scrollTop = 0;
   panel.classList.remove("fechando");
+  markOpened();
   requestAnimationFrame(() => { if (!panel.hidden && !panel.classList.contains("fechando")) panel.classList.add("aberto"); });
   return app.painelRequest;
 }
@@ -2795,6 +2796,7 @@ function closePanel(restoreFocus = true) {
   panel.classList.remove("aberto");
   panel.classList.add("fechando");
   document.getElementById("painel-borda")?.remove();
+  markOpened();
   const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180;
   app.painelFechando = setTimeout(() => {
     panel.hidden = true; panel.classList.remove("fechando");
@@ -2816,9 +2818,10 @@ const CARD_MIN = 380, CARD_MAX = 1200;
 const CARD_WIDTH = { card: 940, folha: 500 };  // `folha`: os detalhes de um agente, o uso e os recados (`teamPanel`)
 const usualWidth = () => CARD_WIDTH[document.getElementById("painel").dataset.tipo];
 
-// A largura que a pessoa escolheu neste navegador, ou null.
+// A largura que a pessoa escolheu neste navegador, uma para o card e outra para a folha, ou null.
+const widthPref = () => document.getElementById("painel").dataset.tipo + ".largura";
 function chosenCardWidth() {
-  const width = Number(pref("card.largura", ""));
+  const width = Number(pref(widthPref(), ""));
   return width >= CARD_MIN && width <= CARD_MAX ? width : null;
 }
 
@@ -2873,7 +2876,7 @@ function placePanel() {
 // A borda do lado solto, como a dos painéis: arrastar, setas (Shift anda mais) e duplo clique para o padrão.
 function cardHandle() {
   const handle = h("div", { id: "painel-borda", class: "painel-borda", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-controls": "painel",
-    "aria-label": "Largura do card: use as setas", title: "Arraste para mudar a largura. Duplo clique volta ao padrão." });
+    "aria-label": "Largura do painel aberto: use as setas", title: "Arraste para mudar a largura. Duplo clique volta ao padrão." });
   const shown = () => document.getElementById("painel").offsetWidth;
   const sign = () => (document.getElementById("painel").dataset.lado === "esq" ? 1 : -1);
   // Encostar no limite da janela não é escolher uma largura menor: vale a que a pessoa já tinha.
@@ -2882,7 +2885,7 @@ function cardHandle() {
     return width >= Math.floor(fim - inicio) && (before ?? usualWidth()) >= width ? before : width;
   };
   const save = () => {
-    if (app.cardLargura !== undefined) setPref("card.largura", app.cardLargura ?? "");
+    if (app.cardLargura !== undefined) setPref(widthPref(), app.cardLargura ?? "");
     app.cardLargura = undefined;
     placePanel();
   };
@@ -2928,7 +2931,24 @@ document.addEventListener("input", (event) => event.target.closest?.("#painel .m
 
 // De onde saiu o último clique ou tecla: diz de que painel o card foi aberto.
 for (const name of ["click", "keydown"]) document.addEventListener(name, (event) => { app.gesto = event.target; }, true);
-window.addEventListener("mesa:mudou", placePanel);
+window.addEventListener("mesa:mudou", () => { placePanel(); markOpened(); });
+
+// Marca na lista de Agentes o coordenador ou o card aberto ao lado. A lista se refaz sozinha: enquanto há folha, a marca volta.
+const MARKED = '[data-a="detalhe"], .ap-co > button, .ap-parado, .ap-espera > button';
+let listWatch;
+function markOpened() {
+  const panel = document.getElementById("painel"), list = document.getElementById("pn-agentes");
+  if (!list) return;
+  listWatch ||= new MutationObserver(() => markOpened());
+  listWatch.disconnect();
+  const open = !panel.hidden && !panel.classList.contains("fechando"), card = panel.dataset.tipo === "card";
+  const key = !open ? null : card ? app.folha.slice("card:".length) : panel.dataset.tipo === "folha" ? app.folhaDe : null;
+  for (const node of list.querySelectorAll("[data-k]")) {
+    const on = Boolean(key) && node.dataset.k === key && node.matches(card ? '[data-a="card"]' : MARKED);
+    if (on) node.setAttribute("aria-current", "true"); else node.removeAttribute("aria-current");
+  }
+  if (open) listWatch.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-current", "data-k"] });
+}
 window.addEventListener("resize", placePanel);
 
 // Visões ------------------------------------------------------------------------
@@ -4169,6 +4189,8 @@ function startPanel(key) {
   if (!leaveCard()) return 0;
   app.painelLembretes = false;
   app.painelTarefa = null;
+  const from = app.gesto?.closest?.("[data-k], [data-de], [data-chave]")?.dataset || {};
+  app.folhaDe = from.k || from.de || from.chave;
   return beginPanel("folha", key);
 }
 
