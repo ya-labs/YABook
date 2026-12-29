@@ -42,10 +42,12 @@ class Exemplo:
             scaffold(self.casa / "dados")
             self.base = TaskStore(self.casa / "dados")
             self.cfg = dict(machine="casa")
+            self.config = self.casa / "config.json"
+            self.config.write_text(json.dumps(dict(tasks=dict(self.cfg, root=str(self.casa / "dados")))), encoding="utf-8")
             self.cards()
             self.semana()
             self.conversas()
-            self.servidor = server.make_server(self.base, self.cfg, port=0, poll_seconds=0.1, writer=editing.handle)
+            self.servidor = server.make_server(self.base, self.cfg, port=0, poll_seconds=0.1, writer=editing.handle, config=str(self.config))
             registrar = self.servidor.handle_error
             # O navegador larga pedidos ao trocar de página; qualquer outro erro do servidor aparece no teste.
             self.servidor.handle_error = lambda *dados: None if isinstance(sys.exc_info()[1], ConnectionError) else registrar(*dados)
