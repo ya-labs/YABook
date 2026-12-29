@@ -151,17 +151,12 @@ class DataTest(Base):
         self.assertEqual(launcher.when((now - timedelta(days=9)).isoformat(), now), "em 19/12 às 20h00")
 
 
+@unittest.skipUnless(os.environ.get("YABOOK_TESTE_JANELA"), "abre janela na tela: roda no CI, com tela virtual")
 class WindowTest(Base):
-    """A janela de verdade, sem rede e sem aparecer; sem Tk ou sem tela, não roda."""
+    """A janela de verdade, sem rede. Nunca roda sozinha no PC de alguém: apareceria na frente do que a pessoa faz."""
     def open(self, scale=None):
-        try:
-            import yabook_janela
-            window = yabook_janela.Window(self.config, check=False, scale=scale)
-        except Exception as error:
-            # no CI, um passo próprio abre uma tela e exige a janela; erro de código nunca vira teste pulado
-            if os.environ.get("YABOOK_TESTE_JANELA") or type(error).__name__ not in ("TclError", "ModuleNotFoundError"):
-                raise
-            self.skipTest("sem janela aqui: %s" % error)
+        import yabook_janela
+        window = yabook_janela.Window(self.config, check=False, scale=scale)
         self.addCleanup(gc.collect)  # roda depois de fechar: o Tk precisa ser solto por quem o abriu
         self.addCleanup(window.close)
         window.root.withdraw()
@@ -289,6 +284,8 @@ class WindowTest(Base):
         window.items = [dict(id="tasks", nome="Tasks", estado="espera", texto=reason)]
         window.show()
         self.assertIn(reason, " ".join(self.texts(window.canvas)))
+        for item in (dict(resumo="em uso", texto=""), dict(texto="")):  # sem texto, a linha não encolhe
+            self.assertEqual(window.plan([dict(id="tasks", nome="Tasks", estado="espera", **item)], 6)[0][1], 68)
 
     def test_list_keeps_its_place_and_shows_the_bar_at_once(self):
         window = self.open()
