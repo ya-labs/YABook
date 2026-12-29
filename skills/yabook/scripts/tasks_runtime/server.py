@@ -42,7 +42,7 @@ RECENT_NS = 2 * 10**9  # gravação mais nova que isto pode se repetir sem mudar
 # O que cada resposta guardada lê dentro do repositório de dados.
 STATE_SOURCES = (*(name + "/*" for name in WATCHED_DIRS), "frentes/planos/*", *WATCHED_FILES)
 TALK_SOURCES = ("tarefas/*", "agentes/*", "rodadas/*/*.jsonl", "local/turnos/*.json", *WATCHED_FILES)
-METRIC_SOURCES = (*STATE_SOURCES, "rodadas/*/*.jsonl", "metricas/*.jsonl", "tokens/**/*")
+METRIC_SOURCES = (*STATE_SOURCES, "rodadas/*/*.jsonl", "metricas/*.jsonl", "metricas/fluxo.json", "tokens/**/*")
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
@@ -254,12 +254,14 @@ class Board:
         """(marca, data da gravação mais nova) dos arquivos que uma resposta lê. Usa `stat`: a listagem do Windows
         devolve data e tamanho antigos enquanto outro programa mantém o arquivo aberto."""
         root, digest, newest = self.store.root, hashlib.sha256(repr(extra).encode()), 0
+        limit = time.time_ns() + RECENT_NS  # data no futuro não conta: seguraria a resposta fora do guardado até chegar
         for path in itertools.chain(*(root.glob(pattern) for pattern in sources), outside):
             try:
                 stat = os.stat(path)
             except OSError:
                 continue
-            newest = max(newest, stat.st_mtime_ns)
+            if stat.st_mtime_ns <= limit:
+                newest = max(newest, stat.st_mtime_ns)
             digest.update(("%s %d %d\n" % (path, stat.st_mtime_ns, stat.st_size)).encode("utf-8", "surrogatepass"))
         return digest.hexdigest(), newest
 

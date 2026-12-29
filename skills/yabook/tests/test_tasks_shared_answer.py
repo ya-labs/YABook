@@ -171,6 +171,23 @@ class RouteMarkTest(unittest.TestCase):
         os.utime(path, (stamp, stamp))
         self.assertEqual(self.ask("estado")["tarefas"][0]["titulo"], "Pintar a porta")
 
+    def test_metrics_are_counted_again_when_the_flow_summary_changes(self):
+        self.counted("metrics")
+        self.assertEqual([self.ask("metricas")["conta"], self.ask("metricas")["conta"]], [1, 1])
+        self.write("metricas/fluxo.json")
+        self.assertEqual(self.ask("metricas")["conta"], 2)
+
+    def test_a_file_dated_in_the_future_does_not_turn_off_the_reuse(self):
+        identifier = self.card()
+        path = self.board.store.root / "tarefas" / (identifier + ".md")
+        self.settle()
+        later = time.time() + 3600
+        os.utime(path, (later, later))
+        self.counted("state")
+        self.assertEqual([self.ask("estado")["conta"], self.ask("estado")["conta"]], [1, 1])
+        self.write("anotacoes/nova.md", "x")  # o recém-gravado continua protegido
+        self.assertEqual([self.ask("estado")["conta"], self.ask("estado")["conta"]], [2, 3])
+
     def test_the_queue_is_counted_again_when_a_turn_or_a_card_changes(self):
         self.counted("working")
         first = self.ask("fila")["agora"]["conta"]
