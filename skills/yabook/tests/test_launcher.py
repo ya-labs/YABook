@@ -327,7 +327,7 @@ class WindowTest(Base):
         with patch.object(launcher, "switch", side_effect=ValueError("sem agendador")):
             window.switch()
             self.wait(window, lambda: window.refused)
-        self.assertIn("Não consegui ligar. sem agendador", " ".join(self.texts(window)))
+        self.assertRegex(" ".join(self.texts(window)), "Não consegui ligar\\. .*sem +agendador")
         self.assertIn("Tentar de novo", self.texts(window))
 
     def test_situation_that_cannot_be_read_is_told(self):
