@@ -610,8 +610,11 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
         agent = owners.get((item["chat"]["agente"], item["chat"]["conversa"])) if item["chat"] else None
         # Sem agente, o título do chat ainda diz se é o Orquestrador; chat com agente não herda a frente do card.
         # `nome` ainda é o título inteiro, do aplicativo ou do histórico (terminal e VS Code não têm registro no aplicativo).
-        front = authors.identity(people, agent, dict(titulo=item["nome"])) if item["chat"] else None
-        front = front or (None if agent else cards.get(item["tarefa"]))  # com autor sem frente, não empresta a do card
+        who = authors.identity(people, agent, dict(titulo=item["nome"])) if item["chat"] else None
+        # Da equipe: o chat de um agente ligado a uma frente, ou o Orquestrador; sem chat, o card de uma frente. O chat
+        # avulso não entra, mesmo que o card dele seja de uma frente.
+        team = bool(who) if item["chat"] else bool(cards.get(item["tarefa"]))
+        front = who or (None if agent else cards.get(item["tarefa"]))  # com autor sem frente, não empresta a do card
         if item["origem"] == "chat" and not item.get("coordenador") and item["chat"] and "campos" not in item:  # quem responde a pergunta do chat; a gravada é da pessoa
             item["coordenador"] = coordinator(conversation, item["tarefa"])
         item["nome"] = plain_title(item["nome"])
@@ -623,7 +626,7 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
             entry = {}
         # O horário do card muda a cada edição: vale a primeira vez em que a decisão foi vista.
         item["em"] = min(filter(None, (item["em"], entry.get("visto"))), key=lambda ts: rounds._moment(ts) or now, default=None)
-        found.append(dict(item, prazo=item.get("prazo") or task.get("prazo"), marca=entry.get("marca"), frente=front, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
+        found.append(dict(item, prazo=item.get("prazo") or task.get("prazo"), marca=entry.get("marca"), frente=front, equipe=team, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
     found.sort(key=lambda item: str(item["em"] or ""), reverse=True)
     return dict(decisoes=[item for item in found if "mensagem_em" not in item],
                 talvez_resolvidas=[item for item in found if "mensagem_em" in item and item["marca"] != "resolvida"],
