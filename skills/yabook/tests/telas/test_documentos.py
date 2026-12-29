@@ -401,6 +401,22 @@ class DocumentosTest(unittest.TestCase):
         rato("mouseReleased")
         self.web.esperar("document.documentElement.dataset.visao === 'mapa'", "a volta ao Mapa")
 
+    def test_texto_que_chega_com_o_espaco_apertado_nao_perde_o_clique(self):
+        self.ligar()
+        self.web.abrir(self.base.url + "#mapa")
+        self.web.esperar("document.documentElement.dataset.visao === 'mapa'", "o Mapa")
+        self.web.js("""window.pedido = window.fetch, window.fetch = (url, ...resto) => String(url).startsWith('/api/docs/pagina') ? new Promise((ok) => { window.responder = () => pedido(url, ...resto).then((r) => { ok(r); setTimeout(() => { window.chegou = true; }, 300); }); }) : pedido(url, ...resto), 0""")
+        self.web.js("location.hash = 'documentos/pagina/%s'" % PLANO.replace("/", "%2F"))
+        self.titulo("Plano da vitrine")
+        self.web.esperar("!!window.responder && !!app.estado", "o pedido do texto")
+        self.web.js("document.querySelector('.doc-voltar').focus(), 0")
+        tecla = lambda tipo, **mais: self.web.chamar("Input.dispatchKeyEvent", type=tipo, key=" ", code="Space", windowsVirtualKeyCode=32, **mais)
+        tecla("keyDown", text=" ")
+        self.web.js("responder(), 0")
+        self.web.esperar("window.chegou", "a resposta")
+        tecla("keyUp")
+        self.web.esperar("document.documentElement.dataset.visao === 'mapa'", "a volta ao Mapa")
+
     def test_soltar_fora_do_botao_mostra_o_texto_que_chegou(self):
         self.ligar()
         self.web.abrir(self.base.url + "#mapa")

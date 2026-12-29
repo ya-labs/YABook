@@ -652,8 +652,9 @@
     tela.limpa = limpa;
     tela.addEventListener("click", clicou);
     tela.addEventListener("pointerdown", (ev) => { apertado = ev.button === 0; });
+    tela.addEventListener("keydown", (ev) => { if (ev.key === " " && ev.target.closest("button, summary")) apertado = true; });  // o Espaço também só vale ao soltar
     const soltou = () => { apertado = false; if (adiado) setTimeout(() => { const { foco } = adiado || {}; if (adiado && dentro && !apertado) { adiado = null; desenhar(foco); } }); };
-    for (const nome of ["pointerup", "pointercancel", "blur"]) window.addEventListener(nome, soltou);
+    for (const nome of ["pointerup", "pointercancel", "keyup", "blur"]) window.addEventListener(nome, soltou);
     rolo().addEventListener("scroll", () => { if (!dentro) return; espiar(); clearTimeout(relogioRolagem); relogioRolagem = setTimeout(guardar, 150); }, { passive: true });
     new ResizeObserver(() => { if (!dentro) return; if ($(".doc-painel")) porPainel(); espiar(); }).observe(tela);
   }
