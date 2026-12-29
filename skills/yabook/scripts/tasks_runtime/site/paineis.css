@@ -17,6 +17,7 @@
 .pn-cab { display: flex; flex: none; align-items: center; gap: 2px; height: 42px; padding: 0 6px; cursor: grab; touch-action: none; user-select: none; }
 .pn.arrastando .pn-cab { cursor: grabbing; }
 .pn-nome { flex: 1; min-width: 0; margin: 0 0 0 2px; overflow: hidden; font-size: 13.5px; font-weight: 600 !important; line-height: 1.4; letter-spacing: normal; white-space: nowrap; text-overflow: ellipsis; }
+.pn-conta { color: var(--tema-texto-2); font-size: inherit; font-weight: 500 !important; font-variant-numeric: tabular-nums; }
 .pn-bt { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--tema-texto-2); cursor: pointer; }
 .pn-bt:hover, .pn-bt[aria-expanded="true"] { background: var(--tema-hover); color: var(--texto); }
 :is(.pn-bt, .pn-onde, .pn-zona, .pn-atalho, .ap-puxa, .ap-ficha, .ap-perigo) svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -130,6 +131,16 @@
 .ap-bloco.caindo:not(.solta) > *, .ap-bloco.caindo.solta > * > * { opacity: .55; }
 .ap-ficha { position: absolute; z-index: 11; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 12px 0 8px; border: 1px solid var(--tema-acento); border-radius: 9px; background: var(--tema-superficie); box-shadow: var(--sombra-elevada); font-size: 13px; white-space: nowrap; pointer-events: none; }
 .ap-ficha > span { display: inline-flex; }
+
+/* Balão e folha: a mesma peça em todos os painéis. A cor é a da frente, com luz e saturação contidas para uma conversar com a outra. */
+.pn-forma { --cor: var(--frente, var(--tema-texto-2)); --c: light-dark(oklch(from var(--cor) min(l, .52) min(c, .14) h), oklch(from var(--cor) clamp(.7, l, .86) min(c, .125) h)); --dentro: light-dark(var(--tema-card), var(--tema-pagina));
+  position: relative; display: inline-block; flex: none; width: var(--l); height: var(--l); color: var(--c); line-height: 0; }
+.pn-forma[data-cor="preto"] { --cor: var(--tema-texto-2); }
+.pn-forma.folha { height: calc(var(--l) * .8); }
+.pn-forma > svg { display: block; width: 100%; height: 100%; overflow: visible; stroke-linecap: round; stroke-linejoin: round; }
+.pn-forma .corpo { fill: color-mix(in oklab, var(--c) 17%, var(--dentro)); stroke: var(--c); }
+.pn-forma .dobra { fill: color-mix(in oklab, var(--c) 52%, var(--dentro)); }
+.pn-forma .desenho { fill: none; stroke: currentColor; } .pn-forma .desenho .cheio { fill: currentColor; stroke: none; }
 
 /* Ícone do agente e do cargo. Quem espera a pessoa leva a pausa laranja. */
 .ap-ic { position: relative; display: inline-grid; flex: none; }

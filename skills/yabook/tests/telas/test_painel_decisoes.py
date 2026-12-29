@@ -1,0 +1,343 @@
+"""Painel Decisões no navegador de verdade, com decisões inventadas.
+
+    python -m unittest discover -s skills/yabook/tests/telas -p test_painel_decisoes.py
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from exemplo import Exemplo
+from navegador import Navegador, encontrar
+
+# As decisões que o servidor daria. A leitura (`loadDecisions`) devolve o que está em `window.lidas`; a resposta inteira só
+# chega quando o teste chama `window.chega[chave](texto)` ou `window.falha[chave](erro)`. A cópia fica em `window.copiado`.
+DECISOES = """(() => {
+  const atras = (horas) => new Date(Date.now() - horas * 3600000).toISOString(), dia = (n) => new Date(Date.parse(app.estado.hoje + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+  const frente = (numero, nome, cor) => ({ numero, nome, cor, papel: "coordenador" });
+  const chat = (chave, face, horas, pergunta, recomendacao, mais = {}) => ({ chave, origem: "chat", texto: pergunta, resumo: pergunta, recomendacao, em: atras(horas), espera_desde: atras(horas), marca: null, prazo: null, frente: face,
+    nome: "Conversa " + chave, chat: { agente: "claude", conversa: "conversa-" + chave }, link: "claude://exemplo/" + chave, tarefa: null, tarefa_titulo: null, numero: null, campos: { pergunta, recomendacao, ...mais.campos }, ...mais.item });
+  const obra = frente(58, "+Tasks", "azul"), jardim = frente(56, "+Docs", "verde"), pintura = frente(98, "+Design", "laranja"), memoria = frente(4, "+IA", "preto");
+  window.lidas = [
+    chat("cor", pintura, 5, "Pinto a sala de azul?", "Sim, no tom claro."),
+    chat("piso", obra, 30, "Troco o piso antes da pintura?", "Sim, o piso vem antes.", { campos: { se_sim: "A pintura começa na quinta.", se_nao: "O rodapé precisa ser refeito depois.", sobre: "O piso novo solta pó. A tinta fresca gruda nele." }, item: { tarefa: "c12", tarefa_titulo: "Trocar o piso", numero: 12 } }),
+    chat("rodape", obra, 2, "Uso o rodapé branco?", ""),
+    chat("muda", jardim, 80, "Planto a rosa na frente ou nos fundos?", "Na frente, que pega sol."),
+    chat("luz", memoria, 1, "Posso ligar a energia?", "", { item: { espera: "permissao", campos: null } }),
+    { ...chat("prazo", frente(60, "+Rotinas", "roxo"), 3, "Compro a tinta hoje?", "Sim, 3 latas."), prazo: dia(1) },
+    { ...chat("fila", obra, 3, "Item da fila", ""), origem: "fila" }, { ...chat("adiada", obra, 3, "Adiada", ""), marca: "depois" },
+  ];
+  window.abertos = []; window.pedidos = []; window.copiado = null; window.chega = {}; window.falha = {};
+  window.reler = (itens) => { if (itens) window.lidas = itens; app.decisoes = { itens: window.lidas }; };
+  window.loadDecisions = async () => { window.reler(); };
+  window.chatRequest = (caminho, corpo) => new Promise((sim, nao) => { window.pedidos.push([caminho, corpo ?? null]); const chave = decodeURIComponent(caminho.split("/").pop()); window.chega[chave] = (texto) => sim({ chave, texto }); window.falha[chave] = (erro) => nao(new Error(erro)); });
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (texto) => { if (window.semCopia) throw new Error("negado"); window.copiado = texto; } } });
+  document.addEventListener("click", (e) => { const link = e.target.closest?.("a[href^='claude:']"); if (link) { e.preventDefault(); window.abertos.push(link.getAttribute("href")); } }, true);
+  window.reler();
+})()"""
+NO = "#pn-decisoes "
+NOMES = "[...document.querySelectorAll('.dc-item')].map((item) => item.querySelector('.dc-quem').innerText.replace(/\\s+/g, ' ').trim())"
+FIM = "document.getAnimations().every((item) => item.playState !== 'running' || item.effect.getTiming().iterations === Infinity)"
+
+
+@unittest.skipUnless(encontrar(), "Chrome, Edge ou Chromium não encontrado; aponte YABOOK_NAVEGADOR")
+class PainelDecisoesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.web = Navegador()
+        cls.addClassCleanup(cls.web.fechar)
+
+    def setUp(self):
+        base = Exemplo()
+        self.base = base.__enter__()
+        self.addCleanup(base.__exit__, None, None, None)
+        self.addCleanup(self.web.abrir, "about:blank")
+        self.web.erros.clear()
+        self.web.tamanho(1440)
+        self.web.abrir(self.base.url)
+        self.preparar()
+        self.abrir_painel()
+        self.web.esperar("document.querySelectorAll('.dc-item').length === 5", "a lista aparecer")
+
+    def tearDown(self):
+        if not self._outcome.success:
+            destino = Path(os.environ.get("YABOOK_TELAS_IMAGENS") or tempfile.mkdtemp(prefix="yabook-telas-falha-")) / (self._testMethodName + ".png")
+            self.web.imagem(destino)
+            print("\nImagem da falha: %s" % destino)
+        else:
+            self.assertEqual(self.web.erros, [], "o navegador registrou erros")
+
+    def preparar(self):
+        self.web.ver("Trocar a vitrine")
+        self.web.esperar("app.decisoes && !app.decisoesCarregando", "a primeira leitura do servidor")  # senão ela chega depois e troca as inventadas
+        self.web.js(DECISOES)
+
+    def abrir_painel(self):
+        self.web.clicar(".pn-atalho", "Decisões")
+        self.web.esperar("!document.getElementById('pn-decisoes').hidden", "o painel abrir")
+
+    def abrir(self, chave):
+        self.web.clicar(".dc-item[data-chave=%s] .dc-alvo" % chave)
+        self.assentar()
+
+    def assentar(self):
+        self.web.esperar(FIM, "o movimento terminar")
+
+    def reler(self, troca=""):
+        """A leitura nova chega com outros objetos, como a do servidor."""
+        self.web.js("window.reler(JSON.parse(JSON.stringify(window.lidas))%s)" % troca)
+        self.web.js("new Promise((fim) => setTimeout(fim, 1200))")  # a conferência é de um em um segundo
+
+    def largura(self, largura, altura=640):
+        self.web.js("(() => { const mesa = JSON.parse(localStorage['yabook.mesa']); Object.assign(mesa.p.decisoes, { l: %d, a: %d, x: 300, y: 60 }); localStorage['yabook.mesa'] = JSON.stringify(mesa); })()" % (largura, altura))
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url)
+        self.preparar()
+        self.web.js("Paineis.mesa.fechar('decisoes'); Paineis.mesa.abrir('decisoes')")
+        self.web.esperar("document.querySelectorAll('.dc-item').length === 5", "a lista aparecer")
+
+    # Lista
+    def test_ordem_contagem_e_uma_entrada_por_coordenador(self):
+        self.assertEqual(self.web.js(NOMES), ["Rotinas até amanhã", "Docs 3 dias", "Tasks 1 dia +1", "Design 5 h", "IA Pede permissão"])
+        self.assertEqual(self.web.texto("#pn-decisoes .pn-nome"), "Decisões 6")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.dc-quem .forte')].map((item) => item.innerText)"), ["até amanhã"])
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.dc-item')].map((item) => Boolean(item.querySelector('.dc-bt')))"), [True, True, True, True, False])
+        self.assertEqual(self.web.js("document.querySelectorAll('.dc-item .ap-pausa').length"), 1)
+        self.assertEqual(self.web.js("[...document.querySelectorAll('#pn-decisoes .dc button')].filter((botao) => !botao.dataset.a).length"), 0)
+
+    def test_confidencial_bloqueada_nao_aparece(self):
+        self.web.js("app.estado = { ...app.estado, tarefas: [...app.estado.tarefas, { id: 'c12', titulo: 'x', confidencial: 'bloqueado' }] }; window.reler()")
+        self.web.esperar("document.querySelectorAll('.dc-item').length === 5 && !document.querySelector('.dc-item[data-chave=piso]')", "a decisão sumir")
+        self.assertNotIn("piso", self.web.js("document.getElementById('pn-decisoes').textContent").lower())
+        self.assertEqual(self.web.texto("#pn-decisoes .pn-nome"), "Decisões 5")
+        self.web.js("app.estado = { ...app.estado, tarefas: app.estado.tarefas.map((item) => ({ ...item, confidencial: item.id === 'c12' ? 'disponivel' : item.confidencial })) }")
+        self.web.esperar("document.querySelector('.dc-item[data-chave=piso]')", "a disponível voltar")
+        self.web.js("app.estado = { ...app.estado, mapa_ocultos: ['c12'] }")
+        self.web.esperar("!document.querySelector('.dc-item[data-chave=piso]')", "a da empresa sumir")
+
+    def test_apontar_para_responder_mostra_a_resposta(self):
+        x, y = self.web._ponto(".dc-item[data-chave=muda] .dc-bt", None)
+        self.web._mouse("mouseMoved", x, y)
+        opaco = "['.dc-q', '.dc-rec'].map((alvo) => getComputedStyle(document.querySelector('.dc-item[data-chave=muda] ' + alvo)).opacity)"
+        self.web.esperar("%s.join() === '0,1'" % opaco, "a resposta no lugar da pergunta")
+
+    def test_teclado_anda_na_lista_abre_e_volta_para_o_mesmo_item(self):
+        self.web.js("document.querySelector('.dc-alvo').focus()")
+        for tecla in ("End", "ArrowUp", "ArrowUp"):
+            self.web.tecla(tecla)
+        self.assertEqual(self.web.js("document.activeElement.dataset.foco"), "apiso")
+        self.web.tecla("Enter")
+        self.assentar()
+        self.assertEqual(self.web.js("[document.activeElement.tagName, document.activeElement.innerText, document.querySelector('.dc-lista').inert]"), ["H2", "Troco o piso antes da pintura?", True])
+        self.web.tecla("Escape")
+        self.web.esperar("document.querySelector('.dc-uma').hidden", "a decisão fechar")
+        self.assertEqual(self.web.js("[document.activeElement.dataset.foco, document.getElementById('pn-decisoes').hidden]"), ["apiso", False])
+
+    # Decisão aberta
+    def test_aberta_mostra_os_campos_e_as_outras_do_coordenador(self):
+        self.abrir("piso")
+        self.assertRegex(self.web.texto(".dc-uma"), r"^Tasks Espera há 1 dia Trocar Troco o piso antes da pintura\? Recomendado Sim, o piso vem antes\. Responder com o recomendado"
+                         r" Se sim A pintura começa na quinta\. Se não O rodapé precisa ser refeito depois\. Resposta inteira Buscando O piso novo solta pó\. Trocar o piso @12 Tasks também pergunta Uso o rodapé branco\?$")
+        self.web.clicar(".dc-tambem button")
+        self.assentar()
+        self.assertEqual(self.web.texto(".dc-uma h2"), "Uso o rodapé branco?")
+        self.assertEqual(self.web.texto(".dc-resolve"), "Responder no chat")
+
+    def test_resposta_atrasada_nunca_aparece_na_decisao_errada(self):
+        self.abrir("muda")
+        self.web.clicar(".dc-trocar")
+        self.web.clicar(".pn-troca button", "Design")
+        self.assentar()
+        self.assertEqual(self.web.texto(".dc-uma h2"), "Pinto a sala de azul?")
+        self.web.js("window.chega.muda('A rosa fica na frente.')")
+        self.web.js("new Promise((fim) => setTimeout(fim, 100))")
+        self.assertNotIn("rosa", self.web.texto(".dc-uma"))
+        self.web.ver("Buscando", ".dc-resposta")
+        self.web.js("window.chega.cor('O azul claro abre a sala.')")
+        self.web.ver("O azul claro abre a sala.", ".dc-resposta")
+        self.web.clicar(".dc-trocar")
+        self.web.clicar(".pn-troca button", "Docs")
+        self.web.ver("A rosa fica na frente.", ".dc-resposta")
+        self.assertEqual(self.web.js("window.pedidos.map(([caminho]) => caminho)"), ["/api/decisoes/muda", "/api/decisoes/cor"])
+
+    def test_nao_carregou_tenta_de_novo_e_responder_segue_funcionando(self):
+        self.abrir("muda")
+        self.web.js("window.falha.muda('sem rede')")
+        self.web.ver("Não carregou. Você já pode responder com o que está acima.", ".dc-resposta")
+        self.web.clicar(".dc-resposta button", "Tentar de novo")
+        self.web.ver("Buscando", ".dc-resposta")
+        self.web.js("window.falha.muda('Conteúdo da empresa: abra no computador do trabalho')")
+        self.web.ver("abra no computador do trabalho", ".dc-resposta")
+        self.assertEqual(self.web.js("document.querySelectorAll('.dc-resposta button').length"), 0)
+        self.web.clicar(".dc-resolve button", "Responder com o recomendado")
+        self.web.ver("Copiada", ".dc-resolve")
+
+    def test_decisao_respondida_em_outro_lugar_enquanto_aberta(self):
+        self.abrir("muda")
+        self.reler(".filter((item) => item.chave !== 'muda')")
+        self.web.ver("Já não espera por você.", ".dc-resolve")
+        self.assertEqual(self.web.texto(".dc-uma h2"), "Planto a rosa na frente ou nos fundos?")
+        self.assertEqual(self.web.js("document.querySelectorAll('.dc-resolve button').length"), 0)
+        self.assertEqual(self.web.texto("#pn-decisoes .pn-nome"), "Decisões 5")
+        self.web.clicar(".dc-pe button", "Ver as outras")
+        self.web.esperar("document.querySelector('.dc-uma').hidden && document.querySelectorAll('.dc-item').length === 4", "a lista sem ela")
+
+    def test_atualizar_nao_perde_texto_foco_nem_rolagem(self):
+        self.web.js("window.lidas[3].campos.sobre = 'O sol bate de manhã.'; window.reler()")
+        self.abrir("muda")
+        self.web.js("window.chega.muda('Linha comprida.\\n\\n'.repeat(40))")
+        self.web.clicar(".dc-ler button")
+        self.assentar()
+        self.web.js("(() => { document.querySelector('.dc-rola').scrollTop = 300; const faixa = document.createRange(); faixa.selectNodeContents(document.querySelector('.dc-texto p')); getSelection().removeAllRanges(); getSelection().addRange(faixa); })()")
+        self.web.js("document.querySelector('.dc-ler button').focus({ preventScroll: true })")
+        self.reler()
+        self.assertEqual(self.web.js("[document.querySelector('.dc-rola').scrollTop, document.activeElement.dataset.foco, String(getSelection()).trim()]"), [300, "inteira", "Linha comprida."])
+        # O que se digita fora do painel também fica: a leitura nova não redesenha a página.
+        self.web.escrever("#filtro", "vitrine")
+        self.reler(".slice(1)")
+        self.assertEqual(self.web.js("[document.activeElement.id, document.getElementById('filtro').value]"), ["filtro", "vitrine"])
+        self.web.js("Paineis.mesa.painel({ id: 'outro', nome: 'Outro', montar(no) { no.append(no.ownerDocument.createElement('textarea')); } }); Paineis.mesa.abrir('outro')")
+        self.web.clicar("#pn-outro textarea")
+        self.web.chamar("Input.insertText", text="rascunho")
+        self.reler(".slice(1)")
+        self.assertEqual(self.web.js("[document.activeElement.tagName, document.activeElement.value]"), ["TEXTAREA", "rascunho"])
+
+    def test_html_no_texto_nao_vira_codigo(self):
+        mau = "<img src=x onerror='window.invadiu = 1'><script>window.invadiu = 1</script>"
+        self.web.js("(() => { const mau = %s; window.lidas = window.lidas.map((item) => (item.chave !== 'piso' ? item : { ...item, texto: mau, recomendacao: mau, nome: mau, tarefa_titulo: mau, frente: { ...item.frente, nome: mau }, campos: { pergunta: mau, recomendacao: mau, se_sim: mau, se_nao: mau, sobre: mau } })); window.reler(); })()" % json.dumps(mau))
+        self.web.ver("<img src=x", ".dc-lista")
+        self.abrir("piso")
+        self.web.js("window.chega.piso(%s)" % json.dumps(mau + "\n\n[clique](javascript:window.invadiu=1)"))
+        self.web.ver("clique", ".dc-texto")
+        self.web.clicar(".dc-trocar")
+        self.web.ver("<img src=x", "#pn-decisoes .pn-troca")
+        self.assertEqual(self.web.js("[document.querySelectorAll('#pn-decisoes :is(img, script, .dc-texto a)').length, window.invadiu ?? null]"), [0, None])
+
+    # Responder
+    def test_responder_so_copia_e_abre_o_chat(self):
+        self.web.clicar(".dc-item[data-chave=muda] .dc-bt")
+        self.web.ver("Copiada", ".dc-item[data-chave=muda]")
+        self.web.ver("Cole no chat com Ctrl+V.", ".dc-item[data-chave=muda]")
+        self.assertEqual(self.web.js("[window.copiado, window.abertos, window.pedidos]"), ["Na frente, que pega sol.", ["claude://exemplo/muda"], []])
+        self.abrir("piso")
+        abaixo = "document.querySelector('.dc-resposta').getBoundingClientRect().top"
+        antes = self.web.js(abaixo)
+        self.web.clicar(".dc-resolve button")
+        self.web.ver("Copiada. Cole no chat com Ctrl+V", ".dc-resolve")
+        self.assertEqual(self.web.js(abaixo), antes)
+        self.assertEqual(self.web.js("[window.copiado, window.abertos.length, document.activeElement.innerText]"), ["Sim, o piso vem antes.", 2, "Abrir o chat"])
+        self.web.clicar(".dc-pe a", "Abrir o chat")
+        self.assertEqual(self.web.js("[window.abertos.length, window.pedidos.filter(([, corpo]) => corpo).length]"), [3, 0])
+
+    def test_nao_copiou_avisa_e_nao_tira_a_pessoa_da_tela(self):
+        self.web.js("window.semCopia = true")
+        self.abrir("muda")
+        self.web.clicar(".dc-resolve button")
+        self.web.ver("Não copiou. Copie o texto acima.", ".dc-resolve")
+        self.assertEqual(self.web.js("window.abertos"), [])
+        self.web.ver("Abrir o chat", ".dc-pe")
+
+    def test_chat_de_terminal_nao_apaga_o_que_foi_copiado(self):
+        self.web.js("window.lidas[3].link = null")
+        self.reler()
+        self.web.js("window.chatRequest = async (caminho, corpo) => { window.pedidos.push([caminho, corpo]); return { modo: 'comando', texto: 'claude --resume x' }; }")
+        self.web.clicar(".dc-item[data-chave=muda] .dc-bt")
+        self.web.esperar("window.pedidos.length === 1", "o pedido para abrir")
+        self.assertEqual(self.web.js("[window.copiado, window.pedidos[0][1].acao]"), ["Na frente, que pega sol.", "abrir"])
+
+    def test_toque_mostra_antes_de_copiar(self):
+        toque = "document.querySelector('.dc-item[data-chave=muda] .dc-bt').dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, pointerType: 'touch' }))"
+        self.web.js(toque)
+        self.assertEqual(self.web.js("[document.querySelector('.dc-item[data-chave=muda] .dc-bt').innerText, window.copiado]"), ["Copiar", None])
+        self.web.js(toque)
+        self.web.esperar("window.copiado === 'Na frente, que pega sol.'", "o segundo toque copiar")
+
+    # Trocar
+    def test_trocar_com_mouse_e_teclado(self):
+        self.abrir("muda")
+        x, y = self.web._ponto(".dc-trocar", None)
+        self.web._mouse("mouseMoved", x, y)
+        self.web.esperar("!document.querySelector('#pn-decisoes .pn-troca').hidden", "abrir com o mouse")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.pn-troca button')].map((item) => item.querySelector(':scope > span:not(.dc-ag)').firstChild.data + ' ' + item.getAttribute('aria-checked'))"),
+                         ["Rotinas false", "Docs true", "Tasks false", "Design false", "IA false"])
+        self.web._mouse("mouseMoved", 300, 500)
+        self.web.esperar("document.querySelector('#pn-decisoes .pn-troca').hidden", "fechar sozinha")
+        self.web.js("document.querySelector('.dc-trocar').focus()")
+        for tecla in ("Enter", "End", "Enter"):
+            self.web.tecla(tecla)
+        self.assentar()
+        self.assertEqual(self.web.js("[document.querySelector('.dc-uma h2').innerText, document.activeElement.className]"), ["Posso ligar a energia?", "dc-trocar"])
+        self.web.ver("Pede permissão", ".dc-cab")
+        self.assertEqual(self.web.js("document.querySelectorAll('.dc-cab .ap-pausa, .dc-resposta').length"), 1)
+
+    # Uma, nenhuma, sem leitura
+    def test_uma_ja_nasce_aberta_e_nenhuma_diz_isso(self):
+        self.web.js("window.reler(window.lidas.filter((item) => item.chave === 'muda')); Paineis.mesa.fechar('decisoes')")
+        self.abrir_painel()
+        self.web.ver("Planto a rosa", ".dc-uma")
+        self.assertEqual(self.web.js("document.querySelectorAll('.dc-trocar, .dc-recolhe').length"), 0)
+        self.web.js("document.querySelector('.dc-uma h2').focus()")
+        self.web.tecla("Escape")  # não há lista para voltar: Esc fecha o painel
+        self.assertTrue(self.web.js("document.getElementById('pn-decisoes').hidden"))
+        self.web.js("window.reler([])")
+        self.abrir_painel()
+        self.web.ver("Nenhuma decisão esperando você", ".dc-vazio")
+        self.assertEqual(self.web.texto("#pn-decisoes .pn-nome"), "Decisões")
+
+    def test_sem_leitura_nao_diz_que_nao_ha_decisao(self):
+        self.web.js("window.loadDecisions = async () => { app.decisoes = { itens: [], erro: 'sem rede' }; }; app.decisoes = null; Paineis.mesa.fechar('decisoes')")
+        self.abrir_painel()
+        self.web.ver("As decisões não foram lidas.", ".dc-vazio")
+        self.web.js("window.loadDecisions = async () => window.reler()")
+        self.web.clicar(".dc-vazio button", "Tentar de novo")
+        self.web.esperar("document.querySelectorAll('.dc-item').length === 5", "a lista voltar")
+
+    # Larguras, alturas e textos longos
+    def test_cada_largura_e_altura_sem_corte_nem_vazamento(self):
+        vaza = """(() => { const raiz = document.querySelector('.dc'), limite = raiz.getBoundingClientRect(); return [...raiz.querySelectorAll('.dc-uma:not([hidden]) *, .dc-lista *')].filter((no) => { const r = no.getBoundingClientRect(); return r.width && !no.closest('svg, .dc-lista[inert]') && (r.left < limite.left - 1 || r.right > limite.right + 1); }).map((no) => no.className || no.tagName); })()"""
+        for largura, altura, classe, nivel in ((340, 430, "est", "nv-uma"), (400, 640, "est", "nv-duas"), (560, 760, "med", "nv-rec"), (760, 640, "amp", "nv-rec"), (1050, 430, "amp", "nv-rec")):
+            with self.subTest(largura=largura):
+                self.largura(largura, altura)
+                self.assertEqual(self.web.js("[document.querySelector('.dc').className, document.querySelector('.dc-lista').classList.contains('%s'), %s]" % (nivel, vaza)), ["dc " + classe, True, []])
+                self.web.js("document.querySelector('.dc-item[data-chave=piso] .dc-alvo').click()")
+                self.assentar()
+                self.web.js("window.chega.piso('Uma frase com o motivo da troca do piso e o que muda na pintura. '.repeat(30))")
+                self.web.ver("Ler inteira", ".dc-resposta")
+                self.assertEqual(self.web.js(vaza), [])
+                self.assertEqual(self.web.js("(() => { const texto = document.querySelector('.dc-texto').getBoundingClientRect(), ler = document.querySelector('.dc-ler').getBoundingClientRect(); return [texto.bottom <= ler.top + 1, Math.abs(texto.height / 22.5 - Math.round(texto.height / 22.5)) < 0.05]; })()"), [True, True])
+
+    def test_mais_rola_e_some_no_fim(self):
+        self.largura(340, 300)
+        self.assertEqual(self.web.js("getComputedStyle(document.querySelector('.dc-mais')).visibility"), "visible")
+        self.web.clicar(".dc-mais")
+        self.web.esperar("document.querySelector('.dc-lista').scrollTop > 60", "a lista rolar")
+        self.web.js("document.querySelector('.dc-lista').scrollTop = 9999")
+        self.web.esperar("getComputedStyle(document.querySelector('.dc-mais')).visibility === 'hidden'", "o botão sumir no fim")
+
+    def test_pergunta_adivinhada_longa_da_lugar_ao_titulo(self):
+        longa = "Qual das opções fica melhor para a sala? " * 6
+        self.web.js("(() => { const longa = %s; Object.assign(window.lidas[3], { texto: longa, campos: null }); Object.assign(window.lidas[1], { texto: longa, campos: null }); window.reler(); })()" % json.dumps(longa))
+        self.web.ver("Conversa muda", ".dc-lista")
+        self.web.ver("Trocar o piso", ".dc-lista")
+        self.web.js("Object.assign(window.lidas[3], { nome: '%56 · +Docs', resumo: 'Qual delas fica?' }); window.reler()")
+        self.web.ver("Qual delas fica?", ".dc-item[data-chave=muda]")  # o nome do coordenador não diz do que se trata
+        self.abrir("muda")
+        self.assertEqual(self.web.js("[document.querySelectorAll('.dc-uma h2 span').length, getComputedStyle(document.querySelector('.dc-uma h2')).fontSize]"), [6, "16.5px"])
+
+    def test_pesos_de_letra_valem_sobre_a_regra_geral(self):
+        self.abrir("piso")
+        pesos = {".dc-quem b": "600", ".dc-item .dc-q": "500", ".dc-bt": "500", ".dc-uma h2": "600", ".dc-cab-t b": "600", ".dc-resolve .botao.primario": "600", ".dc-trocar": "500", ".dc-bloco > span": "500", ".dc-seja b": "600", ".dc-seja span": "400", ".dc-resposta h3": "600", ".pn-conta": "500"}
+        self.assertEqual(self.web.js("Object.fromEntries(%s.map((alvo) => [alvo, getComputedStyle(document.querySelector('#pn-decisoes ' + alvo)).fontWeight]))" % json.dumps(list(pesos))), pesos)
+
+    def test_fechado_nao_pede_nada(self):
+        self.web.clicar("#pn-decisoes [data-fechar]")
+        self.web.js("window.lidas = window.lidas.slice(0, 1); window.reler(); document.querySelector('.dc-lista').dataset.antes = document.querySelectorAll('.dc-item').length")
+        self.web.js("new Promise((fim) => setTimeout(fim, 1300))")
+        self.assertEqual(self.web.js("[document.querySelectorAll('.dc-item').length, window.pedidos.length]"), [5, 0])
+
+
+if __name__ == "__main__":
+    unittest.main()

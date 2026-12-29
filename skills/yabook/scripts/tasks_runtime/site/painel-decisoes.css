@@ -1,0 +1,111 @@
+/* Painel Decisões do Tasks (@1131). Só as cores do tema, que estão no app.css; a moldura e as peças comuns, no paineis.css.
+   `est`, `med` e `amp` seguem a largura do painel, nunca a da janela. */
+.dc { --t2: light-dark(color-mix(in oklab, var(--tema-texto) 82%, var(--tema-pagina)), color-mix(in oklab, var(--tema-texto) 76%, var(--tema-pagina)));
+  --t3: light-dark(color-mix(in oklab, var(--tema-texto) 74%, var(--tema-pagina)), color-mix(in oklab, var(--tema-texto) 62%, var(--tema-pagina)));
+  --fio-f: color-mix(in oklab, var(--tema-texto) 26%, transparent);
+  --peca: light-dark(var(--tema-card), color-mix(in oklab, var(--tema-texto) 10%, var(--tema-pagina)));
+  --peca-h: light-dark(color-mix(in oklab, var(--tema-acento) 7%, var(--tema-card)), color-mix(in oklab, var(--tema-texto) 17%, var(--tema-pagina)));
+  --peca-fio: inset 0 0 0 1px color-mix(in oklab, var(--tema-texto) 11%, transparent);
+  --bloco: light-dark(var(--tema-card), color-mix(in oklab, var(--tema-pagina) 62%, var(--tema-plano)));
+  --tom: color-mix(in oklab, var(--tema-texto) 9%, transparent); --tom-h: color-mix(in oklab, var(--tema-texto) 17%, transparent);
+  --pede: light-dark(color-mix(in oklab, rgb(var(--c-orange)) 62%, var(--tema-texto)), rgb(var(--c-orange)));
+  --certo: light-dark(color-mix(in oklab, rgb(var(--c-green)) 62%, var(--tema-texto)), rgb(var(--c-green)));
+  --px: 15px; position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0 10px 6px; font-size: 14px; line-height: 1.5; }
+.dc :is(h2, h3, p) { margin: 0; letter-spacing: normal; }
+.dc :where(button:not(.botao)) { padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
+.dc .botao { min-height: 34px; padding: 0 12px; border: 0; border-radius: 9px; background: color-mix(in oklab, var(--tema-texto) 11%, transparent); color: var(--texto); font-size: 13px; font-weight: 500 !important; }
+.dc .botao:hover { background: color-mix(in oklab, var(--tema-texto) 19%, transparent); }
+.dc .botao.primario { width: 100%; min-height: 42px; border-radius: 10px; background: var(--tema-plano-acao); color: var(--tema-plano-acao-texto); font-size: 14px; font-weight: 600 !important; }
+.dc .botao.primario:hover { background: var(--tema-plano-acao-hover); }
+.dc .botao.discreto { background: none; color: var(--t2); }
+.dc .botao.discreto:hover { background: var(--tom); color: var(--texto); }
+.dc-i { display: inline-flex; flex: none; } .dc-i svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.dc-area { position: relative; flex: 1; min-height: 0; } .dc-area > * { position: absolute; inset: 0; }
+.dc-ag { position: relative; display: block; flex: none; line-height: 0; }
+.dc .ap-pausa { right: -4px; bottom: 3px; width: 16px; height: 16px; box-shadow: 0 0 0 2.5px var(--fundo); } .dc .ap-pausa::before { inset: 5px 5.5px; }
+.dc-ok { display: inline-flex; align-items: center; gap: 7px; color: var(--certo); }
+.dc .pede { color: var(--pede); }
+
+/* A lista: o mesmo peso para cada uma. Na primeira, só o tempo fica mais forte. */
+.dc-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); align-content: start; gap: 8px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
+.dc-item { --fundo: var(--peca); position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: start; column-gap: 12px; padding: 11px 12px 13px; border-radius: 12px; background: var(--fundo); box-shadow: var(--peca-fio); }
+.dc-item:hover { --fundo: var(--peca-h); } .dc-item:hover :is(.dc-quem small:not(.forte, .pede), .dc-rec span) { color: var(--t2); }
+.dc-item > :not(.dc-alvo, .dc-lado) { pointer-events: none; }
+.dc .dc-alvo { position: absolute; inset: 0; border-radius: inherit; } .dc-alvo:focus-visible { outline-width: 2px; outline-offset: -2px; }
+.dc-item .dc-ag { grid-row: 1 / 4; align-self: start; margin-top: 3px; }
+.dc-quem { display: flex; align-items: baseline; gap: 7px; min-width: 0; overflow: hidden; line-height: 28px; white-space: nowrap; }
+.dc-quem b { overflow: hidden; font-size: 13px; font-weight: 600 !important; text-overflow: ellipsis; }
+.dc-quem small { flex: none; color: var(--t3); font-size: 12.5px; font-variant-numeric: tabular-nums; } .dc-quem .forte { color: var(--texto); font-weight: 600 !important; }
+.dc-lado { position: relative; display: flex; align-items: center; height: 28px; color: var(--t3); font-size: 13px; pointer-events: none; }
+.dc .dc-bt { height: 28px; padding: 0 11px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--fio-f); color: var(--texto); font-size: 12.5px; font-weight: 500 !important; pointer-events: auto; }
+.dc .dc-bt:hover { background: var(--tema-plano-acao); box-shadow: inset 0 0 0 1px var(--tema-plano-acao-fio, transparent); color: var(--tema-plano-acao-texto); }
+.dc-item > p { display: -webkit-box; grid-column: 2 / -1; overflow: hidden; font-size: 15px; font-weight: 500 !important; line-height: 21px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; text-wrap: pretty; }
+/* Ao apontar para Responder, o que vai ser copiado aparece no lugar da pergunta. */
+.dc-item > .dc-q { grid-row: 2; transition: opacity .15s; } .nv-duas .dc-q { min-height: 42px; }
+.dc-item > .dc-rec { grid-row: 2; opacity: 0; transition: opacity .15s; } .dc-rec span { color: var(--t3); }
+.dc-item:is(.ve, :has(.dc-bt:hover, .dc-bt:focus-visible)) > .dc-rec { opacity: 1; } .dc-item:is(.ve, :has(.dc-bt:hover, .dc-bt:focus-visible)) > .dc-q { opacity: 0; }
+.dc-lista:not(.nv-rec) .dc-rec.sem, .nv-uma .dc-rec span { display: none; }
+.dc-lista.nv-uma { gap: 6px; } .nv-uma .dc-item { padding-block: 6px 9px; } .nv-uma .dc-item > p { -webkit-line-clamp: 1; } .nv-uma .dc-item.ve > .dc-rec { -webkit-line-clamp: 3; } .nv-uma .pn-forma { --l: 36px !important; }
+.nv-rec .dc-item > .dc-q { opacity: 1; } .amp .nv-rec .dc-q { min-height: 42px; }
+.nv-rec .dc-item > .dc-rec { grid-row: 3; margin-top: 4px; opacity: 1; color: var(--t2); font-size: 13.5px; font-weight: 400 !important; line-height: 19px; }
+.sobra-um .dc-item:last-child { grid-column: 1 / -1; } .dc .sobra-um .dc-item:last-child > .dc-q { min-height: 0; }
+
+/* Uma aberta: ocupa o painel inteiro. */
+.dc-uma { z-index: 2; display: flex; flex-direction: column; background: var(--chao); }
+.dc:is(.med, .amp) { --px: 23px; }
+.dc-cab { --fundo: var(--tema-plano); display: flex; flex: none; align-items: center; gap: 8px; padding: 12px 12px 8px var(--px); border: 1px solid var(--tema-plano-fio); border-bottom: 0; border-radius: 14px 14px 0 0; background: var(--tema-plano); }
+.dc:is(.med, .amp) .dc-cab { padding-right: var(--px); }
+.dc-cab-t { display: grid; flex: 1; min-width: 0; margin-left: 8px; } .dc-cab-t > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-cab-t b { font-size: 14px; font-weight: 600 !important; line-height: 20px; } .dc-cab-t small { color: var(--t2); font-size: 12.5px; line-height: 17px; }
+.dc .dc-trocar { position: relative; display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px; border-radius: 9px; background: var(--tom); font-size: 13px; font-weight: 500 !important; }
+.dc .dc-trocar:is(:hover, [aria-expanded="true"]), .dc .dc-recolhe:hover { background: var(--tom-h); }
+.dc-quadros { display: grid; grid-template-columns: 5px 5px; gap: 2px; } .dc-quadros i { width: 5px; height: 5px; border-radius: 1.5px; background: currentColor; }
+.dc .dc-recolhe { display: grid; flex: none; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--tom); } .dc-recolhe svg { rotate: -90deg; }
+.dc-rola { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
+.dc-pg { display: flex; flex-direction: column; min-height: 100%; }
+.dc-principal { flex: none; padding: 4px var(--px) 8px; border: 1px solid var(--tema-plano-fio); border-top: 0; border-radius: 0 0 14px 14px; background: var(--tema-plano); }
+.dc-principal h2 { font-size: var(--fq); font-weight: 600 !important; letter-spacing: -.017em; line-height: 1.28; overflow-wrap: anywhere; text-wrap: pretty; } .dc h2:focus-visible, .dc-resposta:focus-visible { outline: none; }
+.dc-principal h2.longa { font-weight: 500 !important; letter-spacing: 0; line-height: 1.5; } .longa span { display: block; font-weight: 500 !important; } .longa span + span { margin-top: 12px; }
+.dc-resolve { display: grid; align-content: start; gap: 8px; margin-top: 16px; }
+.dc-bloco { padding: 12px; border-radius: 12px 12px 12px 3px; background: var(--bloco); }
+.dc-bloco small { display: block; color: var(--t2); font-size: 12.5px; line-height: 18px; } .dc-bloco > span { display: block; font-size: 15px; font-weight: 500 !important; letter-spacing: -.012em; line-height: 22px; overflow-wrap: anywhere; text-wrap: pretty; }
+.dc .dc-feito { display: flex; align-items: center; min-height: 42px; font-size: 14px; } .dc-feito, .dc-feito span { font-weight: 500 !important; }
+.dc-pe { display: flex; margin-top: 4px; } .dc-pe.reserva { min-height: 34px; } .dc-pe .botao { flex: 1; }
+.dc-ladob { display: grid; flex: none; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 8px; }
+.dc-seja { display: grid; grid-template-columns: 58px minmax(0, 1fr); padding: 12px 16px; border-radius: 12px; background: var(--peca); box-shadow: var(--peca-fio); color: var(--t2); font-size: 14px; line-height: 21px; overflow-wrap: anywhere; text-wrap: pretty; } .dc-seja b { color: var(--texto); font-weight: 600 !important; }
+.dc-sobre { max-width: 74ch; color: var(--t2); font-size: 14px; line-height: 21px; overflow-wrap: anywhere; text-wrap: pretty; } .dc-ladob .dc-sobre { padding: 4px 16px; }
+
+/* A resposta inteira tem o lugar reservado antes de chegar: nada se move. */
+.dc-resposta { display: flex; flex: 1 0 158px; flex-direction: column; min-height: 0; margin-top: 8px; padding: 4px 16px 8px; border-radius: 12px; background: var(--peca); box-shadow: var(--peca-fio); } .dc-resposta.inteira { flex: 1 0 auto; }
+.dc-resposta h3 { display: flex; flex: none; align-items: center; justify-content: space-between; min-height: 38px; font-size: 13.5px; font-weight: 600 !important; } .dc-resposta h3 small { color: var(--t3); font-size: 12.5px; }
+.dc-texto { max-width: 74ch; color: var(--t2); font-size: 14px; line-height: 22.5px; overflow-wrap: anywhere; } .dc-texto.corta { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: var(--n); }
+.dc-texto > * + * { margin-top: 12px !important; } .dc-texto :is(h3, h4, h5, h6) { display: block; min-height: 0; font-size: 14px; line-height: 22.5px; } .dc-texto :is(ul, ol) { margin: 0; padding-left: 20px; } .dc-texto pre { overflow-x: auto; } .dc-texto :is(strong, b) { color: var(--texto); font-weight: 600 !important; }
+.dc-ler { display: flex; flex: 1 0 auto; align-items: end; min-height: 38px; } .dc-ler .botao { margin-left: -12px; color: var(--texto); } .inteira .dc-ler svg { rotate: 180deg; }
+.dc-linhas { display: grid; align-content: start; gap: 12px; max-width: 74ch; padding: 8px 0; } .dc-linhas i { height: 9px; border-radius: 5px; background: color-mix(in oklab, var(--tema-texto) 25%, var(--tema-pagina)); animation: dc-respira 1.3s ease-in-out infinite alternate; } .dc-linhas i:nth-child(2) { width: 88%; } .dc-linhas i:nth-child(3) { width: 58%; }
+@keyframes dc-respira { from { opacity: .45; } }
+.dc-falha { display: grid; align-content: start; justify-items: start; gap: 12px; color: var(--t2); line-height: 21px; }
+.dc-fim { display: grid; flex: none; gap: 8px; padding: 12px 16px 16px; }
+.dc .dc-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; margin: 0 -8px; padding: 0 8px; border-radius: 9px; } .dc-card b { font-size: 13.5px; font-weight: 600 !important; } .dc-card span { color: var(--t3); font-size: 12.5px; }
+.dc .dc-card:hover, .dc .dc-tambem button:hover { background: var(--peca-h); }
+.dc-tambem p { color: var(--t3); font-size: 12.5px; } .dc .dc-tambem button { display: flex; align-items: baseline; gap: 12px; width: calc(100% + 16px); margin-inline: -8px; padding: 8px; border-radius: 8px; line-height: 20px; } .dc-tambem .dc-i { align-self: center; color: var(--t3); }
+@container painel (max-width: 379px) { .dc-cab { gap: 4px; } .dc-cab .pn-forma { --l: 38px !important; } .dc-cab-t { margin-left: 4px; } .dc .dc-trocar { padding-inline: 8px; } }
+
+/* 680 ou mais: "Se sim", "Se não" e o porquê sobem para dentro do plano, ao lado da pergunta. */
+.amp .dc-pg { display: grid; grid-template-rows: auto minmax(176px, 1fr) auto; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } .amp .dc-pg:has(.inteira) { grid-template-rows: auto auto auto; }
+.amp .dc-principal { padding-bottom: 12px; border-right: 0; border-radius: 0 0 0 14px; } .amp .dc-principal.so { grid-column: 1 / -1; border-right: 1px solid var(--tema-plano-fio); border-radius: 0 0 14px 14px; }
+.amp .dc-ladob { align-content: start; padding: 4px var(--px) 16px 4px; border: solid var(--tema-plano-fio); border-width: 0 1px 1px 0; border-radius: 0 0 14px 0; background: var(--tema-plano); } .amp .dc-seja { background: var(--bloco); box-shadow: none; } .amp .dc-ladob .dc-sobre { padding: 4px 16px 0; }
+.amp :is(.dc-resposta, .dc-fim) { grid-column: 1 / -1; }
+.dc .pn-troca small { display: -webkit-box; overflow: hidden; color: var(--t2); font-size: 12px; line-height: 16px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.dc .pn-troca button > span:not(.dc-ag) { font-size: 13px; font-weight: 600 !important; }
+.dc.amp .pn-troca { right: 10px; left: auto !important; width: 560px !important; }
+
+.dc-resto { display: flex; flex: none; justify-content: flex-end; padding-top: 6px; }
+.dc .dc-mais { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 12px; border-radius: 8px; background: var(--peca); box-shadow: var(--peca-fio); font-size: 12.5px; font-weight: 500 !important; visibility: hidden; } .dc .dc-mais:hover { background: var(--peca-h); } .dc-mais.ve { visibility: visible; }
+.dc-mais svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Nenhuma decisão, ou ainda sem leitura */
+.dc-calma { display: flex; flex-direction: column; justify-content: center; height: 100%; padding: 20px 24px; border: 1px solid var(--tema-plano-fio); border-radius: 14px; background: var(--tema-plano); }
+.dc-calma h2 { max-width: 12em; font-size: 25px; font-weight: 600 !important; letter-spacing: -.02em; line-height: 1.2; text-wrap: balance; } .dc-calma p { margin-top: 9px; color: var(--t2); } .amp .dc-calma { padding-inline: 34px; } .amp .dc-calma h2 { font-size: 30px; }
+
+@media (pointer: coarse) { .dc :is(.dc-bt, .dc-trocar, .dc-recolhe, .dc-card, .botao) { min-height: 44px; } .dc-lado { height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .dc-linhas i { animation: none; } }

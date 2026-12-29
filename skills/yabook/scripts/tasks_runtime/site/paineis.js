@@ -289,7 +289,8 @@
       const pn = el("section", { class: "pn", id: "pn-" + id, tabindex: "-1", "aria-labelledby": `pn-${id}-t`, hidden: "" }), cab = el("header", { class: "pn-cab" });
       const alca = el("button", { type: "button", class: "pn-bt pn-alca", "aria-label": `Mover ${nome}: setas movem, Enter abre as opções`, title: "Arraste o cabeçalho; no teclado, setas" }, svg(PONTOS));
       const titulo = el("h2", { class: "pn-nome", id: `pn-${id}-t` });
-      titulo.textContent = nome;
+      const conta = el("small", { class: "pn-conta" });
+      titulo.append(nome, conta);
       const grupo = el("div", { class: "pn-onde", role: "group", "aria-label": `Onde fica ${nome}` });
       const modos = Object.keys(GLIFOS).map((modo) => {
         const botao = el("button", { type: "button", "data-modo": modo, "aria-label": NOMES[modo] }, svg(GLIFOS[modo]));
@@ -310,7 +311,7 @@
       const fecharMenu = () => { menu.hidden = true; mais.setAttribute("aria-expanded", "false"); };
       const peca = { id, nome, largura, pn, corpo, alca, modos, bordas, fecharMenu };
       pecas.set(id, peca);
-      peca.conteudo = montar(corpo, { dizer }) || {};
+      peca.conteudo = montar(corpo, { dizer, contar: (total) => { conta.textContent = total ? " " + total : ""; } }) || {};
       cab.append(alca, titulo, ...(peca.conteudo.acoes || []), grupo, mais, x);
 
       function item(texto, acao, marcado) {
@@ -595,6 +596,23 @@
     const texto = semAcento(nome), desenho = (CARGOS.find(([chave]) => texto.includes(chave)) || CARGOS.at(-1))[1];
     const marca = h("span", { class: "ap-cargo" + (vivo ? " vivo" : ""), "aria-hidden": "true", ...frontColor({ cor }) });
     marca.innerHTML = `<svg viewBox="0 0 24 24">${desenho}</svg>`;
+    return marca;
+  }
+  // Só o desenho da frente, em 24 por 24, para pôr dentro do balão ou da folha.
+  const desenhoDe = (face) => { const nome = docSlug(shortFront(face.nome || "")); return FRENTES[nome] ? `<path d="${FRENTES[nome]}"/>` : agentIcon(face, 24).querySelector("svg").innerHTML; };
+
+  // Balão (Decisões) e folha (Mapa) com o desenho da frente dentro: contorno, ponta e dobra num SVG só. Alguns desenhos não
+  // têm o peso no meio da grade: CENTRO diz [x, y, escala] deles.
+  const CENTRO = { orquestrador: [12, 11.5, 1], metricas: [12.3, 12, 1.03], tasks: [12, 12, 1.05], design: [12, 12, 1.06], rotinas: [12, 12, 1.04], ia: [12, 12, 0.95], "fluxo-git": [12, 12, 0.98] };
+  const MOLDE = {
+    balao: { caixa: "0 0 40 40", x: 20, y: 16.5, s: 0.9, d: "M12 2H28A10 10 0 0 1 38 12V21A10 10 0 0 1 28 31H17.8C16.4 31 15.1 31.5 14 32.4L8.7 36.9C7.4 38 5.5 37.1 5.5 35.4V31.6C5.5 30.5 5.2 29.7 4.5 28.8C2.9 26.7 2 24 2 21V12A10 10 0 0 1 12 2Z" },
+    folha: { caixa: "0 0 40 32", x: 18.2, y: 16.6, s: 0.86, d: "M6.5 1.5H28.5L38.5 11.5V26A4.5 4.5 0 0 1 34 30.5H6.5A4.5 4.5 0 0 1 2 26V6A4.5 4.5 0 0 1 6.5 1.5Z", dobra: "M28.5 1.5V8.5A3 3 0 0 0 31.5 11.5H38.5Z" },
+  };
+  function forma(tipo, face, largura = 40) {
+    const m = MOLDE[tipo], [cx, cy, k] = CENTRO[face.papel === "orquestrador" ? "orquestrador" : docSlug(shortFront(face.nome || ""))] || [12, 12, 1], s = m.s * k, px = 40 / largura;
+    const contorno = Math.max(1.75, 1.4 * px).toFixed(2), traco = (Math.max(1.7, 1.35 * px) / s).toFixed(2);  // abaixo de 32 px o traço não afina
+    const marca = h("span", { class: "pn-forma " + tipo, "aria-hidden": "true", style: `--l:${largura}px`, ...(face.papel === "coordenador" && face.cor ? frontColor(face) : {}) });
+    marca.innerHTML = `<svg viewBox="${m.caixa}"><g class="corpo" stroke-width="${contorno}"><path d="${m.d}"/>${m.dobra ? `<path class="dobra" d="${m.dobra}"/>` : ""}</g><g class="desenho" stroke-width="${traco}" transform="translate(${m.x} ${m.y}) scale(${s.toFixed(4)}) translate(${-cx} ${-cy})">${desenhoDe(face)}</g></svg>`;
     return marca;
   }
   function icone(entrada, lado, { luz = true } = {}) {
@@ -1103,23 +1121,31 @@
   }
 
   // Ligar ---------------------------------------------------------------------------------------------------------------
+  // Cada arquivo de painel põe o seu em `conteudos`; o botão dele só existe se o arquivo existir.
+  const conteudos = [{ id: "agentes", nome: "Agentes", montar: painelAgentes, desenho: '<circle cx="8" cy="5" r="2.5"/><path d="M3 14v-1a5 5 0 0 1 10 0v1"/>' }];
+
   function ligar() {
-    const topo = document.querySelector(".projeto"), botao = h("button", { type: "button", class: "botao pn-atalho", "aria-pressed": "false", "aria-controls": "pn-agentes", title: "Painel Agentes" });
-    botao.innerHTML = svg('<circle cx="8" cy="5" r="2.5"/><path d="M3 14v-1a5 5 0 0 1 10 0v1"/>');
-    botao.append(h("span", {}, "Agentes"));
+    const topo = document.querySelector(".projeto"), botoes = new Map(conteudos.map(({ id, nome, desenho }) => {
+      const botao = h("button", { type: "button", class: "botao pn-atalho", "aria-pressed": "false", "aria-controls": "pn-" + id, title: "Painel " + nome });
+      botao.innerHTML = svg(desenho);
+      botao.append(h("span", {}, nome));
+      return [id, botao];
+    }));
     const mesa = Mesa({ camada: document.body, nav: document.querySelector(".navegacao"), area: document.querySelector(".area-trabalho"), rolagem: () => document.querySelector(".quadro"),
       alto: () => Math.max(...[topo, document.querySelector(".barra-filtro")].map((barra) => barra.getBoundingClientRect().bottom)),
       trilho: () => document.querySelector(".borda-aviso:not([hidden])"),
       porCima: () => !document.getElementById("painel").hidden || Boolean(app.visualizador || document.querySelector("dialog[open], :popover-open")),
-      aoMudar: ([agentes]) => { if (agentes) botao.setAttribute("aria-pressed", String(agentes.visivel)); } });
-    mesa.painel({ id: "agentes", nome: "Agentes", montar: painelAgentes });
-    botao.addEventListener("click", () => mesa.alternar("agentes", botao));
-    topo.querySelector(".projeto-acoes").prepend(botao);
+      aoMudar: (paineis) => paineis.forEach(({ id, visivel }) => botoes.get(id)?.setAttribute("aria-pressed", String(visivel))) });
+    for (const { id, nome, montar } of conteudos) {
+      mesa.painel({ id, nome, montar });
+      botoes.get(id).addEventListener("click", () => mesa.alternar(id, botoes.get(id)));
+    }
+    topo.querySelector(".projeto-acoes").prepend(...botoes.values());
     mesa.aplicar(false);
     return mesa;
   }
 
-  window.Paineis = { Mesa, criarTroca, painelAgentes, colunasPara, grau, tempo, ligar };
+  window.Paineis = { Mesa, criarTroca, painelAgentes, conteudos, forma, svg, colunasPara, grau, tempo, ligar };
   if (SNAPSHOT) return;  // a cópia estática não lê agentes
   document.addEventListener("DOMContentLoaded", () => {
     const pedido = new URL(location.href), escolha = pedido.searchParams.get("paineis");
