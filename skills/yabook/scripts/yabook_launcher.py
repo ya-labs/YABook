@@ -234,6 +234,26 @@ def news(current):
 
 
 # Comando ---------------------------------------------------------------------
+def python_with_tk():
+    """O Python do sistema, quando é ele que tem o Tk; quem usa pyenv ou conda costuma ter os dois. Nada é instalado."""
+    system = Path("/usr/bin/python3")
+    if os.name == "nt" or not system.exists() or system.resolve() == Path(sys.executable).resolve():
+        return None
+    check = "import sys, tkinter; sys.exit(sys.version_info < (3, 10))"
+    return None if subprocess.run([str(system), "-c", check], capture_output=True).returncode else str(system)
+
+
+def in_text(config):
+    """O que a janela mostraria, para quem não pode abri-la."""
+    lines = ["Situação deste PC:"]
+    try:
+        for item in parts(config):
+            lines.append("  %s: %s" % (item["nome"], ". ".join(filter(None, (item.get("rotulo"), item["texto"])))))
+    except (OSError, ValueError) as error:
+        lines.append("  Não deu para ler: %s" % error)
+    return "\n".join([*lines, "O Sincronizar de sempre continua funcionando. Pelo terminal: python3 %s rodar --agora" % (SCRIPTS / "yabook_pcs.py")])
+
+
 def main(argv=None):
     utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -253,13 +273,21 @@ def main(argv=None):
     try:
         from yabook_janela import Window  # só aqui: a situação é lida sem o Tk
         window = Window(args.config, check=not args.sem_rede)
-    except ImportError:
-        print("Falta o Tk do Python para abrir a janela. No Ubuntu: sudo apt install python3-tk", file=sys.stderr)
+    except ImportError as error:
+        if (error.name or "") not in ("tkinter", "_tkinter"):
+            raise
+        if other := python_with_tk():
+            return subprocess.run([other, str(Path(__file__).resolve()), "--config", str(args.config), "janela",
+                                   *(["--sem-rede"] if args.sem_rede else [])]).returncode
+        print("Falta o Tk do Python para abrir a janela. Nada foi mudado. No Ubuntu, quem tem administrador instala com: "
+              "sudo apt install python3-tk", file=sys.stderr)
+        print(in_text(args.config))
         return 1
     except Exception as error:
         if type(error).__name__ != "TclError":  # o tkinter só é importado para abrir a janela
             raise
         print("Não há tela para abrir a janela: %s" % error, file=sys.stderr)
+        print(in_text(args.config))
         return 1
     window.root.mainloop()
     return 0

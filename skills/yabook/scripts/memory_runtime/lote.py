@@ -133,11 +133,12 @@ def personal_data(before, changes, assessment, actor):
     return problems
 
 
-def plan(before, changes, skip=(), learn=False):
+def plan(before, changes, skip=(), learn=False, known=None):
     """(base resultante, valores anteriores, problemas) do lote; a base só vale sem problemas.
 
     Sem `collection`, `id` ou `value`, o resto da mudança ainda é conferido, para a correção caber numa
-    tentativa. `skip` traz as posições que não mudam nada; `learn` soma as regras próprias dele."""
+    tentativa. `skip` traz as posições que não mudam nada; `learn` soma as regras próprias dele;
+    `known` traz os ids da outra base que o lote pode citar (#1114)."""
     proposed, previous, problems = json.loads(json.dumps(before)), {}, []
     if not isinstance(changes, list) or not changes:
         return proposed, previous, ["Proposta vazia: informe em changes a lista de mudanças, cada uma com collection, id e value"]
@@ -193,7 +194,8 @@ def plan(before, changes, skip=(), learn=False):
             entry.setdefault("origin", (old or {}).get("origin", {"vault_id": before["metadata"]["vault_id"], "id": identifier}))
             proposed[collection][identifier] = entry
         problems += [label + ": " + problem for problem in found]
-    for collection, identifier, problem in snapshot_problems(proposed):
+    from .so_neste_pc import linked
+    for collection, identifier, problem in snapshot_problems(proposed if known is None else linked(proposed, known, before)):
         where = labels.get((collection, identifier)) or identifier and collection + "/" + identifier
         problems.append("%s: %s" % (where, problem) if where else problem)
     return proposed, previous, problems

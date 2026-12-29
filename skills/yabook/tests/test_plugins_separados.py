@@ -133,6 +133,9 @@ class SeparatedPluginsTest(unittest.TestCase):
         self.assertIn(card["titulo"] if "titulo" in card else "Corrigir o relatório", start)
         for word in ("Memória YABook", "YABook Tasks", "lembrete"):
             self.assertNotIn(word, start)
+        sheet = "Papel deste chat: Coordenador da frente Relatórios."  # #1103: na abertura e depois da compactação
+        self.assertIn(sheet, start)
+        self.assertIn(sheet, self.hook("SessionStart", source="compact"))
         self.cards("edit", second["id"], "--coluna", "concluido")
         self.assertEqual(self.cards("show", second["id"])["data"]["coluna"], "concluido")
 

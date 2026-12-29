@@ -123,6 +123,30 @@ class DataTest(Base):
         self.assertEqual([(item["agora"], item["feitas"]) for item in seen],
                          [("tasks", {}), ("docs", dict(tasks=["pulou"])), ("memoria", dict(tasks=["pulou"], docs=[]))])
 
+    def test_without_tk_the_situation_comes_in_text(self):
+        self.write(tasks=dict(root=self.folder("tasks")))
+        block = "import sys; sys.modules['tkinter'] = None; sys.path.insert(0, %r); import yabook_launcher as y; y.python_with_tk = lambda: None; sys.exit(y.main(['janela']))"
+        result = subprocess.run([sys.executable, "-X", "utf8", "-c", block % str(Path(launcher.__file__).parent)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("python3-tk", result.stderr)
+        self.assertIn("Tasks: Ainda não foi sincronizado", result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual([path.name for path in self.config.parent.iterdir()], ["config.json"])  # nada gravado
+
+    def test_docs_without_the_list_of_terms_is_never_sent_by_hand(self):
+        remote = self.base / "docs.git"
+        subprocess.run(["git", "init", "-q", "--template=", "--bare", "-b", "main", str(remote)], check=True)
+        docs = self.folder("docs", remote=False)
+        git = lambda *args: subprocess.run(["git", "-C", docs, *args], check=True, capture_output=True, text=True).stdout
+        for args in (("checkout", "-q", "-b", "main"), ("config", "user.name", "t"), ("config", "user.email", "t@example.invalid"),
+                     ("commit", "-q", "--allow-empty", "-m", "inicio"), ("remote", "add", "origin", str(remote)), ("push", "-q", "-u", "origin", "main"),
+                     ("commit", "-q", "--allow-empty", "-m", "novo")):
+            git(*args)
+        self.write(plano=dict(docs=docs))
+        launcher.sync(self.config)
+        self.assertEqual(git("rev-list", "--count", "origin/main..HEAD").strip(), "1")
+        self.assertEqual((self.parts()["docs"]["estado"], self.parts()["docs"]["rotulo"]), ("aviso", "Envio parado"))
+
     def test_progress_ignores_what_an_old_round_left(self):
         folder = self.config.parent / "pcs-iguais"
         folder.mkdir()

@@ -15,6 +15,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import so_neste_pc
 from .core import Vault, digest, project_scope, read_json, write_json
 from .file_lock import file_lock
 from .gitstore import apply_and_publish, clean, git, pending_automatic, settle, waiting_push
@@ -356,7 +357,7 @@ def _publish(vault):
 
 
 def _save(vault, config_path, folder, identifier, value):
-    if identifier in vault.snapshot()["records"]:  # trecho relido depois de uma interrupção
+    if identifier in so_neste_pc.records(vault):  # trecho relido depois de uma interrupção
         return "repetida"
     from .dados_pessoais import problems
     if problems(value):
@@ -599,9 +600,9 @@ def listing(vault, cfg):
         proof = (entry.get("evidence") or [{}])[0]
         return dict(id=identifier, titulo=entry.get("title"), conteudo=entry.get("content"), escopo=" / ".join(entry.get("scope", [])),
                     origem=proof.get("ref"), fala=proof.get("summary"), data=proof.get("date"), **extra)
-    saved = [shown(entry, identifier) for identifier, entry in vault.snapshot()["records"].items() if _automatic(entry)]
+    saved = [shown(entry, identifier) for identifier, entry in so_neste_pc.records(vault).items() if _automatic(entry)]
     review = []
-    for path in sorted((vault.local / "proposals").glob("P-*.json")):
+    for path in [path for base in (vault, so_neste_pc.private(vault)) if base for path in sorted((base.local / "proposals").glob("P-*.json"))]:
         proposal = read_json(path)
         if proposal.get("actor") == AUTHOR:
             review += [shown(change["value"], proposal["id"]) for change in proposal["changes"]
@@ -631,6 +632,11 @@ def _without(snapshot, identifier):
 
 def erase(vault, identifier, reason=None):
     """Apaga um registro automático, ou descarta o que está em revisão, e conta o motivo."""
+    base, other = vault, so_neste_pc.private(vault)
+    if identifier.startswith("P-"):
+        vault = so_neste_pc.holder(vault, identifier)
+    elif other and identifier in other.snapshot()["records"]:
+        vault = other
     if identifier.startswith("P-"):
         if vault.proposal(identifier).get("actor") != AUTHOR:
             raise ValueError("Esta proposta não veio da gravação automática")
@@ -656,5 +662,5 @@ def erase(vault, identifier, reason=None):
     def change(state):
         for name in ("apagada", "apagada_" + (reason or "sem_motivo")):
             state["contagem"][name] = state["contagem"].get(name, 0) + 1
-    _update(vault, change)
+    _update(base, change)
     return result

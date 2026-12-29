@@ -12,6 +12,7 @@ import json
 import re
 import secrets
 import subprocess
+import unicodedata
 from pathlib import Path
 
 from . import agents, events, subjects, tree
@@ -22,6 +23,7 @@ from .store import atomic_write, now, slug
 DIRECTORY = "frentes"
 STOPS = "paradas"
 MAX_NAME = 40
+MAX_CARES = 160  # `cuida`: uma linha com os assuntos da frente
 MAX_CARDS = 200
 CLOSED = ("concluido", "arquivado")
 # Cor da frente, na ordem em que o programa entrega; o tom de cada nome está em `site/app.css`. A décima frente em diante usa as mesmas em um quadrado.
@@ -60,6 +62,7 @@ def listing(store):
                  for card in data["cards"] if isinstance(card, dict) and isinstance(card.get("tarefa"), str)]
         items.append(dict(id=path.stem, nome=data["nome"], agente=data.get("agente"), desenvolvedor=data.get("desenvolvedor"),
                           pausada=data.get("pausada") is True, assunto=data.get("assunto"),
+                          cuida=data.get("cuida") if isinstance(data.get("cuida"), str) else None,
                           documentos=[str(item) for item in data.get("documentos") or []],
                           nomes_antigos=[str(item) for item in data.get("nomes_antigos") or []],
                           fechado_em=data.get("fechado_em"), cor=data.get("cor") if data.get("cor") in COLORS else None, cards=cards))
@@ -84,10 +87,7 @@ def identities(store):
 
     O desenvolvedor herda a cor do coordenador: pelo segundo papel da frente ou pelo card dela em que trabalha."""
     items = listing(store)
-    groups = _plan_groups(store)
-    cards = {card["tarefa"]: item for item in items for plan in groups.get(item["id"], ())
-             if plan["numero"] > 1 and plan.get("situacao") != "descartado" for card in plan["cards"]}
-    cards.update({card["tarefa"]: item for item in items for card in item["cards"]})
+    cards = _card_fronts(store, items)
     crew = {ref: item for item in items for ref in _crew(item)}
     people = {}
     for data in agents.all_agents(store):
@@ -95,6 +95,22 @@ def identities(store):
         if item := crew.get(ref) or cards.get(data.get("frente")):
             people[ref] = face(item, data["numero"], "coordenador" if item["agente"] == ref else "desenvolvedor")
     return people, {task: face(item) for task, item in cards.items()}
+
+
+def _card_fronts(store, items):
+    """{card: frente} dos cards da frente e dos planos seguintes que não foram descartados."""
+    groups = _plan_groups(store)
+    cards = {card["tarefa"]: item for item in items for plan in groups.get(item["id"], ())
+             if plan["numero"] > 1 and plan.get("situacao") != "descartado" for card in plan["cards"]}
+    cards.update({card["tarefa"]: item for item in items for card in item["cards"]})
+    return cards
+
+
+def of_chat(store, data):
+    """Frente do agente pela regra de `identities`: a do dono ou do segundo papel e, sem ela, a do card em que trabalha."""
+    ref, items = agents.reference(data), listing(store)
+    return next((item for item in items if ref in _crew(item)), None) or (
+        _card_fronts(store, items).get(data.get("frente")) if data.get("frente") else None)
 
 
 def working(store, now=None, hours=24):
@@ -178,10 +194,12 @@ def of_agent(store, data):
 
 
 def _write(store, item):
-    content = {key: value for key, value in item.items() if key != "id" and value not in (None, [], False)}
+    """Grava a frente; campo do arquivo que esta versão não conhece fica como está, para a versão nova não perdê-lo."""
+    path = _folder(store) / (item["id"] + ".json")
+    unknown = {key: value for key, value in (_read(path) or {}).items() if key not in item and key != "atualizado"}
+    content = dict(unknown, **{key: value for key, value in item.items() if key != "id" and value not in (None, [], False)})
     content.setdefault("cards", [])
-    atomic_write(_folder(store) / (item["id"] + ".json"),
-                 json.dumps(dict(content, atualizado=now()), ensure_ascii=False, indent=2) + "\n")
+    atomic_write(path, json.dumps(dict(content, atualizado=now()), ensure_ascii=False, indent=2) + "\n")
 
 
 def _holder(store, items, task):
@@ -250,8 +268,11 @@ def _staff(store, items, item, agent, developer):
             raise ValueError("O agente %s já é da frente %s" % (ref, other["nome"]))
 
 
-def define(store, name, *, agent=None, subject=None, documents=None, plan=None, developer=None, machine=None, color=None):
-    """Cria a frente ou altera só o informado. `plan` é o JSON do plano fechado e substitui os cards do anterior."""
+def define(store, name, *, agent=None, subject=None, documents=None, plan=None, developer=None, machine=None, color=None,
+           cares=None):
+    """Cria a frente ou altera só o informado. `plan` é o JSON do plano fechado e substitui os cards do anterior.
+
+    `cares`: a linha `cuida`, com os assuntos da frente, que `quem` procura; "-" apaga."""
     plan = plan or {}
     if not isinstance(plan, dict):
         raise ValueError("O plano precisa ser um objeto JSON")
@@ -266,12 +287,15 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
     if documents is None and plan.get("documentos"):
         documents = plan["documentos"]
     documents = None if documents is None else [str(item).strip() for item in documents if str(item).strip()]
-    if find_terms("\n".join([name, *(documents or [])]), store.terms):
-        raise ValueError("Nome ou documento da frente com termo confidencial; reescreva")
+    cares = None if cares is None else " ".join(str(cares).split())
+    if cares and len(cares) > MAX_CARES:
+        raise ValueError("O campo cuida tem no máximo %d caracteres" % MAX_CARES)
+    if find_terms("\n".join([name, *(documents or []), cares or ""]), store.terms):
+        raise ValueError("Nome, documento ou cuida da frente com termo confidencial; reescreva")
     with store.lock():
         items = listing(store)
         item = _match(items, name) or dict(
-            id=_plain(name), nome=name, agente=None, desenvolvedor=None, pausada=False, assunto=None, documentos=[],
+            id=_plain(name), nome=name, agente=None, desenvolvedor=None, pausada=False, assunto=None, cuida=None, documentos=[],
             nomes_antigos=[], fechado_em=None, cor=_free_color(items), cards=[])
         identifier = item["id"]
         old = bool(item["nomes_antigos"]) and _plain(name) != _plain(item["nome"])
@@ -289,6 +313,8 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
             item["assunto"] = subjects.resolve(store, subject)
         if documents is not None:
             item["documentos"] = documents
+        if cares is not None:
+            item["cuida"] = None if cares in ("", "-") else cares
         if "cards" in plan:
             if not isinstance(plan["cards"], list) or not 0 < len(plan["cards"]) <= MAX_CARDS:
                 raise ValueError("O plano precisa ter entre 1 e %d cards" % MAX_CARDS)
@@ -307,9 +333,58 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
         if not (_folder(store) / (identifier + ".json")).exists():  # sobra de uma frente apagada pela versão antiga
             _retire(store, identifier)
         _write(store, item)
-    if old:  # só na saída: quem usou o nome antigo vê qual frente mudou
-        return dict(item, avisos=["%s é um nome antigo: a frente alterada é %s" % (name, item["nome"])])
-    return item
+    notices = ["%s é um nome antigo: a frente alterada é %s" % (name, item["nome"])] if old else []  # só na saída
+    if not item.get("cuida"):
+        notices.append("Falta o campo cuida: rode frente definir %s --cuida \"<assuntos da frente>\"; sem ele, frente quem não acha a frente"
+                       % item["nome"])
+    return dict(item, avisos=notices) if notices else item
+
+
+# `frente quem` (#1103): o coordenador de um assunto, por palavra no nome e no `cuida`, sem modelo.
+_STOP = {"de", "do", "da", "dos", "das", "e", "o", "a", "os", "as", "que", "para", "por", "com", "em", "no", "na", "nos",
+         "nas", "um", "uma", "ou", "se", "ao", "aos", "quem", "cuida", "frente"}
+
+
+def _words(text):
+    """Palavras sem acento, maiúscula nem plural em "s": "Telas" acha "tela"."""
+    plain = "".join(char for char in unicodedata.normalize("NFKD", str(text or "")) if not unicodedata.combining(char))
+    words = (word for word in re.findall(r"\w+", plain.casefold()) if word not in _STOP and len(word) > 1)
+    return {word[:-1] if len(word) > 3 and word.endswith("s") else word for word in words}
+
+
+def _hits(wanted, words):
+    """Peso da busca num texto: palavra inteira vale 2; seis primeiras letras iguais, 1 ("documentação" e "documento")."""
+    return sum(2 if word in words else 1 if len(word) >= 6 and any(other[:6] == word[:6] for other in words if len(other) >= 6)
+               else 0 for word in wanted)
+
+
+def _contact(item, here):
+    """Uma linha: frente, `$n@máquina` do coordenador e como mandar mensagem."""
+    owner = item["agente"] or ""
+    number, _, machine = owner.lstrip("$").partition("@")
+    line = "%s · %s" % (item["nome"], owner or "sem coordenador")
+    if owner and machine and here and machine != agents._machine(here):
+        return line + " · outra máquina (%s): use task lembrete add --destino maquina:%s" % (machine, machine)
+    return line + (" · mensagem: SendMessage ao chat %%%s" % number if owner else "")
+
+
+def who(store, subject, machine=None):
+    """O coordenador que cuida do assunto; sem um claro, os até três mais prováveis. `machine`: a desta máquina."""
+    wanted = _words(subject)
+    if not wanted:
+        raise ValueError("Informe o assunto: frente quem <assunto>")
+    scored = []
+    for item in listing(store):
+        name, cares = _words(item["nome"]), _words(item.get("cuida"))
+        score = 2 * _hits(wanted, name) + _hits(wanted, cares)
+        if score:
+            scored.append((score, item))
+    scored.sort(key=lambda entry: -entry[0])
+    if scored and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+        return dict(linha=_contact(scored[0][1], machine))
+    if not scored:
+        return dict(linha="Nenhuma frente cuida de \"%s\". Veja todas em frente list." % " ".join(str(subject).split()))
+    return dict(provaveis=[_contact(item, machine) for _, item in scored[:3]])
 
 
 def _roles(store):
