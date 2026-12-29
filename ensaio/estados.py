@@ -7,13 +7,13 @@ from datetime import datetime
 cfg = Path(tempfile.mkdtemp()) / "config.json"; cfg.write_text("{}")
 P = lambda k, e, t="Nada novo", **x: dict(id=k, nome=d.NAMES[k], estado=e, texto=t, pasta="/x", **x)
 now = datetime.now().astimezone(); old = now.replace(hour=0, minute=1).isoformat()
-A = lambda k, c, late=True, auto=False, r="": dict(d._advice(k, c, late, auto, r, old, old, now), id=k, nome=d.NAMES[k], pasta="/x")
+A = lambda k, c, late=True, auto=False, r="": dict(d._advice(c, late, auto, r, old, now), id=k, nome=d.NAMES[k], pasta="/x")
 ok = lambda *ks: [P(k, "em_dia", dict(memoria="Atualizada", tasks="Atualizado", docs="Baixou 2 commits")[k]) for k in ks]
 NEWS = [("0.82.%d" % n, ["Dar a cada assunto do Tasks um documento que o agente encontra pelo nome", "Outra mudança"]) for n in (3, 2, 1)]
 C = dict(
     emdia=ok("memoria", "tasks", "docs"), nova=ok("memoria", "tasks", "docs"),
-    github=[*ok("memoria"), A("tasks", "parado", r="unable to access"), *ok("docs")],
-    duas=[A("memoria", "parado", r="timed out"), A("tasks", "conflito"), *ok("docs")],
+    github=[*ok("memoria"), A("tasks", "parado", r="could not resolve host"), *ok("docs")],
+    duas=[A("memoria", "parado", r="operation timed out"), A("tasks", "conflito"), *ok("docs")],
     nunca=[P("memoria", "nunca", "Ainda não foi sincronizada"), P("tasks", "nunca", "Ainda não foi sincronizado"), P("docs", "nunca", "Ainda não foi sincronizado")],
     parados=[P("memoria", "so_neste_pc", "Nada é enviado ao GitHub"), *ok("tasks"), P("docs", "desligada", "Não sincroniza neste PC")],
     avisos=[A("memoria", "manual"), *ok("tasks"), A("docs", "retido")],
