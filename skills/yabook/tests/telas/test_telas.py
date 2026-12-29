@@ -113,6 +113,17 @@ class TelasTest(unittest.TestCase):
         self.web.tecla("Escape")
         self.web.esperar(FECHADO, "o card fechar")
 
+    def test_frente_com_cor_repetida_fica_igual_a_uma_comum_no_card(self):
+        desenho = """(() => { const no = document.querySelector('.card-frente'), itens = [no, ...no.querySelectorAll('*')], props = [...getComputedStyle(no)];
+          return itens.map((item) => { const estilo = getComputedStyle(item); return [...item.attributes].map((campo) => campo.name + '=' + campo.value).join() + props.map((nome) => estilo.getPropertyValue(nome)).join('|'); }); })()"""
+        self.dar_dono_e_issue()
+        vistos = [self.web.js(desenho)]
+        self.web.js("app.estado = { ...app.estado, frentes: app.estado.frentes.map((frente) => ({ ...frente, cor: 'azul-quadrado' })) }; document.querySelector('.card-frente').remove(); render()")
+        self.web.ver("Tasks", ".card-frente")
+        vistos.append(self.web.js(desenho))
+        self.assertIn("data-cor=azul", vistos[0][0])
+        self.assertEqual(*vistos)
+
     def test_teclado_abre_o_card_e_devolve_o_foco(self):
         foco = "document.activeElement.dataset.id"
         self.web.js("document.querySelector('.card[data-id=%s]').focus()" % self.base.id["caixa"])

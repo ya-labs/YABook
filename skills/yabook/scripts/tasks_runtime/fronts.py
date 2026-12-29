@@ -26,7 +26,7 @@ MAX_NAME = 40
 MAX_CARES = 160  # `cuida`: uma linha com os assuntos da frente
 MAX_CARDS = 200
 CLOSED = ("concluido", "arquivado")
-# Cor da frente, na ordem em que o programa entrega; o tom de cada nome está em `site/app.css`. A décima frente em diante usa as mesmas em um quadrado.
+# Cor da frente, na ordem em que o programa entrega; o tom de cada nome está em `site/app.css`. Acabadas as cores, repete as mesmas, com `-quadrado` no nome; na tela, ficam iguais.
 COLORS = ("azul", "verde", "laranja", "roxo", "marrom", "amarelo", "vermelho", "preto", "branco", "rosa", "ciano", "cinza", "limao")
 COLORS += tuple(color + "-quadrado" for color in COLORS)
 POSITIONS = ("agora", "seguida", "fim")

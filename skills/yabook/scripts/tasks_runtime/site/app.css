@@ -2766,7 +2766,6 @@ div.agt-membro { padding: 10px 14px !important; }
 .doc-area > span:last-child { color: var(--texto-2); font-size: 12px; white-space: nowrap; }
 .doc-area .icone { color: var(--texto-2); }
 .doc-area[data-cor] { border-top: 2px solid var(--frente); }
-.doc-area[data-forma="quadrado"] { border-top-style: dashed; }
 .doc-num { margin-right: 6px; font-weight: 700; font-variant-numeric: tabular-nums; }
 /* Área: uma linha por página, em duas colunas. */
 .doc-lista { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; }
@@ -2899,7 +2898,6 @@ div.agt-membro { padding: 10px 14px !important; }
 .card-enxuto .card-frente { display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; margin: 0; color: var(--tema-texto); font-size: 12px; line-height: 20px; white-space: nowrap; }
 .card-enxuto .card-frente .frente-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .card-enxuto .card-frente .agt-icone svg { width: 14px; height: 14px; stroke-width: 2; }
-.card-enxuto .card-frente[data-forma="quadrado"] .agt-icone { outline: 1px dashed currentColor; outline-offset: -1px; }
 /* Plano: na linha do coordenador, logo depois do nome. Mesmo corpo e mesma altura de linha, para assentar na mesma base. */
 .card-enxuto .card-topo > .card-plano-nome { display: flex; flex: 1 1 0; align-items: center; gap: 4px; min-width: 40px; max-width: max-content; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--tema-texto); font: inherit; font-size: 12px; line-height: 20px; cursor: pointer; }
 .card-enxuto .card-plano-nome .plano-icone { display: flex; flex: none; }

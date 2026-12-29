@@ -4139,9 +4139,9 @@ function decisionsWaiting() {
   return app.decisoes ? app.decisoes.itens.filter((item) => ["chat", "card"].includes(item.origem) && !item.marca).length : SNAPSHOT ? app.estado.perguntas.length : 0;
 }
 
-// A cor é da frente; o CSS a lê pelo nome. `-quadrado`: da décima frente em diante, com traço interrompido.
+// A cor é da frente; o CSS a lê pelo nome. `-quadrado` é só a cor repetida, da décima frente em diante: o ícone e o nome dizem de quem é.
 function frontColor(front) {
-  return { "data-cor": (front.cor || "").replace("-quadrado", ""), "data-forma": front.cor?.endsWith("-quadrado") ? "quadrado" : null };
+  return { "data-cor": (front.cor || "").replace("-quadrado", "") };
 }
 
 // Card de um coordenador: linha da cor no topo.
