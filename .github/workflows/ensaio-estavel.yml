@@ -13,7 +13,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq strace >/dev/null
       - run: npm install -g @anthropic-ai/claude-code && claude --version && python3 --version
+      - run: python3 .github/scripts/ensaio_skill.py "$RUNNER_TEMP/skill" "$(command -v claude)"
+        if: always()
       - run: bash .github/scripts/ensaio_estavel.sh "$RUNNER_TEMP/ensaio" "$(command -v claude)" python3
       - run: python3 .github/scripts/ensaio_vizinho.py "$RUNNER_TEMP/vizinho" "$(command -v claude)"
