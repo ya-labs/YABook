@@ -118,7 +118,7 @@ class Window(Settings):
         self.ending, self.used, self.chosen, self.faces, self.drift = False, set(), None, {}, 0
         self.items, self.last, self.ready, self.screen = [], None, False, "inicio"
         self.alone, self.turning, self.refused, self.foot, self.next = {}, False, "", 0, ""
-        self.saving, self.unsaved = "", ("", "")  # a parte que está sendo salva; a que não deu para salvar, e o motivo
+        self.saving, self.settling, self.unsaved = "", False, ("", "")  # a parte que está sendo salva; a que não deu para salvar, e o motivo
         self.images, self.buttons, self.focus, self.at, self.span = {}, [], None, 0, (1, 1)
         self.steps, self.began, self.ticks, self.redraw = ({}, None), None, 0, None
         self.fixed, self.theme = bool(theme), theme or (system_theme() if os.name == "nt" else "escuro")
@@ -209,7 +209,7 @@ class Window(Settings):
             steps = data.progress(self.config, self.began)
             if steps[1] and steps != self.steps:  # sem parte atual, a rodada ainda não começou ou acabou de terminar
                 self.steps, changed = steps, True
-        if self.ticks % 100 == 0 and self.ready and self.alone.get("ligada") and not self.busy:  # a rodada automática não passa por esta janela
+        if self.ticks % 100 == 0 and self.ready and self.alone.get("ligada") and not self.alone.get("manual") and not self.busy:  # a rodada automática não passa por esta janela
             changed = changed or self.next != data.next_round(self.alone["horas"])
             if data.last_round(self.config) != self.last:
                 self.read()
@@ -222,7 +222,9 @@ class Window(Settings):
                 continue
             changed = True
             if kind == "situacao":
-                self.ready, self.saving, self.turning = True, "", False
+                self.ready = True
+                if self.settling:  # só a leitura que vem depois de gravar: antes, o controle mostraria o valor antigo
+                    self.saving, self.turning, self.settling = "", False, False
                 if self.ending:  # só agora: antes, o erro antigo piscaria depois de uma rodada que deu certo
                     self.busy, self.ending = (), False
                 if error:
@@ -242,9 +244,11 @@ class Window(Settings):
                     self.plugin.update(estado="em_dia", texto="%s, a mais nova" % self.mine())
             elif kind == "automatica":
                 self.refused = "Não consegui %s. %s" % ("desligar" if self.alone["ligada"] else "ligar", error) if error else ""
+                self.settling = True
                 self.read()
-            elif kind == "parte":
-                self.unsaved = (self.saving, str(error)) if error else ("", "")
+            elif kind.startswith("parte:"):
+                self.unsaved = (kind.partition(":")[2], str(error)) if error else ("", "")
+                self.settling = True
                 self.read()
             else:
                 self.ending = True
@@ -453,7 +457,8 @@ class Window(Settings):
     def go(self, screen):
         if screen != self.screen:
             self.screen, self.focus, self.chosen, self.at = screen, None, None, 0
-            self.refused, self.unsaved = "", ("", "")
+            if screen == "inicio":  # entre as abas, o motivo da falha espera a pessoa voltar
+                self.refused, self.unsaved = "", ("", "")
             self.show()
 
     def keep(self, key):
@@ -631,7 +636,7 @@ class Window(Settings):
         if self.busy:
             note = "Sincronizando: %d de %d" % (len(set(self.steps[0]) & set(self.busy)), len(self.busy))
         else:
-            self.next = data.next_round(self.alone["horas"]) if self.alone.get("ligada") else ""
+            self.next = data.next_round(self.alone["horas"]) if self.alone.get("ligada") and not self.alone.get("manual") else ""
             last = "Última sincronização %s." % data.when(self.last) if self.last else "Ainda não houve sincronização."
             tail = " Próxima %s." % self.next if self.next else " Só quando você pedir." if self.last and self.alone.get("manual") else ""
             note = self.note or (last + tail if self.ready else "")

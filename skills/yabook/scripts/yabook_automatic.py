@@ -28,12 +28,14 @@ def names(parts):
 
 
 def state(config):
-    """{ligada, pode, manual, texto, horas} para a janela. `manual` diz que nada sincroniza sem a pessoa pedir."""
+    """{ligada, pode, manual, outra, texto, horas} para a janela.
+
+    `manual` diz que nada sincroniza sem a pessoa pedir; `outra`, que quem manda é a rodada a cada 5 minutos."""
     import yabook_pcs
     cfg = launcher._read(config)
     mine = cfg.get("pcs_iguais") or {}
     if mine.get("ligado"):
-        return dict(ligada=False, pode=False, manual=not launcher.automatic_round(cfg), texto=OTHER + ".", horas=HOURS)
+        return dict(ligada=False, pode=False, manual=not launcher.automatic_round(cfg), outra=True, texto=OTHER + ".", horas=HOURS)
     window, active = mine.get("janela"), yabook_pcs.folders(cfg)
     parts = [part for part in (window["partes"] if window else PARTS) if part in active]
     if os.name == "nt":
@@ -43,14 +45,16 @@ def state(config):
     else:
         text = "Só Memória e Tasks sincronizam sozinhos, e nenhum dos dois está ligado em Partes."
     # ligada sem nenhuma parte, ainda dá para desligar
-    return dict(ligada=bool(window), pode=bool(window) or bool(parts) and os.name != "nt", manual=not window, texto=text, horas=HOURS)
+    return dict(ligada=bool(window), pode=bool(window) or bool(parts) and os.name != "nt", manual=not window or not parts, outra=False, texto=text, horas=HOURS)
 
 
 def choose(config, part, wanted):
-    """Põe ou tira uma parte da lista que a janela sincroniza. Vale também para a rodada a cada 5 minutos, se ela estiver ligada."""
+    """Põe ou tira uma parte da lista que a janela sincroniza. Com a rodada a cada 5 minutos ligada, a lista é dela, e a janela não mexe."""
     import yabook_pcs
     cfg = yabook_pcs.task_init.read_config(config)
     mine = dict(cfg.get("pcs_iguais") or {})
+    if mine.get("ligado"):
+        raise ValueError(OTHER)
     if part not in yabook_pcs.folders(dict(cfg, pcs_iguais={})):
         raise ValueError("%s não está na configuração deste PC" % launcher.NAMES[part])
     yabook_pcs.folders(cfg)  # lista inválida: não troca por cima

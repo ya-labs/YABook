@@ -35,17 +35,17 @@ class Settings:
     # Ações -------------------------------------------------------------------
     def switch(self, wanted):
         """Liga ou desliga a sincronização sozinha."""
-        if not self.turning and not self.busy and wanted != self.alone.get("ligada"):
+        if not self.turning and not self.saving and not self.busy and wanted != self.alone.get("ligada"):
             self.turning, self.refused = True, ""
             self.show()
             self.work("automatica", data.switch, self.config, wanted)
 
     def choose(self, part, wanted):
         """Põe ou tira uma parte da sincronização desta janela."""
-        if not self.saving:
+        if not self.saving and not self.turning:  # as duas gravam a mesma configuração: uma de cada vez
             self.saving, self.unsaved = part, ("", "")
             self.show()
-            self.work("parte", data.choose, self.config, part, wanted)
+            self.work("parte:" + part, data.choose, self.config, part, wanted)
 
     # Peças -------------------------------------------------------------------
     def tabs(self, y):
@@ -94,7 +94,9 @@ class Settings:
 
     # Abas --------------------------------------------------------------------
     def partes(self):
-        hint = self.lines("Desligar vale só para esta janela: Memória e Tasks ainda podem se enviar por fora dela.", self.wide - 40, "apoio")
+        other = self.alone.get("outra")
+        hint = self.lines(self.alone["texto"] + " Quem escolhe as partes é ela." if other else
+                          "Desligar vale só para esta janela: Memória e Tasks ainda podem se enviar por fora dela.", self.wide - 40, "apoio")
         self.small(20, 12, hint, 17)
         right, top, rows = self.wide - 32, 12 + 17 * len(hint), []
         known = {item["id"]: item for item in self.items}
@@ -102,6 +104,8 @@ class Settings:
             item, color = known.get(key, {}), "texto2"
             on = True if item.get("roda") else False if item.get("fora") else None  # None: não há o que ligar
             side = "" if on is not None or key in data.NAMES and key not in known else "sempre ligado" if key == "plugin" else SOON if key not in data.NAMES else "não configurad" + ("a" if key == "memoria" else "o")
+            if other and on is not None:
+                on, side = None, ("ligad" if on else "desligad") + ("a" if key == "memoria" else "o")
             if key == self.saving:
                 about = WAIT
             elif key == self.unsaved[0]:
@@ -136,7 +140,7 @@ class Settings:
         x = 32
         for name, wanted in (("%d horas" % self.alone["horas"], True), ("Só manual", False)) if can else ():
             x += self.button_width(name)
-            kind = "marcado" if wanted == self.alone["ligada"] else "parado" if self.busy or self.turning else "comum"
+            kind = "marcado" if wanted == self.alone["ligada"] else "parado" if self.busy or self.turning or self.saving else "comum"
             self.button(self.body, x, y, "sozinha:%s" % wanted, name, lambda wanted=wanted: self.switch(wanted), kind, self.colors["cartao"])
             x += 8
         return self.option(end + 8, "Avisar quando der erro", [(
@@ -144,7 +148,7 @@ class Settings:
             "Por enquanto, só no Linux, junto com a sincronização sozinha.", "texto2")], soon=True)[0]
 
     def atualizacao(self):
-        end, _ = self.option(12, "Atualizar sozinho", [("Por enquanto, peça ao agente. Ver mudanças mostra o que muda.", "texto2")], soon=True)
+        end, _ = self.option(12, "Atualizar sozinho", [("Por enquanto, peça ao agente. Quando há versão nova, a tela principal mostra o que muda.", "texto2")], soon=True)
         return self.option(end + 8, "Voltar para a anterior", [("Plugin: %s." % self.mine().lower(), "texto2")], soon=True)[0]
 
     def cargos(self):
