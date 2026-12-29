@@ -432,6 +432,7 @@ def round_once(config, only_look=False, now=None, asked=None):
 
 # Agendador -------------------------------------------------------------------
 LAUNCHER = '''"""Gerado por `yabook_pcs.py ligar`. Cada atualização do plugin muda a pasta: chama a versão mais nova que houver."""
+import json
 import os
 import re
 import runpy
@@ -441,14 +442,21 @@ from pathlib import Path
 if folders := %r:  # o agendador pode não conhecer as pastas do terminal, como a do gh
     os.environ["PATH"] = os.pathsep.join(filter(None, (os.environ.get("PATH"), folders)))
 script = Path(%r)
-if not script.exists():  # a pasta de onde foi ligado saiu numa atualização: usa a instalação que houver
-    home = Path.home() / ".local/share/yabook"
-    found = [path for pool in ("claude-marketplace/plugins", "plugins") for path in home.glob(pool + "/*/skills/yabook/scripts/" + script.name)]
-    script = max(found, key=lambda path: path.stat().st_mtime, default=script)
 if re.fullmatch(r"\\d+(\\.\\d+)+", script.parents[3].name):
     found = [path for path in script.parents[4].glob("*/skills/yabook/scripts/" + script.name)
              if re.fullmatch(r"\\d+(\\.\\d+)+", path.parents[3].name)]
-    script = max(found, key=lambda path: [int(part) for part in path.parents[3].name.split(".")])
+    script = max(found, key=lambda path: [int(part) for part in path.parents[3].name.split(".")], default=script)
+if not script.exists():  # a pasta de onde foi ligado saiu numa atualização: usa a instalação ativa, nunca um pacote guardado
+    home = Path.home()
+    try:
+        listed = json.loads((home / ".agents/plugins/marketplace.json").read_text(encoding="utf-8"))["plugins"]
+        roots = [home / item["source"]["path"] for item in listed if item["name"] == "yabook"]
+    except (OSError, ValueError, KeyError, TypeError):
+        roots = []
+    for root in (home / ".local/share/yabook/claude-marketplace/plugins/yabook", *roots):
+        if (root / "skills/yabook/scripts" / script.name).exists():
+            script = root / "skills/yabook/scripts" / script.name
+            break
 sys.path.insert(0, str(script.parent))
 runpy.run_path(str(script), run_name="__main__")
 '''
