@@ -41,10 +41,10 @@
     return { ...base, aberto: lido.aberto === true, modo: GLIFOS[lido.modo] ? lido.modo : "livre" };
   }
 
-  /* const mesa = Mesa({ camada, nav, area, topo, rolagem, porCima });
+  /* const mesa = Mesa({ camada, nav, area, alto, rolagem, porCima });
      mesa.painel({ id, nome, largura, montar });
      `montar(no, avisos)` desenha dentro do nó recebido e devolve { acoes, aoEsc, aoMostrar, aoFocar, padrao }. */
-  function Mesa({ camada, nav, area, topo, rolagem = () => null, porCima = () => false, aoMudar = () => {} }) {
+  function Mesa({ camada, nav, area, alto, rolagem = () => null, porCima = () => false, aoMudar = () => {} }) {
     const doc = camada.ownerDocument, win = doc.defaultView;
     const pecas = new Map(), abriuDe = new Map(), E = lerMesa();
     let caixas = {}, colunas = [], reserva = null, relogio = 0;
@@ -79,7 +79,9 @@
     const paraFrente = (id) => { E.ordem = [...E.ordem.filter((outro) => outro !== id), id]; };
     // No celular a navegação fica em cima, na largura toda: não tira espaço dos lados.
     const larguraNav = () => (nav.offsetWidth < win.innerWidth / 2 ? nav.offsetWidth : 0);
-    const alturaPadrao = () => Math.min(ALTURA, win.innerHeight - topo.offsetHeight - 10);
+    // Até onde vão as barras da página: o painel livre nasce abaixo delas, sem cobrir botão nenhum.
+    const barras = () => lim(alto(), 0, Math.max(0, win.innerHeight - MIN_A - 10));
+    const alturaPadrao = () => Math.min(ALTURA, win.innerHeight - barras() - 10);
     const cabeFixar = () => win.innerWidth - larguraNav() - QUADRO_MIN >= MIN_L;
     // Janela estreita: um por vez, o da frente. Os outros continuam guardados como abertos.
     const aVista = () => (cabeFixar() ? abertos() : abertos().slice(-1));
@@ -91,14 +93,14 @@
       return { x: lim(p.x, 0, win.innerWidth - l), y: lim(p.y, 0, win.innerHeight - a), l, a };
     }
 
-    // Primeira vez: livre, à direita, logo abaixo da barra de cima, à esquerda do que já está aberto.
+    // Primeira vez: livre, à direita, logo abaixo das barras da página, à esquerda do que já está aberto.
     function lugarNovo(id) {
-      const p = P(id), alto = topo.offsetHeight + 2, a = alturaPadrao();
+      const p = P(id), cima = Math.ceil(barras()) + 2, a = alturaPadrao();
       const direita = win.innerWidth - colunas.filter((c) => c.lado === "dir").reduce((soma, c) => soma + c.l, 0) - 8;
-      let x = direita - p.l, y = alto;
+      let x = direita - p.l, y = cima;
       const outros = aVista().filter((outro) => outro !== id && P(outro).modo === "livre" && P(outro).x !== null).map((outro) => caixaLivre(P(outro))).sort((a, b) => b.x - a.x);
       for (const outro of outros) if (sobrepoe({ x, y, l: p.l, a }, outro)) x = outro.x - p.l - 8;
-      if (x < larguraNav() + 8) { x = Math.max(larguraNav() + 8, direita - p.l - 56); y = alto + 56; }
+      if (x < larguraNav() + 8) { x = Math.max(larguraNav() + 8, direita - p.l - 56); y = cima + 56; }
       return { x: Math.round(x), y: Math.round(y) };
     }
 
@@ -224,10 +226,10 @@
     }
 
     // O atalho: abre; coberto por outro, traz para a frente; à vista, fecha.
-    function alternar(id, de, teclado) {
+    function alternar(id, de) {
       const { pn } = pecas.get(id);
       if (P(id).aberto && !pn.hidden && !pn.classList.contains("atras")) return fechar(id);
-      abrir(id, { de, foco: teclado });
+      abrir(id, { de, foco: true });  // com o foco dentro, Esc fecha também depois do mouse
     }
 
     function tudo() {
@@ -272,7 +274,7 @@
       E.p[id] = lerPainel(E.p[id], largura);
       if (!E.ordem.includes(id)) E.ordem.push(id);
 
-      const pn = el("section", { class: "pn", id: "pn-" + id, "aria-labelledby": `pn-${id}-t`, hidden: "" }), cab = el("header", { class: "pn-cab" });
+      const pn = el("section", { class: "pn", id: "pn-" + id, tabindex: "-1", "aria-labelledby": `pn-${id}-t`, hidden: "" }), cab = el("header", { class: "pn-cab" });
       const alca = el("button", { type: "button", class: "pn-bt pn-alca", "aria-label": `Mover ${nome}: setas movem, Enter abre as opções`, title: "Arraste o cabeçalho; no teclado, setas" }, svg(PONTOS));
       const titulo = el("h2", { class: "pn-nome", id: `pn-${id}-t` });
       titulo.textContent = nome;
@@ -425,8 +427,8 @@
       }
       let { x, y, l, a } = caixa;
       const direita = x + l, baixo = y + a;
-      if (b.includes("l")) l = lim(l + dx, MIN_L, Math.max(MIN_L, win.innerWidth - x));
-      if (b.includes("o")) { l = lim(l - dx, MIN_L, Math.max(MIN_L, direita)); x = direita - l; }
+      if (b.includes("l")) l = lim(l + dx, MIN_L, Math.max(MIN_L, Math.min(MAX_L, win.innerWidth - x)));
+      if (b.includes("o")) { l = lim(l - dx, MIN_L, Math.max(MIN_L, Math.min(MAX_L, direita))); x = direita - l; }
       if (b.includes("s")) a = lim(a + dy, MIN_A, Math.max(MIN_A, win.innerHeight - y));
       if (b.includes("n")) { a = lim(a - dy, MIN_A, Math.max(MIN_A, baixo)); y = baixo - a; }
       if (p.x === null) Object.assign(p, { x: caixa.x, y: caixa.y });
@@ -467,7 +469,7 @@
     // "\" fecha tudo ou traz de volta; F6 passa o foco entre os painéis e o Quadro.
     doc.addEventListener("keydown", (e) => {
       if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
-      if (e.key === "\\" && !e.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) { e.preventDefault(); return tudo(); }
+      if (e.key === "\\" && !porCima() && !e.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) { e.preventDefault(); return tudo(); }
       const ids = [...pecas.keys()].filter((id) => aVista().includes(id));
       if (e.key !== "F6" || !ids.length) return;
       e.preventDefault();
@@ -549,7 +551,7 @@
   // Só a lista, com os dados da tela Agentes (`loadTeam`, `teamModel`, `teamAccounts`): nada novo no servidor.
   const SECOES = { trab: "Trabalhando", pre: "Precisam de você", par: "Parados", con: "Conversas entre agentes", orq: "Orquestradores" };
   const ORDEM = Object.keys(SECOES);
-  const RELER = 45000;
+  const RELER = 45000, CURTAS = { dados: "/api/tela-agentes", esperas: "/api/tela-agentes/esperas" };
   // Desenhos dos cargos, em 24 por 24. O primeiro nome que aparece no cargo escolhe; sem nenhum, Desenvolvedor.
   const CARGOS = [
     ["analista", '<path d="M3 3.5h18v13.5h-9l-5 4v-4H3zM8 13.5v-3M12 13.5V7M16 13.5V9"/>'],
@@ -603,7 +605,7 @@
     lupa.innerHTML = svg('<circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/>');
     no.append(raiz);
     const troca = criarTroca(raiz);
-    let visivel = false, relogio = 0, espera = 4000, modelo = null, colunas = 1, arraste = null, espiando = 0;
+    let visivel = false, relogio = 0, espera = 1000, modelo = null, colunas = 1, arraste = null, espiando = 0;
 
     // Leitura: a mesma da tela Agentes, só com o painel à vista e a aba na frente.
     async function ler() {
@@ -613,14 +615,27 @@
       desenhar();
       await leitura.primeira;
       desenhar();
+      agendar();
       await leitura.tudo;
       desenhar();
-      if (!visivel || doc.hidden) return;
-      // O servidor devolve o guardado e relê por trás: enquanto o que veio é velho, pede de novo antes, com espera crescente.
-      const velho = leitura.falhas?.dados || leitura.falhas?.esperas || !(Date.now() - Date.parse(leitura.lidos?.dados) < 60000);
-      espera = velho ? Math.min(espera * 2, RELER) : 4000;
+    }
+    // O servidor devolve o guardado e relê por trás (`atualizando`): o `retries` do app.js diz o que ainda falta. Só isso é pedido
+    // de novo, em 2 s e com espera crescente. Na tela Agentes é ela que pede.
+    const atrasadas = () => Object.keys(CURTAS).filter((parte) => retries[CURTAS[parte]]);
+    function agendar() {
       clearTimeout(relogio);
-      relogio = setTimeout(reler, velho ? espera : RELER);
+      if (!visivel || doc.hidden) return;
+      const falta = atrasadas().length > 0;
+      espera = falta ? Math.min(espera * 2, RELER) : 1000;
+      relogio = setTimeout(falta ? completar : reler, falta ? espera : RELER);
+    }
+    async function completar() {
+      if (!visivel || doc.hidden) return;
+      const anotar = (grupo, parte, valor) => { app.equipe[grupo] = { ...app.equipe[grupo], [parte]: valor }; };
+      if (currentView() !== "agentes") await Promise.all(atrasadas().map((parte) => screenRead(CURTAS[parte], (lido) => { app.equipe[parte] = parte === "dados" ? lido : lido[parte]; },
+        (falhou, em) => { anotar("falhas", parte, falhou); if (em) anotar("lidos", parte, em); }).catch(() => {})));
+      desenhar();
+      agendar();
     }
     function reler() {
       if (app.equipe && !app.equipe.andando) app.equipe.em = 0;
@@ -678,7 +693,7 @@
       const equipe = [
         ...equipeDe(entrada).map((pessoa) => membro(entrada, "p" + pessoa.referencia, { nome: teamRole(pessoa), numero: pessoa.numero, pessoa, cards: pessoa.fila || [] })),
         ...(item.agente?.ajudantes || []).map((ajuda, i) => ajudante(entrada, ajuda, "aj" + i)),
-        ...looseQueues(item).map((plano, i) => membro(entrada, "livre" + i, { nome: plano.titulo, desenho: plano.dono ? "coordenador" : "", nota: plano.dono ? "Do próprio coordenador" : "Fila sem dono", cards: plano.fila })),
+        ...looseQueues(item).map((plano, i, todas) => membro(entrada, "livre" + plano.titulo + "·" + todas.slice(0, i).filter((outro) => outro.titulo === plano.titulo).length, { nome: plano.titulo, desenho: plano.dono ? "coordenador" : "", nota: plano.dono ? "Do próprio coordenador" : "Fila sem dono", cards: plano.fila })),
       ];
       return h("article", { class: "ap-aberto", "data-frente": entrada.key, "data-troca-largura": true },
         h("header", {}, h("button", { type: "button", class: "ap-titulo", "data-a": "detalhe", "data-k": entrada.key, "data-foco": "d" + entrada.key, title: "Ver detalhes de " + nome }, icone(entrada, 40),
@@ -1072,11 +1087,12 @@
     const topo = document.querySelector(".projeto"), botao = h("button", { type: "button", class: "botao pn-atalho", "aria-pressed": "false", "aria-controls": "pn-agentes", title: "Painel Agentes" });
     botao.innerHTML = svg('<circle cx="8" cy="5" r="2.5"/><path d="M3 14v-1a5 5 0 0 1 10 0v1"/>');
     botao.append("Agentes");
-    const mesa = Mesa({ camada: document.body, nav: document.querySelector(".navegacao"), area: document.querySelector(".area-trabalho"), topo, rolagem: () => document.querySelector(".quadro"),
-      porCima: () => !document.getElementById("painel").hidden || Boolean(app.visualizador),
+    const mesa = Mesa({ camada: document.body, nav: document.querySelector(".navegacao"), area: document.querySelector(".area-trabalho"), rolagem: () => document.querySelector(".quadro"),
+      alto: () => Math.max(...[topo, document.querySelector(".barra-filtro")].map((barra) => barra.getBoundingClientRect().bottom)),
+      porCima: () => !document.getElementById("painel").hidden || Boolean(app.visualizador || document.querySelector("dialog[open]")),
       aoMudar: ([agentes]) => { if (agentes) botao.setAttribute("aria-pressed", String(agentes.visivel)); } });
     mesa.painel({ id: "agentes", nome: "Agentes", montar: painelAgentes });
-    botao.addEventListener("click", (e) => mesa.alternar("agentes", botao, e.detail === 0));
+    botao.addEventListener("click", () => mesa.alternar("agentes", botao));
     topo.querySelector(".projeto-acoes").prepend(botao);
     mesa.aplicar(false);
     return mesa;
