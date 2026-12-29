@@ -178,6 +178,7 @@ const ICONS = {
   lista: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
   fila: '<path d="M2 3.5h7M2 8h4.5M2 12.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="m9.5 7 4.5 3-4.5 3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   bandeira: '<path d="M3.5 14.5v-13M3.5 2.5h8.2l-1.8 3 1.8 3H3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>',
+  "sino-cortado": '<path d="M4 11V7a4 4 0 0 1 6.6-3M12 6.6V11l1.5 1.5H5.6M6.5 13.5a1.5 1.5 0 0 0 3 0M2.5 13.5l11-11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
   sino: '<path d="M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11zM6.5 13.5a1.5 1.5 0 0 0 3 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
   busca: '<circle cx="7" cy="7" r="4.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
   ajuda: '<g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M6.3 5.7a1.8 1.8 0 0 1 3.5.6c0 1.4-1.8 1.4-1.8 2.8M8 11v1" stroke-linecap="round"/></g>',
@@ -3704,6 +3705,58 @@ async function markDecision(item, marca) {
     render();
     announce("Não foi possível gravar: " + error.message);
   }
+}
+
+// Notificação do sistema a cada decisão nova (#1230): a mesma chave no painel e na tela; fica na configuração deste PC.
+const decisionAlert = { on: undefined, saving: false, reads: 0, buttons: new Set() };
+
+function paintDecisionAlert() {
+  const { on, saving, buttons } = decisionAlert;
+  const name = "Notificar decisões novas neste PC", text = on === undefined ? name : `${name}: ${on === null ? "não foi possível ler" : on ? "ligado" : "desligado"}`;
+  for (const button of buttons) {
+    button.replaceChildren(icon(on === false ? "sino-cortado" : "sino"));
+    button.title = text;
+    button.setAttribute("aria-label", name);
+    if (on == null) button.removeAttribute("aria-pressed"); else button.setAttribute("aria-pressed", String(on));
+    button.setAttribute("aria-busy", String(saving));
+  }
+}
+
+function decisionAlertButton(cls) {
+  const button = h("button", { type: "button", class: cls + " aviso-decisoes", onclick: toggleDecisionAlert });
+  decisionAlert.buttons.add(button);
+  paintDecisionAlert();
+  return button;
+}
+
+async function loadDecisionAlert() {
+  if (SNAPSHOT || !TOKEN || decisionAlert.saving) return;
+  const read = ++decisionAlert.reads;
+  let on = null;
+  try { on = (await chatRequest("/api/avisos/decisoes")).ligado; } catch { /* a dica do botão diz que não leu; o clique mostra o motivo */ }
+  if (read !== decisionAlert.reads) return;  // a pessoa mudou a chave, ou há leitura mais nova
+  decisionAlert.on = on;
+  paintDecisionAlert();
+}
+
+async function toggleDecisionAlert() {
+  if (decisionAlert.saving) return;
+  if (decisionAlert.on == null) await loadDecisionAlert();
+  const before = decisionAlert.on;
+  Object.assign(decisionAlert, { on: before == null ? null : !before, saving: true, reads: decisionAlert.reads + 1 });
+  paintDecisionAlert();
+  try {
+    if (before == null) await chatRequest("/api/avisos/decisoes");  // sem saber como está, só diz o motivo
+    else {
+      decisionAlert.on = (await chatRequest("/api/avisos/decisoes", { ligado: !before })).ligado;
+      announce(decisionAlert.on ? "Notificações de decisões ligadas neste PC." : "Notificações de decisões desligadas neste PC.");
+    }
+  } catch (error) {
+    decisionAlert.on = before;
+    announce("Não foi possível mudar as notificações: " + error.message);
+  }
+  decisionAlert.saving = false;
+  paintDecisionAlert();
 }
 
 async function loadDecisions() {
@@ -7291,7 +7344,7 @@ function shortcutIconLegend() {
   const views = menuOrder().map(name => [VIEWS[name].icone, VIEWS[name].titulo]);
   const actions = [
     ["busca", "Buscar"], ["filtro", "Filtros"], ["painel", "Abrir ou recolher a navegação"],
-    ["ajuda", "Atalhos e legenda"], ["sino", "Lembretes"], ["lista", "Lista completa de conversas"], ["editar", "Editar"], ["salvar", "Salvar"],
+    ["ajuda", "Atalhos e legenda"], ["sino", "Lembretes ou notificação de decisões"], ["sino-cortado", "Notificação de decisões desligada"], ["lista", "Lista completa de conversas"], ["editar", "Editar"], ["salvar", "Salvar"],
     ["desfazer", "Sair da edição ou descartar"], ["copiar", "Copiar"], ["check", "Aplicar ou confirmar"],
     ["campos", "Campos e metadados"], ["camadas", "Agrupamento ou rateio"], ["fixar", "Fixar ou soltar um documento"], ["alvo", "Saldo ou calibração"],
     ["laptop", "Máquina ou horas extras"], ["mais", "Outras informações"], ["fechar", "Fechar"],
@@ -7438,6 +7491,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("visibilitychange", teamBack);
   document.addEventListener("visibilitychange", backToTab);
   document.addEventListener("visibilitychange", rereadFailed);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && decisionAlert.buttons.size) loadDecisionAlert(); });
   refresh().then(openFromLink);
   listen();
   // Sem PWA: remove o service worker e o cache deixados pelas versões antigas.
@@ -7931,6 +7985,11 @@ function renderToolbar() {
     draftExitButton({ id: "descartar" }, count),
     h("button", { id: "salvar", class: "botao primario", type: "button", disabled: !count || !!app.salvando, onclick: saveDraft }, icon("salvar"), app.salvando ? "Salvando…" : "Salvar"),
   ] : ["anotacoes", "agentes", "documentos", "mapa", "testes"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
+  if (!app.editando && currentView() === "perguntas") {
+    if (!app.avisoDecisoes) app.avisoDecisoes = decisionAlertButton("botao-icone");
+    if (!bar.contains(app.avisoDecisoes)) loadDecisionAlert();
+    items.unshift(app.avisoDecisoes);
+  }
   bar.replaceChildren(...items.filter(Boolean));
 }
 
