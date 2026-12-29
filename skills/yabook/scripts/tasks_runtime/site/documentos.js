@@ -99,7 +99,8 @@
   // Texto da página --------------------------------------------------------------
   // Comentário sai, e a seção marcada à mão (<a id="...">) vira ponto de chegada; trecho de código fica como está.
   const HTML = /(^[ \t>]*(`{3,}|~{3,})[\s\S]*?(?:^[ \t>]*\2[^\n]*$|$(?![\s\S]))|`[^`\n]+`)|<!--[\s\S]*?-->|<a\s+(?:id|name)=["']([\w-]+)["']\s*>(?:<\/a>)?/gm;
-  const fonte = (texto) => texto.replace(HTML, (_, codigo, cerca, id) => codigo ?? (id ? `\u0001${id}\u0002` : "")).replace(/^\s*# .*(?:\n|$)/, "");
+  // O título já está no alto da tela; os metadados antes dele ficam.
+  const fonte = (texto) => texto.replace(HTML, (_, codigo, cerca, id) => codigo ?? (id ? `\u0001${id}\u0002` : "")).replace(/^(---[ \t]*\r?\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*\r?\n)?\s*# .*(?:\n|$)/, "$1");
 
   // Só abre o que existe dentro do Docs. O resto aparece como texto, com o motivo.
   function ligacao(conteudo, href, de, caminhos) {
@@ -202,7 +203,7 @@
       const pagina = await chatRequest("/api/docs/pagina?" + new URLSearchParams({ caminho }));
       if (antes && antes.texto === pagina.texto && antes.titulo === pagina.titulo) guarda({ ...antes, ...pagina, falha: null, lendo: false }); else guarda(pagina);
     } catch (error) {
-      guarda(/não encontrad/i.test(error.message) ? { falha: "sumiu" } : antes?.texto !== undefined ? { ...antes, lendo: false } : { falha: "leitura" });
+      guarda(/não encontrad/i.test(error.message) ? { falha: "sumiu" } : /inválida/i.test(error.message) ? { falha: "invalido" } : antes?.texto !== undefined ? { ...antes, lendo: false } : { falha: "leitura" });
     }
     if (dentro) desenhar();
   }
@@ -237,7 +238,7 @@
 
   // Estado e histórico -----------------------------------------------------------
   // Cada passo é uma entrada do histórico, com o estado inteiro: o Voltar do navegador e o da tela fazem a mesma coisa.
-  // `trilha` guarda os documentos do caminho ({c: caminho, t: título, p: posição em que abriu}); `origem`, a tela de onde a pessoa veio.
+  // `trilha` guarda os documentos do caminho ({c: caminho, p: posição em que abriu}); `origem`, a tela de onde a pessoa veio.
   let E = null, dentro = false, tela = null, marcada = null, aoVoltar = null, relogioRolagem = 0, porChegar = false, desenhado = "", pedida = "";
   const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const inicio = () => ({ id: novoId(), pos: 0, aba: "frentes", frente: null, item: null, assunto: null, mais: null, filtro: "", busca: "", origem: null, trilha: [], parte: "", y: 0, foco: null });
@@ -245,7 +246,9 @@
   const rolo = () => document.getElementById("conteudo"), campo = () => document.getElementById("filtro");
   const $ = (seletor) => tela.querySelector(seletor), $$ = (seletor) => [...tela.querySelectorAll(seletor)];
   const enderecoDe = () => E.trilha.length ? endereco(E.trilha.at(-1).c, E.parte) : "#documentos";
-  const nomeDoPasso = (passo) => { const p = D.porCaminho.get(passo.c) || D.paginas.get(passo.c); return p?.titulo ? tituloDe(p) : passo.t || passo.c.split("/").pop().replace(/\.md$/i, "").replace(/-/g, " "); };
+  // O nome vem sempre da lista de agora: guardado no histórico, o título continuaria à vista depois de a página ser escondida.
+  const nomeDoPasso = (passo) => { const p = D.porCaminho.get(passo.c) || passo === E.trilha.at(-1) && D.paginas.get(passo.c); return p?.titulo ? tituloDe(p) : "Documento"; };
+  const nomeDoArquivo = (caminho) => caminho.split("/").pop().replace(/\.md$/i, "").replace(/-/g, " ");
 
   function guardar(rolar = true) {
     clearTimeout(relogioRolagem);
@@ -259,7 +262,7 @@
     E.foco = chaveDe(document.activeElement);
     guardar();
     E = { ...E, parte: "", ...novo, id: novoId(), pos: E.pos + 1, y: 0, foco: null };
-    if (novo.abre) { E.trilha = [...E.trilha, { c: novo.abre, t: nomeDoPasso({ c: novo.abre }), p: E.pos }]; E.busca = ""; }
+    if (novo.abre) { E.trilha = [...E.trilha, { c: novo.abre, p: E.pos }]; E.busca = ""; }
     delete E.abre;
     history.pushState({ documentos: E }, "", enderecoDe());
     escreverBusca();
@@ -424,11 +427,12 @@
     fixadas.length ? h("section", {}, h("h2", {}, svg(I.alfinete), "Fixados"), h("ul", {}, fixadas.map(item("fixa:")))) : null];
   }
   // [página, perguntas] do que ainda vale, da página que mudou há menos tempo à mais antiga.
+  // Aqui só o que pede resposta: a anotação em aberto fica no documento, e não toma o lugar de uma pergunta.
   function pendencias() {
     const grupos = new Map();
     for (const item of D.lista.pendentes || []) {
       const p = D.porCaminho.get(item.caminho);
-      if (p && sitDe(p) !== PASSADO) grupos.set(p, [...(grupos.get(p) || []), item]);
+      if (item.pergunta && p && sitDe(p) !== PASSADO) grupos.set(p, [...(grupos.get(p) || []), item]);
     }
     return [...grupos].sort(([a], [b]) => b.alterada - a.alterada);
   }
@@ -443,6 +447,7 @@
   function leitura() {
     const { c: caminho } = E.trilha.at(-1), pagina = D.paginas.get(caminho), p = D.porCaminho.get(caminho) || (pagina?.titulo ? { ...pagina, resumo: "" } : null), pronta = pagina?.texto !== undefined;
     if (pagina?.falha === "sumiu") return [trilha(), aviso("Este documento não está mais aqui", "Ele pode ter mudado de nome ou de pasta. A busca procura também no texto.", botao("doc-botao", "procurar", { "data-procurar": "" }, "Procurar de novo"))];
+    if (pagina?.falha === "invalido") return [trilha(), aviso("Este endereço não leva a um documento", "Confira o link ou procure pelo nome.", botao("doc-botao", "procurar", { "data-procurar": "" }, "Procurar o documento"))];
     if (pagina?.falha) return [trilha(), aviso("Não consegui ler este documento", "Nada foi perdido. O programa pode estar atualizando a pasta agora.", botao("doc-botao", "denovo", { "data-denovo": "" }, "Tentar de novo"))];
     if (!p) return [trilha(), h("article", { class: "doc-doc" }, h("p", { class: "doc-nota" }, "Lendo o documento…"))];
     if (pronta && !pagina.corpo) pagina.corpo = corpoDe(pagina, caminhosDe(pagina), true);
@@ -486,7 +491,7 @@
     const pagina = lendo ? D.paginas.get(E.trilha.at(-1).c) : D.paginas.get(E.item), chave = JSON.stringify([visivel, D.versao, !!app.estado, !!D.erro, new Date().toDateString(), pref("documentos.uso", ""), pagina && [pagina.lida, pagina.falha], !lendo && buscando() && D.achados]);
     if (chave !== desenhado) {
       const tinha = chaveDe(document.activeElement), abertos = new Set($$("details[data-d]").filter((no) => no.open).map((no) => no.dataset.d)), fechados = new Set($$("details[data-d]").filter((no) => !no.open).map((no) => no.dataset.d));
-      const mesma = desenhado && tela.dataset.entrada === E.id;
+      const mesma = desenhado && tela.dataset.entrada === E.id, altura = rolo().scrollTop;
       desenhado = chave;
       tela.dataset.entrada = E.id;
       D.marca = null;
@@ -498,6 +503,7 @@
       fill($("#doc-principal"), conteudo(lendo));
       if (!lendo && !buscando() && E.aba === "frentes" && !semLista()) porPainel();
       if (mesma) for (const no of $$("details[data-d]")) if (abertos.has(no.dataset.d)) no.open = true; else if (fechados.has(no.dataset.d)) no.open = false;
+      if (mesma) rolo().scrollTop = altura;  // sem o painel e os detalhes, a página encolhe por um instante e a rolagem sobe
       if (!foco && tinha && !tela.contains(document.activeElement)) porChave(tinha)?.focus({ preventScroll: true });
       const velha = $(".doc-velha");
       velha.hidden = !(D.erro && D.lista);
@@ -594,7 +600,7 @@
     if (d.fixar !== undefined) { fixar(d.fixar); return desenhar("fixar"); }
     if (d.pedido !== undefined) return copiar();
     if (d.limpar !== undefined) { limpar(); return ev.preventDefault(); }
-    if (d.procurar !== undefined) { ir({ ...LIMPO, busca: nomeDoPasso(E.trilha.at(-1)) }); return campo().focus(); }
+    if (d.procurar !== undefined) { ir({ ...LIMPO, busca: nomeDoArquivo(E.trilha.at(-1).c) }); return campo().focus(); }
     if (d.denovo !== undefined) { if (E.trilha.length && D.lista) return pedirPagina(E.trilha.at(-1).c, true); if (D.lista) return buscar(E.busca); D.erro = null; lerLista(); desenhar(); }
   }
   function limpar() { E.busca = ""; escreverBusca(); desenhar(); campo().focus(); guardar(); }

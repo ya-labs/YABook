@@ -86,6 +86,27 @@ class DocumentosTest(unittest.TestCase):
         self.assertEqual(self.web.js("[...document.querySelectorAll('#doc-lado .espera b')].map((no) => no.textContent)"), ["Qual cor usar na entrada?", "Sair antes do almoço?"])
         self.assertFalse(self.web.js("!!document.querySelector('.barra-filtro .filtro')"))
 
+    def test_falta_decidir_mostra_so_perguntas_e_o_documento_mostra_tudo(self):
+        self.ligar(8)
+        for nome, itens in dict(notas=["Comprar tinta."], misto=["Comprar tinta.", "Pintar de verde?"]).items():
+            for n in range(6 if nome == "notas" else 1):  # seis anotações mais novas não podem ocupar as vagas
+                (self.docs / ("loja/plano-%s-%d.md" % (nome, n))).write_text("# Plano %s %d\n\n## Em aberto\n\n" % (nome, n) + "".join("- %s\n" % item for item in itens), encoding="utf-8")
+        self.entrar()
+        todas = self.web.js("[...document.querySelectorAll('#doc-lado .espera b')].map((no) => no.textContent)")
+        self.assertIn("Pintar de verde?", todas)
+        self.assertIn("Qual cor usar na entrada?", todas)
+        self.assertNotIn("Comprar tinta.", todas)
+        self.ler("loja/plano-misto-0.md", "Plano misto 0")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.doc-espera li')].map((no) => no.textContent)"), ["Comprar tinta.", "Pintar de verde?"])
+
+    def test_sem_nenhuma_pergunta_o_bloco_some(self):
+        self.ligar(8)
+        for caminho in self.docs.rglob("plano*.md"):
+            caminho.write_text(caminho.read_text(encoding="utf-8").replace("?", "."), encoding="utf-8")
+        self.entrar()
+        self.web.ver("Mudou nesta semana", "#doc-lado")
+        self.assertNotIn("Falta você decidir", self.web.texto("#doc-lado"))
+
     def test_abre_no_lugar_le_inteiro_e_volta_ao_mesmo_ponto(self):
         self.ligar(120)
         self.entrar()
@@ -137,6 +158,50 @@ class DocumentosTest(unittest.TestCase):
             self.web.clicar(".doc-frente", frente)
             self.web.esperar("""(() => { const c = document.querySelector('.doc-frente[aria-expanded="true"]'), p = document.querySelector('.doc-painel');
               return c.textContent.startsWith('%s') && p && p.offsetTop > c.offsetTop && p.offsetTop - c.offsetTop - c.offsetHeight < 20; })()""" % frente, "o painel de " + frente)
+
+    def test_releitura_que_muda_a_lista_nao_mexe_na_rolagem(self):
+        self.ligar(120)
+        self.web.tamanho(1440, 900)
+        self.entrar()
+        self.web.clicar(".doc-frente", "Loja")
+        self.web.esperar("!!document.querySelector('.doc-painel')", "o painel")
+        self.web.js("document.getElementById('conteudo').scrollTop = 1e6, 0")
+        antes = self.web.js(ROLO)
+        self.assertGreater(antes, 100)
+        (self.docs / "horta/novidade.md").write_text("# Muda nova no canteiro\n\nChegou hoje.\n", encoding="utf-8")
+        self.web.js("window.agora = Date.now, Date.now = () => agora.call(Date) + 40000, document.dispatchEvent(new Event('visibilitychange')), 0")
+        self.web.esperar("document.getElementById('doc-lado').textContent.includes('Muda nova no canteiro')", "a lista nova")
+        self.assertTrue(self.web.js("!!document.querySelector('.doc-painel')"))
+        self.assertAlmostEqual(self.web.js(ROLO), antes, delta=2)
+
+    def test_titulo_escondido_sai_do_caminho_depois_de_recarregar(self):
+        self.ligar()
+        self.ler("loja/cores-da-vitrine.md", "Cores da vitrine")
+        self.web.clicar(".doc-texto a", "plano")
+        self.titulo("Plano da vitrine")
+        self.web.ver("Cores da vitrine", ".doc-trilha")
+        self.base.cfg["documentos_ocultos"] = ["Cores"]
+        self.web.chamar("Page.reload")
+        self.web.esperar("window.Documentos?.pronta() && " + TITULO % "Plano da vitrine", "o plano de novo")
+        self.assertNotIn("Cores", self.web.texto(".doc-trilha"))
+        self.assertNotIn("Cores da vitrine", self.web.js("JSON.stringify(history.state)"))
+
+    def test_metadados_antes_do_titulo_nao_tiram_o_nesta_pagina(self):
+        self.ligar()
+        (self.docs / "loja/com-dados.md").write_text("---\nautor: Ana\n---\n\n# Com dados\n\n" + "".join("## Parte %d\n\nTexto.\n\n" % n for n in range(1, 5)), encoding="utf-8")
+        self.ler("loja/com-dados.md", "Com dados")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.doc-guia nav a')].map((no) => no.textContent)"), ["Parte 1", "Parte 2", "Parte 3", "Parte 4"])
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.doc-doc :is(h1,h2,h3,h4)')].filter((no) => no.textContent === 'Com dados').length"), 1)
+        self.assertIn("Ana", self.web.js("document.querySelector('.doc-texto').textContent"))
+
+    def test_endereco_invalido_leva_a_busca_e_nao_oferece_tentar_de_novo(self):
+        self.ligar()
+        self.entrar("documentos/pagina/loja%2Fcores.txt", "!!document.querySelector('.doc-aviso')")
+        self.web.ver("Este endereço não leva a um documento", "#doc-principal")
+        self.assertNotIn("Tentar de novo", self.web.texto("#doc-principal"))
+        self.web.clicar(".doc-aviso .doc-botao", "Procurar o documento")
+        self.web.esperar("document.activeElement.id === 'filtro'", "o foco na busca")
+        self.web.erros[:] = [erro for erro in self.web.erros if "400" not in erro]  # a resposta esperada do servidor
 
     def test_ver_mais_poe_o_foco_na_primeira_linha_nova(self):
         self.ligar(200)

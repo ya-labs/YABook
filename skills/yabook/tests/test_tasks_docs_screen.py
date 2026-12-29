@@ -9,6 +9,7 @@ import threading
 import unittest
 import unittest.mock
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -146,16 +147,97 @@ class DocsScreenTest(unittest.TestCase):
         self.assertEqual([item["caminho"] for item in found["texto"]["itens"]], ["loja/cores.md"])
         self.assertNotIn("loja/cores.md", read)
 
+    def test_only_items_that_end_a_sentence_with_a_question_mark_are_questions(self):
+        yes = ["Qual cor?", "Fica azul? Proposta: sim.", "Mudar a porta (ou a janela?)", "Ele disse “quando?”", "Trocar o vidro? @12", "Trocar o vidro? (@12)", "Longa " + "palavra " * 60 + "vale?"]
+        no = ["Falta medir a parede.", "Ver https://exemplo.com/a?b=1 antes", "Cor: falta escolher @12"]
+        self.write("loja/plano-de-perguntas.md", "# Plano de perguntas\n\n## Em aberto\n\n" + "".join("- %s\n" % item for item in no + yes))
+        items = [item for item in self.ask()["pendentes"] if item["caminho"] == "loja/plano-de-perguntas.md"]
+        self.assertEqual([item.get("pergunta", False) for item in items], [False] * len(no) + [True] * len(yes))
+
+    SECRET = {"cofre/plano-da-porta.md": "# Plano da porta\n\nAbre por dentro.\n\n## Em aberto\n\n- Trocar a fechadura?\n",  # só a pasta
+              "loja/titulo.md": "# Troca do Cofre\n\nResumo do titulo.\n\n",
+              "loja/resumo.md": "# Mudanças\n\nO cofre vai para os fundos.\n",
+              "loja/plano-da-obra.md": "# Plano da obra\n\nObra pequena.\n\n## Em aberto\n\n- Quem leva o cofre?\n",
+              "loja/nome.md": "# Nota comum\n\nResumo da nota comum.\n"}  # o termo está no nome escolhido no índice
+    PIECES = ("cofre", "Plano da porta", "Abre por dentro", "Trocar a fechadura", "Troca do", "Resumo do titulo", "Mudanças", "para os fundos",
+              "Plano da obra", "Obra pequena", "Quem leva", "Nota comum", "nota comum", "plano-da-porta", "titulo.md", "resumo.md", "plano-da-obra", "nome.md")
+
+    def secret(self):
+        for name, text in self.SECRET.items():
+            self.write(name, text)
+        self.index(dict(caminho="loja/nome.md", titulo="Notas do cofre"))
+
+    def assert_kept_is_clean(self):
+        folder = docs_screen._kept(self.store).parent
+        files = list(folder.glob("documentos.*"))
+        self.assertEqual([path.name for path in files], ["documentos.json"])  # nem o anterior nem um temporário
+        text = files[0].read_text(encoding="utf-8")
+        self.assertIn("Cores", text)
+        for piece in self.PIECES:
+            with self.subTest(piece=piece):
+                self.assertNotIn(piece.lower(), text.lower())
+
+    def test_nothing_of_a_hidden_page_goes_to_disk_and_it_is_read_again(self):
+        self.secret()
+        self.cfg["documentos_ocultos"] = ["Cofre"]
+        with patch.object(docs_screen, "_texts_behind"):
+            first = self.ask()
+            self.assert_kept_is_clean()
+            self.restart()
+            self.assertEqual(self.opened(self.ask), (first, sorted(self.SECRET)))
+        self.assert_kept_is_clean()
+
+    def test_the_company_rule_keeps_the_page_off_the_disk(self):
+        self.secret()
+        self.store.terms = ["cofre"]
+        self.ask()
+        self.assert_kept_is_clean()
+        self.restart()
+        self.cfg["machine"] = "trabalho"  # no PC da empresa a regra não esconde nada
+        self.ask()
+        self.assertIn("Troca do Cofre", docs_screen._kept(self.store).read_text(encoding="utf-8"))
+
+    def test_the_code_of_a_company_card_counts_as_a_term(self):
+        self.write("loja/pedido.md", "# Pedido ZX9871\n")
+        self.ask()
+        self.assertIn("ZX9871", docs_screen._kept(self.store).read_text(encoding="utf-8"))
+        with patch.object(docs_screen.company, "Company", return_value=SimpleNamespace(terms=("ZX9871",))), patch.object(docs_screen, "RECHECK", 0):
+            self.ask()
+        self.assertNotIn("ZX9871", docs_screen._kept(self.store).read_text(encoding="utf-8"))
+
+    def test_a_new_term_rewrites_the_stored_list_without_the_page(self):
+        self.secret()
+        for restart in (False, True):
+            for change in (lambda: self.cfg.update(documentos_ocultos=["cofre"]), lambda: setattr(self.store, "terms", ["cofre"])):
+                with self.subTest(restart=restart):
+                    self.cfg.pop("documentos_ocultos", None)
+                    self.store.terms = []
+                    self.ask()
+                    self.assertIn("Troca do Cofre", docs_screen._kept(self.store).read_text(encoding="utf-8"))
+                    if restart:
+                        self.restart()
+                        (docs_screen._kept(self.store).parent / "documentos.1.tmp").write_text("cofre", encoding="utf-8")  # gravação interrompida
+                    change()
+                    docs_screen.prepare(self.store, self.cfg)
+                    self.assert_kept_is_clean()
+
+    def test_a_list_that_cannot_be_replaced_is_deleted(self):
+        self.secret()
+        self.ask()
+        self.cfg["documentos_ocultos"] = ["cofre"]
+        with patch.object(docs_screen.Path, "write_text", side_effect=OSError("cheio")):
+            self.ask()
+        self.assertFalse(docs_screen._kept(self.store).exists())
+
     def test_a_term_hidden_after_the_list_was_stored_is_hidden_at_once(self):
-        self.write("cofre/plano-do-cofre.md", "# Plano do cofre\n\n## Em aberto\n\n- Senha do cofre?\n")
-        self.write("loja/plano-da-porta.md", "# Plano da porta\n\nA porta fica ao lado do cofre.\n\n## Em aberto\n\n- Trocar o cofre?\n")
+        self.secret()
         self.assertIn("cofre", json.dumps(self.ask()))
         self.restart()
         self.cfg["documentos_ocultos"] = ["cofre"]
-        self.assertNotIn("cofre", json.dumps(self.ask()))
-        self.assertNotIn("cofre/plano-do-cofre.md", json.dumps(self.ask("/api/docs/busca", q="plano")))
+        self.assertNotIn("cofre", json.dumps(self.ask()).lower())
+        self.assertNotIn("cofre/plano-da-porta.md", json.dumps(self.ask("/api/docs/busca", q="plano")))
         with self.assertRaises(KeyError):
-            self.ask("/api/docs/pagina", caminho="cofre/plano-do-cofre.md")
+            self.ask("/api/docs/pagina", caminho="cofre/plano-da-porta.md")
 
     def test_a_company_term_still_takes_the_front_sentence_off_after_a_restart(self):
         fronts.define(self.store, "Loja", color="verde")
@@ -168,12 +250,14 @@ class DocsScreenTest(unittest.TestCase):
 
     def test_a_broken_or_old_stored_list_is_read_again(self):
         first, kept = self.ask(), docs_screen._kept(self.store)
-        good = json.loads(kept.read_text(encoding="utf-8"))
-        for text in ("{", "[]", json.dumps(dict(good, marca="outra", paginas={})), json.dumps(dict(good, paginas={"loja/cores.md": 3})), json.dumps(dict(good, datas=None))):
-            with self.subTest(guardado=text[:30]):
+        saved = kept.read_text(encoding="utf-8")
+        good = json.loads(saved)
+        for text in ("", "{", "[]", json.dumps(dict(good, marca="outra")), json.dumps(dict(good, paginas={"loja/cores.md": 3})), json.dumps(dict(good, datas=None))):
+            with self.subTest(guardado=text[:30]), patch.object(docs_screen, "_texts_behind"):
                 self.restart()
                 kept.write_text(text, encoding="utf-8")
-                self.assertEqual(self.ask(), first)
+                self.assertEqual(self.opened(self.ask), (first, sorted(self.names())))
+                self.assertEqual(kept.read_text(encoding="utf-8"), saved)
 
     def test_preparing_at_start_stores_the_list_and_keeps_nothing_in_memory(self):
         docs_screen.prepare(self.store, self.cfg)
@@ -478,6 +562,12 @@ class DocsScreenTest(unittest.TestCase):
             titles = {page["caminho"]: page["titulo"] for page in self.ask()["paginas"]}
         self.assertEqual(titles["loja/cores.md"], "Tons")
         self.assertEqual(([name for name in opened if name.endswith(".md")], calls), (["cores.md"], ["--no-optional-locks"]))
+
+    def test_the_past_comes_after_everything_else_in_the_search(self):
+        self.write("loja/toldo.md", "# Toldo\n")
+        self.write("loja/medidas.md", "# Medidas do toldo azul\n")
+        self.index(dict(caminho="loja/toldo.md", situacao="passado"))
+        self.assertEqual(self.found("toldo"), ["loja/medidas.md", "loja/toldo.md"])
 
     def test_hidden_terms_stay_off_the_screen(self):
         fronts.define(self.store, "Loja Alfa", color="verde")

@@ -1301,7 +1301,7 @@ button.numero:hover { border-color: transparent; background: var(--bg-hover); }
   background: color-mix(in srgb, var(--cor-selo) 16%, transparent);
 }
 .card-selos > .prioridade-1 { font-weight: 700 !important; }
-.card-selos > .card-prioridade.pela-regra { background: none; outline: 1px dashed color-mix(in srgb, var(--cor-selo) 55%, transparent); outline-offset: -1px; }
+.card-selos > .pela-regra:is(.prioridade-1, .prioridade-2) { background: none; outline: 1px solid color-mix(in srgb, currentColor 60%, transparent); outline-offset: -1px; }
 .card-selos > .card-prioridade-editar { width: auto; padding-right: 22px; cursor: pointer; }
 .card-selos > .card-prioridade-editar option { color: var(--texto); background: var(--bg); }
 .card-selos > * > span { font-weight: inherit !important; }
@@ -2320,6 +2320,7 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .decisao-acoes a { text-decoration: none; }
 .decisao-datas { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 0 16px 10px; }
 .decisao-datas .atrasado { color: rgb(var(--c-red)); font-weight: 600; }
+.decisoes-lido { display: block; margin: 0 0 10px; font-size: 12px; color: var(--texto-2); }
 .decisoes-secao { margin-top: 28px; }
 .decisoes-secao > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 12px; }
 .decisoes-secao h2 { margin: 0; font-size: 16px; }
@@ -2362,49 +2363,6 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .mapa-paradas .agc-nome > b { font-size: 16px; }
 @media (max-width: 1500px) { .mapa .mapa-grade { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .mapa .mapa-grade { grid-template-columns: minmax(0, 1fr); } }
-
-/* Tela Testes, pelo desenho aprovado: o que roda no alto, o que vem depois e quem ganhou. */
-.testes { position: relative; }
-.testes h2 { margin: 30px 0 10px; font-size: 12.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--texto-2); }
-.testes-alvo { margin: 0; color: var(--texto-2); }
-.decisoes-lido { display: block; margin: 0 0 10px; font-size: 12px; color: var(--texto-2); }
-.testes-lido { position: absolute; top: -46px; right: 112px; font-size: 12px; color: var(--texto-2); }  /* na linha do "Editar" */
-.testes-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: start; margin: 0; padding: 0; list-style: none; }
-.testes-grade[data-grade="a-seguir"] { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); align-items: stretch; }
-.testes-grade[data-grade="rodando"] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
-.teste { margin: 0; border: 1px solid var(--borda-suave); border-radius: var(--raio-painel, 12px); background: var(--tema-card, var(--bg)); }
-.teste summary, .teste-face { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 12px 16px 14px; font-size: 13px; overflow-wrap: anywhere; }
-.teste summary { border-radius: inherit; cursor: pointer; list-style: none; }
-.teste summary::-webkit-details-marker { display: none; }
-.teste summary:focus-visible { outline: 2px solid var(--tema-marca); outline-offset: -3px; }
-.teste strong { font-size: 15.5px; line-height: 1.3; }
-.teste-selo { color: var(--texto-2); font-size: 12.5px; font-weight: 700; }
-.teste.proximo { border-color: var(--link); }
-.teste.proximo .teste-selo { color: var(--link); }
-[data-grade="rodando"] .teste { border: 2px solid rgb(var(--c-green)); border-radius: 16px; background: color-mix(in oklab, var(--tema-card, var(--bg)), rgb(var(--c-green)) 9%); }
-[data-grade="rodando"] summary { gap: 6px; padding: 22px 26px; font-size: 14px; }
-[data-grade="rodando"] strong { font-size: 30px; line-height: 1.2; }
-.teste-pulso { display: inline-flex; align-items: center; gap: 8px; color: rgb(var(--c-green)); font-size: 12.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
-.teste-pulso i { width: 10px; height: 10px; border-radius: 50%; background: currentColor; animation: teste-pulso 1.4s ease-in-out infinite; }
-.duelo-blocos { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px; }
-.duelo-blocos i { width: 32px; height: 14px; border-radius: 4px; background: var(--borda); }
-.duelo-blocos i[data-bloco] { background: rgb(var(--c-green)); }
-.duelo-blocos i[data-bloco="agora"] { animation: teste-pulso 1.4s ease-in-out infinite; }
-@keyframes teste-pulso { 50% { opacity: .25; } }
-@media (prefers-reduced-motion: reduce) { .teste-pulso i, .duelo-blocos i[data-bloco="agora"] { animation: none; } }
-.duelo-ganho { color: rgb(var(--c-green)); font-size: 28px; font-weight: 800; line-height: 1.2; }
-.teste-mais { display: grid; gap: 10px; padding: 0 16px 14px; font-size: 13px; }
-.teste-mais p { margin: 0; line-height: 1.5; }
-.teste-mais > small { color: var(--texto-2); font-size: 12px; }
-.testes-grade:has(details[open]) { align-items: start; }
-.testes-resto { margin-top: 30px; }
-@media (max-width: 900px) { .testes-grade[data-grade="rodando"] { grid-template-columns: minmax(0, 1fr); } }
-.teste-tabela { overflow-x: auto; }
-.teste-tabela table { border-collapse: collapse; }
-.testes .teste-tabela :is(th, td) { min-width: 0; padding: 6px 10px; text-align: right; text-transform: none; white-space: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
-.testes .teste-tabela td { white-space: nowrap; }
-.testes .teste-tabela th:first-child { text-align: left; }
-.teste-tabela thead th { color: var(--texto-2); }
 
 /* Nome de uma frente com a marca de cor (tela Mapa). */
 .agc-nome { display: flex; align-items: center; gap: 8px; max-width: 100%; min-width: 0; }
@@ -2490,19 +2448,19 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
   :root:root .agt-icone.gira:is([data-cor], .neutro):not(.aqui) { --placa: var(--pastilha); background: none; }
 }
 
-/* Topo, sem caixa: Orquestradores e as duas janelas de uso de cada conta. */
+/* Topo, sem caixa: Orquestradores e as duas janelas de uso de cada conta. Duas contas cabem na linha; o que não couber desce inteiro. */
 .agt-barra { position: relative; height: 5px; border-radius: 4px; background: var(--tema-linha); overflow: hidden; }
 .agt-barra i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--tema-acento); }
-.agt-estado { display: flex; align-items: center; justify-content: space-between; gap: 28px; padding: 8px 0 26px; }
-.agt-orqs { display: flex; gap: 10px; margin-left: -8px; }
+.agt-estado { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0 26px; }
+.agt-orqs { display: flex; margin-left: -8px; }
 .agt-tela .agt-orq { display: grid; grid-template-columns: auto auto; column-gap: 13px; align-items: center; padding: 6px 12px 6px 8px; border-radius: 10px; transition: background-color .15s; }
 button.agt-orq:hover, .agt-tela .agt-usos:hover { background: var(--tema-coluna); }
 .agt-orq .agt-icone { grid-row: span 2; }
 .agt-orq b { display: flex; align-items: center; gap: 9px; font-size: 14px; line-height: 1.45; white-space: nowrap; }
 .agt-orq small { font-size: 12px; line-height: 1.45; color: var(--tema-texto-apoio); }
 .agt-orq.longe b { color: var(--tema-texto-2); }
-.agt-tela .agt-usos { display: flex; gap: 40px; margin-right: -14px; padding: 6px 14px; border-radius: 10px; transition: background-color .15s; }
-.agt-uso { display: grid; grid-template-columns: auto auto 84px 66px; gap: 1px 11px; align-items: center; font-size: 12px; line-height: 1.45; color: var(--tema-texto-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agt-tela .agt-usos { display: flex; flex-wrap: wrap; gap: 10px 22px; margin-right: -14px; padding: 6px 14px; border-radius: 10px; transition: background-color .15s; }
+.agt-uso { display: grid; grid-template-columns: auto auto 44px 66px; gap: 1px 9px; align-items: center; font-size: 12px; line-height: 1.45; color: var(--tema-texto-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agt-uso b { grid-row: span 2; margin-right: 6px; font-size: 13px; color: var(--texto); }
 .agt-uso b small { display: block; font-size: 12px; color: var(--tema-texto-apoio); }
 .agt-uso .sem { grid-column: 3 / -1; color: var(--tema-texto-apoio); }
@@ -2665,13 +2623,6 @@ div.agt-membro { padding: 10px 14px !important; }
   .agt-solto { padding-bottom: 28px; }
   .agt-parados { margin-top: 26px; }
 }
-/* Menu lateral aberto: as duas contas cabem na linha com barras menores; se nem assim, descem inteiras para a linha de baixo. */
-@container agentes (max-width: 1400px) {
-  .agt-estado { flex-wrap: wrap; gap: 12px; }
-  .agt-orqs { gap: 0; }
-  .agt-tela .agt-usos { gap: 22px; }
-  .agt-uso { grid-template-columns: auto auto 44px 66px; column-gap: 9px; }
-}
 @container agentes (max-width: 1116px) {
   .agt-balao { display: none; }
   .agt-quatro, .agt-vagas { grid-template-columns: 1fr 1fr; }
@@ -2680,7 +2631,7 @@ div.agt-membro { padding: 10px 14px !important; }
 }
 @container agentes (max-width: 760px) {
   .agt-membros { grid-template-columns: minmax(0, 1fr); }
-  .agt-orqs, .agt-tela .agt-usos { flex-wrap: wrap; gap: 10px 24px; }
+  .agt-orqs { flex-wrap: wrap; } .agt-orqs, .agt-tela .agt-usos { gap: 10px 24px; }
   .agt-mesa.agt-mesa { grid-template-columns: minmax(0, 1fr); gap: 8px; border-radius: 16px; background: var(--palco); }
   .agt-mesa .agt-ficha.agt-ficha { flex-direction: column; align-items: stretch; gap: 0; padding: 22px 20px; }
   .agt-mesa .agt-ficha .agt-pe { margin-top: 18px; }
@@ -2797,7 +2748,6 @@ div.agt-membro { padding: 10px 14px !important; }
 .card-enxuto .card-frente { display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; margin: 0; color: var(--tema-texto); font-size: 12px; line-height: 20px; white-space: nowrap; }
 .card-enxuto .card-frente .frente-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .card-enxuto .card-frente .agt-icone svg { width: 14px; height: 14px; stroke-width: 2; }
-.card-enxuto .card-frente[data-forma="quadrado"] .agt-icone { outline: 1px dashed currentColor; outline-offset: -1px; }
 /* Plano: na linha do coordenador, logo depois do nome. Mesmo corpo e mesma altura de linha, para assentar na mesma base. */
 .card-enxuto .card-topo > .card-plano-nome { display: flex; flex: 1 1 0; align-items: center; gap: 4px; min-width: 40px; max-width: max-content; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--tema-texto); font: inherit; font-size: 12px; line-height: 20px; cursor: pointer; }
 .card-enxuto .card-plano-nome .plano-icone { display: flex; flex: none; }
@@ -2833,13 +2783,14 @@ div.agt-membro { padding: 10px 14px !important; }
 .card-enxuto .card-pe .card-demanda .icone svg { width: 12px; height: 12px; }
 .card-enxuto .card-pe .card-demanda > span { font-weight: 400 !important; }
 
-/* Prioridade: P1 cheia, P2 com borda e tinta, 3 a 5 só texto. Herdada: tracejada, sem fundo. */
+/* Prioridade: P1 cheia, P2 com borda e tinta, 3 a 5 só texto. Herdada: P1 e P2 só com contorno fino, 3 a 5 iguais; a origem fica na dica. */
 .card-enxuto .card-pe .card-prioridade { color: var(--tema-texto-2); font-size: 12.5px; }
 .card-enxuto .card-pe .card-prioridade .icone svg { width: 13px; height: 13px; }
-.card-enxuto .card-pe .card-prioridade:is(.prioridade-3, .prioridade-4, .prioridade-5):not(.pela-regra, select) { padding-left: 0; }
+.card-enxuto .card-pe .card-prioridade:is(.prioridade-3, .prioridade-4, .prioridade-5):not(select) { padding-left: 0; }
 .card-enxuto .card-pe .prioridade-1 { color: var(--tema-card); background: rgb(var(--c-red)); font-weight: 500 !important; }
 .card-enxuto .card-pe .prioridade-2 { color: color-mix(in oklab, rgb(var(--c-atencao)) 72%, var(--tema-texto)); background: color-mix(in oklab, rgb(var(--c-atencao)) 20%, var(--tema-card)); box-shadow: inset 0 0 0 1px rgb(var(--c-atencao)); font-weight: 500 !important; }
-.card-enxuto .card-pe .card-prioridade.pela-regra { background: none; box-shadow: none; border: 1px dashed currentColor; }
+.card-enxuto .card-pe .card-prioridade.pela-regra { background: none; box-shadow: none; }
+.card-enxuto .card-pe.alta-herdada > .card-prioridade.pela-regra { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 60%, transparent); }
 .card-enxuto .card-pe .prioridade-1.pela-regra { color: rgb(var(--c-red)); }
 .card-enxuto .card-pe > .card-prioridade-editar { field-sizing: content; width: auto; min-width: 0; min-height: 0; padding: 0 4px 0 7px; cursor: pointer; }
 .card-enxuto .card-pe > .card-prioridade-editar:not(.prioridade-1, .prioridade-2) { border: 1px solid var(--tema-linha); background: var(--tema-card); }

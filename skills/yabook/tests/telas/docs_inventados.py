@@ -55,6 +55,7 @@ colar o papel <b>sem dobra</b>
 
 ## Em aberto
 
+- Medir a parede do fundo.
 - Qual cor usar na entrada? @{card}
 - Quem lava o vidro?
 """
