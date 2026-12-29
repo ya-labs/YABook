@@ -1943,6 +1943,9 @@ TASKS_WAIT = 3.0  # espera pela trava dos cards
 CATCH_UP_WAIT = 1.0  # a mesma espera depois de cada ferramenta, só quando há pedido adiado
 PROMPT_LIMIT = 9_800  # o Claude entrega até 10.000 caracteres por hook
 LATE_PROMPT = "YABook: computador ocupado; parte das pistas deste pedido não ficou pronta a tempo. Se precisar, use retrieve."
+LATE_ROLE = "YABook assume: computador ocupado; o cargo não foi confirmado. Diga isso à pessoa e peça para repetir o mesmo comando."
+# O mesmo começo de `team.COMMAND`, copiado: com o prazo estourado, importar o Tasks poderia travar a saída.
+ROLE_COMMAND = re.compile(r"\s*\$?yabook\s+assum[ae](?:\s|$)", re.IGNORECASE)
 OPENING_PARTS = ("regras", "papel", "direto", "inicio", "tarefas", "avisos", "memoria")
 OPENING_THREAD = "yabook-abertura"
 
@@ -2242,7 +2245,10 @@ def answer_prompt(event, deadline):
         found, details = dict(ready), dict(error=type(error).__name__ + ": " + str(error)[:160])
     output = found.get("resposta")
     if output is None:
-        output = context("UserPromptSubmit", "\n".join(filter(None, (found.get("pedido"), LATE_PROMPT))), result="prazo")
+        # `registrado` vem logo depois da resposta do cargo: sem ele, a pessoa não sabe se o cargo mudou
+        role = (cfg.get("tasks") and not by_subagent(event) and "registrado" not in found
+                and ROLE_COMMAND.match(own_prompt(event.get("prompt")) or ""))
+        output = context("UserPromptSubmit", "\n".join(filter(None, (role and LATE_ROLE, found.get("pedido"), LATE_PROMPT))), result="prazo")
     after = []
     if held:
         output = with_text(output, held)
