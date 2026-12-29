@@ -67,6 +67,10 @@ class DataTest(Base):
         self.assertEqual((found["docs"]["estado"], found["docs"]["texto"]), ("em_dia", "Baixou 2 commits"))
         self.assertIn("lista de termos", found["docs"]["dica"])
 
+    def test_the_next_round_is_the_next_even_hour(self):
+        for hour, minute, text in ((14, 5, "às 16h00"), (16, 0, "às 18h00"), (23, 59, "às 00h00")):
+            self.assertEqual(launcher.next_round(2, self.now.replace(hour=hour, minute=minute)), text)
+
     def test_short_wait_is_not_an_error(self):
         self.write(tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
         self.state(docs=(["ocupado"], []), tasks=(["conflito"], []))
@@ -306,21 +310,26 @@ class WindowTest(Base):
     def test_the_automatic_round_is_turned_on_and_off_in_the_footer(self):
         self.write(memory_root=self.folder("memoria"))
         window, asked = self.open(), []
-        self.assertIn("Ligar automática", self.texts(window))
+        self.assertIn("Sincronizar sozinho", self.texts(window))
+        height = window.foot
         with patch.object(launcher, "switch", side_effect=lambda config, wanted: asked.append(wanted)):
             window.switch()
             window.switch()  # um segundo clique no meio não pede de novo
             self.wait(window, lambda: not window.turning)
-            window.alone = dict(ligada=True, pode=True, texto="Sozinha a cada 2 horas: Memória.")
+            window.alone = dict(ligada=True, pode=True, texto="Memória, sozinha a cada 2 horas.", horas=2)
             window.show()
             self.assertIn("Desligar", self.texts(window))
+            self.assertRegex(" ".join(self.texts(window)), r"Próxima às \d\dh00\.")
+            self.assertEqual(window.foot, height)
             window.switch()
             self.wait(window, lambda: not window.turning)
         self.assertEqual(asked, [True, False])
+        window.alone = dict(ligada=False, pode=True, texto="Só sincroniza quando você pedir.")
         with patch.object(launcher, "switch", side_effect=ValueError("sem agendador")):
             window.switch()
-            self.wait(window, lambda: window.note)
-        self.assertIn("sem agendador", " ".join(self.texts(window)))
+            self.wait(window, lambda: window.refused)
+        self.assertRegex(" ".join(self.texts(window)), "Não consegui ligar\\. .*sem +agendador")
+        self.assertIn("Tentar de novo", self.texts(window))
 
     def test_situation_that_cannot_be_read_is_told(self):
         self.write(pcs_iguais=dict(repositorios=["outra"]))

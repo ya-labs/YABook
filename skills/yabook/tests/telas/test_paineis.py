@@ -1,0 +1,369 @@
+"""Painéis do Tasks no navegador de verdade: a moldura e a lista do painel Agentes, com agentes inventados.
+
+    python -m unittest discover -s skills/yabook/tests/telas -p test_paineis.py
+"""
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from exemplo import Exemplo
+from navegador import Navegador, encontrar
+
+# A leitura da tela Agentes, já pronta, no lugar da que o servidor daria: `loadTeam` devolve sempre a que está em `app.equipe`.
+AGENTES = """(() => {
+  const atras = (minutos) => new Date(Date.now() - minutos * 60000).toISOString();
+  const card = (n, titulo, etapa) => ({ id: "c" + n, numero: n, titulo, etapa, fazendo: etapa === "Fazendo" });
+  const pessoa = (numero, turno, minutos, mais = {}) => ({ numero, referencia: "$" + numero + "@casa", turno, proprio: turno, desde: turno ? atras(minutos) : null, ultimo: atras(minutos),
+    abertos: [], ajudantes: [], card: null, area: "", titulo: "", link: "claude://exemplo/" + numero, fila: [], campos: [], mensagem: { texto: "Feito.", em: atras(minutos) }, ...mais });
+  const frente = (numero, nome, cor, agente, desenvolvedores = [], fila = [], filas_livres = []) => ({ numero, frente: nome, cor, agente, desenvolvedores, fila, filas_livres });
+  const dividido = card(12, "Trocar o piso", "Fazendo");
+  window.loadTeam = () => app.equipe;
+  app.equipe = { em: Date.now(), primeira: Promise.resolve(), tudo: Promise.resolve(), andando: false, falhas: {}, lidos: { dados: atras(0) },
+    uso: { conectada: "a", contas: [
+      { conta: "b", nome: "Claude da empresa", curta: null, usado: 86, renova: atras(-6000), estado: "real", leitura: { lido: atras(1) } },
+      { conta: "a", nome: "Claude pessoal", curta: { usado: 97, renova: atras(-60), lido: atras(1) }, usado: 44, renova: atras(-3000), estado: "real", leitura: { lido: atras(1) } }] },
+    conversas: [1, 2, 3, 4, 5].map((n) => ({ chave: "k" + n, em: atras(n * 9), assunto: "Assunto " + n, ultimo: "",
+      entre: [{ nome: "+Obra", cor: "azul", numero: 58, papel: "coordenador" }, { nome: "+Pintura", cor: "laranja", numero: 98, papel: "coordenador" }] })),
+    esperas: [{ chave: "q1", frente: "+Jardim", agente: "$56@casa", texto: "Há duas mudas.\\n\\n- Rosa\\n- Lírio\\n\\nPosso plantar a rosa?", pergunta: "Posso plantar a rosa?", em: atras(25), mais: 0, link: "claude://exemplo/56" },
+      { chave: "q2", frente: "+Telhado", agente: "$59@casa", texto: "Parou", pergunta: "", parou: true, em: atras(12) }],
+    dados: { aqui: "casa", outros: [pessoa(70, true, 3, { titulo: "$70 · Conferir links" })],
+      orquestradores: [{ ...pessoa(6, true, 2), nome: "Orquestrador da casa" }, { ...pessoa(6, false, 7200), nome: "$90 · Orquestrador do trabalho", fora: true }],
+      coordenadores: [
+        frente(58, "+Obra", "azul", pessoa(58, true, 4), [pessoa(8, true, 3, { area: "telas", fila: [dividido, card(13, "Lixar a porta", "Pronto para dev")] }), pessoa(9, false, 4320, { fila: [card(14, "Medir a sala", "Backlog")] })],
+          [], [{ titulo: "Depois", fila: [card(15, "Comprar tinta", "Backlog")] }, { titulo: "Ideias", fila: [dividido, ...Array.from({ length: 12 }, (_, n) => card(20 + n, "Ideia " + n, "Backlog"))] }]),
+        frente(98, "+Pintura", "laranja", pessoa(98, true, 1), [pessoa(11, true, 7, { area: "desenhista" })]),
+        frente(56, "+Jardim", "verde", pessoa(56, false, 25)), frente(59, "+Telhado", "roxo", pessoa(59, false, 12)), frente(60, "+Garagem", "cinza", pessoa(60, false, 4320))] } };
+})()"""
+CAIXA = "(() => { const r = document.getElementById('pn-%s').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })()"
+
+
+@unittest.skipUnless(encontrar(), "Chrome, Edge ou Chromium não encontrado; aponte YABOOK_NAVEGADOR")
+class PaineisTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.web = Navegador()
+        cls.addClassCleanup(cls.web.fechar)
+
+    def setUp(self):
+        base = Exemplo()
+        self.base = base.__enter__()
+        self.addCleanup(base.__exit__, None, None, None)
+        self.addCleanup(self.web.abrir, "about:blank")
+        self.web.erros.clear()
+        self.web.tamanho(1440)
+        self.web.abrir(self.base.url)
+        self.web.ver("Trocar a vitrine")
+        if self._testMethodName != "test_desligado_a_pagina_fica_como_era":
+            self.web.js("setPref('paineis', 'sim')")
+            self.recarregar()
+            self.web.clicar(".pn-atalho")
+            self.web.ver("Obra", "#pn-agentes")
+
+    def tearDown(self):
+        if not self._outcome.success:
+            destino = Path(os.environ.get("YABOOK_TELAS_IMAGENS") or tempfile.mkdtemp(prefix="yabook-telas-falha-")) / (self._testMethodName + ".png")
+            self.web.imagem(destino)
+            print("\nImagem da falha: %s" % destino)
+        else:
+            self.assertEqual(self.web.erros, [], "o navegador registrou erros")
+
+    def recarregar(self):
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url)
+        self.web.ver("Trocar a vitrine")
+        self.web.js(AGENTES)
+        self.web.js("Paineis.mesa.lista().forEach(({ id, visivel }) => { if (visivel) { Paineis.mesa.fechar(id); Paineis.mesa.abrir(id); } })")
+
+    def caixa(self, painel="agentes"):
+        return self.web.js(CAIXA % painel)
+
+    def guardado(self, painel="agentes"):
+        return self.web.js("JSON.parse(localStorage['yabook.mesa']).p['%s']" % painel)
+
+    def puxar(self, de, para, soltar=True):
+        self.web._mouse("mouseMoved", *de)
+        self.web._mouse("mousePressed", *de, button="left", clickCount=1)
+        for passo in range(1, 7):
+            self.web._mouse("mouseMoved", *(a + (b - a) * passo / 6 for a, b in zip(de, para)), button="left", buttons=1)
+        if soltar:
+            self.web._mouse("mouseReleased", *para, button="left", clickCount=1)
+
+    def cabecalho(self):
+        x, y, *_ = self.caixa()
+        return x + 120, y + 20
+
+    def segundo(self):
+        """Um painel a mais, só do teste: a moldura é a mesma para todos."""
+        self.web.js("""Paineis.mesa.painel({ id: "outro", nome: "Outro", montar(no) { no.append(no.ownerDocument.createElement("textarea")); } })""")
+
+    # Moldura
+    def test_desligado_a_pagina_fica_como_era(self):
+        self.assertEqual(self.web.js("[document.querySelectorAll('[class^=\"pn\"], [class*=\" pn-\"]').length, localStorage['yabook.mesa'] ?? null, document.documentElement.style.length]"), [0, None, 0])
+        self.web.tecla("\\")
+        self.assertEqual(self.web.js("performance.getEntriesByType('resource').filter((item) => item.name.includes('tela-agentes')).length"), 0)
+
+    def test_o_endereco_liga_e_desliga_neste_navegador(self):
+        for escolha, botoes in (("nao", 0), ("sim", 1)):
+            self.web.chamar("Page.navigate", url=self.base.url + "?paineis=" + escolha + "#quadro")
+            self.web.esperar("document.readyState === 'complete' && !location.search && window.Paineis && document.querySelector('.card') && document.querySelectorAll('.pn-atalho').length === %d" % botoes, "os painéis em " + escolha)
+
+    def test_abre_livre_e_fixo_o_quadro_cede_o_lugar(self):
+        self.assertEqual(self.caixa()[2:], [400, 640])
+        self.assertEqual(self.caixa()[0], 1440 - 400 - 8)
+        area = "(() => { const r = document.querySelector('.area-trabalho').getBoundingClientRect(); return [r.left, r.right].map(Math.round); })()"
+        esquerda, direita = self.web.js(area)
+        self.web.clicar("[data-modo=dir]")
+        self.assertEqual((self.caixa(), self.web.js(area)), ([1040, 0, 400, 900], [esquerda, direita - 400]))
+        self.web.clicar("[data-modo=esq]")
+        self.assertEqual((self.caixa(), self.web.js(area)), ([esquerda, 0, 400, 900], [esquerda + 400, direita]))
+        self.web.clicar("#pn-agentes [data-fechar]")
+        self.assertEqual(self.web.js(area), [esquerda, direita])
+
+    def test_lembra_modo_lugar_e_tamanho_ao_fechar_e_recarregar(self):
+        self.puxar(self.cabecalho(), (700, 300))
+        x, y, l, a = self.caixa()
+        self.puxar((x + l, y + a - 40), (x + l + 90, y + a - 40))
+        esperado = [x, y, l + 90, a]
+        self.assertEqual(self.caixa(), esperado)
+        self.web.tecla("Escape") if self.web.js("document.getElementById('pn-agentes').contains(document.activeElement)") else self.web.clicar("[data-fechar]")
+        self.web.clicar(".pn-atalho")
+        self.assertEqual(self.caixa(), esperado)
+        self.recarregar()
+        self.assertEqual(self.caixa(), esperado)
+
+    def test_janela_menor_muda_so_o_que_se_ve(self):
+        self.puxar(self.cabecalho(), (900, 200))
+        livre, caixa = self.guardado(), self.caixa()
+        self.web.tamanho(700, 500)
+        self.web.esperar("document.getElementById('pn-agentes').getBoundingClientRect().right <= 700", "o painel caber")
+        self.assertEqual(self.guardado(), livre)
+        self.web.tamanho(1440)
+        self.web.esperar("document.getElementById('pn-agentes').getBoundingClientRect().left === %d" % caixa[0], "o painel voltar")
+        self.web.clicar("[data-modo=dir]")
+        fixo = self.guardado()
+        self.web.tamanho(900)  # sem largura para fixar: por cima, no mesmo lado, e continua guardado como fixo
+        self.web.esperar("document.getElementById('pn-agentes').dataset.onde === 'cima'", "o painel passar por cima")
+        self.assertEqual((self.caixa(), self.guardado()), ([500, 0, 400, 900], fixo))
+        self.assertTrue(self.web.js("document.querySelector('[data-modo=esq]').disabled"))
+        self.puxar((500, 450), (460, 450))
+        self.assertEqual((self.caixa()[2], self.guardado()["modo"], self.guardado()["lf"]), (440, "dir", 440))
+
+    def test_janela_estreita_mostra_um_por_vez(self):
+        self.segundo()
+        self.web.js("Paineis.mesa.abrir('outro')")
+        visiveis = "Paineis.mesa.lista().filter((item) => item.visivel).map((item) => item.id)"
+        self.assertEqual(self.web.js(visiveis), ["agentes", "outro"])
+        self.web.tamanho(800)
+        self.web.esperar("%s.join() === 'outro'" % visiveis, "sobrar um")
+        self.web.clicar(".pn-atalho")
+        self.assertEqual(self.web.js(visiveis), ["agentes"])
+        self.web.tamanho(1440)
+        self.web.esperar("%s.length === 2" % visiveis, "os dois voltarem")
+
+    def test_dois_fixos_dividem_ou_empilham_sem_apertar_o_quadro(self):
+        self.segundo()
+        self.web.js("Paineis.mesa.abrir('outro', { modo: 'dir' }); Paineis.mesa.definirModo('agentes', 'dir')")
+        self.assertEqual([self.caixa("outro"), self.caixa()], [[1040, 0, 400, 450], [1040, 450, 400, 450]])
+        self.web.tamanho(1920)
+        self.web.esperar("document.getElementById('pn-outro').getBoundingClientRect().height === 900", "duas colunas")
+        self.assertEqual([self.caixa("outro")[0], self.caixa()[0]], [1520, 1120])
+
+    def test_arrastar_ate_a_faixa_fixa_e_esc_desiste(self):
+        antes = self.caixa()
+        self.puxar(self.cabecalho(), (1430, 400), soltar=False)
+        self.assertFalse(self.web.js("document.querySelector('.pn-previa').hidden"))
+        self.web.tecla("Escape")
+        self.web._mouse("mouseReleased", 1430, 400, button="left", clickCount=1)
+        self.assertEqual((self.caixa(), self.guardado()["modo"]), (antes, "livre"))
+        self.puxar(self.cabecalho(), (1430, 400))
+        self.assertEqual(self.guardado()["modo"], "dir")
+
+    def test_teclado_move_redimensiona_e_fecha_uma_coisa_por_vez(self):
+        x, y, l, a = self.caixa()
+        self.web.js("document.querySelector('.pn-alca').focus()")
+        self.web.tecla("ArrowLeft")
+        self.assertEqual(self.caixa(), [x - 16, y, l, a])
+        self.web.js("document.querySelector('#pn-agentes [data-b=o]').focus()")
+        self.web.tecla("ArrowLeft")
+        self.assertEqual(self.caixa(), [x - 32, y, l + 16, a])
+        self.web.js("document.querySelector('.pn-alca').focus()")
+        self.web.tecla("Enter")
+        self.assertFalse(self.web.js("document.querySelector('.pn-menu').hidden"))
+        self.web.tecla("Escape")
+        self.assertEqual(self.web.js("[document.querySelector('.pn-menu').hidden, document.getElementById('pn-agentes').hidden]"), [True, False])
+        self.web.tecla("Escape")
+        self.assertTrue(self.web.js("document.getElementById('pn-agentes').hidden && document.activeElement.classList.contains('pn-atalho')"))
+        self.web.tecla("\\")
+        self.assertTrue(self.web.js("document.getElementById('pn-agentes').hidden"))  # fechado um a um: não há conjunto a trazer
+        self.web.js("Paineis.mesa.abrir('agentes')")
+        self.web.tecla("\\")
+        self.assertTrue(self.web.js("document.getElementById('pn-agentes').hidden"))
+        self.web.tecla("\\")
+        self.assertFalse(self.web.js("document.getElementById('pn-agentes').hidden"))
+
+    def test_voltar_ao_padrao(self):
+        self.puxar(self.cabecalho(), (600, 300))
+        self.web.js("ui = null; setPref('agentes.ordem', 'orq,con,par,pre,trab')")
+        self.web.clicar("[data-mais]")
+        self.web.clicar(".pn-menu button", "Voltar tudo ao padrão")
+        self.assertTrue(self.web.js("document.getElementById('pn-agentes').hidden"))
+        self.web.clicar(".pn-atalho")
+        self.assertEqual(self.caixa()[:1] + self.caixa()[2:], [1032, 400, 640])
+        self.assertEqual(self.web.js("localStorage['yabook.agentes.ordem']"), "trab,pre,par,con,orq")
+
+    def test_preferencia_estragada_abre_no_padrao(self):
+        for valor in ("não é json", "[]", "null", '{"p":{"agentes":{"aberto":true,"modo":"fora","x":"a","l":null}},"ordem":[3],"divisao":7}'):
+            self.web.js("localStorage['yabook.mesa'] = %s" % json.dumps(valor))
+            self.recarregar()
+            self.web.js("Paineis.mesa.abrir('agentes')")
+            self.assertEqual(self.caixa()[2:], [400, 640], valor)
+
+    # Conteúdo
+    def test_nada_do_que_ficou_de_fora_aparece_e_todo_botao_tem_nome(self):
+        nomes = self.web.js("[...document.querySelectorAll('#pn-agentes .pn-cab button')].map((botao) => botao.getAttribute('aria-label'))")
+        self.assertEqual(nomes, ["Mover Agentes: setas movem, Enter abre as opções", "Buscar em agentes", "Fixar à esquerda", "Livre: fica onde você soltar", "Fixar à direita", "Opções de Agentes", "Fechar Agentes"])
+        self.assertEqual(self.web.js("[...document.querySelectorAll('#pn-agentes .ap button')].filter((botao) => !botao.dataset.a && !botao.dataset.puxa).length"), 0)
+
+    def test_secoes_com_o_orquestrador_na_linha_dele(self):
+        secao = lambda nome: self.web.texto("#pn-agentes .ap-bloco[data-sec=%s]" % nome)
+        self.assertRegex(secao("trab"), r"Trabalhando 3 Orquestrador da casa .*Obra.*Pintura")
+        self.assertIn("Jardim 25 min Posso plantar a rosa?", self.web.js("document.querySelector('.ap-pre-corpo').innerText.replace(/\\s+/g, ' ')"))
+        self.assertRegex(secao("par"), r"Parados 2 Telhado interrompido Garagem Outros agentes 1")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-orq')].map((item) => item.innerText.trim())"), ["Trabalho"])
+
+    def test_cada_tarefa_conta_uma_vez_e_toda_fila_sem_dono_aparece(self):
+        self.web.clicar(".ap-co button", "Obra")
+        self.web.ver("1 fazendo 1 pronta para dev 14 backlog", ".ap-etapas")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-membro')].filter((item) => item.innerText.includes('Fila sem dono')).map((item) => item.innerText.split('\\n')[0].trim())"), ["Depois", "Ideias"])
+
+    def test_atualizar_e_fechar_nao_perdem_texto_equipe_nem_rolagem(self):
+        self.web.clicar(".ap-co button", "Obra")
+        self.web.clicar(".ap-membro button", "Ideias")
+        self.web.js("document.querySelector('.ap-rola').scrollTop = 260")
+        rolagem = self.web.js("document.querySelector('.ap-rola').scrollTop")
+        self.assertGreater(rolagem, 100)
+        self.web.js("app.equipe.dados.coordenadores[1].agente.turno = false; app.equipe.dados.coordenadores.reverse(); document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.js(AGENTES)  # a leitura nova chega com outros objetos
+        self.web.js("document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.clicar("[data-fechar]")
+        self.web.clicar(".pn-atalho")
+        self.assertEqual(self.web.js("[document.querySelector('.ap-rola').scrollTop, document.querySelectorAll('.ap-membro.aberto').length]"), [rolagem, 1])
+        self.web.clicar("[aria-label='Buscar em agentes']")
+        self.web.chamar("Input.insertText", text="pint")
+        self.web.esperar("document.querySelectorAll('.ap-co').length === 1", "a busca filtrar")
+        self.assertEqual(self.web.js("app.busca || ''"), "")
+        self.web.tecla("Escape")  # com texto, Esc fecha o painel e guarda o que foi digitado
+        self.assertTrue(self.web.js("document.getElementById('pn-agentes').hidden"))
+        self.web.clicar(".pn-atalho")
+        self.assertEqual(self.web.js("[document.querySelector('.ap-busca input').value, document.querySelector('.ap-busca').hidden, document.querySelectorAll('.ap-co').length]"), ["pint", False, 1])
+
+    def test_o_foco_fica_onde_estava_quando_os_dados_mudam(self):
+        self.web.js("document.querySelector('[data-foco=af98]').focus(); app.equipe.dados.coordenadores[1].agente.turno = null; app.equipe.dados.coordenadores[1].desenvolvedores = []; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.ver("Pintura", "#pn-agentes .ap-parados")  # parou: a linha mudou de seção
+        self.assertEqual(self.web.js("document.activeElement.dataset.foco"), "af98")
+
+    def test_pergunta_abre_inteira_e_leva_ao_chat(self):
+        self.web.clicar(".ap-espera button", "Jardim")
+        self.assertEqual(self.web.js("document.querySelector('.ap-pe a').getAttribute('href')"), "claude://exemplo/56")
+        self.web.clicar(".ap-pe button", "Ler tudo")
+        self.web.ver("Lírio", ".ap-resposta")
+        self.web.clicar(".ap-pe button", "Só a pergunta")
+        self.assertNotIn("Lírio", self.web.texto(".ap-resposta"))
+
+    def test_ver_todas_as_conversas(self):
+        self.web.clicar("[data-a=conversas]")
+        self.assertEqual(self.web.js("document.querySelectorAll('.ap-conversa').length"), 3)
+        self.web.clicar("[data-a=todas]", "Ver todas (5)")
+        self.assertEqual(self.web.js("[document.querySelectorAll('.ap-conversa').length, app.equipeConversas ?? null]"), [5, None])
+
+    def test_uso_avisa_perto_do_limite_e_some_sem_conta(self):
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-dono b')].map((nome) => nome.innerText)"), ["Pessoal", "Empresa"])
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-janela')].map((item) => item.className.trim())"), ["ap-janela critico", "ap-janela", "ap-janela", "ap-janela alerta"])
+        self.web.ver("sem leitura", ".ap-uso")
+        self.web.js("app.equipe.uso = { contas: [] }; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.esperar("getComputedStyle(document.querySelector('.ap-uso')).display === 'none'", "o rodapé sumir")
+
+    def test_trocar_com_mouse_e_teclado(self):
+        self.web.clicar(".ap-co button", "Obra")
+        x, y = self.web._ponto(".ap-trocar", None)
+        self.web._mouse("mouseMoved", x, y)
+        self.web.esperar("!document.querySelector('.pn-troca').hidden", "a grade abrir com o mouse")
+        nomes = self.web.js("[...document.querySelectorAll('.pn-troca button')].map((item) => item.innerText.split('\\n')[0].trim())")
+        self.assertEqual(nomes[0], "Jardim")
+        self.assertEqual(self.web.js("document.querySelectorAll('.pn-troca .ap-pausa').length"), 1)
+        self.web._mouse("mouseMoved", x, 20)
+        self.web.esperar("document.querySelector('.pn-troca').hidden", "a grade fechar sozinha")
+        self.web.js("document.querySelector('.ap-trocar').focus()")
+        self.web.tecla("Enter")
+        self.web.tecla("Escape")
+        self.assertEqual(self.web.js("[document.querySelector('.pn-troca').hidden, document.activeElement.className]"), [True, "ap-trocar"])
+        self.web.tecla("Enter")
+        self.web.tecla("Home")
+        self.web.tecla("Enter")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-aberto')].map((item) => item.dataset.frente)"), ["f56"])
+
+    def test_secao_arrastada_pelo_titulo(self):
+        ordem = "[...new Set([...document.querySelectorAll('.ap-rola [data-cab]')].map((item) => item.dataset.cab))].join()"
+        ponto = lambda nome: self.web._ponto("[data-cab=%s] .ap-sec" % nome, None)
+        self.assertEqual(self.web.js(ordem), "trab,pre,par,con,orq")
+        (x, y), (_, topo) = ponto("par"), ponto("trab")
+        self.puxar((x, y), (x, topo - 6), soltar=False)
+        self.web.tecla("Escape")
+        self.web._mouse("mouseReleased", x, topo, button="left", clickCount=1)
+        self.assertEqual(self.web.js(ordem), "trab,pre,par,con,orq")
+        self.puxar(ponto("par"), (x, topo - 6))
+        self.assertEqual(self.web.js(ordem), "par,trab,pre,con,orq")
+        self.assertEqual(self.web.js("[localStorage['yabook.agentes.ordem'], document.querySelectorAll('.ap-ficha, .caindo').length]"), ["par,trab,pre,con,orq", 0])
+        self.web.js("document.querySelector('[data-puxa=par]').focus()")
+        self.web.tecla("ArrowDown")
+        self.assertEqual(self.web.js("[%s, document.activeElement.dataset.puxa]" % ordem), ["trab,par,pre,con,orq", "par"])
+
+    def test_colunas_seguem_a_largura_do_painel(self):
+        for largura, colunas, abertos in ((400, 1, 0), (700, 2, 2), (1100, 3, 2)):
+            self.web.js("(() => { const mesa = JSON.parse(localStorage['yabook.mesa']); Object.assign(mesa.p.agentes, { l: %d, x: 300, y: 60 }); localStorage['yabook.mesa'] = JSON.stringify(mesa); })()" % largura)
+            self.recarregar()
+            self.assertEqual(self.web.js("[document.querySelector('.ap').dataset.col, document.querySelectorAll('.ap-aberto').length]"), [str(colunas), abertos])
+            self.assertEqual(self.web.js("(() => { const lista = document.querySelector('.ap-rola'); return lista.scrollWidth - lista.clientWidth; })()"), 0)
+
+    def test_pesos_de_letra_valem_sobre_a_regra_geral(self):
+        self.web.clicar(".ap-espera button", "Jardim")
+        pesos = {".pn-nome": "600", ".ap-nome": "600", ".ap-dono b": "600", ".ap-pe .botao.primario": "600", ".ap-sec > button": "500", ".ap-nome small, .ap-sec small": "400", ".ap-janela b": "400"}
+        self.assertEqual(self.web.js("Object.fromEntries(%s.map((alvo) => [alvo, getComputedStyle(document.querySelector('#pn-agentes ' + alvo.replace(', ', ', #pn-agentes '))).fontWeight]))" % json.dumps(list(pesos))), pesos)
+
+    def test_projetos_tem_o_desenho_dele(self):
+        self.web.js("app.equipe.dados.coordenadores.at(-1).frente = '+Projetos'; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.ver("Projetos", ".ap-parados")
+        self.assertTrue(self.web.js("[...document.querySelectorAll('.ap-parado')].find((item) => item.innerText.includes('Projetos')).querySelector('path').getAttribute('d').startsWith('M7 7l-4 5')"))
+
+    def test_card_e_detalhe_abrem_por_cima_e_esc_fecha_primeiro_o_detalhe(self):
+        self.web.clicar(".ap-co button", "Obra")
+        self.web.clicar(".ap-titulo")
+        self.web.ver("Fazendo agora", "#painel")
+        self.web.tecla("Escape")
+        self.web.esperar("document.getElementById('painel').hidden", "o detalhe fechar")
+        self.assertFalse(self.web.js("document.getElementById('pn-agentes').hidden"))
+
+    def test_o_conteudo_desenha_no_documento_do_no_recebido(self):
+        self.web.js("""(() => {
+          const quadro = document.body.appendChild(document.createElement("iframe")), fora = quadro.contentDocument;
+          const no = fora.body.appendChild(fora.createElement("section")).appendChild(fora.createElement("div"));
+          window.fora = Paineis.painelAgentes(no, { dizer() {} });
+          window.foraNo = no;
+          fora.aoMostrar?.(true);
+          window.fora.aoMostrar(true);
+        })()""")
+        self.assertEqual(self.web.js("""(() => {
+          const no = window.foraNo, botao = [...no.querySelectorAll(".ap-co button")].find((item) => item.textContent.includes("Obra"));
+          botao.click();
+          return [botao.ownerDocument === no.ownerDocument, no.querySelectorAll(".ap-aberto").length, document.querySelectorAll("#pn-agentes .ap-aberto").length];
+        })()"""), [True, 1, 0])
+        self.web.js("document.querySelector('iframe').remove()")
+
+
+if __name__ == "__main__":
+    unittest.main()
