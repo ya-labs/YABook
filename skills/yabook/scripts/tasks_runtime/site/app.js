@@ -3218,7 +3218,7 @@ function byDone(a, b) {
 }
 
 const DONE_PERIODS = [["hoje", "Hoje"], ["semana", "7 dias"], ["todas", "Todas"]];
-const DONE_PAGE = 30;  // cards desenhados por vez: a coluna inteira deixaria cada atualização lenta
+const DONE_PAGE = 30;  // cards por vez em 7 dias, Todas e busca: centenas deixariam cada atualização lenta
 
 function donePeriod() {
   const value = pref("quadro.concluidos", "hoje");
@@ -3253,7 +3253,7 @@ function choosePeriod(column, value) {
 // Coluna Concluído: o período escolhido, o que mostrar dele e o que dizer quando está vazio.
 function doneColumn(column, cards, estado) {
   const anyDay = boardNarrowed(estado), groups = doneGroups(cards), period = anyDay ? "todas" : donePeriod(), list = groups[period];
-  const limit = Math.max(DONE_PAGE, app.concluidosAte || 0);
+  const limit = period === "hoje" ? Infinity : Math.max(DONE_PAGE, app.concluidosAte || 0);  // "Hoje" lista todos
   const shown = list.filter((task, index) => index < limit || justDone(task)), left = list.length - shown.length;
   const other = groups.semana.length ? "semana" : "todas";
   return { shown,

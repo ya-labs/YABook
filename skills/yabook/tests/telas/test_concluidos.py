@@ -72,7 +72,9 @@ class ConcluidosTest(unittest.TestCase):
         self.web.clicar(COLUNA + " .coluna-periodo button", nome)
 
     def relogio(self, quando):
-        self.web.js("window.__agora = new Date(%s).getTime(); refreshChangeTimes()" % json.dumps(quando))
+        """Acerta o relógio e diz se o Quadro continua o mesmo; num passo só, sem outra leitura da página no meio."""
+        return self.web.js("(() => { const quadro = document.querySelector('.quadro'); window.__agora = new Date(%s).getTime();"
+                           " refreshChangeTimes(); return quadro.isConnected; })()" % json.dumps(quando))
 
     def test_abre_em_hoje_e_troca_de_periodo_com_a_escolha_lembrada(self):
         self.assertEqual(self.feitos(), [["0", "agora"], ["1", "há 12 min"], ["2", "há 3 h"]])
@@ -98,11 +100,9 @@ class ConcluidosTest(unittest.TestCase):
                          ["concluidos:semana", "true"])
 
     def test_tempo_anda_sem_redesenhar_e_o_dia_vira_a_meia_noite_de_sao_paulo(self):
-        self.web.js("window.__quadro = document.querySelector('.quadro'); 0")
-        self.relogio("2026-03-10T23:59:00-03:00")
+        self.assertTrue(self.relogio("2026-03-10T23:59:00-03:00"), "o relógio não troca o Quadro")
         self.assertEqual([texto for _, texto in self.feitos()], ["há 8 h", "há 9 h", "há 12 h"])
-        self.assertTrue(self.web.js("window.__quadro.isConnected"), "o relógio não troca o Quadro")
-        self.relogio("2026-03-11T00:00:05-03:00")
+        self.assertFalse(self.relogio("2026-03-11T00:00:05-03:00"), "a virada do dia troca")
         self.web.ver("Nada concluído hoje.", COLUNA)
         self.assertEqual(self.web.texto(COLUNA + " .coluna-periodo"), "Hoje 0 7 dias 4 Todas")
         self.web.clicar(COLUNA + " .coluna-nada button", "Ver os últimos 7 dias (4)")
@@ -149,9 +149,25 @@ class ConcluidosTest(unittest.TestCase):
         self.assertEqual(self.base.card("chamado")["coluna"], "concluido")
         self.web.esperar("document.querySelectorAll('%s .card-concluida').length === 4" % COLUNA, "a hora do card salvo")
 
+    def copiar(self, titulo, quantas):
+        self.web.js("""app.estado = { ...app.estado, tarefas: [...app.estado.tarefas, ...Array.from({ length: %d }, (_, n) => ({
+            ...app.estado.tarefas.find((t) => t.titulo === '%s'), id: 'copia-' + n, numero: 5000 + n }))] }; render()""" % (quantas, titulo))
+
+    def test_hoje_lista_todos_sem_botao_e_a_atualizacao_nao_mexe_na_rolagem(self):
+        contar = "document.querySelectorAll('%s .card').length" % COLUNA
+        self.copiar("Entrega antiga 1", 85)
+        self.assertEqual(self.web.js(contar), 88)
+        self.assertEqual(self.web.js("document.querySelectorAll('%s .exibir-todas').length" % COLUNA), 0)
+        ids = "[...document.querySelectorAll('%s .card')].map((card) => card.dataset.id)" % COLUNA
+        self.assertEqual(self.web.js("new Set(%s).size" % ids), 88)
+        self.assertEqual(self.web.js(ids)[-1], self.base.id["feito2"], "o mais antigo de hoje fica no fim")
+        lista = "document.querySelector('%s .itens')" % COLUNA
+        self.web.js("%s.scrollTop = 1e6" % lista)
+        antes = self.web.js(lista + ".scrollTop")
+        self.assertEqual(self.web.js("render(true); [%s, %s.scrollTop]" % (contar, lista)), [88, antes])
+
     def test_todas_com_centenas_desenha_aos_poucos_e_o_card_fora_da_lista_abre(self):
-        self.web.js("""app.estado = { ...app.estado, tarefas: [...app.estado.tarefas, ...Array.from({ length: 300 }, (_, n) => ({
-            ...app.estado.tarefas.find((t) => t.titulo === 'Entrega antiga 5'), id: 'copia-' + n, numero: 5000 + n }))] }; render()""")
+        self.copiar("Entrega antiga 5", 300)
         self.periodo("Todas")
         self.web.esperar("document.querySelectorAll('%s .card').length === 30" % COLUNA, "os primeiros 30")
         self.assertEqual(self.web.texto(COLUNA + " header .contador"), "307")
