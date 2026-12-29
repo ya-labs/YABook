@@ -97,6 +97,8 @@ def _merge_participations(base, ours, theirs):
     for line in _lines(ours) + _lines(theirs):
         row = json.loads(line)
         key = row["tool_use_id"]
+        if not participations.instant(row["fim"]):
+            raise ValueError("Participação sem horário válido")
         rows[key] = participations.newer(rows[key], row) if key in rows else row
     return "".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n" for row in rows.values())
 

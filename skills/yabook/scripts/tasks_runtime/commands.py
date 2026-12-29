@@ -616,11 +616,13 @@ class Tasks:
             if round_note:
                 body = _append_log(body, round_note)
             self._asker(data, task["data"])
-            before = task["data"].get("coluna")
+            before, reason_before = task["data"].get("coluna"), task["data"].get("motivo_conclusao", "entregue")
             if chosen:
                 revision, choice = self.save_start(before, data, body, task["revision"])
             else:
                 revision, choice = self.store.save(data, body, task["revision"]), {}
+            if roles.get(before) == "concluido" and roles.get(data["coluna"]) == "arquivado":
+                choice = dict(choice, motivo_conclusao=reason_before)  # o card arquivado perde o motivo; o histórico guarda
             if before != data["coluna"]:
                 self._event("mover", tarefa=identifier, de=before, para=data["coluna"], **choice)
             elif data.get("ordem") != task["data"].get("ordem"):

@@ -83,7 +83,7 @@ def read_all(root, months=None, skip=None):
                     entries.append(json.loads(line))
                 except ValueError:
                     continue  # linha parcial de outra máquina não derruba a leitura
-    entries.sort(key=lambda e: (e.get("ts", ""), e.get("id", "")))
+    entries.sort(key=lambda e: (str(e.get("ts") or ""), str(e.get("id") or "")))  # horário inválido não para a leitura
     return entries
 
 

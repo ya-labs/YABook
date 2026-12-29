@@ -26,6 +26,7 @@ ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhis
 OPENING = ("tarefa", "sessao", "tool_use_id_pai", "frente", "cargo", "agent_type", "tipo_tarefa", "size", "comeco")
 COUNTS = ("entrada", "cache_leitura", "cache_escrita", "saida")
 APPROVAL_DAYS = 7
+UNKNOWN = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)  # horário que não se conhece vem antes
 STAGES = ("ativo", "validacao", "concluido")  # papéis que contam: trabalho, revisão e conclusão
 
 
@@ -36,6 +37,15 @@ def _version():
         return found["version"] if found["version"] != "0.0.0" else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def instant(value):
+    """O instante de um horário com fuso; None quando ele é inválido ou não diz o fuso."""
+    try:
+        found = datetime.datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return found if found.utcoffset() is not None else None
 
 
 def _front(store, task):
@@ -56,9 +66,11 @@ def _front(store, task):
 def build(store, tool_use_id, session, agent_type, parent, opening, measured, end=None):
     """Linha do ajudante. `opening` é a da sombra ({} sem ela) e `measured`, a leitura do registro do ajudante."""
     agent_type = agent_type or opening.get("papel") or None
-    began = measured.get("comeco") or opening.get("ts")
-    if began:
-        began = datetime.datetime.fromisoformat(began).astimezone().isoformat(timespec="seconds")
+    # Fork: não sabemos se o registro dele repete o histórico do pai, e os tokens e o começo do pai contariam de novo.
+    fork = "fork" in (agent_type, opening.get("papel"))
+    began = None if fork else measured.get("comeco")
+    with contextlib.suppress(ValueError, TypeError):
+        began = datetime.datetime.fromisoformat(began or opening.get("ts")).astimezone().isoformat(timespec="seconds")
     task = opening.get("tarefa")
     return dict(
         tarefa=task, sessao=hashlib.sha256(session.encode()).hexdigest() if session else None,  # a mesma de `tokens/`
@@ -67,8 +79,8 @@ def build(store, tool_use_id, session, agent_type, parent, opening, measured, en
         agent_type=None if store.terms and find_terms(agent_type or "", store.terms) else agent_type,
         tipo_tarefa=opening.get("tipo_tarefa"), size=opening.get("size"), modelo=measured.get("modelo_completo"),
         esforco=measured.get("esforco") or opening.get("esforco_real"), comeco=began, fim=end,
-        como_terminou=measured.get("como_terminou"),
-        **{field: measured.get(field) if measured.get("respostas") else None for field in COUNTS}, versao=_version())
+        como_terminou=measured.get("como_terminou"), fork=fork,
+        **{field: measured.get(field) if measured.get("respostas") and not fork else None for field in COUNTS}, versao=_version())
 
 
 def record(store, machine, row):
@@ -89,7 +101,7 @@ def drain(store, machine):
 
 def newer(left, right):
     """A linha de fim mais recente das duas do mesmo ajudante; no empate, a segunda."""
-    at = lambda row: datetime.datetime.fromisoformat(row["fim"])
+    at = lambda row: instant(row["fim"]) or UNKNOWN
     return right if at(right) >= at(left) else left
 
 
@@ -159,19 +171,26 @@ def of_task(store, task, machine=None):
             if opening.get("tarefa") != task or key in recorded:
                 continue
             # Sem registro do ajudante, nada prova que ele abriu: a chamada pode ter sido recusada.
-            with contextlib.suppress(OSError, ValueError, TypeError):  # registro ilegível não esconde os outros ajudantes
-                if transcript := modelo_sombra.registro_do_ajudante(projects, opening.get("sessao"), key):
-                    meta = modelo_sombra.ficha(transcript)
-                    rows.append(dict(build(store, key, opening.get("sessao"), meta.get("agentType"),
-                                           modelo_sombra.chamada_do_pai(transcript, meta, opening), opening,
-                                           modelo_sombra.medir(transcript, meta)), maquina=events._machine(machine)))
-    return sorted(rows, key=lambda row: datetime.datetime.fromisoformat(row["comeco"] or row["fim"]))
+            if transcript := modelo_sombra.registro_do_ajudante(projects, opening.get("sessao"), key):
+                meta = modelo_sombra.ficha(transcript)
+                rows.append(dict(build(store, key, opening.get("sessao"), meta.get("agentType"),
+                                       modelo_sombra.chamada_do_pai(transcript, meta, opening), opening,
+                                       modelo_sombra.medir(transcript, meta)), maquina=events._machine(machine)))
+    return sorted(rows, key=lambda row: instant(row.get("comeco")) or instant(row.get("fim")) or UNKNOWN)
 
 
 def _order(event):
-    """Movimentos do mesmo segundo na ordem em que foram gravados: o número do fim do id, não o texto (`-10` < `-9`)."""
+    """Pelo instante, com fuso; os do mesmo segundo, na ordem em que foram gravados: o número do fim do id, não o texto (`-10` < `-9`)."""
     prefix, _, number = str(event.get("id") or "").rpartition("-")
-    return str(event.get("ts") or ""), prefix, int(number) if number.isdecimal() else 0
+    return instant(event.get("ts")) or UNKNOWN, prefix, int(number) if number.isdecimal() else 0
+
+
+def _reason(store, task):
+    """Motivo da conclusão gravado no card; sem o campo, `entregue`, como no resto do Tasks. None sem o card."""
+    try:
+        return store.get(task)["data"].get("motivo_conclusao", "entregue")
+    except (KeyError, ValueError, OSError):
+        return None
 
 
 def outcome(store, task, now=None):
@@ -179,29 +198,35 @@ def outcome(store, task, now=None):
 
     Refeito: voltou de revisão (papel `validacao`) ou de `concluido` para o trabalho (`ativo`), com a data de cada volta.
     Entrada, pronto e arquivado não contam: a volta que passa pela fila vale quando o trabalho recomeça. Aprovado: está em
-    `concluido`, ou arquivado depois dele, há 7 dias sem voltar.
+    `concluido`, ou arquivado depois dele, há 7 dias sem voltar. O encerrado com motivo `cancelada` não conta.
 
-    None quando o histórico não diz: sem movimento, ou com etapa que saiu do quadro e cujo papel não se conhece."""
+    None quando o histórico não diz: sem movimento, com horário inválido, com etapa que saiu do quadro ou, no arquivado
+    antes de o histórico guardar o motivo, sem saber se foi cancelado. Volta sem horário válido entra como None."""
     roles = {column["id"]: column["papel"] for column in store.columns()}
-    last, done, since, returns, moved, lost = None, False, None, [], False, False
-    for event in sorted(events.read_all(store.root), key=_order):
-        if event.get("acao") != "mover" or event.get("tarefa") != task:
-            continue
+    last, done, since, reason, returns, moved, lost, unordered = None, False, None, None, [], False, False, False
+    moves = [event for event in events.read_all(store.root) if event.get("acao") == "mover" and event.get("tarefa") == task]
+    for event in sorted(moves, key=_order):
+        at = event["ts"] if instant(event.get("ts")) else None
+        unordered = unordered or not at
         before, after, moved = roles.get(event.get("de")), roles.get(event.get("para")), True
         lost = lost or not before or not after
         last = before if before in STAGES else last
         if after == "ativo" and last in ("validacao", "concluido"):
-            returns.append(event["ts"])
+            returns.append(at)
         if after == "concluido":
-            done, since = True, since if before == "concluido" else event["ts"]
+            done, since = True, since if before == "concluido" else at
+            reason = _reason(store, task)
         elif after == "arquivado":
             done = True if before == "concluido" else done if before else None
+            reason = event.get("motivo_conclusao") if before == "concluido" else reason
         else:
             done, since = False if after else None, None
         last = after if after in STAGES else last
     now = now or datetime.datetime.now().astimezone()
-    if not moved or done is None or done and not since:
+    if not moved or unordered or done is None or done and not since:
         approved = None
     else:
-        approved = done and now - datetime.datetime.fromisoformat(since) >= datetime.timedelta(days=APPROVAL_DAYS)
-    return dict(refeito=bool(returns) if returns or moved and not lost else None, voltas=returns, concluido_em=since, aprovado=approved)
+        approved = done and now - instant(since) >= datetime.timedelta(days=APPROVAL_DAYS)
+        if approved and reason != "entregue" and reason != "repassada":
+            approved = False if reason == "cancelada" else None
+    return dict(refeito=bool(returns) if returns or moved and not lost and not unordered else None, voltas=returns, concluido_em=since, aprovado=approved)

@@ -542,9 +542,17 @@ def medir(transcricao, dados, parou=False):
     except OSError:
         grande = None
     item["transcricao_grande"] = bool(grande)
-    if grande is not False:
-        return item
-    mensagens, esforco, cauda = {}, None, deque(maxlen=20)
+    if grande is False:
+        try:
+            item.update(_ler(transcricao, parou))
+        except (OSError, ValueError, TypeError, AttributeError):  # registro ilegível: o ajudante continua, sem os números
+            pass
+    return item
+
+
+def _ler(transcricao, parou):
+    """O que `medir` tira da transcrição."""
+    item, mensagens, esforco, cauda = dict(comeco=None), {}, None, deque(maxlen=20)
     with transcricao.open(encoding="utf-8", errors="replace") as stream:
         for texto in stream:
             if not item["comeco"] and (achado := CARIMBO.search(texto)):
