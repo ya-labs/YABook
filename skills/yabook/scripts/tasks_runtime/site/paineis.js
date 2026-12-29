@@ -918,7 +918,7 @@
     function secoes(leitura) {
       const m = modelo;
       // Com um só coordenador trabalhando, ele abre; com mais, só o que a pessoa abriu.
-      const coordenam = m.trab.filter((entrada) => !m.chefes.includes(entrada));
+      const coordenam = [...m.todos.values()].filter((entrada) => entrada.working && entrada.item && !m.chefes.includes(entrada));  // a busca não muda a conta
       ui.sozinha = coordenam.length === 1 && !ui.fechadas.has(coordenam[0].key) ? coordenam[0].key : null;
       const vistas = [...ui.abertas, ui.sozinha].filter((chave) => m.todos.get(chave)?.shown && !ui.fechadas.has(chave));
       const deFora = [...new Set(vistas)].filter((chave) => ui.daqui.has(chave) && !m.trab.some((entrada) => entrada.key === chave)).map((chave) => m.todos.get(chave));

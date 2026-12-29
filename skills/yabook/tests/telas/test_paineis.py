@@ -511,7 +511,7 @@ class PaineisTest(unittest.TestCase):
         self.web.js("""(() => {
           const nova = [{ chave: "q9", frente: "+Garagem", agente: "$60@casa", texto: "Posso fechar?", pergunta: "Posso fechar?", em: new Date().toISOString(), mais: 0 }];
           window.pedidos = [];
-          window.chatRequest = async (caminho) => { window.pedidos.push(caminho); return window.pedidos.length === 1 ? { esperas: [], atualizando: true } : { esperas: nova }; };
+          window.chatRequest = async (caminho) => { if (!caminho.startsWith('/api/tela-agentes')) return {}; window.pedidos.push(caminho); return window.pedidos.length === 1 ? { esperas: [], atualizando: true } : { esperas: nova }; };
           const nunca = new Promise(() => {});  // as conversas demoram: não podem segurar o resto
           window.loadTeam = () => Object.assign(app.equipe, { primeira: screenRead("/api/tela-agentes/esperas", (lido) => { app.equipe.esperas = lido.esperas; }), tudo: nunca });
           document.dispatchEvent(new Event("visibilitychange"));
@@ -589,9 +589,10 @@ class PaineisTest(unittest.TestCase):
 
     def test_parado_aberto_e_recolhido_volta_para_parados(self):
         self.largura(700)
-        self.web.js("Paineis.mesa.abrir('agentes', { foco: [...document.querySelectorAll('.ap-parado')].find((no) => no.getAttribute('aria-label').startsWith('Telhado')).dataset.k })")
-        self.assertIn("interrompido", self.web.texto(".ap-aberto .ap-parou"))
-        self.web.clicar(".ap-aberto .ap-recolher")
+        self.web.js("window.dispatchEvent(new CustomEvent('mesa:abrir', { detail: { id: 'agentes', foco: [...document.querySelectorAll('.ap-parado')].find((no) => no.getAttribute('aria-label').startsWith('Telhado')).dataset.k } }))")
+        telhado = ".ap-aberto[data-frente='%s']" % self.web.js("[...document.querySelectorAll('.ap-aberto')].find((no) => no.querySelector('.ap-nome').textContent === 'Telhado').dataset.frente")
+        self.assertIn("interrompido", self.web.texto(telhado + " .ap-parou"))
+        self.web.clicar(telhado + " .ap-recolher")
         self.assertEqual(self.web.js("[[...document.querySelectorAll('.ap-co')].filter((no) => no.textContent.includes('Telhado')).length, !!document.querySelector('.ap-parado[aria-label^=Telhado]')]"), [0, True])
 
     def test_a_altura_do_bloco_acompanha_o_cabecalho(self):
@@ -615,7 +616,7 @@ class PaineisTest(unittest.TestCase):
     def test_a_seta_so_recolhe_ou_abre_e_o_vizinho_fica_onde_esta(self):
         for largura in (400, 700, 1100):
             self.largura(largura)
-            self.web.clicar(".ap-co button[data-a=abrir]", "Pintura")
+            self.web.js("[...document.querySelectorAll('.ap-co')].find((no) => no.textContent.includes('Pintura'))?.querySelector('[data-a=abrir]').click()")  # na largura seguinte já está aberta
             antes = self.web.js(self.LUGARES)
             abertos = [chave for chave, lugar in antes.items() if not lugar[0]]
             self.assertEqual(len(abertos), 2, largura)  # quantos a pessoa quiser, um embaixo do outro
@@ -679,7 +680,7 @@ class PaineisTest(unittest.TestCase):
           document.dispatchEvent(new Event('visibilitychange')); })()""")
         linha = "(() => { const no = document.querySelector('.ap-linha-parados'), r = no.getBoundingClientRect(), p = document.querySelector('.ap').getBoundingClientRect(); return [no.querySelectorAll('.ap-parado:not([hidden])').length, no.querySelector('.ap-mais').textContent, Math.round(r.height), r.right <= p.right && no.scrollWidth <= no.clientWidth]; })()"
         vistos, mais, altura, cabe = self.web.js(linha)
-        self.assertEqual((vistos + int(mais[1:]), altura < 60, cabe), (32, True, True))
+        self.assertEqual((vistos + int(mais[1:]), altura < 90, cabe), (32, True, True))  # o título em faixa e uma linha de ícones
         self.web.js("document.querySelector('.ap-parado').focus()")
         self.web.tecla("Tab")
         self.assertTrue(self.web.js("!document.querySelector('.ap-dica').hidden"))
