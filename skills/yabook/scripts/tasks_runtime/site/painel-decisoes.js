@@ -17,6 +17,9 @@
   // Chat com o nome do próprio coordenador ("%57 · +Agentes") não diz do que se trata: vale a pergunta resumida do servidor.
   const conversa = (item) => { const nome = teamChatName({ titulo: item.nome }); return shortFront(nome) === shortFront(item.frente?.nome || "") ? "" : nome; };
   const assunto = (item) => item.tarefa_titulo || conversa(item) || item.resumo || pergunta(item);
+  // Chat avulso já tem o próprio título como nome: em outro lugar ele não se repete.
+  const repete = (item, texto) => !frenteDe(item) && [item.nome, conversa(item)].includes(texto);
+  const fala = (item) => { const titulo = item.tarefa_titulo || conversa(item); return !longa(item) ? pergunta(item) : titulo && !repete(item, titulo) ? titulo : item.resumo || pergunta(item); };
   const permissao = (item) => item.espera === "permissao";
   // A conversa só tem a resposta pronta quando o agente parou para perguntar: com permissão ou interrupção, a rodada não terminou.
   const temResposta = (item) => Boolean(item.origem === "chat" && item.chat && item.espera_desde && !item.espera);
@@ -24,6 +27,9 @@
   // Chat avulso não é da frente do card: aparece com o próprio nome e não se junta às perguntas do coordenador.
   const frenteDe = (item) => (fromTeam(item) && item.frente?.nome ? item.frente : null);
   const nomeDe = (item) => (frenteDe(item) ? teamBoss(shortFront(item.frente.nome)) : item.nome || "Conversa sem nome");
+  const rosto = (item) => ({ ...frenteDe(item), papel: frenteDe(item).papel === "orquestrador" ? "orquestrador" : "coordenador" });
+  const cores = (item) => (frenteDe(item) && rosto(item).papel === "coordenador" && rosto(item).cor ? frontColor(rosto(item)) : {});
+  const maiuscula = (texto) => texto.charAt(0).toUpperCase() + texto.slice(1);
   const donoDe = (item) => (frenteDe(item) ? "f" + item.frente.nome : item.chat ? "c" + item.chat.conversa : "d" + item.chave);
   // A mesma chave volta quando o chat repete a pergunta: quem diz que é outra é a hora, o texto e a recomendação.
   const marcaDe = (item) => JSON.stringify([item.chave, item.espera_desde || "", pergunta(item), item.texto || "", item.recomendacao || ""]);
@@ -79,8 +85,7 @@
     // Peças
     const desenho = (nome) => { const marca = h("span", { class: "dc-i", "aria-hidden": "true" }); marca.innerHTML = svg(nome); return marca; };
     function balao(item, lado) {
-      const frente = frenteDe(item), face = frente ? { ...frente, papel: frente.papel === "orquestrador" ? "orquestrador" : "coordenador" } : { nome: "" };
-      return h("span", { class: "dc-ag", "data-chave": "ag" }, forma("balao", face, lado), permissao(item) ? h("i", { class: "ap-pausa" }) : null);
+      return h("span", { class: "dc-ag", "data-chave": "ag" }, forma("balao", frenteDe(item) ? rosto(item) : { nome: "" }, lado), permissao(item) ? h("i", { class: "ap-pausa" }) : null);
     }
     const certo = (texto) => h("span", { class: "dc-ok", "data-chave": "ok" }, desenho(CERTO), texto);
 
@@ -93,25 +98,30 @@
       return `Cole no ${destino(item) || "chat"} com Ctrl+V` + (naAberta ? "" : ".");
     }
 
-    function cartao(grupo, i) {
-      const { saiu } = grupo, item = saiu ? { ...grupo.itens[0], recomendacao: "" } : grupo.itens[0], { copia, alto } = saiu ? {} : estadoDe(item), quando = prazoDe(item) || tempo(item.em), primeira = !grupo.fora && !i && grupos.length > 1, frase = longa(item) ? assunto(item) : pergunta(item);
-      const texto = saiu ? "Já não espera por você." : copia === "ok" ? colar(item) : copia ? "Não copiou. Abra a decisão e copie a resposta." : frase;
-      return h("div", { class: "dc-item" + (tocada === item.chave ? " ve" : ""), "data-chave": item.chave },
-        h("button", { type: "button", class: "dc-alvo", "data-a": "abrir", "data-k": item.chave, "data-foco": "a" + item.chave, "aria-label": `${nomeDe(item)}, ${permissao(item) ? "pede permissão" : quando}: ${frase}` }), balao(item, 40),
-        h("div", { class: "dc-quem" }, h("b", {}, nomeDe(item)), permissao(item) ? h("small", { class: "pede" }, "Pede permissão") : h("small", { class: primeira ? "forte" : null }, quando),
-          grupo.itens.length > 1 && !copia ? h("small", { class: "extra" }, "+" + (grupo.itens.length - 1)) : null),
-        h("div", { class: "dc-lado" }, copia === "ok" ? certo("Copiada") : item.recomendacao && !copia
+    // Em cima, quem fala; no cartão, só a pergunta. A resposta e o aviso usam o mesmo lugar dela: trocar um pelo outro não move nada.
+    function cartao(grupo, i, { length }) {
+      const { saiu, fora, itens: [item, ...outras] } = grupo, copia = saiu ? "" : estadoDe(item).copia, passou = saiu || copia, prazo = prazoDe(item), recomenda = Boolean(item.recomendacao);
+      const aviso = saiu ? "Já não espera por você." : copia === "ok" ? colar(item) : copia ? "Não copiou. Abra a decisão e copie a resposta." : "";
+      const mais = outras.length && !passou ? outras.length : 0;
+      return h("div", { class: ["dc-item", recomenda && "responde", passou && "passou", tocada === item.chave && "ve", !fora && i === length - 1 && "ultima"].filter(Boolean).join(" "), "data-chave": item.chave },
+        h("button", { type: "button", class: "dc-alvo", "data-a": "abrir", "data-k": item.chave, "data-foco": "a" + item.chave,
+          "aria-label": [nomeDe(item), permissao(item) ? "pede permissão" : prazo || tempo(item.em), mais ? `mais ${mais} ${mais > 1 ? "perguntas" : "pergunta"}` : "", aviso || fala(item)].filter(Boolean).join(", ") }),
+        h("div", { class: "dc-esq" }, balao(item, 36), h("small", { class: !fora && !i && grupos.length > 1 ? "forte" : null }, tempo(item.em))),
+        h("div", { class: "dc-quem" + (frenteDe(item) ? " coord" : ""), ...cores(item) },
+          passou ? null : permissao(item) ? h("small", { class: "pede" }, "Pede permissão") : prazo ? h("small", { class: "prazo" }, maiuscula(prazo)) : null,
+          h("b", {}, nomeDe(item)), mais ? h("small", { class: "extra" }, "+" + mais) : null),
+        h("div", { class: "dc-lado" }, saiu ? null : copia === "ok" ? certo("Copiada") : recomenda && !copia
           ? h("button", { type: "button", class: "dc-bt", "data-a": "responder", "data-k": item.chave, "data-foco": "r" + item.chave, "aria-label": "Responder com o recomendado: " + item.recomendacao }, tocada === item.chave ? "Copiar" : "Responder") : desenho(SETA)),
-        h("p", { class: "dc-q", style: copia && alto ? `min-height:${alto}px` : null }, texto),  // copiar não encolhe o cartão
-        copia || !item.recomendacao ? null : h("p", { class: "dc-rec" }, h("span", {}, "Resposta: "), item.recomendacao));
+        h("div", { class: "dc-fala" }, h("p", { class: "dc-q" }, fala(item)), recomenda ? h("p", { class: "dc-rec" }, h("span", {}, "Resposta: "), item.recomendacao) : null, aviso ? h("p", { class: "dc-aviso" }, aviso) : null));
     }
 
     // Na lista: os coordenadores e, no fim, a linha recolhida dos outros chats.
     function linhas() {
-      const dentro = grupos.filter((grupo) => !grupo.fora), fora = grupos.filter((grupo) => grupo.fora);
-      const quantas = fora.reduce((soma, grupo) => soma + grupo.itens.length - (grupo.saiu ? 1 : 0), 0);
-      return [dentro.length ? dentro.map(cartao) : h("p", { class: "dc-nenhuma", "data-chave": "nenhuma" }, "Nenhuma decisão esperando você"),
-        fora.length ? h("button", { type: "button", class: "dc-outros", "data-chave": "outros", "data-a": "outros", "data-foco": "outros", "aria-expanded": String(outros) }, h("span", {}, "Outros chats"), h("b", {}, quantas), desenho(DESCE)) : null,
+      const dentro = grupos.filter((grupo) => !grupo.fora), fora = grupos.filter((grupo) => grupo.fora), esperam = fora.flatMap((grupo) => (grupo.saiu ? grupo.itens.slice(1) : grupo.itens));
+      const pedem = outros ? 0 : esperam.filter(permissao).length;
+      return [dentro.length ? dentro.map(cartao) : calma(),
+        fora.length ? h("button", { type: "button", class: "dc-outros", "data-chave": "outros", "data-a": "outros", "data-foco": "outros", "aria-expanded": String(outros) }, desenho(SETA), h("span", {}, "Outros chats"), h("small", {}, esperam.length),
+          pedem ? h("small", { class: "pede" }, pedem > 1 ? pedem + " pedem permissão" : "1 pede permissão") : null) : null,
         outros ? fora.map(cartao) : null];
     }
 
@@ -210,20 +220,14 @@
       if (!linhas) texto.style.maxHeight = cabe - LER + "px";  // tabela ou código: o corte por linha não alcança
     }
 
-    // A resposta que troca de lugar com a pergunta usa as linhas dela: escondida, não pode dar altura ao cartão.
-    function medirCartoes(nivel) {
-      for (const cartao of lista.querySelectorAll(".dc-item")) {
-        const rec = cartao.querySelector(".dc-rec");
-        if (rec) rec.style.webkitLineClamp = nivel === "nv-rec" || cartao.matches(".ve") ? "" : Math.max(1, Math.round(cartao.querySelector(".dc-q").offsetHeight / 21));
-      }
-    }
-
     // Tela
+    const calma = () => h("div", { class: "dc-calma" }, h("h2", {}, "Nenhuma decisão esperando você"), h("p", {}, "Quando um coordenador perguntar, a decisão aparece aqui."));
+    const lugar = () => h("div", { class: "dc-item dc-vazia" }, h("div", { class: "dc-esq" }, h("i")), h("div", { class: "dc-quem" }, h("i")), h("div", { class: "dc-fala" }, h("i"), h("i")));
     function vazio() {
       const lendo = !app.decisoes || !app.estado, falhou = app.decisoes?.erro;
-      if (lendo) return h("div", { class: "dc-linhas", role: "status", "aria-label": "Lendo as decisões" }, h("i"), h("i"), h("i"));
+      if (lendo) return h("div", { class: "dc-lendo", role: "status", "aria-label": "Lendo as decisões" }, lugar(), lugar(), lugar());
       if (falhou) return h("div", { class: "dc-falha" }, h("p", {}, "As decisões não foram lidas."), h("button", { type: "button", class: "botao", "data-a": "reler", "data-foco": "reler" }, "Tentar de novo"));
-      return h("div", { class: "dc-calma" }, h("h2", {}, "Nenhuma decisão esperando você"), h("p", {}, "Quando um coordenador perguntar, a decisão aparece aqui."));
+      return calma();
     }
     // Com o mouse ou o teclado na lista, cada cartão fica onde está e com o texto que tinha: o que sumiu avisa no lugar e o resto entra depois.
     const segura = () => !aberta && grupos.length && (naLista || lista.querySelector(":focus-visible"));
@@ -267,16 +271,14 @@
       ["est", "med", "amp"].forEach((nome, i) => raiz.classList.toggle(nome, i === largo));
       resto.hidden = true;
       nota.hidden = Boolean(grupos.length || aberta);
-      if (!nota.hidden) patchChildren(nota, h("div", {}, vazio()));
+      patchChildren(nota, h("div", {}, nota.hidden ? null : vazio()));
       lista.hidden = !grupos.length;
       patchChildren(lista, h("div", {}, grupos.length ? linhas() : null));
-      for (const nivel of largo ? ["nv-rec", "nv-duas", "nv-uma"] : ["nv-duas", "nv-uma"]) {
-        lista.classList.remove("nv-rec", "nv-duas", "nv-uma");
-        lista.classList.add(nivel);
-        medirCartoes(nivel);
-        if (lista.scrollHeight <= lista.clientHeight + 1) break;
-      }
-      lista.classList.toggle("sobra-um", colunas(lista) === 2 && grupos.length % 2 === 1 && !grupos.some((grupo) => grupo.fora));
+      // A resposta fica à vista se tudo couber. Contam só as linhas até "Outros chats": abrir essa linha não muda as de cima.
+      lista.classList.toggle("nv-rec", largo > 0);
+      const fim = lista.querySelector(".dc-outros");
+      if ((fim ? fim.offsetTop + fim.offsetHeight : lista.scrollHeight) > lista.clientHeight + 1) lista.classList.remove("nv-rec");
+      lista.classList.toggle("sobra-um", colunas(lista) === 2 && grupos.filter((grupo) => !grupo.fora).length % 2 === 1);
       lista.inert = Boolean(aberta);
       if (aberta) {
         uma.hidden = false;
@@ -288,7 +290,12 @@
       const quem = rolando();
       resto.hidden = !quem || quem.scrollHeight <= quem.clientHeight + 12;
       // A barra de rolagem fica na margem do painel: o conteúdo mantém a largura do cabeçalho.
-      for (const rolagem of [lista, uma.querySelector(".dc-rola")]) if (rolagem) { rolagem.style.marginRight = ""; rolagem.style.marginRight = rolagem.clientWidth - rolagem.offsetWidth + "px"; }
+      const pagina = uma.querySelector(".dc-rola");
+      if (pagina) { pagina.style.marginRight = ""; pagina.style.marginRight = pagina.clientWidth - pagina.offsetWidth + "px"; }
+      // A lista já passa 6 dos 10 px da margem: o que faltar para a barra sai do respiro do item, e o cartão não muda de largura.
+      const barra = lista.offsetWidth - lista.clientWidth, cede = Math.min(barra, 4);
+      lista.style.marginRight = -cede + "px";
+      lista.style.setProperty("--direita", Math.max(0, 6 - barra + cede) + "px");
       if (rola) rola.scrollTop = outra ? 0 : alto;
       lista.scrollTop = altoLista;
       haMais();
@@ -341,7 +348,7 @@
     // Cada entrada é a decisão que o texto diz: a leitura que chega com o menu aberto não troca uma pela outra.
     function abrirTroca(botao, opcoes) {
       const atual = aberta && !aberta.saiu && donoDe(aberta.item), itens = vizinhos(aberta.item).map((grupo) => (grupo.dono === atual ? aberta.item : grupo.itens[0]));
-      troca.trocar(botao, itens.map((item, i) => ({ chave: String(i), atual: donoDe(item) === atual, nome: nomeDe(item), icone: balao(item, 36), marca: permissao(item) ? "pede permissão" : "", detalhe: assunto(item) })), (i) => {
+      troca.trocar(botao, itens.map((item, i) => ({ chave: String(i), atual: donoDe(item) === atual, nome: frenteDe(item) ? h("b", { class: "coord", ...cores(item) }, nomeDe(item)) : nomeDe(item), icone: balao(item, 36), marca: permissao(item) ? "pede permissão" : "", detalhe: repete(item, assunto(item)) || /^conversa( sem nome)?$/i.test(assunto(item)) ? "" : assunto(item) })), (i) => {
         const item = itens[i];
         if (aberta && !aberta.saiu && marcaDe(item) === marcaDe(aberta.item)) return botao.focus({ preventScroll: true });
         if (viva(item)) return abrir(item, { foco: "trocar", cresce: false });
@@ -358,7 +365,6 @@
       if (estado.velha || !viva(item)) return mudou();
       const naAberta = Boolean(aberta), aqui = () => visivel && (aberta ? marcaDe(aberta.item) === estado.marca : !naAberta);
       estado.copiando = true;
-      estado.alto = aberta ? 0 : lista.querySelector(`[data-chave="${CSS.escape(item.chave)}"] .dc-q`)?.offsetHeight;
       let copiou = true;
       try { await win.navigator.clipboard.writeText(limpo(item.recomendacao)); } catch (falha) { copiou = false; }
       estado.copiando = false;
@@ -366,7 +372,7 @@
       if (!viva(item)) return mudou();
       estado.copia = copiou ? "ok" : "falhou";
       // A pessoa foi para outra enquanto copiava: o foco e o chat não vão atrás da que ficou.
-      const avisar = () => { desenhar(); dizer(`${copiou ? "Resposta copiada" : "Não copiou a resposta"}, de ${nomeDe(item)}: “${longa(item) ? assunto(item) : pergunta(item)}”`, true); };
+      const avisar = () => { desenhar(); dizer(`${copiou ? "Resposta copiada" : "Não copiou a resposta"}, de ${nomeDe(item)}: “${fala(item)}”`, true); };
       if (!aqui()) return avisar();
       const indo = copiou && ir(item, aqui);
       desenhar(aberta ? "ir" : "a" + item.chave);

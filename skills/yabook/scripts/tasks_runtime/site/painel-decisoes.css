@@ -26,35 +26,58 @@
 .dc-ok { display: inline-flex; align-items: center; gap: 7px; color: var(--certo); }
 .dc .pede { color: var(--pede); }
 
-/* A lista: o mesmo peso para cada uma. Na primeira, só o tempo fica mais forte. */
-.dc-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); align-content: start; gap: 8px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
-.dc-item { --fundo: var(--peca); position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto 1fr; align-content: start; column-gap: 12px; padding: 11px 12px 13px; border-radius: 12px; background: var(--fundo); box-shadow: var(--peca-fio); }
-.dc-item:hover { --fundo: var(--peca-h); } .dc-item:hover :is(.dc-quem small:not(.forte, .pede), .dc-rec span) { color: var(--t2); }
+/* A lista, em forma de conversa. O item não tem cartão próprio: em cima, quem fala; embaixo, a fala dentro do cartão. O item inteiro é o alvo. */
+.dc .dc-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); align-content: start; gap: 2px 4px; inset: 0 -6px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
+.dc-item { --fundo: var(--chao); position: relative; display: grid; grid-template: "esq quem lado" auto "esq fala fala" 1fr / 44px minmax(0, 1fr) auto; gap: 4px 11px; padding: 6px var(--direita, 6px) 7px 8px; border-radius: 14px; background: var(--fundo); }
+.dc-item:hover { --fundo: color-mix(in oklab, var(--tema-texto) 9%, var(--chao)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tema-texto) 24%, transparent); }
 .dc-item > :not(.dc-alvo, .dc-lado) { pointer-events: none; }
-.dc .dc-alvo { position: absolute; inset: 0; border-radius: inherit; } .dc-alvo:focus-visible { outline-width: 2px; outline-offset: -2px; }
-.dc-item .dc-ag { grid-row: 1 / 4; align-self: start; margin-top: 3px; }
-.dc-quem { display: flex; align-items: baseline; gap: 7px; min-width: 0; overflow: hidden; line-height: 28px; white-space: nowrap; }
-.dc-quem b { overflow: hidden; font-size: 13px; font-weight: 600 !important; text-overflow: ellipsis; }
-.dc-quem small { flex: none; color: var(--t3); font-size: 12.5px; font-variant-numeric: tabular-nums; } .dc-quem .forte { color: var(--texto); font-weight: 600 !important; }
-.dc-lado { position: relative; display: flex; align-items: center; height: 28px; color: var(--t3); font-size: 13px; pointer-events: none; }
+.dc .dc-alvo { position: absolute; inset: 0; border-radius: inherit; } .dc .dc-alvo:focus-visible { outline: 2px solid var(--tema-marca); outline-offset: -2px; }
+.dc-item .pn-forma { --l: 36px !important; }
+
+/* Embaixo do balão, só o tempo de espera. */
+.dc-esq { grid-area: esq; display: grid; align-content: start; justify-items: center; gap: 3px; }
+.dc-esq small { color: var(--t2); font-size: 12px; line-height: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; } .dc-esq .forte { color: var(--texto); font-weight: 600 !important; }
+
+.dc .coord { --cor: var(--frente, var(--tema-texto)); --nome: light-dark(oklch(from var(--cor) min(l, .52) min(c, .14) h), oklch(from var(--cor) clamp(.7, l, .86) min(c, .125) h)); } .dc .coord:is(:not([data-cor]), [data-cor="preto"], [data-cor="branco"], [data-cor="cinza"]) { --nome: var(--tema-texto); }
+/* Quem fala: o motivo (permissão ou prazo), o nome e "+2". Só o nome encolhe. `responde` = tem recomendação; fica no item
+   também depois de copiar, senão a linha encolhe 8 px. */
+.dc-quem { grid-area: quem; display: flex; align-items: baseline; align-self: center; gap: 7px; min-width: 0; padding-left: 2px; line-height: 20px; white-space: nowrap; }
+.dc-quem b { overflow: hidden; color: var(--t2); font-size: 12.5px; font-weight: 500 !important; text-overflow: ellipsis; } .dc-item:hover .dc-quem b { color: var(--texto); }
+.dc-quem.coord b, .dc-item:hover .coord b { color: var(--nome); font-size: 13.5px; font-weight: 700 !important; }
+.dc-quem small { flex: none; font-size: 12.5px; } .dc-quem .prazo { color: var(--texto); font-weight: 600 !important; } .dc-quem .extra { color: var(--texto); font-weight: 500 !important; }
+.dc-lado { grid-area: lado; position: relative; display: flex; align-items: center; height: 20px; padding-right: 8px; color: var(--t3); font-size: 13px; pointer-events: none; } .responde .dc-lado { height: 28px; } .dc-lado:has(.dc-bt) { padding-right: 0; } .dc-item:hover .dc-lado > .dc-i { color: var(--texto); }
 .dc .dc-bt { height: 28px; padding: 0 11px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--fio-f); color: var(--texto); font-size: 12.5px; font-weight: 500 !important; pointer-events: auto; }
 .dc .dc-bt:hover { background: var(--tema-plano-acao); box-shadow: inset 0 0 0 1px var(--tema-plano-acao-fio, transparent); color: var(--tema-plano-acao-texto); }
-.dc-item > p { display: -webkit-box; grid-column: 2 / -1; overflow: hidden; font-size: 15px; font-weight: 500 !important; line-height: 21px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; text-wrap: pretty; }
-/* Ao apontar para Responder, o que vai ser copiado aparece no lugar da pergunta. */
-.dc-item > .dc-q { grid-row: 2; align-self: start; transition: opacity .15s; }
-.dc-item > .dc-rec { grid-row: 2; opacity: 0; transition: opacity .15s; } .dc-rec span { color: var(--t3); }
-.dc-item:is(.ve, :has(.dc-bt:hover, .dc-bt:focus-visible)) > .dc-rec { opacity: 1; } .dc-item:is(.ve, :has(.dc-bt:hover, .dc-bt:focus-visible)) > .dc-q { opacity: 0; }
-.nv-uma .dc-rec span { display: none; }
-.dc-lista.nv-uma { gap: 6px; } .nv-uma .dc-item { padding-block: 6px 9px; } .nv-uma .dc-item > p { -webkit-line-clamp: 1; } .nv-uma .dc-item.ve > .dc-rec { -webkit-line-clamp: 3; } .nv-uma .pn-forma { --l: 36px !important; }
-.nv-rec .dc-item > .dc-q { opacity: 1; }
-.nv-rec .dc-item > .dc-rec { grid-row: 3; margin-top: 4px; opacity: 1; color: var(--t2); font-size: 13.5px; font-weight: 400 !important; line-height: 19px; }
-.sobra-um .dc-item:last-child { grid-column: 1 / -1; }
+.dc .dc-bt:focus-visible { outline: 2px solid var(--tema-marca); outline-offset: 1px; }
 
-/* No fim da lista, os chats que não são de coordenador nem de desenvolvedor de frente. */
-.dc-nenhuma { grid-column: 1 / -1; padding: 14px 12px; border: 1px solid var(--tema-plano-fio); border-radius: 12px; background: var(--tema-plano); font-weight: 600 !important; }
-.dc .dc-outros { display: flex; grid-column: 1 / -1; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border-radius: 9px; color: var(--t2); font-size: 13px; }
-.dc .dc-outros:hover { background: var(--tom); color: var(--texto); }
-.dc-outros b { color: var(--t3); font-weight: 500 !important; font-variant-numeric: tabular-nums; } .dc-outros .dc-i { margin-left: auto; } .dc-outros[aria-expanded="true"] svg { rotate: 180deg; }
+/* Duas colunas: a linha do nome tem sempre a mesma altura, para nomes e cartões se alinharem na fileira. */
+.amp .dc-lado { height: 28px; }
+
+/* A fala. Pergunta e resposta na mesma casa da grade: a altura já é a da maior, e trocar uma pela outra não move nada. */
+.dc-fala { grid-area: fala; display: grid; align-content: start; padding: 9px 12px 10px; border-radius: 4px 12px 12px 12px; background: var(--peca); box-shadow: var(--peca-fio); } .dc-item:hover .dc-fala { background: var(--peca-h); }
+.dc-fala p { display: -webkit-box; grid-area: 1 / 1; align-self: start; overflow: hidden; font-size: 15px; font-weight: 500 !important; line-height: 21px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; text-wrap: pretty; transition: opacity .15s; }
+.dc-rec { opacity: 0; } .dc-rec span { color: var(--t2); font-weight: 400 !important; }
+.dc-item:is(.ve, :has(.dc-bt:hover, .dc-bt:focus-visible)) .dc-rec { opacity: 1; } .dc-item:is(.ve, :has(.dc-bt:hover, .dc-bt:focus-visible)) .dc-q { opacity: 0; }
+/* Copiada ou já respondida: o aviso cobre a pergunta, que continua guardando a altura. */
+.dc-item.passou :is(.dc-q, .dc-rec) { visibility: hidden; } .dc-fala .dc-aviso { color: var(--t2); font-weight: 400 !important; } .dc-item.passou .dc-lado { font-size: 12.5px; }
+/* Sobrou altura (500 px ou mais): a resposta fica à vista, embaixo da pergunta. */
+.nv-rec .dc-item .dc-q { opacity: 1; } .nv-rec .dc-item .dc-rec { grid-row: 2; margin-top: 4px; opacity: 1; color: var(--t2); font-size: 13.5px; font-weight: 400 !important; line-height: 19px; }
+.sobra-um .dc-item.ultima { grid-column: 1 / -1; }
+
+/* Outros chats: uma linha no fim, com o texto na coluna dos nomes. */
+.dc .dc-outros { display: grid; grid-column: 1 / -1; grid-template-columns: 44px auto auto 1fr; align-items: center; gap: 0 7px; min-height: 40px; margin-top: 6px; padding: 0 14px 0 8px; border-radius: 12px; color: var(--t2); font-size: 13px; font-weight: 500 !important; }
+.dc-outros .dc-i { justify-self: center; } .dc-outros svg { transition: transform .15s; } .dc-outros[aria-expanded="true"] svg { transform: rotate(90deg); } .dc-outros > span:nth-child(2) { padding-left: 6px; } .dc-outros small { font-size: 13px; font-variant-numeric: tabular-nums; } .dc-outros .pede { justify-self: end; font-size: 12.5px; }
+.dc .dc-outros:hover { background: color-mix(in oklab, var(--tema-texto) 9%, var(--chao)); color: var(--texto); } .dc .dc-outros:focus-visible { outline: 2px solid var(--tema-marca); outline-offset: -2px; }
+
+.dc-lista > .dc-calma { grid-column: 1 / -1; height: auto; min-height: 180px; margin: 0 var(--direita, 6px) 0 6px; }
+
+/* Lendo as decisões: o lugar de cada coisa, sem texto. */
+.dc-lendo { display: grid; gap: 2px; margin: 0 -6px; pointer-events: none; }
+.dc-vazia i { display: block; border-radius: 5px; background: color-mix(in oklab, var(--tema-texto) 22%, var(--chao)); animation: dc-respira 1.3s ease-in-out infinite alternate; }
+.dc-vazia .dc-esq i { width: 34px; height: 32px; border-radius: 10px; } .dc-vazia .dc-quem i { width: 46%; height: 9px; margin: 6px 0 5px; } .dc-vazia .dc-fala { gap: 12px; padding-block: 15px 16px; } .dc-vazia .dc-fala i { height: 9px; } .dc-vazia .dc-fala i:last-child { width: 62%; }
+
+@media (pointer: coarse) { .responde .dc-lado, .dc .dc-outros { height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .dc-vazia i { animation: none; } .dc-fala p, .dc-outros svg { transition: none; } }
 
 /* Uma aberta: ocupa o painel inteiro. */
 .dc-uma { z-index: 2; display: flex; flex-direction: column; background: var(--chao); }
@@ -107,6 +130,13 @@
 .amp :is(.dc-resposta, .dc-fim) { grid-column: 1 / -1; }
 .dc .pn-troca small { display: -webkit-box; overflow: hidden; color: var(--t2); font-size: 12px; line-height: 16px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .dc .pn-troca button > span:not(.dc-ag) { font-size: 13px; font-weight: 600 !important; }
+/* Trocar, em Decisões: linhas em vez de colunas estreitas. */
+.dc:not(.mp) .pn-troca { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 2px; }
+.dc:not(.mp) .pn-troca button { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-content: center; align-items: center; gap: 0 11px; min-height: 48px; padding: 5px 10px 5px 8px; text-align: left; }
+.dc:not(.mp) .pn-troca button > * { grid-column: 2; } .dc:not(.mp) .pn-troca button > .dc-ag { grid-area: 1 / 1 / span 2; } .dc:not(.mp) .pn-troca button > .dc-ag:has(+ :last-child) { grid-row: 1; }
+.dc:not(.mp) .pn-troca button > :is(span:not(.dc-ag), small) { position: relative; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc:not(.mp) .pn-troca button > span:not(.dc-ag) { color: var(--texto); font-size: 13.5px; font-weight: 500 !important; line-height: 20px; } .dc:not(.mp) .pn-troca button .coord { color: var(--nome); font-weight: 700 !important; }
+.dc:not(.mp) .pn-troca small { color: var(--t2); font-size: 12.5px; line-height: 18px; }
 .dc.amp .pn-troca { right: 10px; left: auto !important; width: 560px !important; }
 
 .dc-resto { display: flex; flex: none; justify-content: flex-end; padding-top: 6px; }
@@ -117,5 +147,5 @@
 .dc-calma { display: flex; flex-direction: column; justify-content: center; height: 100%; padding: 20px 24px; border: 1px solid var(--tema-plano-fio); border-radius: 14px; background: var(--tema-plano); }
 .dc-calma h2 { max-width: 12em; font-size: 25px; font-weight: 600 !important; letter-spacing: -.02em; line-height: 1.2; text-wrap: balance; } .dc-calma p { margin-top: 9px; color: var(--t2); } .amp .dc-calma { padding-inline: 34px; } .amp .dc-calma h2 { font-size: 30px; }
 
-@media (pointer: coarse) { .dc :is(.dc-bt, .dc-trocar, .dc-recolhe, .dc-card, .botao) { min-height: 44px; } .dc-lado { height: 44px; } }
+@media (pointer: coarse) { .dc :is(.dc-bt, .dc-trocar, .dc-recolhe, .dc-card, .botao) { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .dc-linhas i { animation: none; } }
