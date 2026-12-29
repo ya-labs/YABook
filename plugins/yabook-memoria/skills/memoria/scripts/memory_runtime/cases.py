@@ -15,6 +15,8 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .core import Vault
+
 CANDIDATES = Path(".yabook-local") / "avaliacao" / "candidatos.jsonl"
 CASES = Path("avaliacao") / "casos.json"
 MAX_PROMPT = 600
@@ -47,11 +49,16 @@ def _write(root, rows):
 
 
 def cases(root):
-    try:
-        data = json.loads((Path(root) / CASES).read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except (OSError, ValueError):
-        return []
+    """Casos aprovados, com os que ficam só neste PC (#1114)."""
+    from .so_neste_pc import SUFFIX
+    found, root = [], Path(root).expanduser()
+    for folder in (root, root.with_name(root.name + SUFFIX)):
+        try:
+            data = json.loads((folder / CASES).read_text(encoding="utf-8"))
+            found += data if isinstance(data, list) else []
+        except (OSError, ValueError):
+            pass
+    return found
 
 
 def add_candidate(root, prompt, expected, origin):
@@ -59,6 +66,10 @@ def add_candidate(root, prompt, expected, origin):
     prompt = " ".join(str(prompt or "").split())[:MAX_PROMPT]
     if not prompt or not expected:
         return None
+    from . import so_neste_pc
+    other = so_neste_pc.private(Vault(root))
+    if other and expected in other.snapshot()["records"]:
+        root = other.root  # caso aprovado é enviado: o de registro que fica só neste PC fica com ele (#1114)
     key = _key(prompt, expected)
     rows = _read(root)
     approved = {_key(case.get("prompt", ""), ident) for case in cases(root) for ident in case.get("esperados") or []}
@@ -71,7 +82,19 @@ def add_candidate(root, prompt, expected, origin):
 
 
 def listing(root):
-    return dict(candidatos=_read(root), casos=len(cases(root)), arquivo=str(CASES).replace("\\", "/"))
+    from .so_neste_pc import SUFFIX
+    root = Path(root).expanduser()
+    kept = [dict(row, so_neste_pc=True) for row in _read(root.with_name(root.name + SUFFIX))]
+    return dict(candidatos=_read(root) + kept, casos=len(cases(root)), arquivo=str(CASES).replace("\\", "/"))
+
+
+def split(vault, ids):
+    """[(base, ids)]: candidato guardado só neste PC é aprovado ou descartado lá, sem envio (#1114)."""
+    from .so_neste_pc import private
+    other = private(vault)
+    kept = {row["id"] for row in _read(other.root)} & set(ids) if other else set()
+    parts = [(vault, [i for i in ids if i not in kept]), (other, [i for i in ids if i in kept])]
+    return [part for part in parts if part[1]] or [(vault, ids)]
 
 
 def _editable(root):
@@ -107,7 +130,10 @@ def approve(vault, ids, publish=None):
 def _approve(vault, ids, publish):
     if not ids:
         raise ValueError("Informe os candidatos a aprovar")
+    from . import so_neste_pc
     records = vault.snapshot()["records"]
+    if so_neste_pc.is_private(vault):
+        records = so_neste_pc.records(Vault(so_neste_pc.shared_root(vault.root)))
     rows = _read(vault.root)
     missing = [row["esperados"][0] for row in rows if row["id"] in set(ids) and row["esperados"][0] not in records]
     if missing:

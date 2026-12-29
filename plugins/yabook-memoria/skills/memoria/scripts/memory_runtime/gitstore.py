@@ -228,6 +228,9 @@ def destination(vault, branch, save=True):
 
     Só lê o remoto; os objetos conferidos ficam numa referência temporária e nada muda na base.
     save=False: só recebe; destino já conhecido não passa de novo pela conferência de privado."""
+    from .so_neste_pc import unfinished
+    if stopped := unfinished(vault):
+        return dict(status="refused", motivo=stopped)
     url = remote_url(vault)
     # O endereço que o Git usa de verdade no envio, depois de pushurl e das regras de troca da máquina.
     targets = git(vault.root, "remote", "get-url", "--push", "--all", "origin").stdout.split("\n")[:-1]
@@ -725,7 +728,8 @@ def apply_and_publish(vault, identifier, approval_hash, automatic=False, publish
         clean(vault, accumulated["paths"] if accumulated else ())
         result = vault.apply(identifier, approval_hash)
         if not (vault.root / ".git").exists():
-            result["publication"] = dict(status="local_only", situacao=NO_GIT)
+            from . import so_neste_pc
+            result["publication"] = dict(status="local_only", situacao=so_neste_pc.LOCAL if so_neste_pc.is_private(vault) else NO_GIT)
             return result
         if not publish_now:  # o apply já gravou a intenção de publicação; o envio roda fora do hook
             result["publication"] = dict(status="scheduled")
