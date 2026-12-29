@@ -276,10 +276,115 @@ class DocsScreenTest(unittest.TestCase):
         self.assertEqual([item["caminho"] for item in result["titulo"]["itens"]], ["loja/plano-da-vitrine.md"])
         self.assertEqual((result["palavras"], result["texto"]["total"]), (["vitrine"], 2))
         found = self.ask("/api/docs/busca", q="verao")["texto"]["itens"]
-        self.assertEqual(found, [dict(caminho="loja/cores.md", trecho=dict(secao="Paleta", texto="A vitrine usa cores de verão ."))])
+        self.assertEqual(found, [dict(caminho="loja/cores.md", trecho=dict(secao="Paleta", texto="A vitrine usa cores de verão ."), perto=True)])
         self.assertEqual(self.ask("/api/docs/busca", q="erao")["texto"]["total"], 0)  # só do começo da palavra
         for query in ("", "   ", "((", "[a-"):
             self.ask("/api/docs/busca", q=query)
+
+    def index(self, *pages):
+        self.write(docs_screen.INDEX, json.dumps(dict(paginas=pages), ensure_ascii=False))
+
+    def fronts_file(self, *rows):
+        self.write("docs/frentes.json", json.dumps(dict(frentes=rows), ensure_ascii=False))
+
+    def found(self, query):
+        result = self.ask("/api/docs/busca", q=query)
+        return [item["caminho"] for part in ("titulo", "texto") for item in result[part]["itens"]]
+
+    def test_index_gives_kind_state_note_and_replacement(self):
+        self.index(dict(caminho="loja/cores.md", tipo="Regra", situacao="vale hoje", nota="Vale só para a *frente*."),
+                   dict(caminho="loja/registros/plano-antigo.md", tipo="Plano", situacao="passado", substituido_por="loja/plano-da-vitrine.md"),
+                   dict(caminho="loja/rascunho.md", situacao="passado", substituido_por="loja/sumiu.md"),
+                   dict(caminho="loja/README.md", tipo="T" * 90, nota="n " * 400))
+        pages = {page["caminho"]: page for page in self.ask()["paginas"]}
+        pick = lambda name: {key: pages[name][key] for key in ("tipo", "situacao", "nota", "substituido_por") if key in pages[name]}
+        self.assertEqual(pick("loja/cores.md"), dict(tipo="Regra", situacao="vale hoje", nota="Vale só para a frente."))
+        self.assertEqual(pick("loja/registros/plano-antigo.md"), dict(tipo="Plano", situacao="passado", substituido_por="loja/plano-da-vitrine.md"))
+        self.assertEqual(pick("loja/rascunho.md"), dict(situacao="passado"))  # a página que valeria no lugar não existe
+        self.assertEqual(pick("loja/plano-da-vitrine.md"), {})
+        self.assertLessEqual(len(pages["loja/README.md"]["tipo"]), docs_screen.MAX_KIND + 1)
+        self.assertLessEqual(len(pages["loja/README.md"]["nota"]), docs_screen.MAX_NOTE + 1)
+
+    def test_malformed_fields_do_not_break_the_screen(self):
+        fronts.define(self.store, "Loja", color="verde")
+        before = self.names()
+        for bad in (None, 7, True, [], ["x"], {"a": 1}, "", "   ", "\ud800"):
+            with self.subTest(bad=bad):
+                self.write(docs_screen.INDEX, json.dumps(dict(paginas=[bad, dict(caminho=bad), dict(caminho="loja/cores.md", grupo=bad, resumo=bad, titulo=bad,
+                                                                                                    tipo=bad, situacao=bad, nota=bad, substituido_por=bad)])))
+                self.write("docs/frentes.json", json.dumps(dict(frentes=[bad, dict(frente="+Loja", serve=bad), dict(frente=bad, serve="x")])))
+                result = self.ask()
+                self.assertEqual([page["caminho"] for page in result["paginas"]], before)
+                page = next(page for page in result["paginas"] if page["caminho"] == "loja/cores.md")
+                self.assertEqual(page["resumo"], "A vitrine usa cores de verão.")
+                self.assertFalse({"tipo", "situacao", "nota", "substituido_por"} & set(page))
+                self.assertNotIn("frase", result["frentes"]["loja"])
+                self.assertIn("loja/cores.md", self.found("verao"))
+                json.dumps(result, ensure_ascii=False).encode("utf-8")
+        for broken in ("", "{", "[]", "7", '{"frentes": 7}', '{"frentes": {"a": 1}}', "[" * 100000):
+            with self.subTest(broken=broken[:20]):
+                self.write("docs/frentes.json", broken)
+                self.write(docs_screen.INDEX, broken)
+                result = self.ask()
+                self.assertEqual([page["caminho"] for page in result["paginas"]], before)
+                self.assertNotIn("frase", result["frentes"]["loja"])
+
+    def test_front_brings_its_sentence(self):
+        fronts.define(self.store, "Loja", color="verde")
+        fronts.define(self.store, "Entregas", color="azul")
+        self.fronts_file(dict(frente="+Loja", serve="Vende e **atende**."))
+        faces = self.ask()["frentes"]
+        self.assertEqual((faces["loja"]["id"], faces["loja"]["frase"], faces["loja"]["cor"]), ("loja", "Vende e atende.", "verde"))
+        self.assertNotIn("frase", faces["entregas"])
+        self.store.terms = ["atende"]  # como no Mapa: o termo que barra gravação também tira a frase
+        self.assertNotIn("frase", self.ask()["frentes"]["loja"])
+
+    def test_search_looks_at_summary_subject_front_and_kind(self):
+        fronts.define(self.store, "Pátio", color="verde")
+        self.write("patio/bancos.md", "# Bancos\n\nMadeira clara.\n")
+        self.write("desenvolvimento/passos.md", "# Passos\n\nUm por vez.\n")
+        self.index(dict(caminho="patio/bancos.md", tipo="Plano", grupo="Móveis de fora", resumo="Onde as pessoas sentam."))
+        for query in ("plano patio", "PÁTIO plan", "moveis", "sentam", "fora sentam plano bancos", "sentam madeira"):
+            with self.subTest(query=query):
+                self.assertEqual(self.found(query), ["patio/bancos.md"])
+        for query in ("entam", "atio", "plano patio inverno"):
+            with self.subTest(query=query):
+                self.assertEqual(self.found(query), [])
+        self.assertEqual(self.found("projetos"), ["desenvolvimento/passos.md"])  # nome da pasta na tela
+        near = self.ask("/api/docs/busca", q="plano sentam")["texto"]["itens"][0]
+        self.assertEqual((near["perto"], near["trecho"]), (True, None))
+        away = self.ask("/api/docs/busca", q="plano madeira")["texto"]["itens"][0]
+        self.assertEqual((away["perto"], away["trecho"]["texto"]), (False, "Madeira clara."))
+
+    def test_past_page_comes_after_the_current_one(self):
+        for name in ("a", "b"):
+            self.write("loja/%s.md" % name, "# Balcão %s\n\nTexto.\n" % name)
+        self.index(dict(caminho="loja/a.md", situacao="passado"))
+        self.assertEqual(self.found("balcao"), ["loja/b.md", "loja/a.md"])
+
+    def test_hidden_term_in_each_new_field_is_neither_shown_nor_found(self):
+        fronts.define(self.store, "Pátio", color="verde")
+        self.write("patio/bancos.md", "# Bancos\n\nMadeira clara.\n")
+        self.write("patio/mesas.md", "# Mesas da Girassol\n\nMadeira escura.\n")
+        base = dict(caminho="patio/bancos.md", resumo="Onde sentar.")
+        for field in ("grupo", "resumo", "tipo", "situacao", "nota", "substituido_por", "frase"):
+            with self.subTest(field=field):
+                value = "patio/girassol.md" if field == "substituido_por" else "Feito com a Girassol"
+                self.write("patio/girassol.md", "# Outra\n")
+                self.index({**base, **({field: value} if field != "frase" else {})})
+                self.fronts_file(dict(frente="Pátio", serve=value if field == "frase" else "Cuida de fora."))
+                self.cfg.pop("documentos_ocultos", None)
+                self.assertIn("irassol", json.dumps([page for page in self.ask()["paginas"] if page["caminho"] == base["caminho"]] + [self.ask()["frentes"]]))
+                self.cfg["documentos_ocultos"] = ["Girassol"]
+                result = self.ask()
+                self.assertNotIn("girassol", json.dumps(result, ensure_ascii=False).lower())
+                self.assertIn(base["caminho"], [page["caminho"] for page in result["paginas"]])  # some só o campo
+                search = self.ask("/api/docs/busca", q="girassol")
+                self.assertEqual((search["titulo"]["total"], search["texto"]["total"]), (0, 0))
+        self.index(dict(base, substituido_por="patio/mesas.md"))  # o termo está só no título da outra
+        self.assertNotIn("mesas", json.dumps(self.ask()))
+        self.cfg["documentos_ocultos"] = ["Pátio"]
+        self.assertEqual((self.ask()["frentes"], self.found("patio")), ({}, []))
 
     def test_second_reading_opens_only_the_changed_file_and_keeps_the_history(self):
         self.ask()
