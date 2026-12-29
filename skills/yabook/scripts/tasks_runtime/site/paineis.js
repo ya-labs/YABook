@@ -714,16 +714,16 @@
     const chat = (link, nome, classe = "botao pequeno") => (link ? h("a", { class: classe, href: link }, "Abrir o chat", h("span", { class: "sr-only" }, " de " + nome)) : null);
 
     // Alguém da equipe, ou uma fila que não é de ninguém: a linha abre a fila.
-    function membro(entrada, chave, { nome, numero, desenho, pessoa, cards, nota }) {
+    function membro(entrada, chave, { nome, ref, desenho, pessoa, cards, nota }) {
       const k = entrada.key + ":" + chave, aberto = ui.membros.has(k), turno = Boolean(pessoa?.turno), feito = turno && personWork(pessoa).texto;
       const so = aberto && [...ui.membros].filter((outro) => outro.startsWith(entrada.key + ":")).length === 1;
       const estado = turno ? "Trabalhando " + ha(pessoa.desde) : pessoa?.ultimo ? "Parado " + ha(pessoa.ultimo) : nota || "";
       return h("div", { class: "ap-membro" + (aberto ? " aberto" : "") + (so ? " so" : ""), "data-chave": chave },
         h("button", { type: "button", "data-a": "membro", "data-k": k, "data-foco": "m" + k, "aria-expanded": String(aberto), "data-dica": aberto ? null : estado + (feito ? ": " + feito : "") },
-          cargo(desenho || nome, entrada.face.cor, turno), h("span", { class: "ap-quem" }, nome, numero ? h("small", {}, " $" + numero) : null, nota ? h("small", { class: "ap-linha" }, nota) : null, h("span", { class: "sr-only" }, turno ? ", trabalhando" : "")),
+          cargo(desenho || nome, entrada.face.cor, turno), h("span", { class: "ap-quem" }, nome, ref ? h("small", {}, " " + ref) : null, nota ? h("small", { class: "ap-linha" }, nota) : null, h("span", { class: "sr-only" }, turno ? ", trabalhando" : "")),
           turno ? h("small", {}, tempo(pessoa.desde)) : null, h("span", { class: "ap-n" }, cards.length || "", h("span", { class: "sr-only" }, " na fila")), seta()),
         aberto ? h("div", { class: "ap-dentro" }, feito && !cards.some((card) => card.titulo === feito) ? h("p", { class: "ap-nota" }, feito) : null, !turno && pessoa?.ultimo ? h("p", { class: "ap-nota" }, estado) : null,
-          (pessoa?.ajudantes || []).map((ajuda, i) => ajudante(entrada, ajuda, "aj" + i)), filaDe(cards), chat(pessoa?.link, "$" + numero)) : null);
+          (pessoa?.ajudantes || []).map((ajuda, i) => ajudante(entrada, ajuda, "aj" + i)), filaDe(cards), chat(pessoa?.link, ref)) : null);
     }
     const ajudante = (entrada, ajuda, chave) => h("div", { class: "ap-membro", "data-chave": chave }, h("div", { class: "ap-ajudante" }, cargo(ajuda.tipo || "", entrada.face.cor, true),
       h("span", { class: "ap-quem" }, helperRole(ajuda.tipo || ""), h("small", { class: "ap-linha" }, ajuda.descricao || "Sem descrição do trabalho"))));
@@ -732,7 +732,7 @@
       const { item, face, person } = entrada, nome = shortFront(face.nome), { etapas } = teamTotal(item);
       const quando = entrada.working ? tempo(entrada.workingSince) : person?.ultimo ? "parado " + ha(person.ultimo) : "sem chat neste PC";
       const equipe = [
-        ...equipeDe(entrada).map((pessoa) => membro(entrada, "p" + pessoa.referencia, { nome: teamRole(pessoa), numero: pessoa.numero, pessoa, cards: pessoa.fila || [] })),
+        ...equipeDe(entrada).map((pessoa) => membro(entrada, "p" + pessoa.referencia, { nome: teamRole(pessoa), ref: personRef(pessoa), pessoa, cards: pessoa.fila || [] })),
         ...(item.agente?.ajudantes || []).map((ajuda, i) => ajudante(entrada, ajuda, "aj" + i)),
         ...looseQueues(item).map((plano, i, todas) => membro(entrada, "livre" + plano.titulo + "·" + todas.slice(0, i).filter((outro) => outro.titulo === plano.titulo).length, { nome: plano.titulo, desenho: plano.dono ? "coordenador" : "", nota: plano.dono ? "Do próprio coordenador" : "Fila sem dono", cards: plano.fila })),
       ];
