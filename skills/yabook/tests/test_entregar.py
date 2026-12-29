@@ -270,12 +270,44 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(self.did("pr", "create")[0][3], "dev")
         self.assertIn("PR aberto em dev:", output)
 
+    def test_merge_of_the_other_base_does_not_change_where_the_delivery_goes(self):
+        self.git(self.repo, "switch", "-q", "-c", "dev")
+        for cycle in range(3):  # a dev entra na main por merge commit e ninguém traz a main de volta
+            self.commit(self.repo, "dev %d" % cycle)
+            self.git(self.repo, "switch", "-q", "main")
+            self.git(self.repo, "merge", "-q", "--no-ff", "-m", "ciclo", "dev")
+            self.git(self.repo, "switch", "-q", "dev")
+        self.commit(self.repo, "dev à frente")
+        self.git(self.repo, "push", "-q", "origin", "main", "dev")
+        self.git(self.folder, "reset", "-q", "--hard", "dev")
+        self.commit(self.folder, "feat: entrega")
+        self.git(self.folder, "merge", "-q", "--no-ff", "-m", "atualizar", "main")
+        self.assertIn("abrir em dev.", self.deliver()[1])
+
+    def test_release_goes_to_the_main_branch_and_its_fix_goes_back_to_it(self):
+        self.commit(self.repo, "dev à frente")
+        self.git(self.repo, "push", "-q", "origin", "main:dev")
+        self.git(self.folder, "reset", "-q", "--hard", "main")
+        self.git(self.folder, "switch", "-q", "-c", "release/1")
+        self.commit(self.folder, "fix: ajuste final")
+        self.assertIn("release/1 não tem PR: enviar e abrir em main.", self.deliver()[1])
+        self.git(self.folder, "push", "-q", "origin", "release/1")
+        self.git(self.folder, "switch", "-q", "-C", "12-entrega")
+        self.commit(self.folder, "fix: outro ajuste")
+        self.assertIn("abrir em release/1.", self.deliver()[1])
+
+    def test_remote_without_branches_is_explained(self):
+        self.git(self.origin, "update-ref", "-d", "refs/heads/main")
+        code, output = self.deliver()
+        self.assertEqual(code, 1)
+        self.assertIn("não tem branch para receber o PR", output)
+
     def test_base_that_cannot_be_told_apart_is_asked_before_the_push(self):
         new = ["--publicar", "--titulo", "Entregar", "--corpo", str(self.body)]
         self.git(self.repo, "push", "-q", "origin", "main:dev", "main:release/1")
         code, output = self.deliver(*new)
         self.assertEqual((code, self.remote(), self.did("pr", "create")), (3, "", []))
-        self.assertIn("--base <dev|main>", output)
+        self.assertIn("--base <dev|main|release/1>", output)
         self.assertIn("abrir em main.", self.deliver("--base", "main")[1])
         self.git(self.repo, "config", "branch.12-entrega.gh-merge-base", "release/1")  # gravada pelo gh issue develop
         self.assertIn("abrir em release/1.", self.deliver()[1])

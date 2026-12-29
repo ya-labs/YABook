@@ -8,9 +8,9 @@ O agente recebe as regras junto da primeira mensagem da conversa, e de novo só 
 Na pasta do projeto, com `<plugin>` sendo a pasta do plugin instalado:
 
 ```text
-python <plugin>/skills/yabook/scripts/yabook_direto.py ligar
-python <plugin>/skills/yabook/scripts/yabook_direto.py desligar
-python <plugin>/skills/yabook/scripts/yabook_direto.py ver
+python3 <plugin>/skills/yabook/scripts/yabook_direto.py ligar
+python3 <plugin>/skills/yabook/scripts/yabook_direto.py desligar
+python3 <plugin>/skills/yabook/scripts/yabook_direto.py ver
 ```
 
 | Quero | Use |
