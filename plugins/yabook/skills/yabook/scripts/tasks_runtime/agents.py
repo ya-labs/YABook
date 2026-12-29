@@ -118,7 +118,7 @@ def sheet(store, key, now=None):
     targets = {"$%d" % data["numero"], ref} | former_refs(store, data["numero"])  # sem a máquina nos lembretes anteriores à #820
     pending = [item for item in reminders.pending(store.root)
                if item["destino"]["tipo"] == "agente" and item["destino"]["valor"] in targets and reminders.is_due(item)]
-    return dict(result, chave=data.get("_arquivo"), referencia=ref, chats=chats,
+    return dict(result, chave=data.get("_arquivo"), referencia=ref, chamado=tickets(store, [data]).get(ref), chats=chats,
                 aviso_concorrente=len(recent) > 1, lembretes=sorted(pending, key=lambda item: item["criado"]),
                 uso_modelos=model_usage.by_agent(store, data))
 
@@ -160,6 +160,23 @@ def board_list(store, include_done=False):
             lembretes_aguardando=sum(waiting.get(ref, 0) for ref in
                                      {"$%d" % data["numero"], reference(data)} | former_refs(store, data["numero"]))))
     return sorted(result, key=lambda item: item["ultima_atividade"] or "", reverse=True)
+
+
+def tickets(store, items, index=None):
+    """{agente: código do chamado} dos chats abertos para um chamado: as telas mostram o código no lugar do `$n` (#1219).
+
+    Quem tem cargo gravado ou é dono de frente fica de fora: continua com o número, mesmo que a frente dele seja um chamado."""
+    index = tree.index_of(store.view()) if index is None else index
+    found = {reference(data): code for data in items if not (data.get("equipe") or {}).get("cargo")
+             and (code := tree.inherited(index.get(data.get("frente")) or {}, index, "demanda"))}
+    if not found:
+        return {}
+    try:
+        from . import fronts
+        crew = {owner for item in fronts.listing(store) for owner in (item["agente"], item["desenvolvedor"])}
+    except ImportError:  # plugins separados
+        crew = set()
+    return {ref: str(code) for ref, code in found.items() if ref not in crew}
 
 
 def reference(data):
