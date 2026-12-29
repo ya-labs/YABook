@@ -84,11 +84,7 @@ class Window:
         root.title("YABook")
         root.configure(bg=FUNDO)
         root.resizable(False, False)
-        if os.name == "nt":  # o .ico tem um desenho para cada tamanho
-            root.iconbitmap(default=str(ICONS / "yaboo.ico"))
-        else:
-            self.icon = tk.PhotoImage(master=root, file=str(ICONS / "aplicativo.png"))
-            root.iconphoto(True, self.icon)
+        root.iconphoto(True, self.png("livro"))
         self.canvas = tk.Canvas(root, bg=FUNDO, highlightthickness=0, bd=0, takefocus=1)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.focus_set()
@@ -331,6 +327,7 @@ class Window:
         self.footer(height)
         self.size = self.px(WIDTH), self.px(height)
         self.root.geometry("%dx%d" % self.size)
+        self.png("livro")
         for key in set(self.images) - self.used:  # sem isto, cada tela nova somaria memória até fechar
             del self.images[key]
         for index, (_, key, _) in enumerate(self.buttons):
@@ -340,7 +337,7 @@ class Window:
                 break
 
     def header(self, title, below):
-        self.canvas.create_image(self.px(40), self.px(40), image=self.png("yaboo"))
+        self.canvas.create_image(self.px(20), self.px(20), anchor="nw", image=self.png("livro"))
         self.text(72, 31, self.cut(title, 400, "titulo"), "titulo")
         self.text(72, 54, self.cut(below, 400), "texto", TEXTO2)
 
