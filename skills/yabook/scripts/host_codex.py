@@ -50,7 +50,10 @@ def keep_version_paths(target, names):
     for name in names:
         link = target.with_name(name)
         if number(name) > number(target.name) and _is_alias(link):
-            link.unlink()
+            try:
+                link.unlink()
+            except OSError:
+                failed.append(name)
     for name in recent:
         link = target.with_name(name)
         try:
@@ -114,9 +117,9 @@ def sync_codex(source, installed, home, apply=False, runner=run_host):
     try:
         if was_installed:
             touched = True
+            if _is_alias(target):  # deixado por uma volta de versão antiga: a instalação cairia na pasta para onde ele aponta
+                target.unlink()  # antes do `remove`: sem o destino, a junção do Windows não é mais reconhecida
             runner(["remove", selector])
-        if _is_alias(target):  # deixado por uma volta de versão antiga: a instalação cairia na pasta para onde ele aponta
-            target.unlink()
         touched = True
         runner(["add", selector])
         final = compare(candidate, target)
