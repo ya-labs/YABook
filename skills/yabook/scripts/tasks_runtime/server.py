@@ -22,12 +22,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import agents, events, freed_memory, materials, notes, rounds, saved_filters, screen_cache, sheet, subjects, tree
+from . import agents, events, freed_memory, materials, notes, rounds, saved_filters, screen_cache, sheet, subjects, team_screen, tree
 from .commands import Tasks, today
 try:
-    from . import front_owner, fronts, team_screen
+    from . import front_owner, fronts
 except ImportError:  # plugins separados: sem a parte de Agentes
-    front_owner = fronts = team_screen = None
+    front_owner = fronts = None
 
 SITE = Path(__file__).resolve().parent / "site"
 DEFAULT_PORT = 8765
@@ -247,7 +247,7 @@ class Board:
             frentes=front_owner.every(self.store, planned) if front_owner else planned,
             mapa_ocultos=self.map_hidden(tasks, planned),
             mapa=fronts.cover(self.store, self.docs()) if fronts else [],
-            tela_equipe=bool(team_screen and team_screen.available()),
+            tela_equipe=team_screen.available(),
         )
 
     def marked(self, sources, outside=()):
@@ -685,7 +685,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/equipe":  # nunca pelo guardado em disco: parte do que os cargos trazem só existe neste PC
                 if not self._valid_token():
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
-                if not team_screen:
+                if not fronts:
                     return self._error(HTTPStatus.NOT_FOUND, "Parte Agents não instalada")
                 self.board.fresh_terms()
                 return self._send(HTTPStatus.OK, team_screen.reading(self.board.store, self.board.cfg))

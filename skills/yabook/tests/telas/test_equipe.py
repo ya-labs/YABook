@@ -43,6 +43,7 @@ CATALOGO = [
 ]
 FRENTES = [("Memória", "verde", 2), ("Agentes", "rosa", 1), ("Tasks", "azul", 2), ("Plugin", "roxo", 1), ("Produto", "cinza", 1), ("Rotinas", "ciano", 1), ("Docs", "branco", 1),
            ("Fluxo Git", "vermelho", 1), ("Métricas", "marrom", 0), ("Design", "laranja", 0), ("Projetos", "amarelo", 1), ("IA", "preto", 0)]
+CATALOGO_DE_VERDADE = role_sheet.catalogo  # os testes trocam a função pelos cargos inventados
 TAMANHOS = ((1920, 1080), (1650, 945), (1440, 900), (1366, 630))
 DOC = "document.getElementById('eq-doc-titulo')"
 FOCO = "document.activeElement.dataset.origem"
@@ -403,6 +404,25 @@ class TelaEquipeTest(unittest.TestCase):
         self.web.ver("Trocar a vitrine")
         self.assertFalse(self.web.js("app.menu.buttons.equipe.checkVisibility()"))
         self.assertNotIn("equipe", self.web.js("menuOrder()"))
+
+    def test_catalogo_de_verdade_cabe_na_tela(self):
+        """Os cargos que o YABook entrega, com um "Por trás do cargo" inventado no lugar do arquivo deste computador."""
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        local = Path(pasta.name) / "cargos-porque.md"
+        local.write_text("## Crítico\n\nA horta secou duas vezes.\n", encoding="utf-8")
+        self.trocar(role_sheet, "why_path", lambda: local)
+        self.catalogo = CATALOGO_DE_VERDADE()
+        for tamanho in ((1650, 945), (1366, 630)):
+            self.abrir(tamanho)
+            self.assertEqual(self.web.js("document.querySelectorAll('.eq-ca').length"), len(self.catalogo))
+            self.conferir("catálogo de verdade %d" % tamanho[0])
+            self.foto("%d-escuro-catalogo-de-verdade" % tamanho[0])
+            for item in self.catalogo:
+                self.web.clicar(".eq-ca[data-cargo=%s]" % json.dumps(item["cargo"], ensure_ascii=False))
+                self.web.esperar("%s?.textContent === %s" % (DOC, json.dumps(item["cargo"])), "o documento de " + item["cargo"])
+                self.conferir("%s %d" % (item["cargo"], tamanho[0]))
+                self.assertEqual("A horta secou duas vezes." in self.web.texto(".eq-doc"), item["cargo"] == "Crítico")
 
     def test_catalogo_que_falha_nao_esconde_a_equipe(self):
         self.trocar(role_sheet, "catalogo", lambda: 1 / 0)

@@ -6,7 +6,11 @@ de um cargo só existe neste PC, é lido a cada pedido e passa pela mesma confer
 import re
 import unicodedata
 
-from . import agents, agents_screen, fronts, participations, role_sheet, team
+from . import agents, agents_screen, participations
+try:
+    from . import fronts, role_sheet, team
+except ImportError:  # plugins separados: sem a parte de Agentes
+    fronts = role_sheet = team = None
 
 _LABEL = re.compile(r"^[-*]\s+(?:\*\*)?([^:*`]{1,60}):(?:\*\*)?\s+(\S.*)$")
 _OPENING = re.compile(r"^Papel deste chat\b")  # a primeira linha da ficha de um chat repete o nome do cargo
