@@ -13,7 +13,6 @@ import tempfile
 import threading
 import time
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -224,41 +223,44 @@ class RecordTest(Base):
             with self.subTest(piece=piece):
                 text = piece * (200_000 // len(piece))
                 started = time.perf_counter()
-                list(shown.LINK.finditer(text)), shown.LINK.sub(" ", text), list(shown.BARE.finditer(text)), shown._doubtful(text), shown._clean(text)
+                list(shown.LINK.finditer(text)), shown.LINK.sub(" ", text), list(shown.BARE.finditer(text)), shown.links(text, self.work)
                 self.assertLess(time.perf_counter() - started, 3)  # com custo quadrático, passaria de um minuto
 
-    def serve(self, host, body, port=0):
-        class Page(BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(body)
+    def test_ipv6_address_is_left_out(self):
+        self.assertEqual(self.show("[x](http://[::1]:4100/p) e http://[::1]:4100/q"), 0)
+        self.assertEqual(self.show("[x](http://[::1]:4100/p) [y](http://localhost:4100/p)"), 1)
+        self.assertEqual(self.items()[0]["fonte"], "http://localhost:4100/p")
 
-            def log_message(self, *_):
-                pass
+    def test_secret_name_in_disguise(self):
+        for name in ("ToKeN", "KeY", "to%20ken", "to+ken", "to%00ken", "to%E2%80%8Bken", "%EF%BD%94%EF%BD%8F%EF%BD%8B%EF%BD%85%EF%BD%8E", "%2574oken",
+                     "%25252574oken", "pw", "psw", "passphrase", "mfa", "magic", "invite", "convite", "SAMLResponse", "clave", "chaves", "c%C3%B3digo",
+                     "apikey", "user_key", "Sess%C3%A3o"):
+            with self.subTest(name=name):
+                item, = shown.links("[x](http://localhost:4100/p?%s=abc&tela=2)" % name, self.work).values()
+                self.assertEqual(item["fonte"], "http://localhost:4100/p?tela=2")
+                for tail in ("?volta=%2Fcb%3F" + name + "%3Dabc", name + "/abc", "#/" + name + "/abc", "p;" + name + "=abc"):
+                    self.assertEqual(shown.links("[x](http://localhost:4100/%s)" % tail, self.work), {}, tail)
+        for tail in ("token/x", "reset-password/x", "senha/x", "a/reset%2Dpassword%2Fx", "?a=" + "%" + "25" * 9 + "41",
+                     "?a=" + "b" * 5000):
+            self.assertEqual(shown.links("[x](http://localhost:4100/%s)" % tail, self.work), {}, tail)
 
-        class Service(HTTPServer):
-            address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
-            allow_reuse_address = False
-        try:
-            service = Service((host, port), Page)
-        except OSError:
-            self.skipTest("sem [::1] neste computador")
-        threading.Thread(target=service.serve_forever, daemon=True).start()
-        self.addCleanup(service.server_close)
-        self.addCleanup(service.shutdown)
-        return service.server_address[1]
+    def test_ordinary_words_are_not_secrets(self):
+        for tail in ("?monkey=1&zipcode=2&keyboard=3&barcode=4&author_id=5", "monkey/1", "zipcode/2", "telas/chaveiro/3", "senha", "senha/", "#/monkey/2"):
+            item, = shown.links("[x](http://localhost:4100/%s)" % tail, self.work).values()
+            self.assertEqual(item["fonte"], "http://localhost:4100/" + tail)
 
-    def test_ipv6_address_becomes_localhost_only_for_the_same_service(self):
-        only, same, other = (self.serve("::1", b"um") for _ in range(3))
-        self.serve("127.0.0.1", b"um", same), self.serve("127.0.0.1", b"dois", other)
-        with socket.socket() as closed:
-            closed.bind(("127.0.0.1", 0))
-            down = closed.getsockname()[1]
-            self.show(" ".join("[x](http://[::1]:%d/p?tela=2#/a)" % port for port in (only, same, other, down)))
-        self.assertEqual([item["fonte"] for item in self.items()], ["http://localhost:%d/p?tela=2#/a" % port for port in (only, same)])
-        self.assertNotIn("seis", shown.path().read_text(encoding="utf-8"))
-        self.assertEqual(self.show("http://[::1]:%d/q e http://localhost:%d/q" % (other, other)), 1)  # localhost veio escrito
+    def test_title_and_chat_name_pass_through_the_filter(self):
+        self.file("a.html")
+        for text in ("Entrar com senha: abc", "Use ToKeN=abc", "Chave : abc"):
+            shown.path().unlink(missing_ok=True)
+            self.assertEqual(self.show("[%s](a.html)" % text, title=text), 1)
+            self.assertNotIn("abc", shown.path().read_text(encoding="utf-8"))
+            self.assertEqual((self.items()[0]["titulo"], self.items()[0]["chat"]), (None, None))
+            item, = shown_screen.overview(self.store, self.cfg)["entregas"]
+            self.assertIsNone(item["chat"])
+        shown.path().unlink()
+        self.show("[Tela de senha/nova: passo 2](a.html)", title="Horta: zipcode")
+        self.assertEqual((self.items()[0]["titulo"], self.items()[0]["chat"]), ("Tela de senha/nova: passo 2", "Horta: zipcode"))
 
     def test_damaged_line_and_concurrent_writes(self):
         shown.path().parent.mkdir(parents=True)
@@ -316,6 +318,26 @@ class HookTest(Base):
         shown.path().mkdir()  # não dá para gravar
         done = self.stop("[A tela](a.html)")
         self.assertEqual((done.returncode, done.stdout.strip(), done.stderr), (0, "{}", ""))
+
+    def test_hook_makes_no_network_request(self):
+        self.file("a.html")
+        calls = self.base / "rede.txt"
+        watch = ("import sys\nsys.path.insert(0, %r)\n"
+                 "def note(name, args):\n"
+                 "    if name in ('socket.connect', 'socket.getaddrinfo', 'socket.gethostbyname', 'socket.sendto', 'socket.sendmsg', 'urllib.Request', 'http.client.connect'):\n"
+                 "        with open(%r, 'a') as stream: stream.write(name + '\\n')\n"
+                 "sys.addaudithook(note)\n" % (str(HOOK.parent), str(calls)))
+        hook = self.base / "vigia.py"
+        hook.write_text(watch + "from yabook_hook import start\nstart()\n", encoding="utf-8")
+        with socket.socket() as page, patch(__name__ + ".HOOK", hook):
+            page.bind(("127.0.0.1", 0)), page.listen()
+            port = page.getsockname()[1]
+            self.stop("[A](a.html) [b](http://localhost:%d/) [c](http://[::1]:%d/) http://127.0.0.1:%d/x" % (port, port, port))
+        self.assertEqual(len(self.items()), 3)
+        self.assertFalse(calls.exists(), calls.exists() and calls.read_text())
+        probe = watch + "import socket\ntry: socket.create_connection(('127.0.0.1', 9), 0.1)\nexcept OSError: pass\n"
+        subprocess.run([sys.executable, "-c", probe], check=True)
+        self.assertIn("socket.connect", calls.read_text())  # o vigia vê uma conexão de verdade
 
     def test_recorded_only_after_the_answer_is_delivered(self):
         import io

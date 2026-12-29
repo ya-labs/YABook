@@ -6,13 +6,13 @@ conversas. Só do Claude: o Codex não foi estudado.
 """
 import contextlib
 import datetime
-import http.client
 import json
 import os
 import re
 import secrets
 import subprocess
 import time
+import unicodedata
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, unquote_plus, urlencode, urlsplit
 
@@ -26,18 +26,23 @@ BOARD_PORT = 8765
 TYPES = {".svg": "desenho", ".html": "tela", ".htm": "tela",
          **dict.fromkeys((".png", ".jpg", ".jpeg", ".gif", ".webp"), "imagem")}
 ROLES = ("coordenador", "orquestrador")  # estes valem em qualquer turno
-LOOPBACK = ("localhost", "127.0.0.1", "::1")
+LOOPBACK = ("localhost", "127.0.0.1")  # os que a tela embute; `[::1]` pode ser outro serviço na mesma porta
 TAILS = (256 * 1024, 2 * 1024 * 1024, 16 * 1024 * 1024)  # quanto se lê do fim da conversa até achar o começo do turno
 MAX_BYTES, KEPT, DAYS = 512 * 1024, 500, 90  # passou do tamanho: ficam os itens mais novos
 TITLE = 200
-GIT_TIME, PORT_TIME = 3, 0.5  # segundos: o Git em todas as pastas, somadas; cada resposta de uma porta deste PC
+GIT_TIME = 3  # segundos, em todas as pastas, somadas
+ADDRESS = 4096  # endereço maior que isto não é gravado
 CODE = re.compile(r"^(```|~~~).*?(?:^\1|\Z)", re.M | re.S)
 # Nenhuma parte atravessa o começo de outro link: numa resposta com milhares de "[" sem par, o custo segue o tamanho dela.
 LINK = re.compile(r"\[([^\[\]\n]*)\]\(\s*(<[^<>\n]+>|(?:[^\s()]|\([^\s()]*\))+)(?:\s+[\"'][^\"'\n]*[\"'])?\s*\)")
-BARE = re.compile(r"https?://(?:\[[0-9a-f:]+\])?[^\s<>()\[\]\"'`*]+", re.I)
-# Nome de parâmetro que costuma levar segredo, já em palavras: `accessToken`, `api_key`, `X-Amz-Signature`.
-SECRET = re.compile(r"token|secret|segredo|passw|senha|credential|credencia|signature|assinatura|session|sessao|bearer|jwt|cookie|auth(?!ors?\b)"
-                    r"|\b(?:\w*(?:key|keys|code|codes|pwd|pass)|sig|sid|otp|pin|sas|nonce|ticket|chave|codigo|código|sessão)\b")
+BARE = re.compile(r"https?://[^\s<>()\[\]\"'`*]+", re.I)
+# Nomes que costumam levar segredo, sem acento e em minúsculas. SECRET vale em qualquer parte do nome já sem separador.
+SECRET = re.compile(r"token|secret|segredo|passw|passphrase|senha|credential|credencia|signature|assinatura|session|sessao|bearer|jwt|cookie|saml"
+                    r"|auth(?!or)|authori[sz]")
+# Estes só como palavra inteira ("monkey" e "zipcode" não são segredo) ou nos compostos usuais, como `apikey`.
+WORD = re.compile(r"(?:(?:api|app|access|private|public|client|user|master|encryption|ssh|sas)?keys?|(?:access|login|otp|mfa|sms|pin|invite|verification)?codes?"
+                  r"|(?:magic|invite|convite)(?:s|link|id)?|pw|psw|pwd|pass|passcode|sig|sid|otp|pin|sas|mfa|nonce|ticket|chaves?|claves?|codigo)")
+HIDDEN = re.compile(r"[\x00-\x1f\x7f-\x9f\xad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]")
 ARTIFACT = re.compile(r"^/(?:[\w-]+/)*artifacts?/[\w-]+", re.I)
 
 
@@ -98,16 +103,40 @@ def append(target, entries):
 
 
 # O que foi mostrado -------------------------------------------------------------------------------------------------
+def _plain(text):
+    """Texto decodificado até parar de mudar, com letra de largura cheia igual à comum; None quando não para."""
+    for _ in range(6):
+        decoded = unquote_plus(text)
+        if decoded == text:
+            return HIDDEN.sub("", unicodedata.normalize("NFKC", text))
+        text = decoded
+    return None
+
+
 def _secret(name):
-    return bool(SECRET.search(re.sub(r"[\W_]+", " ", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)).lower()))
+    """O nome em palavras, com e sem separar pelas maiúsculas (`accessToken`, `ToKeN`), e também inteiro, sem separador."""
+    name = _plain(name)
+    if name is None:
+        return True
+    name = "".join(char for char in unicodedata.normalize("NFKD", name) if not unicodedata.combining(char))
+    words = [re.sub(r"[\W_]+", " ", text).lower().split() for text in (re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name), name)]
+    whole = "".join(words[1])
+    return bool(SECRET.search(whole)) or any(map(WORD.fullmatch, (*words[0], *words[1], whole)))
 
 
-def _doubtful(text):
-    """Ainda pode haver segredo: um nome desses antes de "=" ou ":", ou um código comprido de letras e números misturados."""
-    text = unquote_plus(unquote_plus(text))
-    for part in re.split(r"[=:]", text)[:-1]:
-        if any(map(_secret, re.findall(r"\w[\w-]*", part[-80:])[-1:])):
-            return True
+def _doubtful(text, free=False):
+    """Ainda pode haver segredo: um nome desses antes de "=", ":" ou, no endereço, de "/"; ou um código comprido de letras e
+    números misturados. `free`: título ou nome de chat, em que a barra não separa nada."""
+    text = _plain(text[:ADDRESS + 1])
+    if text is None or not free and len(text) > ADDRESS:
+        return True
+    for version in {text} if free else {text, re.sub(r"\s", "", text)}:
+        for part in re.split(r"[=:]", version)[:-1]:
+            if any(map(_secret, re.findall(r"\w[\w-]*", part.rstrip()[-80:])[-1:])):
+                return True
+    parts = [] if free else re.split(r"[\\/]+", text)
+    if any(after.strip() and _secret(part[-80:]) for part, after in zip(parts, parts[1:])):
+        return True
     for word in re.findall(r"[\w+~-]{16,}", re.sub(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", " ", text, flags=re.I)):
         pieces = [word] if re.search(r"[a-z]", word) and re.search(r"[A-Z]", word) else re.split(r"[-_+~]", word)
         if any(len(piece) >= 16 and re.search(r"\d", piece) and re.search(r"[^\W\d_]", piece) for piece in pieces):
@@ -118,7 +147,7 @@ def _doubtful(text):
 def _clean(text):
     """Consulta ou fragmento sem os parâmetros com nome de segredo; o resto fica como veio. `#/rota?x=1` guarda a rota."""
     head, mark, query = text.rpartition("?")
-    keep = lambda pairs: "&".join(pair for pair in pairs.split("&") if not _secret(unquote_plus(pair.partition("=")[0])))
+    keep = lambda pairs: "&".join(pair for pair in pairs.split("&") if not _secret(pair.partition("=")[0]))
     query = keep(query) if mark or "=" in query else query
     head = keep(head) if "=" in head else head
     return head + (mark if query else "") + query
@@ -128,14 +157,14 @@ def _title(text, source):
     """O texto do link ou da legenda; None quando falta, pode ter segredo ou só repete o endereço ou o nome do arquivo."""
     text = " ".join(re.sub(r"[*`]", "", text or "").split())
     names = {source, unquote(source), re.split(r"[\\/]", source.rstrip("\\/"))[-1]}
-    return None if not text or text in names or _doubtful(text) or re.match(r"https?://|file:|[A-Za-z]:[\\/]", text) else text[:TITLE]
+    return None if not text or text in names or _doubtful(text, free=True) or re.match(r"https?://|file:|[A-Za-z]:[\\/]", text) else text[:TITLE]
 
 
 def _page(raw, ports):
     """Página deste PC ou artefato publicado; o resto da internet não é item. `?v=` é a versão, não o alvo."""
     url = urlsplit(raw)
     host = (url.hostname or "").lower()
-    if url.username is not None:
+    if url.username is not None or len(raw) > ADDRESS:
         return None
     query, fragment = (_clean("?" + url.query)[1:] if url.query else ""), _clean(url.fragment)
     art = host in ("claude.ai", "www.claude.ai")
@@ -148,39 +177,10 @@ def _page(raw, ports):
     port = url.port or (443 if url.scheme.lower() == "https" else 80)
     if host not in LOOPBACK or port in ports or url.path.lower().endswith(".md"):
         return None
-    six = host == "::1"  # a tela embute só localhost e 127.0.0.1; `record` confere se é o mesmo serviço
-    if six:
-        raw = url._replace(netloc="localhost" + (":%d" % url.port if url.port else ""), query=query, fragment=fragment).geturl()
     query = parse_qsl(query, keep_blank_values=True)
     rest = urlencode([pair for pair in query if pair[0] != "v"])
     return dict(alvo="pagina|%d|%s|%s|%s" % (port, url.path or "/", rest, fragment), tipo="tela", fonte=raw,
-                versao=next((value for key, value in query if key == "v"), None), porta=port, **(dict(seis=True) if six else {}))
-
-
-def _answer(host, port):
-    """O que a porta responde na página inicial; None quando ninguém atende, False quando não dá para saber."""
-    connection = http.client.HTTPConnection(host, port, timeout=PORT_TIME)
-    try:
-        connection.connect()
-    except OSError:
-        return None
-    try:
-        connection.request("GET", "/", headers={"Host": "localhost:%d" % port})
-        response = connection.getresponse()
-        return response.status < 400 and (response.status, response.getheader("Location"), response.read(65536))
-    except (OSError, http.client.HTTPException):
-        return False
-    finally:
-        connection.close()
-
-
-def _same_service(port):
-    """`localhost` leva ao que atende em `[::1]`: só ele atende, ou os dois respondem igual."""
-    six = _answer("::1", port)
-    if six is None:
-        return False
-    four = _answer("127.0.0.1", port)
-    return four is None or bool(six) and six == four
+                versao=next((value for key, value in query if key == "v"), None), porta=port)
 
 
 def _file(raw, cwd, sent=False):
@@ -228,8 +228,6 @@ def links(message, cwd, ports=(BOARD_PORT,)):
         except ValueError:  # endereço com porta ou colchete inválido
             continue
         if item:
-            if not found.get(item["alvo"], item).get("seis"):  # o mesmo alvo também veio como localhost
-                item.pop("seis", None)
             item["titulo"] = _title(title, item["fonte"]) or found.get(item["alvo"], {}).get("titulo")
             found[item["alvo"]] = item
     return found
@@ -354,12 +352,10 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
         return 0
     for key in _versioned(fresh):
         del fresh[key]
-    same = {port: _same_service(port) for port in {item["porta"] for item in fresh.values() if item.get("seis")}}
-    fresh = {key: item for key, item in fresh.items() if not item.pop("seis", False) or same[item["porta"]]}
     if not fresh:
         return 0
     when = datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")
-    about = dict(hora=when, agente=face, referencia=agents.reference(agent) if agent else None, chat=title,
+    about = dict(hora=when, agente=face, referencia=agents.reference(agent) if agent else None, chat=None if _doubtful(title, free=True) else title,
                  conversa=conversation, card=card, pasta=str(cwd or ""))
     with lock(wait) as target:
         known = load()
