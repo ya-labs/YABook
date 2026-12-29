@@ -45,6 +45,9 @@ ROUND_LIMIT = 15 * 60
 WAIT = dict(parado=timedelta(hours=1), sem_commit=timedelta(minutes=30), ocupado=timedelta(minutes=30))  # antes disso, só tenta de novo
 LOG_LINES = 3000
 QUIET = 3 * 60  # o Docs só avança com a pasta parada por este tempo
+# Motivos de uma parte sair sem sincronizar; a janela do YABook trata estes de forma própria.
+TURNED_OFF, ONLY_HERE = "o envio automático do Tasks está desligado", "a base fica só neste PC"
+SENDING, FIRST_SEND = "o envio da própria memória está rodando", "falta o primeiro envio, que é feito pela própria memória"
 
 
 # Git -------------------------------------------------------------------------
@@ -76,7 +79,7 @@ def tasks(cfg, root, found, say):
     if not data.get("repository"):
         return "falta dizer na configuração para qual repositório enviar"
     if data.get("sync_automatico") is False:
-        return "o envio automático do Tasks está desligado"
+        return TURNED_OFF
     store, git = TaskStore(root, data.get("terms")), _git(root)
     with data_lock(store.root, timeout=LOCK_WAIT):
         if _halted(git, root):
@@ -114,20 +117,20 @@ def _manual(git, vault):
 def memory(cfg, root, found, say):
     vault, git = Vault(root), _git(root)
     if not (vault.root / ".git").exists():
-        return "a base fica só neste PC"
+        return ONLY_HERE
     vault.local.mkdir(exist_ok=True)
     with contextlib.ExitStack() as stack:
         stream = stack.enter_context((vault.local / "publish-worker.lock").open("a+", encoding="utf-8"))
         try:
             stack.enter_context(file_lock(stream, blocking=False))
         except BlockingIOError:
-            return "o envio da própria memória está rodando"
+            return SENDING
         with vault.lock():
             if _halted(git, root):
                 found["interrompido"] = 1
                 return
         if not _upstream(git):
-            return "falta o primeiro envio, que é feito pela própria memória"  # ou a base é só deste PC
+            return FIRST_SEND  # ou a base é só deste PC
         if number := _manual(git, vault):
             found["manual"] = number
             return
@@ -318,12 +321,22 @@ def _folder(config):
     return Path(config).expanduser().parent / "pcs-iguais"
 
 
-def _each(cfg, action, say, skipped=None):
+def _progress(path, results, current):
+    """Até onde a rodada foi, para a janela do YABook. Sem conseguir gravar, a rodada segue."""
+    with contextlib.suppress(OSError):
+        atomic_write(path, json.dumps(dict(em=datetime.now().astimezone().isoformat(), agora=current,
+                                           feitas={name: sorted(found) for name, found in results.items()})))
+
+
+def _each(cfg, action, say, skipped=None, step=None):
     """Cada repositório por si: a falha de um vira o motivo dele e não para os outros.
 
-    `skipped` recebe o motivo de quem saiu sem sincronizar. Não é problema, mas também não é estar em dia."""
+    `skipped` recebe o motivo de quem saiu sem sincronizar. Não é problema, mas também não é estar em dia.
+    `step` é chamado antes de cada parte, com o que já terminou."""
     results, skipped = {}, {} if skipped is None else skipped
     for name, root in folders(cfg).items():
+        if step:
+            step(results, name)
         found = results[name] = {}
         try:
             if reason := action(name, root, found):
@@ -374,8 +387,11 @@ def round_once(config, only_look=False, now=None, asked=None):
             state = json.loads(path.read_text(encoding="utf-8"))
         except (FileNotFoundError, json.JSONDecodeError):
             state = {}
-        skipped = {}
-        results = _each(cfg, lambda name, root, found: STEPS[name](cfg, root, found, lines.append), lines.append, skipped)
+        skipped, doing = {}, folder / "andamento.json"
+        results = _each(cfg, lambda name, root, found: STEPS[name](cfg, root, found, lines.append), lines.append, skipped,
+                        lambda done, name: _progress(doing, done, name))
+        with contextlib.suppress(OSError):
+            doing.unlink(missing_ok=True)
         # a rodada agendada que pula uma parte não apaga o resultado que a pessoa viu ao pedir à mão
         before = state.get("partes") or {}
         held = {name for name in skipped if asked is None and name in before and not before[name].get("pulou")}
