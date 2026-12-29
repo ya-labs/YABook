@@ -39,6 +39,10 @@ AGENTES = """(() => {
         frente(98, "+Pintura", "laranja", pessoa(98, true, 1), [pessoa(11, true, 7, { area: "desenhista" })]),
         frente(56, "+Jardim", "verde", pessoa(56, false, 25)), frente(59, "+Telhado", "roxo", pessoa(59, false, 12)), frente(60, "+Garagem", "cinza", pessoa(60, false, 4320))] } };
 })()"""
+# O trilho de colunas do Quadro, embaixo, com 34 px de altura. Como o de verdade, volta a cada desenho do Quadro.
+TRILHO = """(() => { const no = document.createElement('nav'), casa = document.querySelector('.conteudo'); no.className = 'borda-aviso';
+  no.style.cssText = 'position: fixed; left: 248px; right: 0; bottom: 8px; height: 34px';
+  const por = () => { if (!no.isConnected) casa.append(no); }; new MutationObserver(por).observe(casa, { childList: true }); por(); })()"""
 CAIXA = "(() => { const r = document.getElementById('pn-%s').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })()"
 
 
@@ -135,6 +139,36 @@ class PaineisTest(unittest.TestCase):
                 cobertos = self.web.js("""[...document.querySelectorAll('.projeto button, .barra-filtro :is(button, input, select)')].filter((no) => { const r = no.getBoundingClientRect(); return r.width && r.bottom > %d && r.right > %d; }).map((no) => no.id || no.innerText)""" % (y, x))
                 self.assertEqual(cobertos, [])
                 self.assertTrue(self.web.js("document.getElementById('edicao').getBoundingClientRect().width > 0"))
+
+    def test_lugar_e_altura_iniciais_param_acima_do_trilho_de_colunas(self):
+        fundo = "document.getElementById('pn-agentes').getBoundingClientRect().bottom"
+        for largura, altura, sem, com in ((1366, 630, 622, 580), (1920, 1080, None, None)):
+            with self.subTest(largura=largura):
+                self.web.tamanho(largura, altura)
+                self.web.js("localStorage.removeItem('yabook.mesa')")
+                self.recarregar()
+                self.web.clicar(".pn-atalho")
+                antes = self.web.js(fundo)
+                if sem:
+                    self.assertAlmostEqual(antes, sem, delta=1)
+                self.web.js(TRILHO)  # chega com o painel já aberto, como ao recarregar a página
+                self.web.esperar("Math.abs(%s - %s) <= 1" % (fundo, com or antes), "a altura com o trilho")
+                self.web.js("document.querySelector('.borda-aviso').hidden = true; document.querySelector('.borda-aviso').style.display = 'none'")
+                self.web.esperar("Math.abs(%s - %s) <= 1" % (fundo, antes), "a altura sem o trilho")
+
+    def test_painel_levado_para_cima_do_trilho_fica_onde_a_pessoa_deixou(self):
+        self.web.tamanho(1366, 630)
+        self.web.js("localStorage.removeItem('yabook.mesa')")
+        self.recarregar()
+        self.web.js(TRILHO)
+        self.web.clicar(".pn-atalho")
+        self.web.esperar("Math.abs(document.getElementById('pn-agentes').getBoundingClientRect().bottom - 580) <= 1", "acima do trilho")
+        x, y, l, a = self.caixa()
+        self.puxar((x + 160, y + 20), (x + 160, y + 60))
+        depois = self.caixa()
+        self.assertGreater(depois[1] + depois[3], 588)
+        self.web.js("Paineis.mesa.aplicar(false)")
+        self.assertEqual(self.caixa(), depois)
 
     def test_abrir_com_o_mouse_poe_o_foco_no_painel_e_esc_fecha(self):
         self.web.clicar("#pn-agentes [data-fechar]")

@@ -41,10 +41,10 @@
     return { ...base, aberto: lido.aberto === true, modo: GLIFOS[lido.modo] ? lido.modo : "livre" };
   }
 
-  /* const mesa = Mesa({ camada, nav, area, alto, rolagem, porCima });
+  /* const mesa = Mesa({ camada, nav, area, alto, trilho, rolagem, porCima });
      mesa.painel({ id, nome, largura, montar });
      `montar(no, avisos)` desenha dentro do nó recebido e devolve { acoes, aoEsc, aoMostrar, aoFocar, padrao }. */
-  function Mesa({ camada, nav, area, alto, rolagem = () => null, porCima = () => false, aoMudar = () => {} }) {
+  function Mesa({ camada, nav, area, alto, trilho = () => null, rolagem = () => null, porCima = () => false, aoMudar = () => {} }) {
     const doc = camada.ownerDocument, win = doc.defaultView;
     const pecas = new Map(), abriuDe = new Map(), E = lerMesa();
     let caixas = {}, colunas = [], reserva = null, relogio = 0;
@@ -80,8 +80,16 @@
     // No celular a navegação fica em cima, na largura toda: não tira espaço dos lados.
     const larguraNav = () => (nav.offsetWidth < win.innerWidth / 2 ? nav.offsetWidth : 0);
     // Até onde vão as barras da página: o painel livre nasce abaixo delas, sem cobrir botão nenhum.
-    const barras = () => lim(alto(), 0, Math.max(0, win.innerHeight - MIN_A - 10));
-    const alturaPadrao = () => Math.min(ALTURA, win.innerHeight - barras() - 10);
+    const barras = () => lim(alto(), 0, Math.max(0, chao() - MIN_A - 10));
+    const alturaPadrao = () => Math.min(ALTURA, chao() - barras() - 10);
+    // Onde a altura inicial acaba: no trilho de colunas, se ele estiver na tela, ou no fim da janela.
+    // Pela posição no layout: a animação de entrada do Quadro desloca o que getBoundingClientRect vê.
+    const chao = () => {
+      let no = trilho(), y = 0;
+      if (!no?.offsetHeight) return win.innerHeight;
+      for (; no; no = no.offsetParent) y += no.offsetTop;
+      return Math.min(y, win.innerHeight);
+    };
     const cabeFixar = () => win.innerWidth - larguraNav() - QUADRO_MIN >= MIN_L;
     // Janela estreita: um por vez, o da frente. Os outros continuam guardados como abertos.
     const aVista = () => (cabeFixar() ? abertos() : abertos().slice(-1));
@@ -101,6 +109,7 @@
       const outros = aVista().filter((outro) => outro !== id && P(outro).modo === "livre" && P(outro).x !== null).map((outro) => caixaLivre(P(outro))).sort((a, b) => b.x - a.x);
       for (const outro of outros) if (sobrepoe({ x, y, l: p.l, a }, outro)) x = outro.x - p.l - 8;
       if (x < larguraNav() + 8) { x = Math.max(larguraNav() + 8, direita - p.l - 56); y = cima + 56; }
+      if (chao() < win.innerHeight) y = Math.max(cima, Math.min(y, chao() - 8 - a));
       return { x: Math.round(x), y: Math.round(y) };
     }
 
@@ -481,6 +490,13 @@
     const reajustar = () => { cancelAnimationFrame(quadro); quadro = requestAnimationFrame(() => aplicar(false)); };
     win.addEventListener("resize", reajustar);
     new ResizeObserver(reajustar).observe(nav);  // a navegação compactada ou aberta muda o espaço dos fixos
+    // O trilho chega depois do Quadro, some quando tudo cabe e é trocado a cada desenho: só refaz se o limite mudou.
+    let visto = chao();
+    const conteudo = area.querySelector(".conteudo") || area;
+    const olhar = new win.ResizeObserver(() => { if (chao() !== visto) { visto = chao(); reajustar(); } });
+    const seguirTrilho = () => { olhar.disconnect(); olhar.observe(conteudo); if (trilho()) olhar.observe(trilho()); };
+    new win.MutationObserver(seguirTrilho).observe(conteudo, { childList: true });
+    seguirTrilho();
     win.addEventListener("mesa:abrir", (e) => {
       const { id, foco, de, teclado } = e.detail || {};
       if (!pecas.has(id)) return;
@@ -1089,6 +1105,7 @@
     botao.append("Agentes");
     const mesa = Mesa({ camada: document.body, nav: document.querySelector(".navegacao"), area: document.querySelector(".area-trabalho"), rolagem: () => document.querySelector(".quadro"),
       alto: () => Math.max(...[topo, document.querySelector(".barra-filtro")].map((barra) => barra.getBoundingClientRect().bottom)),
+      trilho: () => document.querySelector(".borda-aviso:not([hidden])"),
       porCima: () => !document.getElementById("painel").hidden || Boolean(app.visualizador || document.querySelector("dialog[open]")),
       aoMudar: ([agentes]) => { if (agentes) botao.setAttribute("aria-pressed", String(agentes.visivel)); } });
     mesa.painel({ id: "agentes", nome: "Agentes", montar: painelAgentes });
