@@ -12,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
 import yabook_tasks as cli
-from tasks_runtime import agents, fronts, role_sheet, team
+from tasks_runtime import agents, agents_screen, decisions, fronts, role_sheet, team
 from tasks_runtime.commands import Tasks
 from tasks_runtime.description import description_model
 from tasks_runtime.store import TaskStore, scaffold
@@ -268,6 +268,45 @@ class CoordinatorCommandTest(Base):
         self.assertIn("é dono da frente +Vendas", result["error"])
         code, result = self.run_cli("agente", "cargo", agents.reference(self.worker), "gerente")
         self.assertIn("Cargos: desenhista de telas", result["error"])
+
+
+class ScreenTest(Base):
+    """O cargo assumido na tela Agentes, com o plano da frente dizendo "telas" para o mesmo agente."""
+
+    run_cli = CoordinatorCommandTest.run_cli
+
+    def setUp(self):
+        super().setUp()
+        app = patch.object(decisions, "_app_folders", return_value=[self.home / "app"]); app.start(); self.addCleanup(app.stop)
+        fronts.create_plan(self.store, "+Vendas", "$%d: telas" % self.worker["numero"])
+        fronts.define(self.store, "+Compras", agent=agents.reference(agents.create(self.store, "claude", "casa", "c-outro", None)), cares="notas")
+
+    def shown(self):
+        agents_screen._lists.clear()
+        found = agents_screen.cards(self.store, dict(machine="casa"))["coordenadores"]
+        front = next(item for item in found if item["frente"] == "+Vendas")
+        person, = front["desenvolvedores"]
+        face = fronts.identities(self.store)[0][agents.reference(self.worker)]
+        self.assertEqual((face["papel"], face.get("cargo")), ("desenvolvedor", person["cargo"]))  # a etiqueta da frente diz o mesmo
+        self.assertEqual((front["agente"]["numero"], person["numero"], person["area"]), (self.owner["numero"], self.worker["numero"], "telas"))
+        self.assertNotIn("cargo", fronts.identities(self.store)[0][agents.reference(self.owner)])
+        return person["cargo"]
+
+    def test_the_role_given_by_the_coordinator_and_by_the_message_reaches_the_screen(self):
+        self.assertIsNone(self.shown())
+        self.run_cli("agente", "cargo", "$%d" % self.worker["numero"], "desenhista", "de", "telas")
+        self.assertEqual(self.shown(), team.NAMES["desenhista"])
+        self.say("c-dev", "YABook assume desenvolvedor")
+        self.assertEqual(self.shown(), team.NAMES["desenvolvedor"])
+        self.say("c-dev", "YABook assume desenhista de telas")
+        self.assertEqual(self.shown(), team.NAMES["desenhista"])
+
+    def test_only_a_known_role_of_this_front_or_of_none_counts(self):
+        for given, expected in ((dict(cargo="desenhista", frente="vendas"), team.NAMES["desenhista"]), (dict(cargo="desenhista", frente=None), team.NAMES["desenhista"]),
+                                (dict(cargo="desenhista"), team.NAMES["desenhista"]), (dict(cargo="desenhista", frente="compras"), None),
+                                (dict(cargo="coordenador", frente="vendas"), None), (dict(cargo="gerente", frente="vendas"), None)):
+            agents.save(self.store, dict(self.saved(self.worker), equipe=given))
+            self.assertEqual(self.shown(), expected, given)
 
 
 redirect = contextlib.redirect_stdout

@@ -10,26 +10,39 @@ import json
 import os
 import re
 import secrets
+import subprocess
+import time
+import unicodedata
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
+from urllib.parse import parse_qsl, unquote, unquote_plus, urlencode, urlsplit
 
 from memory_runtime.file_lock import file_lock
 
 from . import agents
-from .store import atomic_write
+from .store import _patient, atomic_write
 
 NAME = "mostras.jsonl"
 BOARD_PORT = 8765
 TYPES = {".svg": "desenho", ".html": "tela", ".htm": "tela",
          **dict.fromkeys((".png", ".jpg", ".jpeg", ".gif", ".webp"), "imagem")}
 ROLES = ("coordenador", "orquestrador")  # estes valem em qualquer turno
-LOOPBACK = ("localhost", "127.0.0.1", "::1")
+LOOPBACK = ("localhost", "127.0.0.1")  # os que a tela embute; `[::1]` pode ser outro serviço na mesma porta
 TAILS = (256 * 1024, 2 * 1024 * 1024, 16 * 1024 * 1024)  # quanto se lê do fim da conversa até achar o começo do turno
 MAX_BYTES, KEPT, DAYS = 512 * 1024, 500, 90  # passou do tamanho: ficam os itens mais novos
 TITLE = 200
+GIT_TIME = 3  # segundos, em todas as pastas, somadas
+ADDRESS = 4096  # endereço maior que isto não é gravado
 CODE = re.compile(r"^(```|~~~).*?(?:^\1|\Z)", re.M | re.S)
-LINK = re.compile(r"\[([^\]\n]*)\]\(\s*(<[^>\n]+>|(?:[^\s()]|\([^\s()]*\))+)(?:\s+[\"'][^\"'\n]*[\"'])?\s*\)")
+# Nenhuma parte atravessa o começo de outro link: numa resposta com milhares de "[" sem par, o custo segue o tamanho dela.
+LINK = re.compile(r"\[([^\[\]\n]*)\]\(\s*(<[^<>\n]+>|(?:[^\s()]|\([^\s()]*\))+)(?:\s+[\"'][^\"'\n]*[\"'])?\s*\)")
 BARE = re.compile(r"https?://[^\s<>()\[\]\"'`*]+", re.I)
+# Nomes que costumam levar segredo, sem acento e em minúsculas. SECRET vale em qualquer parte do nome já sem separador.
+SECRET = re.compile(r"token|secret|segredo|passw|passphrase|senha|credential|credencia|signature|assinatura|session|sessao|bearer|jwt|cookie|saml"
+                    r"|auth(?!or)|authori[sz]")
+# Estes só como palavra inteira ("monkey" e "zipcode" não são segredo) ou nos compostos usuais, como `apikey`.
+WORD = re.compile(r"(?:(?:api|app|access|private|public|client|user|master|encryption|ssh|sas)?keys?|(?:access|login|otp|mfa|sms|pin|invite|verification)?codes?"
+                  r"|(?:magic|invite|convite)(?:s|link|id)?|pw|psw|pwd|pass|passcode|sig|sid|otp|pin|sas|mfa|nonce|ticket|chaves?|claves?|codigo)")
+HIDDEN = re.compile(r"[\x00-\x1f\x7f-\x9f\xad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]")
 ARTIFACT = re.compile(r"^/(?:[\w-]+/)*artifacts?/[\w-]+", re.I)
 
 
@@ -48,22 +61,35 @@ def lock(wait=1):
 def load():
     """{alvo: item}, na ordem em que foram mostrados, com `visto` e `tirado`. Linha estragada não derruba as outras."""
     try:
-        lines = path().read_text(encoding="utf-8", errors="replace").split("\n")
+        lines = _patient(lambda: path().read_text(encoding="utf-8", errors="replace")).split("\n")
     except FileNotFoundError:
         return {}
     items, targets = {}, {}
     for line in lines:
         try:
             entry = json.loads(line)
-            if entry.get("acao"):  # a marca é da vez em que foi mostrado: a versão nova tem outro id
-                items[targets[entry["id"]]][{"visto": "visto", "tirar": "tirado"}[entry["acao"]]] = True
-            elif (all(isinstance(entry[key], str) for key in ("id", "alvo", "tipo", "fonte"))
-                  and datetime.datetime.fromisoformat(entry["hora"]).tzinfo):
+            if entry.get("acao"):  # a marca é da vez em que foi mostrado: a versão nova tem outro id e não a herda
+                item = items[targets[entry["id"]]]
+                if item["id"] == entry["id"]:
+                    item[{"visto": "visto", "tirar": "tirado"}[entry["acao"]]] = True
+            elif _whole(entry):
                 items.pop(entry["alvo"], None)
                 items[entry["alvo"]], targets[entry["id"]] = entry, entry["alvo"]
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue
     return items
+
+
+def _whole(entry):
+    """Todos os campos que a tela lê têm o tipo certo."""
+    text = lambda data, *keys: all(isinstance(data.get(key), (str, type(None))) for key in keys)
+    face = entry.get("agente")
+    json.dumps(entry, ensure_ascii=False).encode("utf-8")  # metade de um caractere passa na leitura e quebraria a resposta
+    return (all(isinstance(entry[key], str) for key in ("id", "alvo", "tipo", "fonte"))
+            and text(entry, "versao", "titulo", "envio", "referencia", "chat", "conversa", "card", "pasta")
+            and isinstance(entry.get("porta"), (int, type(None))) and isinstance(entry.get("semNome"), (bool, type(None)))
+            and (face is None or isinstance(face, dict) and text(face, "nome", "cor", "papel"))
+            and datetime.datetime.fromisoformat(entry["hora"]).tzinfo is not None)
 
 
 def append(target, entries):
@@ -77,6 +103,56 @@ def append(target, entries):
 
 
 # O que foi mostrado -------------------------------------------------------------------------------------------------
+def _plain(text):
+    """Texto decodificado até parar de mudar, com letra de largura cheia igual à comum; None quando não para."""
+    for _ in range(6):
+        decoded = unquote_plus(text)
+        if decoded == text:
+            return HIDDEN.sub("", unicodedata.normalize("NFKC", text))
+        text = decoded
+    return None
+
+
+def _secret(name):
+    """O nome em palavras, com e sem separar pelas maiúsculas (`accessToken`, `ToKeN`), e também inteiro, sem separador."""
+    name = _plain(name)
+    if name is None:
+        return True
+    name = "".join(char for char in unicodedata.normalize("NFKD", name) if not unicodedata.combining(char))
+    words = [re.sub(r"[\W_]+", " ", text).lower().split() for text in (re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name), name)]
+    whole = "".join(words[1])
+    return bool(SECRET.search(whole)) or any(map(WORD.fullmatch, (*words[0], *words[1], whole)))
+
+
+def _doubtful(text, free=False):
+    """Ainda pode haver segredo: um nome desses antes de "=", ":" ou, no endereço, de "/"; ou um código comprido de letras e
+    números misturados. `free`: título ou nome de chat, em que a barra não separa nada."""
+    text = _plain(text[:ADDRESS + 1])
+    if text is None or not free and len(text) > ADDRESS:
+        return True
+    for version in {text} if free else {text, re.sub(r"\s", "", text)}:
+        for part in re.split(r"[=:]", version)[:-1]:
+            if any(map(_secret, re.findall(r"\w[\w-]*", part.rstrip()[-80:])[-1:])):
+                return True
+    parts = [] if free else re.split(r"[\\/]+", text)
+    if any(after.strip() and _secret(part[-80:]) for part, after in zip(parts, parts[1:])):
+        return True
+    for word in re.findall(r"[\w+~-]{16,}", re.sub(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", " ", text, flags=re.I)):
+        pieces = [word] if re.search(r"[a-z]", word) and re.search(r"[A-Z]", word) else re.split(r"[-_+~]", word)
+        if any(len(piece) >= 16 and re.search(r"\d", piece) and re.search(r"[^\W\d_]", piece) for piece in pieces):
+            return True
+    return False
+
+
+def _clean(text):
+    """Consulta ou fragmento sem os parâmetros com nome de segredo; o resto fica como veio. `#/rota?x=1` guarda a rota."""
+    head, mark, query = text.rpartition("?")
+    keep = lambda pairs: "&".join(pair for pair in pairs.split("&") if not _secret(pair.partition("=")[0]))
+    query = keep(query) if mark or "=" in query else query
+    head = keep(head) if "=" in head else head
+    return head + (mark if query else "") + query
+
+
 def _title(text, source):
     """O texto do link ou da legenda; None quando falta ou só repete o endereço ou o nome do arquivo."""
     text = " ".join(re.sub(r"[*`]", "", text or "").split())
@@ -88,16 +164,22 @@ def _page(raw, ports):
     """Página deste PC ou artefato publicado; o resto da internet não é item. `?v=` é a versão, não o alvo."""
     url = urlsplit(raw)
     host = (url.hostname or "").lower()
-    if url.username is not None:
+    if url.username is not None or len(raw) > ADDRESS:
         return None
+    query, fragment = (_clean("?" + url.query)[1:] if url.query else ""), _clean(url.fragment)
+    art = host in ("claude.ai", "www.claude.ai")
+    if _doubtful(query) or _doubtful(fragment) or not art and _doubtful(url.path):  # o fim do artefato é o código público dele
+        return None
+    if (query, fragment) != (url.query, url.fragment):
+        raw = url._replace(query=query, fragment=fragment).geturl()
     if host in ("claude.ai", "www.claude.ai") and ARTIFACT.match(url.path):
         return dict(alvo="artefato|" + url.path.rstrip("/"), tipo="link", fonte=raw, versao=None)
     port = url.port or (443 if url.scheme.lower() == "https" else 80)
     if host not in LOOPBACK or port in ports or url.path.lower().endswith(".md"):
         return None
-    query = parse_qsl(url.query, keep_blank_values=True)
+    query = parse_qsl(query, keep_blank_values=True)
     rest = urlencode([pair for pair in query if pair[0] != "v"])
-    return dict(alvo="pagina|%d|%s|%s|%s" % (port, url.path or "/", rest, url.fragment), tipo="tela", fonte=raw,
+    return dict(alvo="pagina|%d|%s|%s|%s" % (port, url.path or "/", rest, fragment), tipo="tela", fonte=raw,
                 versao=next((value for key, value in query if key == "v"), None), porta=port)
 
 
@@ -126,10 +208,20 @@ def _file(raw, cwd, sent=False):
         kind = TYPES.get(found.suffix.lower())
         if not kind and not sent:
             return None
-        fragment = fragment if kind == "tela" else ""
+        fragment = _clean(fragment) if kind == "tela" else ""
+        if _doubtful(fragment):
+            return None
         return dict(alvo="arquivo|%s|%s" % (os.path.normcase(found), fragment), tipo=kind or "link", fonte=str(found),
                     versao=str(changed))
     return None
+
+
+def _named(item, text, known):
+    """O item com o título, ou o que o alvo já tinha. O que o filtro anula vai em `anulados` até `record` conferir os termos."""
+    title, void = _title(text, item["fonte"]), []
+    if title and _doubtful(" ".join(text.split()), free=True):
+        title, void = None, [text]
+    return dict(item, titulo=title or known.get("titulo"), anulados=known.get("anulados", []) + void)
 
 
 def links(message, cwd, ports=(BOARD_PORT,)):
@@ -144,8 +236,7 @@ def links(message, cwd, ports=(BOARD_PORT,)):
         except ValueError:  # endereço com porta ou colchete inválido
             continue
         if item:
-            item["titulo"] = _title(title, item["fonte"]) or found.get(item["alvo"], {}).get("titulo")
-            found[item["alvo"]] = item
+            found[item["alvo"]] = _named(item, title, found.get(item["alvo"], {}))
     return found
 
 
@@ -199,22 +290,29 @@ def _opening(data):
 def _row(row):
     try:
         entry = json.loads(row)
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return entry if isinstance(entry, dict) else {}
 
 
 def _versioned(items):
-    """Alvos que o Git acompanha: citar o arquivo do projeto não é mostrar."""
+    """Alvos que o Git acompanha: citar o arquivo do projeto não é mostrar. O prazo é um só: o que não coube nele entra."""
     from .capture import _git
     found, folders = set(), {}
     for key, item in items.items():
         if key.startswith("arquivo|"):
             folder, name = os.path.split(item["fonte"])
             folders.setdefault(folder, {}).setdefault(os.path.normcase(name), []).append((key, name))
+    until = time.monotonic() + GIT_TIME
     for folder, names in folders.items():
-        done = _git(folder, "--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files", "-z", "--",
-                    *(same[0][1] for same in names.values()), timeout=6)
+        left = until - time.monotonic()
+        if left <= 0:
+            break
+        try:
+            done = _git(folder, "--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files", "-z", "--",
+                        *(same[0][1] for same in names.values()), timeout=left)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
         if not done.returncode:  # fora de um repositório, o Git recusa
             found.update(key for name in done.stdout.split("\0") for key, _ in names.get(os.path.normcase(name), ()))
     return found
@@ -246,8 +344,7 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
     found = links(message, cwd, (BOARD_PORT, tasks_cfg.get("port") or BOARD_PORT))
     for ident, name, caption in current["envios"]:
         if item := _file(name, cwd, sent=True):
-            known = found.get(item["alvo"], {}).get("titulo")
-            found[item["alvo"]] = dict(item, titulo=_title(caption, item["fonte"]) or known, envio=ident)
+            found[item["alvo"]] = dict(_named(item, caption, found.get(item["alvo"], {})), envio=ident)
     known = load()  # antes da trava: o papel e o Git são a parte lenta, e só conferem o que pode entrar
     fresh = {key: item for key, item in found.items() if _news(known.get(key), item)}
     if not fresh:
@@ -261,10 +358,16 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
         return 0
     for key in _versioned(fresh):
         del fresh[key]
+    void = [title] if _doubtful(title, free=True) else []
+    for key, item in list(fresh.items()):
+        if texts := item.pop("anulados") + void:  # o termo que só estava ali não chega ao arquivo: confere agora e deixa a marca
+            if _cites(store, tasks_cfg, texts):
+                del fresh[key]
+            item["semNome"] = True
     if not fresh:
         return 0
     when = datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")
-    about = dict(hora=when, agente=face, referencia=agents.reference(agent) if agent else None, chat=title,
+    about = dict(hora=when, agente=face, referencia=agents.reference(agent) if agent else None, chat=None if void else title,
                  conversa=conversation, card=card, pasta=str(cwd or ""))
     with lock(wait) as target:
         known = load()
@@ -272,6 +375,14 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
         if entries:
             append(target, entries)
     return len(entries)
+
+
+def _cites(store, tasks_cfg, texts):
+    try:
+        from .shown_screen import cites
+    except ImportError:  # plugins separados: sem a parte que compara, na dúvida o item não é gravado
+        return True
+    return cites(store, tasks_cfg, texts)
 
 
 def _news(known, item):

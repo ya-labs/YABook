@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import agents, events, freed_memory, materials, notes, rounds, saved_filters, screen_cache, sheet, subjects, tree
+from . import agents, events, freed_memory, materials, notes, rounds, saved_filters, screen_cache, sheet, subjects, team_screen, tree
 from .commands import Tasks, today
 try:
     from . import front_owner, fronts
@@ -42,9 +42,7 @@ STATE_SOURCES = (*(name + "/*" for name in WATCHED_DIRS), "frentes/planos/*", *W
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
-# Quadro dentro da página: só do Tasks (`blob:` é o PDF do visualizador) e deste PC. Página de agente não leva o dela para a rede.
-FRAMES = "frame-src 'self' blob: http://127.0.0.1:* http://localhost:*"
-PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js", "painel-mapa.css", "painel-mapa.js")
+PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js", "painel-mapa.css", "painel-mapa.js", "testes.css", "testes.js", "equipe.css", "equipe.js")
 SHELL = ("index.html", "app.css", "app.js", *PANELS, "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
@@ -60,6 +58,25 @@ def duel_texts(cfg):
         return {item["id"]: item for item in found if isinstance(item, dict) and item.get("id")}
     except (ImportError, OSError, ValueError, KeyError, TypeError):
         return {}
+
+
+# Quem testa e já deixa registro: a frente que cuida e a rotina que marca as vezes, quando há.
+TESTERS = (("metricas", "metricas", None), ("observador", "rotinas", "observador-da-semana"))
+
+
+def testers(store, cfg):
+    """Quem aparece em "Quem testa". Com rotina, só entra se ela estiver cadastrada, com a última e a próxima vez."""
+    from . import routines
+    from .store import slug
+    try:
+        from . import fronts
+        colors = {slug(front["nome"].lstrip("+")): front.get("cor") for front in fronts.listing(store)}
+    except ImportError:  # plugins separados: sem a parte de Agentes
+        colors = {}
+    known = {item["id"]: item for item in routines.listing(store, cfg)["rotinas"] if item["situacao"] in ("ativa", "desligada")}
+    return [dict(chave=key, cor=colors.get(front), **(dict(rotina=known[routine]["nome"], pausado=known[routine]["situacao"] == "desligada",
+                 ultima=(known[routine]["ultima"] or {}).get("data"), proxima=known[routine]["proxima"]) if routine else {}))
+            for key, front, routine in TESTERS if not routine or routine in known]
 
 
 class Board:
@@ -98,7 +115,7 @@ class Board:
             def tests():
                 data = duels.overview(cfg, wait=False)
                 authors.sign(store, data["duelos"])
-                return data
+                return dict(data, quem=testers(store, cfg))
             return tests
         if name == "agentes-conversas":
             from . import agents_talks
@@ -249,6 +266,7 @@ class Board:
             frentes=front_owner.every(self.store, planned) if front_owner else planned,
             mapa_ocultos=self.map_hidden(tasks, planned),
             mapa=fronts.cover(self.store, self.docs()) if fronts else [],
+            tela_equipe=team_screen.available(),
         )
 
     def marked(self, sources, outside=()):
@@ -531,6 +549,9 @@ class Board:
         path.write_text(html, encoding="utf-8")
         return dict(arquivo=str(path.resolve()), tarefas=len(snapshot["estado"]["tarefas"]))
 
+# Quadro dentro da página: só do Tasks (`blob:` é o PDF do visualizador) e deste PC. Página de agente não leva o dela para a rede.
+FRAMES = "frame-src 'self' blob: http://127.0.0.1:* http://localhost:*"
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "YABookTasks/1"
@@ -700,6 +721,13 @@ class Handler(BaseHTTPRequestHandler):
                 if name in SCREENS:
                     return self._send(HTTPStatus.OK, self.board.screen(name))
                 return self._send(HTTPStatus.OK, agents_screen.detail(self.board.store, self.board.cfg, unquote(part)))
+            if url.path == "/api/equipe":  # nunca pelo guardado em disco: parte do que os cargos trazem só existe neste PC
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                if not fronts:
+                    return self._error(HTTPStatus.NOT_FOUND, "Parte Agents não instalada")
+                self.board.fresh_terms()
+                return self._send(HTTPStatus.OK, team_screen.reading(self.board.store, self.board.cfg))
             if url.path == "/api/testes":
                 if not self._valid_token():  # o resultado cita projetos deste computador
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")

@@ -180,7 +180,7 @@ def tokens(value):
 # Catálogo de cargos (#1156): papéis de chat, ajudantes do plugin, previstos e pausados, num formato que a tela lê.
 AGENTS_DIR = Path(__file__).resolve().parents[2] / "agents"
 WHY_NAME = "cargos-porque.md"  # explicação local de cada projeto, ao lado do papeis.md
-WHY_SIZE = 1200  # caracteres por seção: o resto vira "…"
+WHY_FILE_SIZE = 256 * 1024  # só é lido quando o catálogo é pedido, não na abertura: a seção vem inteira
 CHAT_ROLES = (
     ("orquestrador", "Orquestrador", agents.ORCHESTRATOR_MARK, "Conversa com a pessoa e distribui o trabalho entre as frentes.",
      "Um só lugar para pedir, sem precisar saber quem cuida de cada assunto."),
@@ -188,7 +188,7 @@ CHAT_ROLES = (
      "Cada frente com plano, prioridade e alguém que responde por ela."),
     ("desenvolvedor", "Desenvolvedor", "\U0001F4BB", "Faz a tarefa inteira, com testes, branch, commit e PR.",
      "Tarefa entregue pronta para revisão, sem a pessoa programar."),
-    ("desenhista", "Desenhista", "\U0001F3A8", "Desenha a tela e, depois de aprovada, programa a tela inteira.",
+    ("desenhista", "Desenhista de telas", "\U0001F3A8", "Desenha a tela e, depois de aprovada, programa a tela inteira.",
      "Tela aprovada antes do código e programada por quem a desenhou."),
 )
 HELPERS = {  # arquivo em agents/: (cargo, ícone, ganho)
@@ -200,7 +200,8 @@ HELPERS = {  # arquivo em agents/: (cargo, ícone, ganho)
     "analista-de-gravacoes": ("Analista de gravações", "\U0001F4CA", "Números tirados do histórico em vez de impressão."),
 }
 HELPER_ICON = "\U0001F916"
-CHAT_HELPERS = {"desenhista-de-telas": "Desenhista"}  # arquivo em agents/ que é o mesmo cargo do chat: marca `ajudante`
+CHAT_HELPERS = {"desenhista-de-telas": "Desenhista de telas"}  # arquivo em agents/ que é o mesmo cargo do chat: marca `ajudante`
+WHY_ALIASES = {"desenhista de telas": "desenhista"}  # seção antiga do `cargos-porque.md` que ainda vale; a do nome completo ganha
 PLANNED = ()  # (arquivo em agents/, cargo, ícone, frase, ganho): vira ativo sozinho quando o arquivo existir
 PAUSED = (
     ("Cliente YABook", "\U0001F464", "Usa o YABook como quem chega de fora e conta onde travou.",
@@ -220,10 +221,10 @@ def why_path():
 
 
 def why_sections(path=None):
-    """{cargo sem acento e minúsculo: texto} do arquivo local; ausente, grande ou ilegível dá {}."""
+    """{cargo sem acento e minúsculo: texto inteiro} do arquivo local; ausente, grande ou ilegível dá {}."""
     try:
         path = Path(path or why_path())
-        if not path.is_file() or path.stat().st_size > LOCAL_SIZE:
+        if not path.is_file() or path.stat().st_size > WHY_FILE_SIZE:
             return {}
         text = path.read_text(encoding="utf-8-sig")
     except (OSError, ValueError):
@@ -239,7 +240,7 @@ def why_sections(path=None):
     for key, lines in found.items():
         body = "\n".join(lines).strip()
         if body:
-            result[key] = body if len(body) <= WHY_SIZE else body[:WHY_SIZE - 1].rstrip() + "…"
+            result[key] = body
     return result
 
 
@@ -320,7 +321,8 @@ def catalogo(store=None, agents_dir=None, why=None):
     found += [_role(name, icon, line, "", gain, True, "pausado") for name, icon, line, gain in PAUSED]
     reasons = why_sections(why)
     for item in found:
-        item["porque"] = reasons.get(_fold(item["cargo"]))
+        key = _fold(item["cargo"])
+        item["porque"] = reasons.get(key) or reasons.get(WHY_ALIASES.get(key, key))
     return found
 
 

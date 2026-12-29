@@ -58,21 +58,34 @@ def _words(value):
     return re.sub(r"[\W_]+", " ", text)
 
 
-def _hidden(cfg, index):
-    """O que `tasks.documentos_ocultos` tira neste PC, pela comparação da tela Documentos."""
+def _matcher(cfg):
+    """Se algum dos textos tem um termo de `tasks.documentos_ocultos`, pela comparação da tela Documentos."""
     if not cfg.get("documentos_ocultos"):
-        return lambda item: False
+        return lambda texts: False
     try:
         from .docs_screen import Restricted
     except ImportError:  # plugins separados: há termos e falta a parte que os compara; na dúvida, nada aparece
-        return lambda item: True
+        return lambda texts: True
     restricted = Restricted(cfg)
+    return lambda texts: restricted.match(*(str(text) for text in texts if text), *map(_words, texts))
+
+
+def cites(store, cfg, texts):
+    """Para a gravação: os textos que o filtro de segredo vai anular têm termo que não pode aparecer neste PC?"""
+    company = Company(tree.index_of(store.view()), store.terms, cfg.get("machine"))
+    unread = company.hide and bool(cfg.get("terms")) and store.terms is None
+    return unread or _matcher(cfg)(texts) or company.text(*texts, *map(_words, texts))
+
+
+def _hidden(cfg, index):
+    """O que `tasks.documentos_ocultos` tira neste PC."""
+    match = _matcher(cfg)
 
     def hidden(item):
         cards = tree.chain(index.get(item.get("card")) or {}, index)
         texts = [item["fonte"], item.get("titulo"), item.get("chat"), item.get("pasta"), item.get("card"),
-                 (item.get("agente") or {}).get("nome"), *(card.get("titulo") for card in cards)]
-        return restricted.match(*(str(text) for text in texts if text), *map(_words, texts))
+                 (item.get("agente") or {}).get("nome"), *(card.get(key) for card in cards for key in ("titulo", "demanda", "projeto"))]
+        return match(texts)
     return hidden
 
 
@@ -86,6 +99,9 @@ def _allowed(store, cfg):
 
     def allowed(item):
         if hidden(item):
+            return False
+        # Nome anulado pelo filtro de segredo: um termo posto depois na lista não teria onde ser achado.
+        if item.get("semNome") and (cfg.get("documentos_ocultos") or company.hide and (listed or company.terms)):
             return False
         if not company.hide:
             return True
@@ -116,8 +132,16 @@ def visible(store, cfg, port=None, people=None):
     return sorted(found, key=lambda item: datetime.datetime.fromisoformat(item["hora"]), reverse=True)
 
 
+def _people(store):
+    try:
+        from . import fronts
+        return fronts.identities(store)[0]
+    except ImportError:  # plugins separados: vale a frente gravada
+        return {}
+
+
 def _find(store, cfg, identifier, port=None):
-    found = next((item for item in visible(store, cfg, port) if item["id"] == identifier), None) if ID.fullmatch(str(identifier or "")) else None
+    found = next((item for item in visible(store, cfg, port, _people(store)) if item["id"] == identifier), None) if ID.fullmatch(str(identifier or "")) else None
     if not found:
         raise KeyError("Item inexistente no Mapa")
     return found
@@ -231,12 +255,7 @@ def _person(item, people):
 
 
 def overview(store, cfg, port=None, key=b""):
-    try:
-        from . import fronts
-        people = fronts.identities(store)[0]
-    except ImportError:  # plugins separados: vale a frente gravada
-        people = {}
-    items = visible(store, cfg, port, people)
+    items = visible(store, cfg, port, _people(store))
     alive = _open_ports({item["porta"] for item in items if item.get("porta")})
     found = []
     for item in items:

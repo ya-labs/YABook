@@ -41,21 +41,21 @@ class CatalogoTest(unittest.TestCase):
         sheet, _ = role_sheet.render(dict(papel="desenvolvedor"))
         self.assertEqual(found["Desenvolvedor"]["texto"], sheet)
         self.assertEqual(found["Desenvolvedor"]["icone"], "\U0001F4BB")
-        for name in ("Orquestrador", "Coordenador", "Desenvolvedor", "Desenhista"):
+        for name in ("Orquestrador", "Coordenador", "Desenvolvedor", "Desenhista de telas"):
             self.assertEqual((found[name]["categoria"], found[name]["chat"], found[name]["estado"]), ("fixo", True, "ativo"))
         paused = found["Cliente YABook"]
         self.assertEqual((paused["estado"], paused["disponivel"]), ("pausado", False))
 
     def test_designer_is_one_role_and_the_file_only_marks_the_helper(self):
         found = self.by_name()
-        self.assertNotIn("Desenhista de telas", found)
-        designer = found["Desenhista"]
+        self.assertNotIn("Desenhista", found)
+        designer = found["Desenhista de telas"]
         self.assertEqual((designer["icone"], designer["chat"], designer["categoria"], designer["estado"], designer["ajudante"]),
                          ("\U0001F3A8", True, "fixo", "ativo", False))
         self.helper("desenhista-de-telas", "Desenha uma tela.", "Corpo.")
         found = role_sheet.catalogo(agents_dir=self.agents)
         same = [item for item in found if item["cargo"].startswith("Desenhista")]
-        self.assertEqual([item["cargo"] for item in same], ["Desenhista"])
+        self.assertEqual([item["cargo"] for item in same], ["Desenhista de telas"])
         self.assertEqual((same[0]["ajudante"], same[0]["chat"], same[0]["estado"]), (True, True, "ativo"))
         self.assertEqual(same[0]["texto"], role_sheet.render(dict(papel="desenhista"))[0])
 
@@ -82,15 +82,29 @@ class CatalogoTest(unittest.TestCase):
         other.write_text("## Orquestrador\nOutro motivo.\n", encoding="utf-8")
         self.assertEqual(self.by_name(why=other)["Orquestrador"]["porque"], "Outro motivo.")
 
-    def test_size_limits(self):
+    def test_old_designer_section_still_gives_the_why(self):
         why = self.root / "porque.md"
-        why.write_text("## Pesquisador\n" + "x" * (role_sheet.WHY_SIZE * 2), encoding="utf-8")
+        why.write_text("## Desenhista\nTela antes do código.\n", encoding="utf-8")
+        self.assertEqual(self.by_name(why=why)["Desenhista de telas"]["porque"], "Tela antes do código.")
+        why.write_text("## Desenhista\nAntigo.\n\n## Desenhista de Telas\nNovo.\n", encoding="utf-8")
+        self.assertEqual(self.by_name(why=why)["Desenhista de telas"]["porque"], "Novo.")  # o nome completo ganha
+
+    def test_long_section_comes_whole_with_its_subheadings(self):
+        why = self.root / "porque.md"
+        body = "Começo.\n\n### Decisões\n" + "x" * 3000 + "\nFim."
+        why.write_text("## Pesquisador\n" + body + "\n\n## Crítico\nOutro.\n", encoding="utf-8")
         self.helper("pesquisador", "Acha.", "Corpo.")
-        text = self.by_name(why=why)["Pesquisador"]["porque"]
-        self.assertEqual(len(text), role_sheet.WHY_SIZE)
-        self.assertTrue(text.endswith("…"))
+        found = self.by_name(why=why)
+        self.assertEqual(found["Pesquisador"]["porque"], body)
+        self.assertNotIn("decisoes", role_sheet.why_sections(why))  # ### não abre cargo novo
+
+    def test_file_over_the_limit_is_not_read(self):
+        why = self.root / "porque.md"
+        self.helper("pesquisador", "Acha.", "Corpo.")
         why.write_text("## Pesquisador\nCurto.\n" + "y" * role_sheet.LOCAL_SIZE, encoding="utf-8")
-        self.assertIsNone(self.by_name(why=why)["Pesquisador"]["porque"])  # arquivo grande não é lido
+        self.assertTrue(self.by_name(why=why)["Pesquisador"]["porque"].startswith("Curto."))  # o limite do papeis.md não vale aqui
+        why.write_text("## Pesquisador\nCurto.\n" + "y" * role_sheet.WHY_FILE_SIZE, encoding="utf-8")
+        self.assertIsNone(self.by_name(why=why)["Pesquisador"]["porque"])
 
     def test_frontmatter_strips_quotes_and_joins_blocks(self):
         meta, body = role_sheet.frontmatter(
