@@ -158,6 +158,85 @@ class PainelMapaTest(unittest.TestCase):
         self.assertEqual(len(self.linhas()), 7)
         self.assertEqual(self.web.js("[...document.querySelectorAll('.mp-mini img')].map((n) => n.src)"), [self.base.url.rstrip("/") + "/icon.svg"])
 
+    # O que roda e o que se baixa
+    def test_fechar_o_painel_tira_a_pagina_do_agente(self):
+        pulsa = "<!doctype html><script>setInterval(() => parent.postMessage('pulso', '*'), 100)</script>"
+        for ampliada in (False, True):
+            with self.subTest(ampliada=ampliada):
+                self.mostras.entregas.clear()
+                self.mostras.por("card", "design", 2, "tela", "Card novo", conteudo=pulsa, fonte="C:/exemplo/card.html", largura=960, altura=620)
+                self.abrir()
+                self.web.js("window.pulsos = 0; addEventListener('message', (e) => { pulsos += e.data === 'pulso'; }); 0")
+                self.web.esperar("pulsos > 1", "a página do agente rodar")
+                if ampliada:
+                    self.web.clicar(".mp-ampliar")
+                    self.web.esperar("document.querySelector('.mp-grande iframe')", "ampliar")
+                self.web.js("Paineis.mesa.fechar('mapa'); new Promise((fim) => setTimeout(fim, 300))")
+                self.assertEqual(self.web.js("(() => { window.pulsos = 0; return new Promise((fim) => setTimeout(() => fim([pulsos, document.querySelectorAll('.mp iframe, .mp-grande').length]), 500)); })()"), [0, 0])
+                self.web.js("Paineis.mesa.abrir('mapa')")
+                self.web.esperar("pulsos > 1", "voltar ao abrir de novo")
+
+    def test_aba_escondida_nao_le_e_a_volta_le(self):
+        self.mostras.por("a", "memoria")
+        self.abrir()
+        self.web.js("""(() => { const antes = window.setTimeout; window.setTimeout = (acao, tempo, ...resto) => antes(acao, tempo === 15000 ? 150 : tempo, ...resto);
+          window.escondida = false; Object.defineProperty(document, 'hidden', { configurable: true, get: () => escondida }); })()""")
+        espera = "new Promise((fim) => setTimeout(fim, 800))"
+        self.reler()
+        self.web.js(espera)
+        lidas = self.mostras.leituras
+        self.assertGreater(lidas, 3)  # à vista, continua lendo
+        self.web.js("escondida = true; document.dispatchEvent(new Event('visibilitychange')); new Promise((fim) => setTimeout(fim, 300))")
+        lidas = self.mostras.leituras
+        self.web.js(espera)
+        self.assertEqual(self.mostras.leituras, lidas)
+        self.web.js("escondida = false; document.dispatchEvent(new Event('visibilitychange')); " + espera)
+        self.assertGreater(self.mostras.leituras, lidas)
+
+    def test_miniatura_e_uma_copia_pequena_pedida_uma_vez(self):
+        self.mostras.por("a", "memoria", 1)
+        self.mostras.por("b", "docs", 5, visto=True)
+        self.abrir()
+        copia = "document.querySelector('.mp-linha[data-k=b] .mp-mini img')"
+        self.web.esperar("%s?.naturalWidth" % copia, "a miniatura aparecer")
+        self.assertEqual(self.web.js("[%s.src.slice(0, 11), %s.naturalWidth < 200]" % (copia, copia)), ["data:image/", True])
+        self.mostras.sinal += 1  # só o endereço temporário muda
+        self.reler()
+        self.web.clicar(".mp-linha[data-k=b]")
+        self.web.esperar("document.querySelector('.mp-linha[data-k=a] .mp-mini img')", "a que estava em destaque ter miniatura")
+        self.web.esperar("document.querySelector('.mp-foco .mp-obra img')?.src.includes('id=b') && document.querySelector('.mp-foco .mp-espera').hidden", "a obra carregar")
+        self.assertEqual((self.mostras.abertos.count("a"), self.mostras.abertos.count("b")), (1, 2))  # o destaque serve de miniatura; `b` foi lida na lista e depois em destaque
+
+    def test_miniatura_so_de_cartao_a_vista(self):
+        self.mostras.por("a", "memoria", 0)
+        for n in range(30):
+            self.mostras.por("v%02d" % n, None, n + 1, visto=True, conversa="c%d" % n)
+        self.abrir()
+        self.web.esperar("document.querySelector('.mp-mini img')", "a primeira miniatura")
+        self.web.js("new Promise((fim) => setTimeout(fim, 700))")
+        self.assertNotIn("v29", self.mostras.abertos)
+        self.assertLess(len(self.mostras.abertos), 12)
+        self.web.js("document.querySelector('.mp-linha[data-k=v29]').scrollIntoView()")
+        self.web.esperar("document.querySelector('.mp-linha[data-k=v29] .mp-mini img')", "a que entrou na tela")
+
+    def test_arquivo_pesado_mostra_o_icone_do_tipo(self):
+        self.mostras.por("a", "memoria", 1)
+        self.mostras.por("peso", "docs", 5, visto=True, conteudo=esquema(840, 680, 18) + "<!--" + "x" * 5 * 1024 * 1024 + "-->")
+        self.mostras.por("lado", "design", 6, "imagem", visto=True, largura=9000, altura=9000, conteudo=esquema(840, 680, 18))
+        self.abrir()
+        self.web.esperar("document.querySelectorAll('.mp-mini[data-mini]').length === 0", "decidir as miniaturas")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.mp-mini')].map((n) => [n.querySelectorAll('img').length, n.querySelectorAll('svg').length])"), [[0, 1], [0, 1]])
+        self.assertNotIn("lado", self.mostras.abertos)
+        self.reler()
+        self.assertEqual(self.mostras.abertos.count("peso"), 1)
+
+    def test_a_lista_vai_para_o_lado_em_960_com_a_borda(self):
+        self.mostras.por("a", "memoria")
+        self.mostras.por("b", "docs", 5)
+        for largura in (959, 960):
+            self.abrir(largura)
+            self.assertEqual(self.web.js("document.querySelector('.mp').classList.contains('lado')"), largura == 960, largura)
+
     def test_entrega_malformada_e_ignorada(self):
         boa = self.mostras.por("a", "memoria")
         self.mostras.entregas += [None, 3, "x", [], {}, dict(boa, id=None), dict(boa, id={}), dict(boa, id="b", tipo="outro"), dict(boa, id="b", tipo="toString"), dict(boa, id="c", fonte=None),

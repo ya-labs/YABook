@@ -8,7 +8,7 @@
   // Até os dados entrarem no servidor, o painel só existe neste navegador com `?mapa=sim`. Depois, vale `true` e a trava sai.
   const LIBERADO = false;
   const { criarTroca, forma, svg, tempo } = window.Paineis;
-  const RELER = 15000, DENOVO = 2000, PRAZO = 10000, LEGIVEL = 12, CRESCE = 1.25, PASSO = 80, TIPOS = { desenho: "Desenho", imagem: "Imagem", tela: "Tela", link: "Link" };
+  const RELER = 15000, DENOVO = 2000, PRAZO = 10000, LEGIVEL = 12, PESO = 4 * 1024 * 1024, PONTOS = 40e6, CRESCE = 1.25, PASSO = 80, TIPOS = { desenho: "Desenho", imagem: "Imagem", tela: "Tela", link: "Link" };
   const ICONES = {
     ampliar: '<path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/>',
     perto: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14M5 7h4M7 5v4"/>',
@@ -20,6 +20,7 @@
     sumiu: '<path d="M3.5 1.75h6l3 3v9.5h-9zM6 8l4 4m0-4-4 4"/>',
     tela: '<path d="M2 3h12v10H2zM2 6h12M4 4.5h.01"/>',
     mapa: '<path d="m2 4 4-1.5 4 1.5 4-1.5V12l-4 1.5L6 12l-4 1.5zM6 2.5V12m4-8v9.5"/>',
+    desenho: '<path d="M2.5 2.5h4.5v4H2.5zM9 9.5h4.5v4H9zM7 4.5h4.25v5"/>', imagem: '<path d="M2 3h12v10H2zM2 11l3.5-3.5L8 10l2.5-2.5L14 11M5 5.5h.01"/>',
     x: '<path d="m4 4 8 8m0-8-8 8"/>',
   };
   const lim = (valor, minimo, maximo) => Math.max(minimo, Math.min(maximo, valor));
@@ -68,8 +69,34 @@
     return url && ["localhost", "127.0.0.1"].includes(url.hostname) ? url.href : "";
   }
   const foraDoTasks = (item) => (item.tipo === "tela" && !item.arquivo ? enderecoDe(item.fonte) : null);
-  // Sem miniatura, a própria imagem reduzida.
-  const miniaturaDe = (item) => item.miniatura || (["desenho", "imagem"].includes(item.tipo) ? item.arquivo : "");
+  const chaveDaCopia = (item) => item.id + " " + item.hora;
+  // A imagem inteira, no dobro do tamanho em que a miniatura aparece. "" quando o navegador não deixa copiar.
+  function reduzir(imagem, item) {
+    const w = imagem.naturalWidth || item.largura || 800, h = imagem.naturalHeight || item.altura || 600, escala = Math.min(1, Math.max(116 / w, 80 / h), 1200 / Math.max(w, h));
+    const tela = document.createElement("canvas");
+    [tela.width, tela.height] = [w, h].map((lado) => Math.max(1, Math.round(lado * escala)));
+    try {
+      const pincel = tela.getContext("2d");
+      pincel.imageSmoothingQuality = "high";
+      pincel.drawImage(imagem, 0, 0, tela.width, tela.height);
+      return tela.toDataURL("image/webp", 0.8);
+    } catch (falha) { return ""; }
+  }
+  // A miniatura da entrega. "" quando pesa demais ou não abre: fica o ícone. `null` quando vale tentar depois.
+  async function baixarCopia(item) {
+    if (item.largura * item.altura > PONTOS) return "";
+    const corte = new AbortController(), prazo = setTimeout(() => corte.abort(), PRAZO);
+    let endereco = "";
+    try {
+      const resposta = await fetch(item.arquivo, { signal: corte.signal });
+      if (!resposta.ok) return [403, 503].includes(resposta.status) ? null : "";
+      if (Number(resposta.headers.get("Content-Length")) > PESO) return "";
+      endereco = URL.createObjectURL(await resposta.blob());
+    } catch (falha) { return null; } finally { clearTimeout(prazo); if (!endereco) corte.abort(); }
+    const imagem = new Image();
+    imagem.src = endereco;
+    try { await imagem.decode(); return reduzir(imagem, item); } catch (falha) { return ""; } finally { URL.revokeObjectURL(endereco); }
+  }
 
   // PR, prévia e outros links: o número faz o papel da figura.
   function lerLigacao(item) {
@@ -99,6 +126,7 @@
       // Sem `allow-same-origin`, e parada: não recebe clique, tecla nem foco.
       ? h("iframe", { sandbox: "allow-scripts", referrerpolicy: "no-referrer", title: item.titulo, tabindex: "-1", inert: true })
       : h("img", { alt: "", draggable: "false" });
+    if (item.tipo !== "tela") cena.imagem = conteudo;
     conteudo.addEventListener("load", () => {
       if (!conteudo.getAttribute("src")) return;  // o quadro ainda em branco
       if (item.tipo !== "tela" && !(item.largura && item.altura)) Object.assign(obra, { w: conteudo.naturalWidth || 800, h: conteudo.naturalHeight || 600 });
@@ -249,7 +277,7 @@
       if (!calada) erro = !leu;
       if (leu) receber(lidas.filter(serve).map(lerEntrega).sort((a, b) => b.quando - a.quando));
       desenhar();
-      relogio = setTimeout(ler, calada ? DENOVO : RELER);
+      if (!doc().hidden) relogio = setTimeout(ler, calada ? DENOVO : RELER);  // escondida, a volta lê
       return leu;
     }
     function receber(lidas) {
@@ -265,6 +293,8 @@
         if (chegada) { if (lado()) outrasNovas.forEach(({ id }) => chegadas.set(id, 0)); else aviso = chegada; nadaNovo = false; dizer(`${chegada.agente} mostrou: ${chegada.titulo}`); }
       }
       if (aviso && !achar(aviso.id)) aviso = null;
+      const chaves = new Set(entregas.map(chaveDaCopia));
+      for (const chave of copias.keys()) if (!chaves.has(chave)) copias.delete(chave);
       for (const item of entregas) {
         conhecidas.add(item.id);
         if (!item.visto && vistas.has(item.id)) gravarVisto(item.id);  // o aviso anterior não chegou ao servidor
@@ -294,10 +324,32 @@
 
     // Peças
     const falhaCurta = (item) => (item.falha === "fora-do-ar" ? h("em", {}, "fora do ar") : item.falha === "sumiu" ? h("em", {}, "arquivo sumiu") : item.nomeDoArquivo);
+    // Miniaturas: uma cópia por entrega, guardada enquanto a página vive. O endereço do arquivo muda com o tempo; a entrega, não.
+    const copias = new Map(), pedindo = new Set();
+    let fila = Promise.resolve(), olheiro = null;
+    const figurinha = (copia) => h("img", { src: copia, alt: "", draggable: "false" });
+    const copiaDe = (item) => item.miniatura || copias.get(chaveDaCopia(item));
     function miniatura(item) {
-      const imagem = item.falha !== "sumiu" && miniaturaDe(item);
-      return h("span", { class: "mp-mini", "aria-hidden": "true" }, imagem ? h("img", { src: imagem, alt: "", loading: "lazy", draggable: "false" })
-        : item.falha === "sumiu" ? desenho("sumiu") : item.tipo === "tela" ? desenho("tela") : lerLigacao(item).numero, novo(item) ? ponto() : null);
+      const copia = item.falha !== "sumiu" && copiaDe(item), falta = copia === undefined && !item.falha && item.arquivo && ["desenho", "imagem"].includes(item.tipo);
+      return h("span", { class: "mp-mini", "aria-hidden": "true", "data-mini": falta ? chaveDaCopia(item) : null }, copia ? figurinha(copia)
+        : item.falha === "sumiu" ? desenho("sumiu") : item.tipo === "link" ? lerLigacao(item).numero : desenho(item.tipo), novo(item) ? ponto() : null);
+    }
+    function guardarCopia(item, copia) {
+      const chave = chaveDaCopia(item);
+      copias.set(chave, copia);
+      for (const no of lista.querySelectorAll(`[data-mini="${CSS.escape(chave)}"]`)) {
+        no.removeAttribute("data-mini");
+        if (copia) no.firstChild.replaceWith(figurinha(copia));
+      }
+    }
+    // Uma de cada vez, e só de cartão à vista.
+    function pedirCopia(chave) {
+      if (copias.has(chave) || pedindo.has(chave)) return;
+      pedindo.add(chave);
+      fila = fila.then(async () => {
+        const item = visivel && !copias.has(chave) && entregas?.find((outra) => chaveDaCopia(outra) === chave), copia = item && item.arquivo ? await baixarCopia(item) : null;
+        if (copia !== null && !copias.has(chave)) guardarCopia(item, copia);
+      }).catch(() => {}).then(() => pedindo.delete(chave));
     }
     function linha({ item, total }) {
       const pedacos = [item.agente, ha(item.hora), total > 1 ? "mais " + (total - 1) : "", falhaCurta(item)].filter(Boolean);
@@ -328,7 +380,7 @@
     }
 
     // Desenho
-    const lado = () => raiz.clientWidth >= 960;
+    const lado = () => (no.closest(".pn") || raiz).offsetWidth >= 960;  // o painel inteiro, com a borda
     // Depois de calculada, a altura só muda com outra obra, outro modo ou outro tamanho de painel: entrega que chega não mexe nela.
     function alturaPara(obra) {
       const chave = [atual.id, modo, tentativa, obra.w, obra.h, raiz.clientWidth, raiz.clientHeight].join();
@@ -361,9 +413,10 @@
       acoes.hidden = !cena;
       if (!cena) return;
       const { obra } = cena;
+      if (cena.pronta && cena.imagem && copiaDe(atual) === undefined) guardarCopia(atual, reduzir(cena.imagem, atual));  // já está aqui: não pede de novo
       cena.no.style.height = lado() ? "" : (obra.w ? alturaPara(obra) : 300) + "px";
       const [W, H] = [cena.palco.clientWidth, cena.palco.clientHeight], seLe = !obra.w || escalaInteira(obra, W, H) >= escalaLegivel(obra) - 0.001, perto = !seLe && modo !== "inteiro";
-      const k = Math.min(60 / obra.w, 34 / obra.h), fonte = miniaturaDe(atual), url = foraDoTasks(atual);
+      const k = Math.min(60 / obra.w, 34 / obra.h), fonte = copiaDe(atual), url = foraDoTasks(atual);
       patchChildren(acoes, h("div", {}, perto && cena.pronta ? h("span", { class: "mp-mapa", "aria-hidden": "true", title: "Onde você está", style: `width:${Math.round(obra.w * k)}px;height:${Math.round(obra.h * k)}px` }, fonte ? h("img", { src: fonte, alt: "", draggable: "false" }) : null, h("i")) : null,
         seLe ? null : h("button", { type: "button", class: "botao discreto", "data-chave": "modo", "data-a": "modo" }, desenho(perto ? "inteiro" : "perto"), perto ? "Ver inteiro" : "De perto"),
         h("button", { type: "button", class: "botao discreto mp-ampliar", "data-chave": "ampliar", "data-a": "ampliar", disabled: !cena.pronta }, desenho("ampliar"), h("span", { class: "rot" }, "Ampliar")),
@@ -380,6 +433,7 @@
       raiz.classList.toggle("avisada", !velha.hidden);
       const novas = mostradas.filter(({ item }) => novo(item));
       patchChildren(lista, h("div", {}, grupo("Novos", novas), grupo("Já vistos", mostradas.filter((entrada) => !novas.includes(entrada)))));
+      for (const falta of lista.querySelectorAll("[data-mini]")) { olheiro.unobserve(falta); olheiro.observe(falta); }  // de novo: avisa outra vez o que está à vista
       // Com a lista ao lado, a que chegou fica 4 segundos com outro fundo. O tempo conta de quando ela aparece: a lista pode estar parada.
       for (const [id, conta] of chegadas) {
         const cartao = lista.querySelector(`[data-chave="${CSS.escape(id)}"]`);
@@ -536,7 +590,8 @@
     let medido = "";
     function escutar() {
       for (const fim of ["pointerup", "pointercancel"]) win().addEventListener(fim, () => { if (apertou) setTimeout(() => { apertou = false; soltar(); }); }, true);
-      doc().addEventListener("visibilitychange", () => { if (visivel && !doc().hidden) ler(); });
+      doc().addEventListener("visibilitychange", () => { clearTimeout(relogio); if (visivel && !doc().hidden) ler(); });
+      olheiro = new (win().IntersectionObserver)((vistos) => { for (const { isIntersecting, target } of vistos) if (isIntersecting && target.dataset.mini) pedirCopia(target.dataset.mini); });
       new (win().ResizeObserver)(() => { const agora = raiz.clientWidth + "x" + raiz.clientHeight; if (visivel && agora !== medido) { medido = agora; troca.fechar(); desenhar(); } }).observe(raiz);
     }
     escutar();
@@ -548,7 +603,12 @@
         naLista = apertou = false;
         clearTimeout(relogio);
         pedido++;
-        if (!sim) return troca.fechar();
+        if (!sim) {  // a página do agente continuaria rodando
+          grande?.close();
+          fill(figura);
+          [cena, figuraDe] = [null, ""];
+          return troca.fechar();
+        }
         [entregas, atual, aviso, erro, mostradas] = [null, null, null, false, []];
         fill(figura);
         delete faixa.dataset.de;
