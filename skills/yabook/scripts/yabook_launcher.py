@@ -178,7 +178,12 @@ def main(argv=None):
     sub.add_parser("situacao", help="A mesma situação da janela, em JSON")
     args = parser.parse_args(argv)
     if args.acao == "situacao":
-        print(json.dumps(dict(versao=installed_version(), partes=parts(args.config), ultima=last_round(args.config)), ensure_ascii=False, indent=2))
+        try:
+            found = dict(versao=installed_version(), partes=parts(args.config), ultima=last_round(args.config))
+        except (OSError, ValueError) as error:  # a janela mostra este texto à pessoa
+            print("Não deu para ler a situação: %s" % error, file=sys.stderr)
+            return 1
+        print(json.dumps(found, ensure_ascii=False, indent=2))
         return 0
     try:
         from yabook_janela import Window  # só aqui: a situação é lida sem o Tk
