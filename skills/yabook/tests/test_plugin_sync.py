@@ -154,6 +154,16 @@ class PluginSyncTest(unittest.TestCase):
         # Voltar a uma versão que virou atalho não deixa atalho apontando para si mesmo.
         self.assertNotIn("0.11.0", host_codex.keep_version_paths(target, {"0.11.0", "0.9.0"})["version_paths"])
 
+    def test_going_back_leaves_no_path_for_the_newer_version(self):
+        cache = self.home / "versions"
+        target = cache / "0.9.0"
+        shutil.copytree(self.source, target)
+        for name in ("0.8.0", "0.10.0"):
+            host_codex._link_directory(target, cache / name)
+        report = host_codex.keep_version_paths(target, {"0.8.0", "0.10.0"})
+        self.assertEqual(report["version_paths"], ["0.8.0"])
+        self.assertFalse(host_codex._is_alias(cache / "0.10.0"))  # a próxima atualização instala a pasta de verdade aqui
+
     def test_previous_paths_have_a_limit_and_never_replace_a_real_folder(self):
         cache = self.home / "versions"
         target = cache / "1.0.0"
