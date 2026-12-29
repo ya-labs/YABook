@@ -79,6 +79,16 @@ function readScreen(path, entry) {
   return (entry.pending = mine);
 }
 
+// Guarda no máximo 40 leituras: a mais antiga sai.
+function keptEntry(path) {
+  let entry = screens.get(path);
+  if (!entry) {
+    if (screens.size >= 40) screens.delete(screens.keys().next().value);
+    screens.set(path, entry = {});
+  }
+  return entry;
+}
+
 // As outras abas da tela são lidas por trás, uma de cada vez, para o clique já achar o conteúdo. Ficam fora de
 // `screenReads`: falha nelas não avisa nada na tela atual, e o clique pede de novo.
 let ahead = null;
@@ -88,9 +98,10 @@ async function readAhead(view, paths) {
   try {
     for (const path of paths) {
       if (document.hidden || currentView() !== view) return;
-      let entry = screens.get(path);
-      if (!entry) screens.set(path, entry = {});
-      if (entry.data === undefined) await readScreen(path, entry);
+      const entry = keptEntry(path), unseen = entry.data === undefined;
+      // O lido antes de o estado mudar ficou velho: lê de novo por trás.
+      if (unseen || entry.mark !== generation) await readScreen(path, entry);
+      if (unseen) entry.ahead = true;  // ainda não apareceu na tela
     }
   } catch (error) { /* o clique na aba mostra o erro */ } finally { ahead = null; }
 }
@@ -135,13 +146,14 @@ function rereadFailed() {
 
 async function api(path) {
   if (!SNAPSHOT && KEPT.test(path)) {
-    let entry = screens.get(path);
-    if (!entry) {
-      if (screens.size >= 40) screens.delete(screens.keys().next().value);
-      screens.set(path, entry = {});
-    }
+    const entry = keptEntry(path);
     screenReads.add(path);
     if (entry.data === undefined) return (await readScreen(path, entry)).data;
+    if (entry.ahead) {
+      entry.ahead = false;
+      // Lido só por trás e o estado já mudou: a primeira vez na tela não mostra o velho. Se falhar, vale o guardado.
+      if (entry.mark !== generation) try { return (await readScreen(path, entry)).data; } catch (error) { /* avisa abaixo */ }
+    }
     if (!reading(entry) && (entry.error || entry.mark !== generation || Date.now() - entry.at > KEPT_AGE)) rereadScreen(path, entry);
     return entry.data;
   }
@@ -5586,7 +5598,7 @@ const VIEWS = {
     titulo: "Documentos",
     descricao: "Páginas do Docs deste computador, só para leitura.",
     icone: "livro",
-    parte: () => location.hash,
+    parte: () => { const { type, target } = docRoute(); return [type, target].join("/"); },  // trocar de seção não é outra página
     render: () => renderDocs(),
   },
   historico: {
@@ -5677,7 +5689,7 @@ const VIEWS = {
     titulo: "Análises",
     descricao: "Métricas dos resumos diários de cada máquina e as revisões do YABook (plan retro).",
     icone: "grafico",
-    parte: () => [pref("analises.aba", "metricas"), pref("analises.revisao", ""), pref("metricas.dias", "7"), pref("metricas.maquina", "")].join(" "),
+    parte: () => pref("analises.aba", "metricas"),  // período, máquina e revisão ficam na tela enquanto leem
     async render() {
       if (pref("analises.aba", "metricas") === "revisoes") return renderReviews();
       const days = pref("metricas.dias", "7");
