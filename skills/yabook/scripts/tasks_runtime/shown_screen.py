@@ -71,7 +71,7 @@ def _hidden(cfg, index):
     def hidden(item):
         cards = tree.chain(index.get(item.get("card")) or {}, index)
         texts = [item["fonte"], item.get("titulo"), item.get("chat"), item.get("pasta"), item.get("card"),
-                 (item.get("agente") or {}).get("nome"), *(card.get("titulo") for card in cards)]
+                 (item.get("agente") or {}).get("nome"), *(card.get(key) for card in cards for key in ("titulo", "demanda", "projeto"))]
         return restricted.match(*(str(text) for text in texts if text), *map(_words, texts))
     return hidden
 
@@ -116,8 +116,16 @@ def visible(store, cfg, port=None, people=None):
     return sorted(found, key=lambda item: datetime.datetime.fromisoformat(item["hora"]), reverse=True)
 
 
+def _people(store):
+    try:
+        from . import fronts
+        return fronts.identities(store)[0]
+    except ImportError:  # plugins separados: vale a frente gravada
+        return {}
+
+
 def _find(store, cfg, identifier, port=None):
-    found = next((item for item in visible(store, cfg, port) if item["id"] == identifier), None) if ID.fullmatch(str(identifier or "")) else None
+    found = next((item for item in visible(store, cfg, port, _people(store)) if item["id"] == identifier), None) if ID.fullmatch(str(identifier or "")) else None
     if not found:
         raise KeyError("Item inexistente no Mapa")
     return found
@@ -231,12 +239,7 @@ def _person(item, people):
 
 
 def overview(store, cfg, port=None, key=b""):
-    try:
-        from . import fronts
-        people = fronts.identities(store)[0]
-    except ImportError:  # plugins separados: vale a frente gravada
-        people = {}
-    items = visible(store, cfg, port, people)
+    items = visible(store, cfg, port, _people(store))
     alive = _open_ports({item["porta"] for item in items if item.get("porta")})
     found = []
     for item in items:

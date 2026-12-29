@@ -6,12 +6,15 @@ conversas. Só do Claude: o Codex não foi estudado.
 """
 import contextlib
 import datetime
+import http.client
 import json
 import os
 import re
 import secrets
+import subprocess
+import time
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
+from urllib.parse import parse_qsl, unquote, unquote_plus, urlencode, urlsplit
 
 from memory_runtime.file_lock import file_lock
 
@@ -27,9 +30,14 @@ LOOPBACK = ("localhost", "127.0.0.1", "::1")
 TAILS = (256 * 1024, 2 * 1024 * 1024, 16 * 1024 * 1024)  # quanto se lê do fim da conversa até achar o começo do turno
 MAX_BYTES, KEPT, DAYS = 512 * 1024, 500, 90  # passou do tamanho: ficam os itens mais novos
 TITLE = 200
+GIT_TIME, PORT_TIME = 3, 0.5  # segundos: o Git em todas as pastas, somadas; cada resposta de uma porta deste PC
 CODE = re.compile(r"^(```|~~~).*?(?:^\1|\Z)", re.M | re.S)
-LINK = re.compile(r"\[([^\]\n]*)\]\(\s*(<[^>\n]+>|(?:[^\s()]|\([^\s()]*\))+)(?:\s+[\"'][^\"'\n]*[\"'])?\s*\)")
-BARE = re.compile(r"https?://[^\s<>()\[\]\"'`*]+", re.I)
+# Nenhuma parte atravessa o começo de outro link: numa resposta com milhares de "[" sem par, o custo segue o tamanho dela.
+LINK = re.compile(r"\[([^\[\]\n]*)\]\(\s*(<[^<>\n]+>|(?:[^\s()]|\([^\s()]*\))+)(?:\s+[\"'][^\"'\n]*[\"'])?\s*\)")
+BARE = re.compile(r"https?://(?:\[[0-9a-f:]+\])?[^\s<>()\[\]\"'`*]+", re.I)
+# Nome de parâmetro que costuma levar segredo, já em palavras: `accessToken`, `api_key`, `X-Amz-Signature`.
+SECRET = re.compile(r"token|secret|segredo|passw|senha|credential|credencia|signature|assinatura|session|sessao|bearer|jwt|cookie|auth(?!ors?\b)"
+                    r"|\b(?:\w*(?:key|keys|code|codes|pwd|pass)|sig|sid|otp|pin|sas|nonce|ticket|chave|codigo|código|sessão)\b")
 ARTIFACT = re.compile(r"^/(?:[\w-]+/)*artifacts?/[\w-]+", re.I)
 
 
@@ -55,15 +63,28 @@ def load():
     for line in lines:
         try:
             entry = json.loads(line)
-            if entry.get("acao"):  # a marca é da vez em que foi mostrado: a versão nova tem outro id
-                items[targets[entry["id"]]][{"visto": "visto", "tirar": "tirado"}[entry["acao"]]] = True
-            elif (all(isinstance(entry[key], str) for key in ("id", "alvo", "tipo", "fonte"))
-                  and datetime.datetime.fromisoformat(entry["hora"]).tzinfo):
+            if entry.get("acao"):  # a marca é da vez em que foi mostrado: a versão nova tem outro id e não a herda
+                item = items[targets[entry["id"]]]
+                if item["id"] == entry["id"]:
+                    item[{"visto": "visto", "tirar": "tirado"}[entry["acao"]]] = True
+            elif _whole(entry):
                 items.pop(entry["alvo"], None)
                 items[entry["alvo"]], targets[entry["id"]] = entry, entry["alvo"]
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue
     return items
+
+
+def _whole(entry):
+    """Todos os campos que a tela lê têm o tipo certo."""
+    text = lambda data, *keys: all(isinstance(data.get(key), (str, type(None))) for key in keys)
+    face = entry.get("agente")
+    json.dumps(entry, ensure_ascii=False).encode("utf-8")  # metade de um caractere passa na leitura e quebraria a resposta
+    return (all(isinstance(entry[key], str) for key in ("id", "alvo", "tipo", "fonte"))
+            and text(entry, "versao", "titulo", "envio", "referencia", "chat", "conversa", "card", "pasta")
+            and isinstance(entry.get("porta"), (int, type(None)))
+            and (face is None or isinstance(face, dict) and text(face, "nome", "cor", "papel"))
+            and datetime.datetime.fromisoformat(entry["hora"]).tzinfo is not None)
 
 
 def append(target, entries):
@@ -77,11 +98,37 @@ def append(target, entries):
 
 
 # O que foi mostrado -------------------------------------------------------------------------------------------------
+def _secret(name):
+    return bool(SECRET.search(re.sub(r"[\W_]+", " ", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)).lower()))
+
+
+def _doubtful(text):
+    """Ainda pode haver segredo: um nome desses antes de "=" ou ":", ou um código comprido de letras e números misturados."""
+    text = unquote_plus(unquote_plus(text))
+    for part in re.split(r"[=:]", text)[:-1]:
+        if any(map(_secret, re.findall(r"\w[\w-]*", part[-80:])[-1:])):
+            return True
+    for word in re.findall(r"[\w+~-]{16,}", re.sub(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", " ", text, flags=re.I)):
+        pieces = [word] if re.search(r"[a-z]", word) and re.search(r"[A-Z]", word) else re.split(r"[-_+~]", word)
+        if any(len(piece) >= 16 and re.search(r"\d", piece) and re.search(r"[^\W\d_]", piece) for piece in pieces):
+            return True
+    return False
+
+
+def _clean(text):
+    """Consulta ou fragmento sem os parâmetros com nome de segredo; o resto fica como veio. `#/rota?x=1` guarda a rota."""
+    head, mark, query = text.rpartition("?")
+    keep = lambda pairs: "&".join(pair for pair in pairs.split("&") if not _secret(unquote_plus(pair.partition("=")[0])))
+    query = keep(query) if mark or "=" in query else query
+    head = keep(head) if "=" in head else head
+    return head + (mark if query else "") + query
+
+
 def _title(text, source):
-    """O texto do link ou da legenda; None quando falta ou só repete o endereço ou o nome do arquivo."""
+    """O texto do link ou da legenda; None quando falta, pode ter segredo ou só repete o endereço ou o nome do arquivo."""
     text = " ".join(re.sub(r"[*`]", "", text or "").split())
     names = {source, unquote(source), re.split(r"[\\/]", source.rstrip("\\/"))[-1]}
-    return None if not text or text in names or re.match(r"https?://|file:|[A-Za-z]:[\\/]", text) else text[:TITLE]
+    return None if not text or text in names or _doubtful(text) or re.match(r"https?://|file:|[A-Za-z]:[\\/]", text) else text[:TITLE]
 
 
 def _page(raw, ports):
@@ -90,15 +137,50 @@ def _page(raw, ports):
     host = (url.hostname or "").lower()
     if url.username is not None:
         return None
+    query, fragment = (_clean("?" + url.query)[1:] if url.query else ""), _clean(url.fragment)
+    art = host in ("claude.ai", "www.claude.ai")
+    if _doubtful(query) or _doubtful(fragment) or not art and _doubtful(url.path):  # o fim do artefato é o código público dele
+        return None
+    if (query, fragment) != (url.query, url.fragment):
+        raw = url._replace(query=query, fragment=fragment).geturl()
     if host in ("claude.ai", "www.claude.ai") and ARTIFACT.match(url.path):
         return dict(alvo="artefato|" + url.path.rstrip("/"), tipo="link", fonte=raw, versao=None)
     port = url.port or (443 if url.scheme.lower() == "https" else 80)
     if host not in LOOPBACK or port in ports or url.path.lower().endswith(".md"):
         return None
-    query = parse_qsl(url.query, keep_blank_values=True)
+    six = host == "::1"  # a tela embute só localhost e 127.0.0.1; `record` confere se é o mesmo serviço
+    if six:
+        raw = url._replace(netloc="localhost" + (":%d" % url.port if url.port else ""), query=query, fragment=fragment).geturl()
+    query = parse_qsl(query, keep_blank_values=True)
     rest = urlencode([pair for pair in query if pair[0] != "v"])
-    return dict(alvo="pagina|%d|%s|%s|%s" % (port, url.path or "/", rest, url.fragment), tipo="tela", fonte=raw,
-                versao=next((value for key, value in query if key == "v"), None), porta=port)
+    return dict(alvo="pagina|%d|%s|%s|%s" % (port, url.path or "/", rest, fragment), tipo="tela", fonte=raw,
+                versao=next((value for key, value in query if key == "v"), None), porta=port, **(dict(seis=True) if six else {}))
+
+
+def _answer(host, port):
+    """O que a porta responde na página inicial; None quando ninguém atende, False quando não dá para saber."""
+    connection = http.client.HTTPConnection(host, port, timeout=PORT_TIME)
+    try:
+        connection.connect()
+    except OSError:
+        return None
+    try:
+        connection.request("GET", "/", headers={"Host": "localhost:%d" % port})
+        response = connection.getresponse()
+        return response.status < 400 and (response.status, response.getheader("Location"), response.read(65536))
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        connection.close()
+
+
+def _same_service(port):
+    """`localhost` leva ao que atende em `[::1]`: só ele atende, ou os dois respondem igual."""
+    six = _answer("::1", port)
+    if six is None:
+        return False
+    four = _answer("127.0.0.1", port)
+    return four is None or bool(six) and six == four
 
 
 def _file(raw, cwd, sent=False):
@@ -126,7 +208,9 @@ def _file(raw, cwd, sent=False):
         kind = TYPES.get(found.suffix.lower())
         if not kind and not sent:
             return None
-        fragment = fragment if kind == "tela" else ""
+        fragment = _clean(fragment) if kind == "tela" else ""
+        if _doubtful(fragment):
+            return None
         return dict(alvo="arquivo|%s|%s" % (os.path.normcase(found), fragment), tipo=kind or "link", fonte=str(found),
                     versao=str(changed))
     return None
@@ -144,6 +228,8 @@ def links(message, cwd, ports=(BOARD_PORT,)):
         except ValueError:  # endereço com porta ou colchete inválido
             continue
         if item:
+            if not found.get(item["alvo"], item).get("seis"):  # o mesmo alvo também veio como localhost
+                item.pop("seis", None)
             item["titulo"] = _title(title, item["fonte"]) or found.get(item["alvo"], {}).get("titulo")
             found[item["alvo"]] = item
     return found
@@ -199,22 +285,29 @@ def _opening(data):
 def _row(row):
     try:
         entry = json.loads(row)
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return entry if isinstance(entry, dict) else {}
 
 
 def _versioned(items):
-    """Alvos que o Git acompanha: citar o arquivo do projeto não é mostrar."""
+    """Alvos que o Git acompanha: citar o arquivo do projeto não é mostrar. O prazo é um só: o que não coube nele entra."""
     from .capture import _git
     found, folders = set(), {}
     for key, item in items.items():
         if key.startswith("arquivo|"):
             folder, name = os.path.split(item["fonte"])
             folders.setdefault(folder, {}).setdefault(os.path.normcase(name), []).append((key, name))
+    until = time.monotonic() + GIT_TIME
     for folder, names in folders.items():
-        done = _git(folder, "--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files", "-z", "--",
-                    *(same[0][1] for same in names.values()), timeout=6)
+        left = until - time.monotonic()
+        if left <= 0:
+            break
+        try:
+            done = _git(folder, "--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files", "-z", "--",
+                        *(same[0][1] for same in names.values()), timeout=left)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
         if not done.returncode:  # fora de um repositório, o Git recusa
             found.update(key for name in done.stdout.split("\0") for key, _ in names.get(os.path.normcase(name), ()))
     return found
@@ -261,6 +354,8 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
         return 0
     for key in _versioned(fresh):
         del fresh[key]
+    same = {port: _same_service(port) for port in {item["porta"] for item in fresh.values() if item.get("seis")}}
+    fresh = {key: item for key, item in fresh.items() if not item.pop("seis", False) or same[item["porta"]]}
     if not fresh:
         return 0
     when = datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")

@@ -11,7 +11,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -159,9 +161,114 @@ class RecordTest(Base):
                 self.assertIsNone(shown._file(raw, str(self.work)))
         self.assertEqual(shown.links("[x](http://ana:senha@localhost:4100/)", self.work), {})
 
+    def test_secret_in_a_local_address_never_reaches_the_disk(self):
+        secret = "segredo123"
+        self.file("a.html")
+        for tail, kept in (("lab?token=%s", "lab"), ("lab?tela=2&access_token=%s&x=a%%20b", "lab?tela=2&x=a%%20b"), ("#access_token=%s&x=1", "#x=1"),
+                           ("?api_key=%s", ""), ("?apiKey=%s", ""), ("?X-Amz-Signature=%s", ""), ("?sig=%s&tela=2", "?tela=2"),
+                           ("?client%%5Fsecret=%s", ""), ("cb?code=%s", "cb"), ("#/rota?senha=%s&aba=2", "#/rota?aba=2")):
+            with self.subTest(tail=tail):
+                shown.path().unlink(missing_ok=True)
+                address = "http://localhost:8888/" + tail % secret
+                self.assertEqual(self.show("[%s](%s) e %s" % (address[7:], address, address)), 1)
+                self.assertNotIn(secret, shown.path().read_text(encoding="utf-8"))
+                self.assertEqual((self.items()[0]["fonte"], self.items()[0]["titulo"]), ("http://localhost:8888/" + kept.replace("%%", "%"), None))
+        shown.path().unlink()
+        self.assertEqual(self.show("[tela](http://localhost:8888/?a[token]=%s)" % secret), 1)
+        self.assertEqual(self.items()[0]["fonte"], "http://localhost:8888/")
+        shown.path().unlink()
+        for tail in ("lab;token=" + secret, "?volta=%2Fcb%3Ftoken%3D" + secret, "?a=1;token=" + secret, "?x=eyJhbGciOiJIUzI1NiJ9.a.b",
+                     "entrar/9f86d081884c7d659a2f", "?9f86d081884c7d659a2f", "#id=Ab3-dEf5_Gh7iJk9LmN1"):  # na dúvida, nada
+            self.assertEqual(self.show("[x](http://localhost:8888/%s)" % tail), 0, tail)
+        self.assertFalse(shown.path().exists())
+        self.assertEqual(self.show("[tela](a.html#access_token=%s)" % secret), 1)
+        self.assertNotIn(secret, shown.path().read_text(encoding="utf-8"))
+
+    def test_ordinary_address_stays_as_written(self):
+        for tail in ("#/rota", "?tela=2", "p?v=2#menu", "?design=3&author=ana&q=a+b%20c", "#!/tela?aba=1", "painel-decisoes-versao-2-largura-1280",
+                     "?id=3f2b8c1e-aaaa-4bbb-8ccc-0123456789ab", "?vazio=&a"):
+            item, = shown.links("[x](http://localhost:4100/%s)" % tail, self.work).values()
+            self.assertEqual(item["fonte"], "http://localhost:4100/" + tail)
+
+    def test_git_has_one_deadline_and_the_item_stays(self):
+        for number in range(6):
+            self.file("p%d/a%d.html" % (number, number))
+        message = " ".join("[t%d](p%d/a%d.html)" % (n, n, n) for n in range(6))
+        given = []
+
+        def slow(folder, *args, timeout):
+            given.append(timeout)
+            time.sleep(timeout if len(given) == 2 else 0.1)
+            raise subprocess.TimeoutExpired("git", timeout)
+        with patch.object(shown, "GIT_TIME", 0.5), patch("tasks_runtime.capture._git", slow):
+            self.assertEqual(self.show(message), 6)
+        self.assertEqual(len(given), 2)
+        self.assertLessEqual(max(given), 0.5)
+        with patch("tasks_runtime.capture._git", side_effect=FileNotFoundError("git")):
+            self.assertEqual(self.show("[x](a.html)", cwd=self.file("q/a.html").parent), 1)
+
+    def test_mark_is_of_the_id_and_not_of_the_new_version(self):
+        path = self.file("a.html")
+        self.show("[tela](a.html)")
+        old = self.items()[0]["id"]
+        os.utime(path, ns=(1, 10**18))
+        self.show("[tela](a.html)")
+        with shown.lock() as target:  # o clique na versão antiga chegou depois da nova
+            shown.append(target, [dict(acao="tirar", id=old), dict(acao="visto", id=old)])
+        item, = shown_screen.visible(self.store, self.cfg)
+        self.assertNotEqual(item["id"], old)
+        self.assertIsNone(item.get("visto"))
+
+    def test_links_cost_follows_the_size_of_the_answer(self):
+        for piece in ("[", "[](", "[](<", "[a](b '", "[](a[]()", "[](a ", "](", "http://", "a=", "[x](http://localhost:1/?"):
+            with self.subTest(piece=piece):
+                text = piece * (200_000 // len(piece))
+                started = time.perf_counter()
+                list(shown.LINK.finditer(text)), shown.LINK.sub(" ", text), list(shown.BARE.finditer(text)), shown._doubtful(text), shown._clean(text)
+                self.assertLess(time.perf_counter() - started, 3)  # com custo quadrático, passaria de um minuto
+
+    def serve(self, host, body, port=0):
+        class Page(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+
+        class Service(HTTPServer):
+            address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+            allow_reuse_address = False
+        try:
+            service = Service((host, port), Page)
+        except OSError:
+            self.skipTest("sem [::1] neste computador")
+        threading.Thread(target=service.serve_forever, daemon=True).start()
+        self.addCleanup(service.server_close)
+        self.addCleanup(service.shutdown)
+        return service.server_address[1]
+
+    def test_ipv6_address_becomes_localhost_only_for_the_same_service(self):
+        only, same, other = (self.serve("::1", b"um") for _ in range(3))
+        self.serve("127.0.0.1", b"um", same), self.serve("127.0.0.1", b"dois", other)
+        with socket.socket() as closed:
+            closed.bind(("127.0.0.1", 0))
+            down = closed.getsockname()[1]
+            self.show(" ".join("[x](http://[::1]:%d/p?tela=2#/a)" % port for port in (only, same, other, down)))
+        self.assertEqual([item["fonte"] for item in self.items()], ["http://localhost:%d/p?tela=2#/a" % port for port in (only, same)])
+        self.assertNotIn("seis", shown.path().read_text(encoding="utf-8"))
+        self.assertEqual(self.show("http://[::1]:%d/q e http://localhost:%d/q" % (other, other)), 1)  # localhost veio escrito
+
     def test_damaged_line_and_concurrent_writes(self):
         shown.path().parent.mkdir(parents=True)
-        shown.path().write_text('[1]\n"x"\n{"id":"a","alvo":1}\n{"id": "cortad', encoding="utf-8")
+        good = dict(id="a", alvo="pagina|1", tipo="tela", fonte="http://localhost:1/", hora="2026-01-01T10:00:00-03:00", porta=1)
+        bad = [dict(good, **change) for change in (dict(agente="Horta"), dict(agente=dict(nome=[1])), dict(card=[1]), dict(titulo=3),
+                                                   dict(porta="1"), dict(referencia={}), dict(chat="\ud800"), dict(hora=1))]
+        shown.path().write_text("\n".join(['[1]', '"x"', '{"id":"a","alvo":1}', "[" * 200_000, '{"a":' * 200_000, '{"acao":"tirar","id":[1]}',
+                                           *map(json.dumps, bad), '{"id": "cortad']), encoding="utf-8")
+        self.assertEqual(shown_screen.overview(self.store, self.cfg), dict(entregas=[]))
+        self.assertEqual(shown._row(b"[" * 200_000), {})
         names = [self.file("t%d.html" % number).name for number in range(8)]
         path = self.transcript()
         with patch.object(shown, "_who", lambda *_: (COORDINATOR, None, None)):
@@ -209,6 +316,18 @@ class HookTest(Base):
         shown.path().mkdir()  # não dá para gravar
         done = self.stop("[A tela](a.html)")
         self.assertEqual((done.returncode, done.stdout.strip(), done.stderr), (0, "{}", ""))
+
+    def test_recorded_only_after_the_answer_is_delivered(self):
+        import io
+        import yabook_hook as hook
+        order, output = [], io.StringIO()
+        event = dict(hook_event_name="Stop", session_id="sessao", last_assistant_message="oi", cwd=str(self.work))
+        with patch.object(hook, "run", lambda _: {}), patch.object(hook, "record_stats", lambda *_, **__: None), \
+                patch.object(hook, "tasks_capture", lambda name, *_: order.append((name, output.getvalue().strip()))), \
+                patch.object(sys, "stdout", output):
+            hook.main([], io.StringIO(json.dumps(event)))
+            hook.main([], io.StringIO(json.dumps(dict(event, agent_id="sub"))))
+        self.assertEqual(order, [("shown", "{}")])
 
 
 class ScreenTest(Base):
@@ -418,6 +537,32 @@ class HiddenTest(ScreenTest):
         self.show("[Tela da loja](a.html)")
         self.assertEqual(len(self.listing()), 1)
 
+    def test_demand_and_project_of_the_card(self):
+        self.cfg["documentos_ocultos"] = ["Quitandex", "2468"]
+        tasks = Tasks(self.store, dict(machine="trabalho"))
+        tasks.add("issue", "Vitrine", nivel="epico", demanda="2468")
+        parent = self.store.view()[0]["data"]["id"]
+        tasks.add("issue", "Trocar a cor", projeto="quitandex")
+        other = next(task["data"]["id"] for task in self.store.view() if task["data"]["id"] != parent)
+        tasks.add("issue", "Trocar a letra", pai=parent)
+        child = next(task["data"]["id"] for task in self.store.view() if task["data"]["id"] not in (parent, other))
+        self.file("a.html")
+        for card in (parent, other, child):
+            shown.path().unlink(missing_ok=True)
+            self.assertEqual(self.show("[t](a.html)", card=card), 1)
+            self.assertEqual(self.listing(), [])
+
+    def test_open_address_follows_the_front_name_of_today(self):
+        self.file("a.html")
+        self.show("[tela](a.html)")
+        with shown.lock() as target:
+            shown.append(target, [dict(self.items()[0], referencia="$7@casa")])
+        address = self.listing()[0]["arquivo"]
+        self.assertEqual(self.request(address, X_YABook_Token="")[0], 200)
+        with patch("tasks_runtime.fronts.identities", lambda _: ({"$7@casa": dict(nome="Loja Quitandex", cor="azul")}, {})):
+            self.assertEqual(self.listing(), [])
+            self.assertEqual(self.request(address, X_YABook_Token="")[0], 404)
+
     def test_without_the_part_that_compares_nothing_appears(self):
         self.file("a.html")
         self.show("[tela](a.html)")
@@ -498,6 +643,11 @@ class ProjectTest(Base):
         change = lambda **fields: editing.save(self.store, self.cfg, dict(tarefas=[dict(id=card["data"]["id"], revision=card["revision"], campos=fields)]))
         with self.assertRaisesRegex(ValueError, "código de projeto da empresa"):
             change(projeto="yabook")
+        for name in ("YABook", " ya-book "):
+            with self.assertRaisesRegex(ValueError, "número da demanda da empresa"):
+                tasks.add("issue", "Trocar a letra", demanda=name)
+            with self.assertRaisesRegex(ValueError, "número da demanda da empresa"):
+                change(demanda=name)
         path = self.store.path(card["data"]["id"])  # gravado antes da regra: o resto do card continua editável
         path.write_text(path.read_text(encoding="utf-8").replace("2468", "YABook"), encoding="utf-8")
         card = self.store.get(card["data"]["id"])

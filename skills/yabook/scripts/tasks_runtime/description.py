@@ -33,6 +33,8 @@ def validate_title(data, previous=None, *, location=""):
     project = data.get("projeto")  # "YABook" ali viraria nome da empresa e sumiria das telas; o card antigo ainda pode ser editado
     if project != previous.get("projeto") and re.sub(r"[\W_]+", "", str(project or "")).casefold() == "yabook":
         raise ValueError((location + "." if location else "") + "projeto: use só para código de projeto da empresa; o YABook não entra aqui")
+    if data.get("demanda") != previous.get("demanda") and re.sub(r"[\W_]+", "", str(data.get("demanda") or "")).casefold() == "yabook":
+        raise ValueError((location + "." if location else "") + "demanda: use só para o número da demanda da empresa; o YABook não entra aqui")
     title = data.get("titulo")
     demand = str(data.get("demanda") or "")
     if title == previous.get("titulo") and data.get("demanda") == previous.get("demanda"):
