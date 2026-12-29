@@ -35,33 +35,51 @@ def command(prompt):
     return words[2].strip() if len(words) > 2 else ""
 
 
+def _key(name):
+    """A chave da frente, o mesmo slug do nome do arquivo (`fronts._plain`): "Docs Web" e "docs-web" são a mesma."""
+    from .store import slug
+    return slug(str(name).lstrip("+"), limit=60)
+
+
 def _named(rest, names):
-    """O nome de frente mais longo com que `rest` (o texto depois do `+`) começa, sem acento nem maiúscula."""
-    plain, found = _plain(rest), None
-    for name in names:
-        wanted = _plain(str(name).lstrip("+"))
-        if wanted and plain.startswith(wanted) and not plain[len(wanted):len(wanted) + 1].isalnum() \
-                and (found is None or len(wanted) > len(_plain(found.lstrip("+")))):
-            found = "+" + str(name).lstrip("+")
-    return found
+    """A frente cadastrada com o nome mais longo com que `rest` (o texto depois do `+`) começa, pela chave do arquivo.
+
+    `names`: nomes, ou pares (nome ou id, nome atual); devolve o nome atual com `+`."""
+    words, found = str(rest).split(), None
+    pairs = [(item, item) if isinstance(item, str) else tuple(item) for item in names]
+    for size in range(min(len(words), 6), 0, -1):
+        key = _key(" ".join(words[:size]).rstrip(".,;:!?"))
+        if found := next((shown for name, shown in pairs if _key(name) == key), None):
+            return "+" + str(found).lstrip("+")
+    return None
+
+
+def _fronts_said(text, names):
+    """As frentes ditas, sem repetir: cada `+` vira uma cadastrada ou o token até o espaço; "+2 dias" não é frente."""
+    said = []
+    for mark in re.finditer(r"(?<![\w+])\+(?=\w)", text):
+        front = _named(text[mark.end():], names) or re.match(r"\+[^\s.,;:!?]+", text[mark.start():]).group()
+        if front[1:2].isdigit() and not _named(text[mark.end():], names):
+            continue
+        if _key(front) not in {_key(item) for item in said}:
+            said.append(front)
+    return said
 
 
 def role(text, names=()):
     """(cargo, frente dita) de um texto, como ("desenhista", "+X"), ("desenvolvedor", None) ou ("coordenador", "+X").
 
-    `names`: os nomes de frente cadastrados. Depois do `+` vale o mais longo deles, para "+Fluxo Git" não virar "+Fluxo";
-    sem nenhum, o token até o espaço. A pontuação do fim sai: "coordenador do +Vendas, depois revise" dá "+Vendas".
-    Duas frentes no pedido são recusadas."""
+    `names`: as frentes cadastradas. Depois do `+` vale a de nome mais longo, comparada pela chave do arquivo, para
+    "+Fluxo Git" não virar "+Fluxo" nem "+Docs-Web" virar "+Docs"; sem nenhuma, o token até o espaço. A pontuação do fim
+    sai: "coordenador do +Vendas, depois revise" dá "+Vendas". Duas frentes diferentes no pedido são recusadas."""
     text = str(text or "")
-    marks = list(re.finditer(r"(?<![\w+])\+(?=\w)", text))
-    if len(marks) > 1:
-        raise ValueError("O pedido cita %d frentes; diga uma só, como \"coordenador do +X\"" % len(marks))
-    token = marks[0] if marks else None
+    said = _fronts_said(text, names)
+    if len(said) > 1:
+        raise ValueError("O pedido cita %d frentes; diga uma só, como \"coordenador do +X\"" % len(said))
+    token = re.search(r"(?<![\w+])\+(?=\w)", text)
     base = _plain(text[:token.start()] if token else text).strip(" .,;:!?")
     base = re.sub(r"\s+(?:d[oa]|de)$", "", base)
-    front = None
-    if token:
-        front = _named(text[token.end():], names) or re.match(r"\+[^\s.,;:!?]+", text[token.start():]).group()
+    front = said[0] if said else None
     if base in ("desenhista", "desenhista de telas", "desenhista de tela", "desenhista de interface"):
         return "desenhista", front
     if base in ("desenvolvedor", "desenvolvedora", "dev"):
@@ -72,9 +90,10 @@ def role(text, names=()):
 
 
 def front_names(store):
-    """Nomes de frente, os atuais e os antigos, para achar o dito no pedido."""
+    """(nome, id ou nome antigo; nome atual) de cada frente, para achar a dita no pedido."""
     from . import fronts
-    return [name for item in fronts.listing(store) for name in (item["nome"], *item.get("nomes_antigos", []))]
+    return [(name, item["nome"]) for item in fronts.listing(store)
+            for name in (item["nome"], item["id"], *item.get("nomes_antigos", []))]
 
 
 def unknown(text):
@@ -175,7 +194,9 @@ def coordinate(store, data, name, when=None, title=None, machine=None):
         raise ValueError("A frente %s não existe. Para criar: task frente definir %s --agente '%s' --cuida \"<assuntos>\""
                          % (name, name, agents.reference(data))) from None
     ref = agents.reference(data)
-    if item["agente"] == ref:
+    if item["agente"] == ref:  # já é o dono: a ficha vai na resposta, e a pendente não volta
+        if data.pop(PENDING, None):
+            data = agents.save(store, data)
         return data, item, False
     if item["agente"]:
         raise ValueError("A frente %s já tem coordenador, %s. Para trocar, quem decide roda: task frente definir %s --agente '%s'"

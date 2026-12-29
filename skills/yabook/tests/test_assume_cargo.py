@@ -147,6 +147,34 @@ class AssumeTest(Base):
         self.assertIn("Papel deste chat: Coordenador da frente +Painel Web.", text)
         self.assertIn("diga uma só", self.say("c-novo", "YABook assume desenvolvedor do +Vendas e +Compras"))
 
+    def test_hyphen_old_name_and_file_id_find_the_front(self):
+        fronts.define(self.store, "+Docs")
+        names = [("+Docs", "+Docs")]
+        self.assertEqual(team.role("coordenador do +Docs-Web", names), ("coordenador", "+Docs-Web"))
+        fronts.define(self.store, "+Docs Web")
+        names = team.front_names(self.store)
+        self.assertEqual(team.role("coordenador do +Docs-Web", names), ("coordenador", "+Docs Web"))
+        self.assertEqual(team.role("coordenador do +docs-web.", names), ("coordenador", "+Docs Web"))
+        fronts.rename(self.store, "+Vendas", "+Comercial")
+        names = team.front_names(self.store)
+        self.assertEqual(team.role("desenvolvedor do +Vendas", names), ("desenvolvedor", "+Comercial"))
+        self.assertIn("Papel deste chat: Desenvolvedor da frente +Comercial.", self.say("c-dev", "YABook assume desenvolvedor do +Vendas"))
+
+    def test_only_different_fronts_count(self):
+        names = team.front_names(self.store)
+        self.assertEqual(team.role("desenvolvedor do +Vendas, prazo +2 dias", names), ("desenvolvedor", "+Vendas"))
+        self.assertEqual(team.role("desenvolvedor do +Vendas e +vendas", names), ("desenvolvedor", "+Vendas"))
+        with self.assertRaisesRegex(ValueError, "cita 2 frentes"):
+            team.role("desenvolvedor do +Vendas e +Compras", names)
+
+    def test_owner_repeating_coordinator_clears_the_pending_sheet(self):
+        self.owner[team.PENDING] = True
+        agents.save(self.store, self.owner)
+        text = self.say("c-dono", "YABook assume coordenador do +Vendas")
+        self.assertIn("nada mudou", text)
+        self.assertNotIn(team.PENDING, self.saved(self.owner))
+        self.assertEqual(fronts.find(self.store, "+Vendas")["agente"], agents.reference(self.owner))
+
     def test_chat_title_reads_only_this_machine(self):
         folder = self.home / ".claude" / "projects" / "proj"
         folder.mkdir(parents=True)
