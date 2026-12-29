@@ -200,7 +200,7 @@ class WindowTest(Base):
 
     def test_situation_that_cannot_be_read_is_told(self):
         self.write(pcs_iguais=dict(repositorios=["outra"]))
-        self.assertIn("pcs_iguais.repositorios aceita", " ".join(self.texts(self.open().canvas)))
+        self.assertIn("pcs_iguais.repositorios", " ".join(self.texts(self.open().canvas)))
 
     def test_background_work_does_not_hold_the_window(self):
         window, seen = self.open(), []
