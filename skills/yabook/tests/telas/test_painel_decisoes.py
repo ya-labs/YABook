@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import CHATS, Exemplo
+from tasks_runtime import agents, fronts
 from navegador import Navegador, encontrar
 from tasks_runtime.decision_alert import Watch
 
@@ -233,6 +234,11 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.esperar("window.copiado", "a cópia")
         self.assertEqual(self.web.js("window.copiado"), "Recomendo publicar a nova.")
 
+    def da_equipe(self, chat):
+        """O chat passa a ser de um coordenador: o avulso fica em "Outros chats"."""
+        agente = agents.create(self.base.base, "claude", "casa", CHATS[chat], self.base.id["frete"])
+        fronts.define(self.base.base, "+Loja", agent=agents.reference(agente))
+
     def falar(self, *falas):
         agora = datetime.datetime.now().astimezone()
         with (self.base.casa / ".claude/projects/exemplo" / (CHATS["duvida"] + ".jsonl")).open("a", encoding="utf-8") as saida:
@@ -245,6 +251,7 @@ class PainelDecisoesTest(unittest.TestCase):
         """O chat faz a pergunta e o painel, sem nada inventado, mostra o cartão dela."""
         dela = "app.decisoes.itens.find((item) => item.chat?.conversa === '%s')" % CHATS["duvida"]
         self.web.abrir("about:blank")
+        self.da_equipe("duvida")
         self.falar(("user", "Prepare a versão"), ("assistant", texto))
         guardadas = self.base.servidor.RequestHandlerClass.board.screens
         vigia = self.base.servidor.decisions = Watch(self.base.base, dict(self.base.cfg, avisar_decisoes=False), self.base.url, changed=lambda: guardadas.drop("decisoes"))
@@ -296,6 +303,7 @@ class PainelDecisoesTest(unittest.TestCase):
     def test_pergunta_pela_ferramenta_nao_e_falha(self):
         """Com o servidor de verdade: o agente perguntou no meio da rodada, e a resposta inteira ainda não existe."""
         self.web.abrir("about:blank")
+        self.da_equipe("pedido")
         self.web.abrir(self.base.url)
         self.web.ver("Trocar a vitrine")
         dela = "app.decisoes?.itens.find((item) => item.chat?.conversa === '%s')" % CHATS["pedido"]

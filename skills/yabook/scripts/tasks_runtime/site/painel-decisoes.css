@@ -50,6 +50,12 @@
 .nv-rec .dc-item > .dc-rec { grid-row: 3; margin-top: 4px; opacity: 1; color: var(--t2); font-size: 13.5px; font-weight: 400 !important; line-height: 19px; }
 .sobra-um .dc-item:last-child { grid-column: 1 / -1; }
 
+/* No fim da lista, os chats que não são de coordenador nem de desenvolvedor de frente. */
+.dc-nenhuma { grid-column: 1 / -1; padding: 14px 12px; border: 1px solid var(--tema-plano-fio); border-radius: 12px; background: var(--tema-plano); font-weight: 600 !important; }
+.dc .dc-outros { display: flex; grid-column: 1 / -1; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border-radius: 9px; color: var(--t2); font-size: 13px; }
+.dc .dc-outros:hover { background: var(--tom); color: var(--texto); }
+.dc-outros b { color: var(--t3); font-weight: 500 !important; font-variant-numeric: tabular-nums; } .dc-outros .dc-i { margin-left: auto; } .dc-outros[aria-expanded="true"] svg { rotate: 180deg; }
+
 /* Uma aberta: ocupa o painel inteiro. */
 .dc-uma { z-index: 2; display: flex; flex-direction: column; background: var(--chao); }
 .dc:is(.med, .amp) { --px: 23px; }
