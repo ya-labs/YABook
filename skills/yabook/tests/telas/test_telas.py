@@ -293,6 +293,33 @@ class TelasTest(unittest.TestCase):
             self.assertGreater(vistos, 8, "o Tab anda pelos cards")
             self.assertEqual(fora, [], "largura %d" % largura)
 
+    def test_o_esmaecido_do_quadro_nao_passa_para_os_cards(self):
+        self.estreitar()
+        self.assertEqual(self.web.js("""[getComputedStyle(document.querySelector('.quadro')).getPropertyValue('--esm-d'),
+            getComputedStyle(document.querySelector('.quadro .card')).getPropertyValue('--esm-d')]"""), ["56px", "0px"])
+
+    def test_o_x_do_filtro_ativo_se_le_em_todas_as_paletas(self):
+        self.web.clicar("#alternar-filtros")
+        self.web.escolher("select[aria-label=Prioridade]", "P2")
+        self.web.escrever("input[name=nome]", "Urgentes")
+        self.web.tecla("Enter")
+        self.web.esperar("document.querySelector('.filtro-salvo.ativo')", "o filtro salvo e ativo")
+        baixos = self.web.js("""(async () => {
+            const tela = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+            const pintar = (cores) => { for (const cor of ['#fff', ...cores]) { tela.fillStyle = cor; tela.fillRect(0, 0, 1, 1); } return [...tela.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+            const luz = (p) => [.2126, .7152, .0722].reduce((s, peso, i) => { const v = p[i] / 255; return s + peso * (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); }, 0);
+            const ruins = [];
+            for (const [paleta] of PALETTES) for (const tema of ['light', 'dark']) {
+              document.documentElement.dataset.palette = paleta; document.documentElement.dataset.theme = tema;
+              await new Promise((r) => setTimeout(r, 250));
+              const x = document.querySelector('.filtro-salvo.ativo .filtro-salvo-excluir'), fundos = [];
+              for (let n = x; n; n = n.parentElement) fundos.unshift(getComputedStyle(n).backgroundColor);
+              const [a, b] = [luz(pintar([...fundos, getComputedStyle(x).color])), luz(pintar(fundos))].sort((m, n) => n - m);
+              if ((a + .05) / (b + .05) < 4.5) ruins.push([paleta, tema, ((a + .05) / (b + .05)).toFixed(2)]);
+            }
+            return ruins; })()""")
+        self.assertEqual(baixos, [])
+
     def test_o_foco_devolvido_pelo_codigo_nao_rola_o_quadro_nem_a_coluna(self):
         self.web.tamanho(900, 340)
         posicao = """(() => { const q = document.querySelector('.quadro'), c = document.querySelector('.coluna[data-coluna="%s"] .itens');

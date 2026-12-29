@@ -159,8 +159,9 @@ class PaineisTest(unittest.TestCase):
             with self.subTest(trilho=com):
                 self.web.js("localStorage.removeItem('yabook.mesa')")
                 self.recarregar()
-                if com:
-                    self.web.js(TRILHO)
+                if not com:  # por folha de estilo: o Quadro recoloca o trilho a cada desenho
+                    self.web.js("document.head.insertAdjacentHTML('beforeend', '<style>.borda-aviso { display: none !important }</style>')")
+                self.assertEqual(self.web.js("[...document.querySelectorAll('.borda-aviso')].some((n) => n.offsetHeight > 0)"), com)
                 self.web.clicar(".pn-atalho")
                 filtros = "document.querySelector('.barra-filtro').getBoundingClientRect().bottom"
                 _, y, _, a = self.caixa()
@@ -183,6 +184,17 @@ class PaineisTest(unittest.TestCase):
         x, y, l, a = self.caixa()
         outro = self.caixa("decisoes")
         self.assertTrue(outro[0] + outro[2] <= x or x + l <= outro[0], "um cobre o outro")
+
+    def test_sem_trilho_em_tela_larga_a_altura_do_painel_nao_muda(self):
+        fundo = "document.getElementById('pn-agentes').getBoundingClientRect().bottom"
+        self.web.tamanho(1920, 1080)
+        self.web.js("localStorage.removeItem('yabook.mesa')")
+        self.recarregar()
+        self.web.clicar(".pn-atalho")
+        antes = self.web.js(fundo)
+        self.web.js("document.querySelectorAll('.borda-aviso').forEach((n) => n.remove())")
+        time.sleep(0.5)
+        self.assertAlmostEqual(self.web.js(fundo), antes, delta=1)
 
     def test_painel_levado_para_cima_do_trilho_fica_onde_a_pessoa_deixou(self):
         self.web.tamanho(1366, 630)

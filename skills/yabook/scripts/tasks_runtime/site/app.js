@@ -4575,6 +4575,7 @@ let boardEdgeHandle;
 function boardEdge(board) {
   const GAP = 28, FADE = 56, READABLE = 140, SEGMENT = 100;
   const content = board.parentElement;
+  content.classList.add("borda");  // antes de qualquer leitura: depois, o estilo de todos os cards seria calculado duas vezes
   const covers = (side) => parseFloat(getComputedStyle(content).getPropertyValue("--cobre-" + side)) || 0;
   // Leva a coluna para a primeira posição legível.
   const go = (column) => {
@@ -4601,7 +4602,6 @@ function boardEdge(board) {
     [side, h("button", { class: "borda-ponta " + side, type: "button", onclick: () => next[side] && go(next[side]) })]));
   const track = h("div", { class: "borda-faixa" }, columns.map((column) => column.button));
   const nav = h("nav", { class: "borda-aviso", "aria-label": "Colunas do Quadro" }, ends.antes, track, ends.depois);
-  content.classList.add("borda");
   board.after(nav);
   // Arrastar o trilho rola como a barra de rolagem rolava; um clique sem arrasto vai para a coluna.
   let from = null, dragged = false;

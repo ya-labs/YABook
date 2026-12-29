@@ -1943,7 +1943,7 @@ button.metrica-nome { text-align: left; }
 .filtro-salvo:hover .filtro-salvo-aplicar { color: var(--tema-texto, var(--texto)); }
 .filtro-salvo.ativo { background: color-mix(in oklab, var(--tema-acento, var(--link)) 18%, transparent); }
 .filtro-salvo.ativo button { color: var(--tema-acento, var(--link)); }
-.filtro-salvo.ativo .filtro-salvo-excluir { color: var(--tema-texto-2); }
+.filtro-salvo.ativo .filtro-salvo-excluir { color: color-mix(in oklab, var(--tema-texto-2) 75%, var(--tema-texto)); }
 .filtro-salvo.ativo .filtro-salvo-excluir:hover { color: var(--tema-texto); }
 .salvar-filtro { display: flex; gap: 8px; grid-column: 1 / -1; padding-top: 6px; border-top: 1px solid var(--tema-linha, var(--borda-suave)); }
 .salvar-filtro input { flex: 1; min-width: 0; min-height: 34px; padding: 0 10px; border: 1px solid var(--tema-linha-forte, var(--borda));
@@ -2843,6 +2843,9 @@ div.agt-membro { padding: 10px 14px !important; }
 
 /* Borda do Quadro: vai até a borda, esmaece só onde há mais e troca a barra de rolagem por um trilho de colunas.
    A folga lateral passa a ser dele, por dentro da rolagem, sem a calha de uma barra vertical que ele nunca tem. */
+/* Sem herança: mudar o esmaecido não pode recalcular o estilo de cada card. */
+@property --esm-e { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --esm-d { syntax: "<length>"; inherits: false; initial-value: 0px; }
 .conteudo.quadro-ativo.borda { display: flex; flex-direction: column; padding: 0 0 8px; scrollbar-gutter: auto; }
 .conteudo.borda > .quadro { flex: 1 1 0; min-height: 0; height: auto; scrollbar-width: none; scroll-padding-inline: 56px;
   padding: 0 calc(28px + var(--cobre-dir, 0px)) 8px calc(28px + var(--cobre-esq, 0px));
