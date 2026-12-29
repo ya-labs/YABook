@@ -2733,7 +2733,12 @@ async function openChat(chat, button) {
   button.disabled = true;
   try {
     const result = await chatRequest("/api/conversas", { acao: "abrir", agente: chat.agente, conversa: chat.conversa });
-    if (result.modo === "link") location.href = result.url;
+    if (result.modo === "link") {  // clique, e não troca de endereço: é o clique que a aba do VS Code consegue repassar
+      const link = h("a", { href: result.url, hidden: true });
+      document.body.append(link);
+      link.click();
+      link.remove();
+    }
     else if (result.modo === "comando") {
       await copy(result.texto, button);
       announce("Comando copiado. Cole no terminal para continuar a conversa.");
