@@ -16,7 +16,7 @@ class PaineisFilesTest(unittest.TestCase):
         page = (server.SITE / "index.html").read_text(encoding="utf-8")
         asked = re.findall(r'<(?:script src|link rel="(?:stylesheet|icon)" href)="([^"]+)"', page)
         scripts = [name for name in asked if name.endswith(".js")]
-        self.assertEqual(scripts[:3], ["app.js", "paineis.js", "painel-decisoes.js"])
+        self.assertEqual(scripts[:4], ["app.js", "paineis.js", "painel-decisoes.js", "painel-mapa.js"])
         self.assertLessEqual(set(asked), set(server.SHELL))
 
     def test_the_single_page_carries_the_panels_inside(self):
