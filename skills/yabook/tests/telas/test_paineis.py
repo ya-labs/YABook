@@ -153,6 +153,17 @@ class PaineisTest(unittest.TestCase):
         self.web.js(trilho % ("false", "''"))
         self.web.esperar("Math.abs(%s - 580) <= 1" % fundo, "a altura com o trilho de volta")
 
+    def test_sem_trilho_em_tela_larga_a_altura_do_painel_nao_muda(self):
+        fundo = "document.getElementById('pn-agentes').getBoundingClientRect().bottom"
+        self.web.tamanho(1920, 1080)
+        self.web.js("localStorage.removeItem('yabook.mesa')")
+        self.recarregar()
+        self.web.clicar(".pn-atalho")
+        antes = self.web.js(fundo)
+        self.web.js("document.querySelectorAll('.borda-aviso').forEach((n) => n.remove())")
+        time.sleep(0.5)
+        self.assertAlmostEqual(self.web.js(fundo), antes, delta=1)
+
     def test_painel_levado_para_cima_do_trilho_fica_onde_a_pessoa_deixou(self):
         self.web.tamanho(1366, 630)
         self.web.js("localStorage.removeItem('yabook.mesa')")
