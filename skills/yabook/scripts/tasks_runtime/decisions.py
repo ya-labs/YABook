@@ -179,7 +179,7 @@ def _chat(path):
             continue
         message = item.get("message") if isinstance(item.get("message"), dict) else {}
         blocks = [block for block in message.get("content") or [] if isinstance(block, dict)]
-        if item.get("type") in ("user", "assistant") and not item.get("isMeta"):  # só vale se for a última mensagem
+        if item.get("type") in ("user", "assistant") and not item.get("isMeta") and rounds.automatic(item) != "aviso":  # só vale se for a última mensagem; reabrir o chat não conta
             stopped = item.get("timestamp") if item["type"] == "user" and _interrupted(message) else None
         if _opens(item):
             turn = item.get("timestamp")
@@ -191,7 +191,7 @@ def _chat(path):
                 asking = question.get("id")
                 found = dict(texto=_clip(_clean(conversations._question(question))), recomendacao="", ts=item.get("timestamp"))
             elif message.get("stop_reason") in ("end_turn", "stop_sequence"):
-                text = "\n\n".join(block["text"].strip() for block in blocks if block.get("type") == "text" and block.get("text"))
+                text = "\n\n".join(block["text"].strip() for block in blocks if block.get("type") == "text" and block.get("text") and isinstance(block["text"], str))
                 left = decision(text)
                 if text:  # o raciocínio da mesma resposta vem em outra linha, sem texto
                     found = dict(left, ts=item.get("timestamp"), de=turn) if left else None if FIELD.search(text) else found
