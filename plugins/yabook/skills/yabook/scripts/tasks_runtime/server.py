@@ -43,7 +43,7 @@ ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do qua
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
 PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js", "painel-mapa.css", "painel-mapa.js",
-          "documentos.css", "documentos.js", "testes.css", "testes.js", "equipe.css", "equipe.js")
+          "documentos.css", "documentos.js", "testes.css", "testes.js", "equipe.css", "equipe.js", "vscode.js")
 SHELL = ("index.html", "app.css", "app.js", *PANELS, "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
