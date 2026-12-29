@@ -2832,6 +2832,21 @@ div.agt-membro { padding: 10px 14px !important; }
 /* P1 ou P2 herdado é tracejado e sem fundo: o vencido ao lado perde o contorno e fica só em texto, para não passar na frente. */
 .card-enxuto .card-pe.alta-herdada > .card-prazo.vencida { padding: 0 2px; box-shadow: none; }
 
+/* Concluído: há quanto tempo no card e o período logo abaixo do nome da coluna. */
+.card-enxuto .card-pe .card-concluida { padding: 0 2px; color: var(--tema-texto-2); font-size: 12px; }
+.card-enxuto .card-pe .card-concluida .icone { color: inherit; }
+.card-enxuto .card-pe .card-concluida .icone svg { width: 12px; height: 12px; }
+.coluna-periodo { display: flex; flex: none; gap: 2px; min-height: 26px; margin: 0; padding: 0 8px 8px; color: var(--tema-texto-2); font-size: 12px; line-height: 26px; }
+p.coluna-periodo { padding-left: 14px; }
+.coluna-periodo button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: none;
+  color: inherit; font: inherit; line-height: 1; white-space: nowrap; cursor: pointer; }
+.coluna-periodo button span { font-variant-numeric: tabular-nums; }
+.coluna-periodo button:hover { background: var(--tema-hover); color: var(--tema-texto); }
+.coluna-periodo button[aria-pressed="true"] { background: var(--tema-card); color: var(--tema-texto); box-shadow: inset 0 0 0 1px var(--tema-linha); }
+.coluna-periodo button:focus-visible { outline: 2px solid var(--tema-marca); outline-offset: 1px; }
+.coluna-nada { display: grid; justify-items: center; gap: 10px; padding: 20px 8px; color: var(--tema-texto-2); font-size: 12.5px; text-align: center; }
+.coluna-nada p { margin: 0; }
+
 .escada { display: block; width: 18px; height: 12px; fill: currentColor; }
 .escada .vazio { opacity: .28; }
 
