@@ -42,7 +42,7 @@ STATE_SOURCES = (*(name + "/*" for name in WATCHED_DIRS), "frentes/planos/*", *W
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
-SHELL = ("index.html", "app.css", "app.js", "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
+SHELL = ("index.html", "app.css", "app.js", "paineis.css", "paineis.js", "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
 SCREENS = ("agentes", "agentes-esperas", "testes", "decisoes", "agentes-conversas", "agentes-entregas")  # telas caras: a última leitura sai na hora e a nova é feita por trás
@@ -509,6 +509,8 @@ class Board:
         html = html.replace('<link rel="stylesheet" href="app.css">', "<style>\n%s\n</style>" % css)
         html = html.replace('<script src="app.js" defer></script>',
                             "<script>window.YABOOK_SNAPSHOT = %s;</script>\n<script>\n%s\n</script>" % (payload, js))
+        html = html.replace('<link rel="stylesheet" href="paineis.css">', "<style>\n%s\n</style>" % (SITE / "paineis.css").read_text(encoding="utf-8"))
+        html = html.replace('<script src="paineis.js" defer></script>', "<script>\n%s\n</script>" % (SITE / "paineis.js").read_text(encoding="utf-8"))
         html = html.replace("{{TOKEN}}", "")
         icon = base64.b64encode((SITE / "icon.svg").read_bytes()).decode("ascii")
         html = html.replace('"icon.svg"', '"data:image/svg+xml;base64,%s"' % icon)
