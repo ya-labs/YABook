@@ -46,12 +46,25 @@ class CatalogoTest(unittest.TestCase):
         paused = found["Cliente YABook"]
         self.assertEqual((paused["estado"], paused["disponivel"]), ("pausado", False))
 
-    def test_planned_becomes_active_when_the_file_exists(self):
-        planned = self.by_name()["Desenhista de telas"]
-        self.assertEqual((planned["estado"], planned["disponivel"], planned["ajudante"]), ("previsto", False, True))
+    def test_designer_is_one_role_and_the_file_only_marks_the_helper(self):
+        found = self.by_name()
+        self.assertNotIn("Desenhista de telas", found)
+        designer = found["Desenhista"]
+        self.assertEqual((designer["icone"], designer["chat"], designer["categoria"], designer["estado"], designer["ajudante"]),
+                         ("\U0001F3A8", True, "fixo", "ativo", False))
         self.helper("desenhista-de-telas", "Desenha uma tela.", "Corpo.")
         found = role_sheet.catalogo(agents_dir=self.agents)
-        same = [item for item in found if item["cargo"] == "Desenhista de telas"]
+        same = [item for item in found if item["cargo"].startswith("Desenhista")]
+        self.assertEqual([item["cargo"] for item in same], ["Desenhista"])
+        self.assertEqual((same[0]["ajudante"], same[0]["chat"], same[0]["estado"]), (True, True, "ativo"))
+        self.assertEqual(same[0]["texto"], role_sheet.render(dict(papel="desenhista"))[0])
+
+    def test_planned_becomes_active_when_the_file_exists(self):
+        planned = ("assistente", "Assistente", "\U0001F916", "Ajuda.", "Ganho.")
+        with patch.object(role_sheet, "PLANNED", (planned,)):
+            self.assertEqual(self.by_name()["Assistente"]["estado"], "previsto")
+            self.helper("assistente", "Ajuda.", "Corpo.")
+            same = [item for item in role_sheet.catalogo(agents_dir=self.agents) if item["cargo"] == "Assistente"]
         self.assertEqual(len(same), 1)
         self.assertEqual((same[0]["estado"], same[0]["disponivel"], same[0]["texto"]), ("ativo", True, "Corpo."))
 
@@ -69,15 +82,22 @@ class CatalogoTest(unittest.TestCase):
         other.write_text("## Orquestrador\nOutro motivo.\n", encoding="utf-8")
         self.assertEqual(self.by_name(why=other)["Orquestrador"]["porque"], "Outro motivo.")
 
-    def test_size_limits(self):
+    def test_long_section_comes_whole_with_its_subheadings(self):
         why = self.root / "porque.md"
-        why.write_text("## Pesquisador\n" + "x" * (role_sheet.WHY_SIZE * 2), encoding="utf-8")
+        body = "Começo.\n\n### Decisões\n" + "x" * 3000 + "\nFim."
+        why.write_text("## Pesquisador\n" + body + "\n\n## Crítico\nOutro.\n", encoding="utf-8")
         self.helper("pesquisador", "Acha.", "Corpo.")
-        text = self.by_name(why=why)["Pesquisador"]["porque"]
-        self.assertEqual(len(text), role_sheet.WHY_SIZE)
-        self.assertTrue(text.endswith("…"))
+        found = self.by_name(why=why)
+        self.assertEqual(found["Pesquisador"]["porque"], body)
+        self.assertNotIn("decisoes", role_sheet.why_sections(why))  # ### não abre cargo novo
+
+    def test_file_over_the_limit_is_not_read(self):
+        why = self.root / "porque.md"
+        self.helper("pesquisador", "Acha.", "Corpo.")
         why.write_text("## Pesquisador\nCurto.\n" + "y" * role_sheet.LOCAL_SIZE, encoding="utf-8")
-        self.assertIsNone(self.by_name(why=why)["Pesquisador"]["porque"])  # arquivo grande não é lido
+        self.assertTrue(self.by_name(why=why)["Pesquisador"]["porque"].startswith("Curto."))  # o limite do papeis.md não vale aqui
+        why.write_text("## Pesquisador\nCurto.\n" + "y" * role_sheet.WHY_FILE_SIZE, encoding="utf-8")
+        self.assertIsNone(self.by_name(why=why)["Pesquisador"]["porque"])
 
     def test_frontmatter_strips_quotes_and_joins_blocks(self):
         meta, body = role_sheet.frontmatter(
