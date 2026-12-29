@@ -300,6 +300,8 @@ class PainelDecisoesTest(unittest.TestCase):
         self.assertEqual(self.web.js("document.querySelector('#edicao .aviso-decisoes').getAttribute('aria-label')"), "Notificar decisões novas neste PC")
 
     def test_sino_ja_comeca_desligado_para_quem_tem_isso_gravado(self):
+        self.sinos(self.LIGADO)  # a leitura do painel terminou: nada lê o arquivo enquanto ele é trocado
+        self.web.abrir("about:blank")
         texto = json.dumps(dict(tasks=dict(machine="casa", avisar_decisoes=False)))
         self.base.config.write_text(texto, encoding="utf-8")
         self.com_servidor()

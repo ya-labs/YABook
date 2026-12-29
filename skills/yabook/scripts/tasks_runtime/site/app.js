@@ -7339,7 +7339,7 @@ function shortcutIconLegend() {
   const views = menuOrder().map(name => [VIEWS[name].icone, VIEWS[name].titulo]);
   const actions = [
     ["busca", "Buscar"], ["filtro", "Filtros"], ["painel", "Abrir ou recolher a navegação"],
-    ["ajuda", "Atalhos e legenda"], ["sino", "Lembretes"], ["lista", "Lista completa de conversas"], ["editar", "Editar"], ["salvar", "Salvar"],
+    ["ajuda", "Atalhos e legenda"], ["sino", "Lembretes ou notificação de decisões"], ["sino-cortado", "Notificação de decisões desligada"], ["lista", "Lista completa de conversas"], ["editar", "Editar"], ["salvar", "Salvar"],
     ["desfazer", "Sair da edição ou descartar"], ["copiar", "Copiar"], ["check", "Aplicar ou confirmar"],
     ["campos", "Campos e metadados"], ["camadas", "Agrupamento ou rateio"], ["fixar", "Fixar ou soltar um documento"], ["alvo", "Saldo ou calibração"],
     ["laptop", "Máquina ou horas extras"], ["mais", "Outras informações"], ["fechar", "Fechar"],
