@@ -100,7 +100,7 @@ def _allowed(store, cfg):
     def allowed(item):
         if hidden(item):
             return False
-        # Nome anulado pelo filtro de segredo: um termo posto depois na lista não teria onde ser achado.
+        # Nome anulado pelo filtro de segredo, ou cortado: um termo posto depois na lista não teria onde ser achado.
         if item.get("semNome") and (cfg.get("documentos_ocultos") or company.hide and (listed or company.terms)):
             return False
         if not company.hide:

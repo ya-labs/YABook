@@ -234,7 +234,7 @@ class RecordTest(Base):
     def test_secret_name_in_disguise(self):
         for name in ("ToKeN", "KeY", "to%20ken", "to+ken", "to%00ken", "to%E2%80%8Bken", "%EF%BD%94%EF%BD%8F%EF%BD%8B%EF%BD%85%EF%BD%8E", "%2574oken",
                      "%25252574oken", "pw", "psw", "passphrase", "mfa", "magic", "invite", "convite", "SAMLResponse", "clave", "chaves", "c%C3%B3digo",
-                     "apikey", "user_key", "Sess%C3%A3o"):
+                     "apikey", "user_key", "Sess%C3%A3o", "pat", "cred", "creds", "signingkey", "signing_key", "key1", "code1", "pwd1", "apiKey2", "token3"):
             with self.subTest(name=name):
                 item, = shown.links("[x](http://localhost:4100/p?%s=abc&tela=2)" % name, self.work).values()
                 self.assertEqual(item["fonte"], "http://localhost:4100/p?tela=2")
@@ -245,16 +245,52 @@ class RecordTest(Base):
             self.assertEqual(shown.links("[x](http://localhost:4100/%s)" % tail, self.work), {}, tail)
 
     def test_ordinary_words_are_not_secrets(self):
-        for tail in ("?monkey=1&zipcode=2&keyboard=3&barcode=4&author_id=5", "monkey/1", "zipcode/2", "telas/chaveiro/3", "senha", "senha/", "#/monkey/2"):
+        for tail in ("?monkey=1&zipcode=2&keyboard=3&barcode=4&author_id=5", "monkey/1", "zipcode/2", "telas/chaveiro/3", "senha", "senha/", "#/monkey/2",
+                     "?path=1&credito=2&monkey1=3", "docs/tokens/cores", "design-tokens/cores.html", "docs/authentication/intro", "docs/tokens/cores-e-letras/",
+                     "#/docs/tokens/cores", "Tokens/espa%C3%A7amento/base"):
             item, = shown.links("[x](http://localhost:4100/%s)" % tail, self.work).values()
             self.assertEqual(item["fonte"], "http://localhost:4100/" + tail)
 
+    def test_documentation_folder_in_doubt_is_left_out(self):
+        for tail in ("docs/tokens/x8f3", "docs/tokens/cores/x8f3", "tokens/Cores", "tokens/qzxkvbwt", "tokens/abcdefghijklmnopqrstu", "tokens/cores_base",
+                     "authentication/confirm/x8f3", "token/cores", "auth/login", "access-tokens/cores", "reset-authentication/cores", "tokens/cores.json",
+                     "tokens/-", "tokens/cores--", "?volta=/tokens/cores%26b=x8", "#/tokens/x8f3"):
+            self.assertEqual(shown.links("[x](http://localhost:4100/%s)" % tail, self.work), {}, tail)
+
+    def test_term_after_the_cut_of_the_title(self):
+        self.file("a.html")
+        message = "[%s Quitandex](a.html)" % ("palavra " * 30).strip()
+        self.cfg = dict(machine="trabalho", documentos_ocultos=["Quitandex"])
+        self.assertEqual(self.show(message), 0)
+        self.assertFalse(shown.path().exists())
+        self.cfg = dict(machine="trabalho")
+        self.assertEqual(self.show(message), 1)
+        item, = shown_screen.visible(self.store, self.cfg)
+        self.assertEqual((len(item["titulo"]), item["semNome"]), (200, True))
+        self.assertNotIn("Quitandex", shown.path().read_text(encoding="utf-8"))
+        self.cfg["documentos_ocultos"] = ["Quitandex"]  # o termo entrou depois
+        self.assertEqual(shown_screen.visible(self.store, self.cfg), [])
+
+    def test_writing_waits_for_a_busy_file(self):
+        self.file("a.html")
+        tries, original = [], Path.open
+
+        def busy(path, mode="r", *args, **options):
+            if path.name == shown.NAME and mode == "a":
+                tries.append(mode)
+                if len(tries) < 3:
+                    raise PermissionError(13, "em uso")
+            return original(path, mode, *args, **options)
+        with patch.object(Path, "open", busy):
+            self.assertEqual(self.show("[Tela](a.html)"), 1)
+        self.assertEqual((len(tries), len(self.items())), (3, 1))
+
     def test_title_and_chat_name_pass_through_the_filter(self):
         self.file("a.html")
-        for text in ("Entrar com senha: abc", "Use ToKeN=abc", "Chave : abc"):
+        for text in ("Entrar com senha: hunter2x", "Use ToKeN=hunter2x", "Chave : hunter2x"):
             shown.path().unlink(missing_ok=True)
             self.assertEqual(self.show("[%s](a.html)" % text, title=text), 1)
-            self.assertNotIn("abc", shown.path().read_text(encoding="utf-8"))
+            self.assertNotIn("hunter2x", shown.path().read_text(encoding="utf-8"))
             self.assertEqual((self.items()[0]["titulo"], self.items()[0]["chat"]), (None, None))
             item, = shown_screen.overview(self.store, self.cfg)["entregas"]
             self.assertIsNone(item["chat"])
@@ -264,7 +300,7 @@ class RecordTest(Base):
 
     def test_term_in_a_voided_name(self):
         self.file("a.html"), self.file("b.html")
-        plain, secret = "[Tela](a.html)", "Quitandex, senha: abc"
+        plain, secret = "[Tela](a.html)", "Quitandex, senha: hunter2x"
         cases = ((dict(machine="trabalho", documentos_ocultos=["Quitandex"]), None), (dict(machine="casa"), ["Quitandex"]))
         for cfg, terms in cases:
             for message, title in (("[%s](a.html)" % secret, "Horta"), (plain, secret), ("[%s](a.html) %s" % (secret, plain), "Horta")):
@@ -277,19 +313,19 @@ class RecordTest(Base):
                     self.assertEqual(self.show(message, title=title), 1)  # ainda sem termo na lista
                     line = shown.path().read_text(encoding="utf-8")
                     self.assertTrue(self.items()[0]["semNome"])
-                    self.assertFalse(any(text in line for text in ("Quitandex", "abc", "anulados")))
+                    self.assertFalse(any(text in line for text in ("Quitandex", "hunter2x", "perdidos")))
                     entry, = shown_screen.overview(self.store, self.cfg)["entregas"]
                     self.assertNotIn("semNome", entry)
                     self.cfg, self.store.terms = cfg, terms  # a lista mudou depois
                     self.assertEqual(shown_screen.visible(self.store, self.cfg), [])
         shown.path().unlink()
         self.cfg, self.store.terms = dict(machine="trabalho", documentos_ocultos=["Outra"]), None
-        self.assertEqual(self.show("[Use senha: abc](a.html) [Tela](b.html)", files=[self.file("c.png")], caption="Quitandex token=abc"), 3)
+        self.assertEqual(self.show("[Use senha: hunter2x](a.html) [Tela](b.html)", files=[self.file("c.png")], caption="Quitandex token=hunter2x"), 3)
         self.assertEqual([item["titulo"] for item in shown_screen.visible(self.store, self.cfg)], ["Tela"])  # só o que não tem a marca
         self.assertNotIn("semNome", next(item for item in self.items() if item["titulo"] == "Tela"))
         shown.path().unlink()
         with patch.dict(sys.modules, {"tasks_runtime.shown_screen": None}):
-            self.assertEqual(self.show("[Use senha: abc](a.html) [Tela](b.html)"), 1)
+            self.assertEqual(self.show("[Use senha: hunter2x](a.html) [Tela](b.html)"), 1)
 
     def test_damaged_line_and_concurrent_writes(self):
         shown.path().parent.mkdir(parents=True)
@@ -424,6 +460,16 @@ class ScreenTest(Base):
         self.file("c.html")
         self.show("[tela](c.html)")
         self.assertIsNone(self.listing()[0]["agente"])
+
+    def test_busy_file_answers_with_an_error(self):
+        self.file("a.html")
+        self.show("[tela](a.html)")
+        item, = self.listing()
+        with patch.object(shown, "load", side_effect=PermissionError(13, "em uso", str(shown.path()))):
+            for status, _, data in (self.request("/api/mostras"), self.request(item["arquivo"], X_YABook_Token="")):
+                self.assertEqual((status, json.loads(data)), (503, dict(error="O registro do Mapa está em uso; tente de novo")))
+            self.assertEqual(self.request("/api/mostras", dict(acao="visto", id=item["id"]))[0], 500)
+        self.assertEqual(len(self.listing()), 1)
 
     def test_marks(self):
         path = self.file("a.html")
