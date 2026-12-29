@@ -107,7 +107,7 @@ def _role(item, uses, clean, hidden):
 
 def _name(role, names):
     """O nome do cargo gravado no agente ("desenhista") como o catálogo o escreve ("Desenhista de telas")."""
-    return names.get(role) or next((name for key, name in names.items() if key == slug(team.NAMES[role])), None) or role.capitalize()
+    return names.get(role) or next((name for key, name in names.items() if key == slug(team.NAMES[role])), None) or team.NAMES.get(role) or role.capitalize()
 
 
 def reading(store, cfg):
