@@ -15,5 +15,6 @@ P
 python3 -c "import json;json.dump({'yabook.scriptsDir':'$RAIZ/skills/yabook/scripts','yabook.python':'python3','workbench.startupEditor':'none','update.mode':'none','telemetry.telemetryLevel':'off','security.workspace.trust.enabled':False,'extensions.autoUpdate':False,'chat.disableAIFeatures':True},open('$R/perfil/User/settings.json','w'))"
 V=$(python3 apps/vscode/scripts/package.py --saida "$R/yabook.vsix"); "$CODE/bin/code" --user-data-dir "$R/perfil" --extensions-dir "$R/ext" --install-extension "$V" 2>&1 | tail -2
 "$CODE/bin/code" --version | head -2
+mkdir -p "$R/bin"; printf '#!/bin/sh\necho "$@" >> "%s/abriu"\n' "$R" > "$R/bin/xdg-open"; chmod +x "$R/bin/xdg-open"; export PATH="$R/bin:$PATH"
 NODE_PATH=/tmp/pw/node_modules timeout 600 node ensaio/aba.js; C=$?
 [ $C = 0 ] && [ ! -e "$R/falhou" ]
