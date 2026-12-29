@@ -762,7 +762,7 @@
     // As seções, na ordem escolhida e em até três colunas. O aberto pelo Trocar, ou sem linha própria, vem antes de todas.
     function secoes(leitura) {
       const m = modelo, existe = (chave) => m.todos.get(chave)?.shown;
-      if (ui.auto) ui.abertas = colunas > 1 ? m.trab.slice(0, colunas).map((entrada) => entrada.key) : [];
+      if (ui.auto) ui.abertas = colunas > 1 ? m.trab.filter((entrada) => !m.chefes.includes(entrada)).slice(0, colunas).map((entrada) => entrada.key) : [];
       const vistas = ui.abertas.filter(existe).slice(-colunas), trabalha = (chave) => m.todos.get(chave).working;
       const alto = vistas.filter((chave) => colunas > 1 || chave === ui.trocado || m.todos.get(chave).waits.length || !m.trab.concat(m.par).some((entrada) => entrada.key === chave));
       const inteiro = colunas > 1 && vistas.length === 1, emColunas = colunas > 1 && !inteiro && vistas.length > 0 && vistas.every(trabalha);

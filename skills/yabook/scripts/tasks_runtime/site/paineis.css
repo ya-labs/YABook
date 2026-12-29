@@ -1,11 +1,6 @@
 /* Painéis do Tasks (@1137): a moldura e a lista do painel Agentes. Só as cores do tema, que estão no app.css.
    O conteúdo segue a largura do painel, nunca a da janela. */
 .pn { --chao: light-dark(var(--tema-pagina), var(--tema-nav)); --fundo: var(--chao);
-  --plano: light-dark(color-mix(in oklab, var(--tema-acento) 13%, var(--tema-card)), oklch(from var(--tema-acento) .287 min(calc(c * .917), .066) h));
-  --acao: light-dark(var(--tema-acento), oklch(from var(--tema-acento) .556 min(calc(c * 1.667), .155) h));
-  --acao-toque: light-dark(var(--primario-hover), oklch(from var(--acao) calc(l + .049) c h));
-  --acao-texto: oklch(from var(--acao) 1 0 h);
-  --acao-fio: light-dark(transparent, oklch(from var(--acao) calc(l + .124) min(c, .13) h));
   container: painel / inline-size; position: fixed; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chao); color: var(--texto); font-size: 13.5px; line-height: 1.5; }
 .pn[hidden], .pn [hidden], .pn-zona[hidden], .pn-previa[hidden] { display: none !important; }
 .pn[data-onde="livre"] { border: 1px solid var(--tema-linha-forte); border-radius: 14px; box-shadow: var(--sombra-elevada); }
@@ -84,20 +79,20 @@
 .pn-troca button { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; padding: 10px 4px 6px; border: 1px solid transparent; border-radius: 9px; background: none; color: inherit; font: inherit; font-size: 12.5px; line-height: 1.3; text-align: center; overflow-wrap: anywhere; cursor: pointer; }
 .pn-troca button:hover { background: var(--tema-hover); }
 .pn-troca button[aria-checked="true"] { border-color: var(--tema-acento); background: var(--acento-suave); }
-.pn-troca button:focus-visible { outline: 2px solid var(--tema-acento); outline-offset: -2px; }
+.pn-troca button:focus-visible { outline: 2px solid var(--tema-marca); outline-offset: -2px; }
 
 /* ---------- Agentes ---------- */
 .ap { container: ap / inline-size; position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .ap :where(h3, h4, p, ol) { margin: 0; padding: 0; font-weight: 400; letter-spacing: normal; list-style: none; }
 .ap :where(button:not(.botao, .pn-bt)) { padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
-.ap :is(button, [tabindex]):focus-visible { outline: 2px solid var(--tema-acento); outline-offset: -2px; }
+.ap :is(button, [tabindex]):focus-visible { outline: 2px solid var(--tema-marca); outline-offset: -2px; }
 .ap .botao:focus-visible { outline-color: var(--texto); outline-offset: 1px; }
 .ap-rola:focus { outline: none; }
 .ap :is(b, span, p) { overflow-wrap: anywhere; }
 .ap small { color: var(--tema-texto-2); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .pn .botao { border-radius: 9px; text-decoration: none; }
-.pn .botao.primario { background: var(--acao); box-shadow: inset 0 0 0 1px var(--acao-fio); color: var(--acao-texto); font-weight: 600; }
-.pn .botao.primario:hover { background: var(--acao-toque); }
+.pn .botao.primario { background: var(--tema-plano-acao); box-shadow: inset 0 0 0 1px var(--tema-plano-acao-fio, transparent); color: var(--tema-plano-acao-texto); font-weight: 600; }
+.pn .botao.primario:hover { background: var(--tema-plano-acao-hover); }
 .ap-seta { flex: none; width: 6px; height: 6px; margin: 0 4px; border: solid var(--tema-texto-2); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
 .ap [aria-expanded="true"] > .ap-seta { transform: rotate(45deg); }
 .ap-nota { padding: 4px 8px; color: var(--tema-texto-2); }
@@ -200,8 +195,8 @@
 .ap-pre.longe .ap-nomes { display: block; }
 .ap .ap-pre.longe .ap-sec > button { min-height: 40px; }
 .ap-espera { border-radius: 12px; }
-.ap-espera.aberta { background: var(--plano); --fundo: var(--plano); }
-.ap .ap-espera.aberta > button:hover { background: none; --fundo: var(--plano); }
+.ap-espera.aberta { background: var(--tema-plano); --fundo: var(--tema-plano); }
+.ap .ap-espera.aberta > button:hover { background: none; --fundo: var(--tema-plano); }
 .ap-espera.aberta :is(small, .ap-nota) { color: var(--texto); }
 .ap-curta { display: -webkit-box; overflow: hidden; color: var(--tema-texto-2); line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .ap-resposta { padding: 2px 12px 12px; }
@@ -212,12 +207,12 @@
 .ap-pe .botao { min-height: 34px; padding: 0 14px; }
 .ap-pe .botao.discreto { border-color: transparent; background: transparent; box-shadow: none; color: var(--texto); }
 
-.ap-parados { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 2px 4px; }
+.ap-parados { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 2px 4px; }
 .ap-parados > .ap-aberto { grid-column: 1 / -1; }
 .ap .ap-parado { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 40px; padding: 4px 6px; border-radius: 9px; line-height: 1.3; }
 .ap .ap-outro { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 4px 8px; border-radius: 9px; }
 .ap :is(.ap-parado, .ap-outro, .ap-conversa):hover, .ap button.ap-orq:hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
-.ap .ap-inter { display: block; color: light-dark(color-mix(in oklab, rgb(var(--c-orange)) 55%, var(--tema-texto)), rgb(var(--c-orange))); line-height: 1.3; }
+.ap .ap-inter { display: block; color: light-dark(color-mix(in oklab, rgb(var(--c-orange)) 55%, var(--tema-texto)), rgb(var(--c-orange))); line-height: 1.3; overflow-wrap: normal; }
 .ap .ap-conversa { display: grid; width: 100%; padding: 6px 8px; border-radius: 9px; }
 .ap-par { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; } .ap-par b { font-weight: 500; } .ap-par .seta svg { width: 12px; height: 12px; }
 .ap-orqs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 6px; }
@@ -240,7 +235,7 @@
 .ap-renova { display: none; }
 :is(.ap-contas.aberto, .critico) .ap-renova { display: block; flex-basis: 100%; }
 @container ap (min-width: 690px) { .ap-conta { grid-template-columns: 90px minmax(0, 1fr) minmax(0, 1fr); gap: 0 28px; } .ap-contas .ap-janela .ap-renova { display: inline; flex-basis: auto; } }
-.ap-janela.alerta { --aviso: rgb(var(--c-orange)); } .ap-janela.critico { --aviso: rgb(var(--c-red)); }
+.ap-janela.alerta { --aviso: rgb(var(--c-atencao)); } .ap-janela.critico { --aviso: rgb(var(--c-red)); }
 .ap-janela:is(.alerta, .critico) .agt-barra i { background: light-dark(color-mix(in oklab, var(--aviso) 80%, var(--tema-texto)), var(--aviso)); }
 .ap-janela:is(.alerta, .critico) b { color: light-dark(color-mix(in oklab, var(--aviso) 58%, var(--tema-texto)), color-mix(in oklab, var(--aviso) 82%, var(--tema-texto))); }
 .ap-perigo { display: inline-flex; } .ap-perigo svg { width: 12px; height: 12px; stroke-width: 2; }
