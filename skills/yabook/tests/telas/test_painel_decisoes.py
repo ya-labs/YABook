@@ -109,6 +109,29 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.js("Paineis.mesa.fechar('decisoes'); Paineis.mesa.abrir('decisoes')")
         self.web.esperar("document.querySelectorAll('.dc-item').length === 5", "a lista aparecer")
 
+    def test_na_janela_propria_copia_la_le_a_novidade_e_abre_o_chat_pela_aba(self):
+        self.addCleanup(self.web.js, "documentPictureInPicture?.window?.close()")
+        self.web.clicar("#pn-decisoes [data-mais]")
+        self.web.clicar("#pn-decisoes .pn-menu button", "Abrir em janela própria")
+        self.web.esperar("documentPictureInPicture.window?.document.getElementById('pn-decisoes')", "o painel ir para a janela")
+        janela = self.web.janela()
+        self.addCleanup(janela.fechar)
+        janela.esperar("document.querySelectorAll('.dc-item').length === 5", "a lista chegar")
+        # Copiar é da janela que está com a pessoa: a da aba, sem foco, o navegador recusa.
+        janela.js("""Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (texto) => { window.copiado = texto; } } })""")
+        janela.clicar(".dc-item[data-chave=cor] .dc-bt")
+        janela.ver("Copiada", ".dc-item[data-chave=cor]")
+        self.assertEqual(janela.js("window.copiado"), "Sim, no tom claro.")
+        self.assertIsNone(self.web.js("window.copiado"))
+        self.web.esperar("window.abertos.length === 1", "a aba abrir o chat")
+        self.assertEqual(self.web.js("window.abertos"), ["claude://exemplo/cor"])
+        self.web.js("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })")
+        self.addCleanup(self.web.js, "delete document.hidden")
+        janela._mouse("mouseMoved", 5, 5)
+        janela.js("document.activeElement.blur()")
+        self.web.js("window.reler(window.lidas.filter((item) => item.chave !== 'muda'))")
+        janela.esperar("document.querySelectorAll('.dc-item').length === 4", "a leitura nova aparecer")
+
     # Lista
     def test_ordem_contagem_e_uma_entrada_por_coordenador(self):
         self.assertEqual(self.web.js(NOMES), ["Rotinas até amanhã", "Docs 3 dias", "Tasks 1 dia +1", "Design 5 h", "IA Pede permissão"])

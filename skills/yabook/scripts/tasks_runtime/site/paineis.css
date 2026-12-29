@@ -280,3 +280,16 @@
 
 /* O app.css obriga 400 em tudo: o peso do título da seção precisa valer também no botão dentro dele. */
 .ap .ap-sec > button { font-weight: 500 !important; }
+
+/* Janela própria: os painéis enchem a janela, um embaixo do outro; com largura, lado a lado. Lá não se arrasta nem se
+   fixa. A janela estreita não é celular: as regras de página do app.css não valem para ela. */
+html.pn-janela body { display: flex; flex-direction: column; height: 100dvh; margin: 0; overflow: hidden; }
+.pn-janela .pn { position: relative; flex: 1; min-height: 0; }
+.pn-janela .pn + .pn { border-top: 1px solid var(--tema-linha-forte); }
+.pn-janela .pn :is(.pn-alca, .pn-onde, .pn-borda) { display: none; }
+.pn-janela .pn-cab { padding-left: 14px; cursor: default; }
+@media (min-width: 680px) {
+  html.pn-janela body { flex-direction: row; }
+  .pn-janela .pn { min-width: 0; }
+  .pn-janela .pn + .pn { border-top: 0; border-left: 1px solid var(--tema-linha-forte); }
+}

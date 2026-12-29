@@ -7405,7 +7405,11 @@ function listen() {
   });
   // Aviso que chega com a aba escondida é atendido na volta.
   const chatsChanged = () => {
-    if (document.hidden) { app.conversasPerdidas = true; return; }
+    if (document.hidden) {
+      app.conversasPerdidas = true;
+      if (window.documentPictureInPicture?.window) refreshDecisions();  // um painel à vista em janela própria não espera
+      return;
+    }
     loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue();
   };
   const queueChanged = () => {
