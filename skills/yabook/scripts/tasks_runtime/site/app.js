@@ -421,6 +421,12 @@ function refreshChangeTimes() {
     const text = agentAgo(node.dataset.agenteTs, now);
     if (node.textContent !== text) node.textContent = text;
   });
+  document.querySelectorAll("[data-concluida]").forEach((node) => {
+    const text = doneText(Number(node.dataset.concluida), now);
+    if (node.textContent !== text) node.textContent = text;
+  });
+  // Virou o dia em São Paulo: "Hoje" muda de cards. Com um card na mão, espera a próxima passada.
+  if (app.view === "quadro" && app.quadroDia && app.quadroDia !== saoPauloDay(now) && !app.dragId) render(true);
 }
 
 // Atividade dos agentes (`rounds.by_task`): estado da conversa por tarefa, sem custo de token.
@@ -612,7 +618,7 @@ function card(task, options = {}) {
     onclick: () => openTask(task.id), onkeydown: (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openTask(task.id); }
     } },
-    lean ? cardBody(task, tasks) : [
+    lean ? cardBody(task, tasks, options) : [
       // Card completo: identificadores no topo, depois título e rótulos.
       // Próximo passo, descrição e última alteração ficam no painel (e no título ao passar o mouse).
       h("header", { class: "card-rodape card-topo" },
@@ -964,7 +970,7 @@ function sizeSeal(task) {
 }
 
 // Conteúdo do card no Quadro: de quem (alto), título, situação (só quando há) e quanto (pé).
-function cardBody(task, tasks) {
+function cardBody(task, tasks, options = {}) {
   const owner = cardOwner(task), ref = issueRef(task);
   const number = task.numero ? `@${task.numero}` : null;
   const demand = cardCode(task, tasks, "demanda");
@@ -978,7 +984,7 @@ function cardBody(task, tasks) {
   const chat = taskChats(task)[0];  // o servidor põe quem está trabalhando primeiro
   const agent = chat && ["trabalhando", "precisa de voce"].includes(chat.estado) ? agentBadge(task) : null;
   const issue = issueLine(task, ref), plan = planChip(task, owner);  // dependência fica no detalhe
-  const foot = [prioritySeal(task), dueSeal(task), demand ? codeBadge("demanda", demand, task, tasks) : null,
+  const foot = [options.conclusao ? doneSeal(task) : null, prioritySeal(task), dueSeal(task), demand ? codeBadge("demanda", demand, task, tasks) : null,
     task.size ? sizeSeal(task) : null].filter(Boolean);
   // Pé só com o tamanho e uma linha de situação: o tamanho sobe para a direita dela, sem pé vazio.
   const risen = !!issue !== !!agent && foot.length === 1 && !!task.size ? foot.pop() : null;
@@ -3160,11 +3166,107 @@ async function estimateSection() {
       : h("p", { class: "vazio" }, "Nenhuma tarefa fora da faixa."));
 }
 
-// Colunas fechadas mostram só as 5 mais recentes até a pessoa pedir todas; a busca mostra tudo.
+// A coluna Arquivado mostra só as 5 mais recentes até a pessoa pedir todas; a busca mostra tudo.
 const CLOSED_PREVIEW = 5;
 // Data do evento de conclusão; editar um card concluído não a altera.
 function doneStamp(task) {
   return task.concluida_em || task.atualizada || "";
+}
+
+const SAO_PAULO_DAY = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" });
+const SAO_PAULO_TIME = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+
+function saoPauloDay(stamp) {
+  return SAO_PAULO_DAY.format(stamp);
+}
+
+function daysBefore(day, days) {
+  return new Date(Date.parse(day + "T12:00:00Z") - days * 86400000).toISOString().slice(0, 10);
+}
+
+// Hora em que o card entrou em Concluído; sem registro, null: nenhuma outra data serve no lugar.
+function doneAt(task) {
+  const value = Date.parse(task.concluida_em || "");
+  return Number.isFinite(value) ? value : null;
+}
+
+function doneText(stamp, now = Date.now()) {
+  const day = saoPauloDay(stamp), today = saoPauloDay(now);
+  if (day >= today) {
+    const minutes = Math.max(0, Math.floor((now - stamp) / 60000));
+    return minutes < 1 ? "agora" : minutes < 60 ? `há ${minutes} min` : `há ${Math.floor(minutes / 60)} h`;
+  }
+  return day === daysBefore(today, 1) ? `ontem às ${SAO_PAULO_TIME.format(stamp)}` : cardDate(day);
+}
+
+function doneSeal(task) {
+  const stamp = doneAt(task);
+  if (stamp === null) return null;
+  return h("time", { class: "card-concluida", datetime: new Date(stamp).toISOString(), title: "Concluída em " + CHANGE_FULL.format(stamp) },
+    icon("historico"), h("span", { "data-concluida": stamp }, doneText(stamp)));
+}
+
+// Card levado para Concluído no rascunho: ainda não tem data e fica à vista até salvar.
+function justDone(task) {
+  return doneAt(task) === null && !!task.editado && !!app.rascunho.tarefas[task.id]?.campos.coluna;
+}
+
+function byDone(a, b) {
+  const at = (task) => doneAt(task) ?? (justDone(task) ? Infinity : -Infinity);
+  const first = at(a), second = at(b);
+  return first === second ? byRecent(a, b) : second > first ? 1 : -1;
+}
+
+const DONE_PERIODS = [["hoje", "Hoje"], ["semana", "7 dias"], ["todas", "Todas"]];
+const DONE_PAGE = 30;  // cards desenhados por vez: a coluna inteira deixaria cada atualização lenta
+
+function donePeriod() {
+  const value = pref("quadro.concluidos", "hoje");
+  return DONE_PERIODS.some(([key]) => key === value) ? value : "hoje";
+}
+
+function doneGroups(cards, now = Date.now()) {
+  const today = saoPauloDay(now), first = daysBefore(today, 6);
+  const days = new Map(cards.map((task) => {
+    const stamp = doneAt(task);
+    // Só calcula o dia de quem pode entrar nos períodos.
+    return [task.id, justDone(task) ? today : stamp === null || now - stamp > 8 * 86400000 ? "" : saoPauloDay(stamp)];
+  }));
+  return { hoje: cards.filter((task) => days.get(task.id) >= today), semana: cards.filter((task) => days.get(task.id) >= first), todas: cards };
+}
+
+// Busca ou filtro que procura cards vale para qualquer dia. Contexto e o que só oculta cards não contam.
+function boardNarrowed(estado) {
+  return !!(app.busca || "").trim() || !!selectedPlan(estado) || !!boardMachineFilter(boardMachines(estado))
+    || ["epico", "nivel", "repositorio", "pai", "prioridade", "assunto", "tipoTrabalho", "fila"].some((name) => pref("quadro." + name, ""))
+    || ["chamados", "aguardando"].some((name) => pref("quadro." + name, "0") === "1");
+}
+
+function choosePeriod(column, value) {
+  setPref("quadro.concluidos", value);
+  app.concluidosAte = 0;
+  const list = document.querySelector(`.coluna[data-coluna="${column.id}"] .itens`);
+  if (list) list.scrollTop = 0;  // outra lista começa do alto
+  render();
+}
+
+// Coluna Concluído: o período escolhido, o que mostrar dele e o que dizer quando está vazio.
+function doneColumn(column, cards, estado) {
+  const anyDay = boardNarrowed(estado), groups = doneGroups(cards), period = anyDay ? "todas" : donePeriod(), list = groups[period];
+  const limit = Math.max(DONE_PAGE, app.concluidosAte || 0);
+  const shown = list.filter((task, index) => index < limit || justDone(task)), left = list.length - shown.length;
+  const other = groups.semana.length ? "semana" : "todas";
+  return { shown,
+    control: anyDay ? h("p", { class: "coluna-periodo", title: "A busca e os filtros procuram em todos os concluídos" }, "De qualquer dia")
+      : h("div", { class: "coluna-periodo", role: "group", "aria-label": `Período de ${column.nome}` }, DONE_PERIODS.map(([key, name]) =>
+        h("button", { type: "button", "data-focus": "concluidos:" + key, "aria-pressed": String(key === period), onclick: () => choosePeriod(column, key) },
+          name, key === "todas" ? null : h("span", {}, String(groups[key].length))))),
+    empty: list.length ? null : h("div", { class: "coluna-nada" },
+      h("p", {}, period === "hoje" ? "Nada concluído hoje." : "Nada concluído nos últimos 7 dias."),
+      h("button", { class: "botao pequeno", type: "button", onclick: () => choosePeriod(column, other) },
+        other === "semana" ? `Ver os últimos 7 dias (${groups.semana.length})` : `Ver todas (${cards.length})`)),
+    more: left ? h("button", { class: "botao exibir-todas", type: "button", "data-focus": "concluidos:mais",
+      onclick: () => { app.concluidosAte = limit + DONE_PAGE; render(); } }, `Mostrar mais ${Math.min(DONE_PAGE, left)} de ${left}`) : null };
 }
 
 function statusAge(task) {
@@ -3173,7 +3275,7 @@ function statusAge(task) {
 }
 
 function closedPreview(column, cards) {
-  if (!["concluido", "arquivado"].includes(column.papel) || (app.busca || "").trim() || (app.colunasAbertas || {})[column.id]
+  if (column.papel !== "arquivado" || (app.busca || "").trim() || (app.colunasAbertas || {})[column.id]
       || cards.length <= CLOSED_PREVIEW) return cards;
   const recent = new Set([...cards].sort((a, b) => String(doneStamp(b)).localeCompare(String(doneStamp(a))))
     .slice(0, CLOSED_PREVIEW).map((t) => t.id));
@@ -5237,6 +5339,8 @@ const VIEWS = {
       const secondary = (t) => Boolean(subjectFilter) && !dragging && subjectFilter !== "-" && cardSubject(t, estado.tarefas)?.id !== subjectFilter;
       const bySubject = (next) => (a, b) => secondary(a) - secondary(b) || next(a, b);
       const order = bySubject(planOrder ? (a, b) => planOrder.get(a.id) - planOrder.get(b.id) : boardOrder);
+      const doneOrder = planOrder || pref("quadro.ordem", "recentes") === "manual" ? order : bySubject(byDone);
+      app.quadroDia = saoPauloDay(Date.now());
       const context = boardContext();
       const tasks = work(estado);
       const family = parent ? descendantIds(tasks, [parent]) : null;
@@ -5272,9 +5376,10 @@ const VIEWS = {
         h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, "Épicos"), h("span", { class: "contador" }, String(epics.length))),
         h("div", { class: "itens" }, epicCards()));
       return h("div", { class: "quadro", oncontextmenu: openStatusMenu, onkeydown: (e) => { if (isMenuKey(e)) openStatusMenu(e); } }, columns.map((column) => {
-        const cards = items.filter((t) => t.coluna === column.id && !inWaitingGroup(t, columns)).sort(order);
+        const cards = items.filter((t) => t.coluna === column.id && !inWaitingGroup(t, columns)).sort(column.papel === "concluido" ? doneOrder : order);
         const waiting = items.filter((t) => inWaitingGroup(t, columns) && waitingHome(t, columns) === column.id).sort(order);
-        const shown = closedPreview(column, cards);
+        const done = column.papel === "concluido" && cards.length ? doneColumn(column, cards, estado) : null;
+        const shown = done ? done.shown : closedPreview(column, cards);
         if (!cards.length && !waiting.length && !app.editando) {  // coluna vazia vira faixa estreita com nome e quantidade
           return h("div", { class: `coluna coluna-vazia papel-${column.papel}`, "data-coluna": column.id, title: `${column.nome}: nenhum item` },
             h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, column.nome), h("span", { class: "contador" }, "0")));
@@ -5282,13 +5387,14 @@ const VIEWS = {
         return h("div", { class: `coluna papel-${column.papel}`, "data-coluna": column.id,
           ondragover: app.editando ? indicateDrop : null,
           ondragleave: app.editando ? (e) => { if (!e.currentTarget.contains(e.relatedTarget)) clearDrop(); } : null,
-          ondrop: app.editando ? (e) => { e.currentTarget.classList.remove("alvo"); dropCard(e, column.id, cards); } : null },
+          ondrop: app.editando ? (e) => { e.currentTarget.classList.remove("alvo"); dropCard(e, column.id, done ? shown : cards); } : null },
           h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, column.nome), h("span", { class: "contador" }, String(cards.length + waiting.length)),
             h("span", { class: "acoes" }, app.editando
               ? h("button", { class: "botao-icone discreto", type: "button", title: "Renomear coluna", "aria-label": "Renomear coluna " + column.nome, onclick: () => renameColumn(column) }, icon("editar"))
               : null)),
-          h("div", { class: "itens" }, cards.length ? shown.map((t) => card(t, { enxuto: true })) : waiting.length ? null : h("p", { class: "vazio", style: "text-align:center;font-size:12px" }, "Nenhum item"),
-            shown.length < cards.length ? h("button", { class: "botao exibir-todas", type: "button",
+          done?.control,
+          h("div", { class: "itens" }, done?.empty, cards.length ? shown.map((t) => card(t, { enxuto: true, conclusao: !!done })) : waiting.length ? null : h("p", { class: "vazio", style: "text-align:center;font-size:12px" }, "Nenhum item"),
+            done ? done.more : shown.length < cards.length ? h("button", { class: "botao exibir-todas", type: "button",
               onclick: () => { app.colunasAbertas = { ...(app.colunasAbertas || {}), [column.id]: true }; render(); } },
               `Exibir todas (${cards.length})`) : null,
             waitingGroup(column.id, waiting)));
