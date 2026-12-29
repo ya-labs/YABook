@@ -211,8 +211,14 @@ class DataTest(Base):
         self.assertEqual(read(), dict(exigir_termos=True, repositorios=[], janela=window))
         state = automatic.state(self.config)
         self.assertEqual((state["ligada"], state["pode"]), (True, True))  # sem parte nenhuma, ainda dá para desligar
+        self.assertTrue(state["manual"])  # e a janela não promete a próxima
         automatic.choose(self.config, "tasks", True)
         self.assertEqual((read()["repositorios"], read()["janela"]["partes"]), (["tasks"], ["memoria", "tasks"]))
+        other = dict(ligado=True, repositorios=["memoria"])
+        self.write(**folders, pcs_iguais=other)
+        with self.assertRaisesRegex(ValueError, "outro jeito"):
+            automatic.choose(self.config, "tasks", True)
+        self.assertEqual((read(), automatic.state(self.config)["outra"]), (other, True))
         self.write(**folders, pcs_iguais=dict(repositorios=["outra"]))
         with self.assertRaisesRegex(ValueError, "pcs_iguais.repositorios aceita"):
             automatic.choose(self.config, "tasks", False)
@@ -392,16 +398,30 @@ class WindowTest(Base):
         window.keep("parte:tasks")
         window.press()
         window.press()  # um segundo clique no meio não desfaz
+        with patch.object(window, "work") as work:
+            window.switch(True)  # nem a sincronização sozinha grava ao mesmo tempo
+        work.assert_not_called()
         self.wait(window, lambda: not window.saving)
         self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["pcs_iguais"], dict(repositorios=["memoria", "docs"]))
         self.assertEqual((window.active(), window.buttons[window.focus][1]), (("memoria",), "parte:tasks"))
         with patch.object(launcher, "choose", side_effect=ValueError("o disco está cheio")):
             window.press()
+            window.tab("cargos")  # quem saiu da aba vê o motivo quando volta
             self.wait(window, lambda: window.unsaved[0] and not window.saving)
+        window.tab("partes")
         self.assertIn("Não consegui salvar. o disco está cheio", " ".join(self.texts(window)))
+        window.keep("parte:tasks")
         window.press()
         self.wait(window, lambda: not window.saving)
         self.assertEqual((window.active(), window.unsaved[0]), (("memoria", "tasks"), ""))
+
+    def test_parts_of_the_other_round_are_only_shown(self):
+        self.write(memory_root=self.folder("memoria"), tasks=dict(root=self.folder("tasks")), pcs_iguais=dict(ligado=True, repositorios=["memoria"]))
+        window = self.open()
+        window.go("partes")
+        self.assertFalse([button for button in window.buttons if button[1].startswith("parte:")])
+        self.assertTrue({"ligada", "desligado"} <= set(self.texts(window)))
+        self.assertIn("Quem escolhe as partes é ela.", " ".join(self.texts(window)))
 
     def test_settings_fit_and_open_and_close_with_the_keyboard(self):
         from yabook_janela_config import TABS
