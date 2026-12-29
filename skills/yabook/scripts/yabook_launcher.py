@@ -58,6 +58,12 @@ def when(value, now=None):
     return {0: "", 1: "ontem "}.get(days, moment.strftime("em %d/%m ")) + moment.strftime("às %Hh%M")
 
 
+def next_round(hours, now=None):
+    """Horário da próxima rodada automática: o agendador chama nas horas cheias que dividem o dia."""
+    now = now or datetime.now()
+    return "às %02dh00" % ((now.hour // hours + 1) * hours % 24)
+
+
 def _remote(root):
     """Se a base tem para onde enviar; sem remoto, ou sem Git, ela fica só neste PC por escolha da pessoa."""
     result = subprocess.run(["git", "-C", str(root), "remote"], capture_output=True, text=True, encoding="utf-8",

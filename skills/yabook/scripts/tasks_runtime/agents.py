@@ -523,9 +523,9 @@ def caller(store, when=None, window=CALL_WINDOW):
     return {key: item[key] for key in ("sessao", "provedor", "conversa", "agente_id", "sub") if key in item}
 
 
-def event_fields(store):
-    """Campos de autoria para os eventos do quadro."""
-    origin = caller(store)
+def event_fields(store, origin=None):
+    """Campos de autoria para os eventos do quadro. `origin`: o `caller` que já foi lido."""
+    origin = caller(store) if origin is None else origin
     fields = dict(agente_id=origin.get("agente_id"), provedor=origin.get("provedor"), conversa=origin.get("conversa"))
     return {key: value for key, value in fields.items() if value}
 

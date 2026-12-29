@@ -441,6 +441,10 @@ from pathlib import Path
 if folders := %r:  # o agendador pode não conhecer as pastas do terminal, como a do gh
     os.environ["PATH"] = os.pathsep.join(filter(None, (os.environ.get("PATH"), folders)))
 script = Path(%r)
+if not script.exists():  # a pasta de onde foi ligado saiu numa atualização: usa a instalação que houver
+    home = Path.home() / ".local/share/yabook"
+    found = [path for pool in ("claude-marketplace/plugins", "plugins") for path in home.glob(pool + "/*/skills/yabook/scripts/" + script.name)]
+    script = max(found, key=lambda path: path.stat().st_mtime, default=script)
 if re.fullmatch(r"\\d+(\\.\\d+)+", script.parents[3].name):
     found = [path for path in script.parents[4].glob("*/skills/yabook/scripts/" + script.name)
              if re.fullmatch(r"\\d+(\\.\\d+)+", path.parents[3].name)]

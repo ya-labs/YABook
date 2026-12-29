@@ -151,12 +151,37 @@ class Tasks:
         self.merge_confirmed = False
         self.dependencies_confirmed = False
 
-    def _event(self, acao, **fields):
-        """Ação do agente entra analisada; a do quadro fica pendente até `analyze`."""
+    def _caller(self):
+        """Conversa que chamou a CLI; None quando não dá para saber ou quem age é a pessoa, no quadro."""
+        if self.origem != "agente":
+            return None
+        from . import agents
+        try:
+            return agents.caller(self.store)
+        except (OSError, ValueError):
+            return None
+
+    def front_owner(self, origin=None):
+        """`{frente_dona: id}` da frente do chat que cria o card (#1129); vazio quando ele não tem uma."""
+        origin = self._caller() if origin is None else origin
+        if not origin:
+            return {}
+        try:
+            from . import front_owner
+        except ImportError:  # plugins separados: sem a parte de Agentes não há frente
+            return {}
+        try:
+            front = front_owner.of_origin(self.store, origin)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):  # cadastro ilegível não impede criar o card
+            return {}
+        return {front_owner.FIELD: front} if front else {}
+
+    def _event(self, acao, origin=None, **fields):
+        """Ação do agente entra analisada; a do quadro fica pendente até `analyze`. `origin`: o `_caller` que já foi lido."""
         if self.origem == "agente":
             try:  # autoria: agente `$n`, provedor e conversa que chamaram a CLI (#693)
                 from .agents import event_fields
-                fields = {**event_fields(self.store), **fields}
+                fields = {**event_fields(self.store, origin), **fields}
             except (OSError, ValueError):
                 pass
         return events.record(self.store.root, self.cfg.get("machine"), self.origem, acao, **fields)
@@ -172,7 +197,7 @@ class Tasks:
         return ids[0]
 
     def next_order(self, column, tasks=None):
-        orders = [t["data"].get("ordem", 0) for t in (tasks or self.store.list()) if t["data"].get("coluna") == column]
+        orders = [t["data"].get("ordem", 0) for t in (tasks or self.store.view()) if t["data"].get("coluna") == column]
         return max(orders, default=0) + 1
 
     def brief(self, task, index=None):
@@ -311,7 +336,7 @@ class Tasks:
                 continue
             if nivel and data.get("nivel") != nivel or pai and data.get("pai") != pai:
                 continue
-            haystack = _plain(" ".join(str(v) for v in data.values()) + " " + task["body"])
+            haystack = _plain(" ".join(str(v) for key, v in data.items() if key != "frente_dona") + " " + task["body"])
             if needle in haystack:
                 found.append((secondary, self.brief(task, index)))
         found = [item for _, item in sorted(found, key=lambda entry: entry[0])]  # assunto principal antes do secundário
@@ -519,11 +544,14 @@ class Tasks:
         if prazo:
             data["prazo"] = parse_date(prazo)
         self._asker(data)
+        origin = self._caller()
+        if "frente_dona" not in data:  # None, de quem cria sem ser o autor, deixa o card sem dona
+            data.update(self.front_owner(origin or {}))
         with self.store.lock():
             if data.get("dependencias"):
                 dependencies.validate(tree.index_of(self.store.list()), data)
             revision = self.store.save(data, body)
-        self._event("criar", tarefa=identifier, tipo=tipo, coluna=column)
+        self._event("criar", origin, tarefa=identifier, tipo=tipo, coluna=column)
         return dict(id=identifier, revision=revision, coluna=column)
 
     def moved(self, old, column, **fields):
