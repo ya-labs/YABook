@@ -19,7 +19,7 @@ from urllib.parse import parse_qsl, unquote, unquote_plus, urlencode, urlsplit
 from memory_runtime.file_lock import file_lock
 
 from . import agents
-from .store import atomic_write
+from .store import _patient, atomic_write
 
 NAME = "mostras.jsonl"
 BOARD_PORT = 8765
@@ -61,7 +61,7 @@ def lock(wait=1):
 def load():
     """{alvo: item}, na ordem em que foram mostrados, com `visto` e `tirado`. Linha estragada não derruba as outras."""
     try:
-        lines = path().read_text(encoding="utf-8", errors="replace").split("\n")
+        lines = _patient(lambda: path().read_text(encoding="utf-8", errors="replace")).split("\n")
     except FileNotFoundError:
         return {}
     items, targets = {}, {}
@@ -87,7 +87,7 @@ def _whole(entry):
     json.dumps(entry, ensure_ascii=False).encode("utf-8")  # metade de um caractere passa na leitura e quebraria a resposta
     return (all(isinstance(entry[key], str) for key in ("id", "alvo", "tipo", "fonte"))
             and text(entry, "versao", "titulo", "envio", "referencia", "chat", "conversa", "card", "pasta")
-            and isinstance(entry.get("porta"), (int, type(None)))
+            and isinstance(entry.get("porta"), (int, type(None))) and isinstance(entry.get("semNome"), (bool, type(None)))
             and (face is None or isinstance(face, dict) and text(face, "nome", "cor", "papel"))
             and datetime.datetime.fromisoformat(entry["hora"]).tzinfo is not None)
 
@@ -154,10 +154,10 @@ def _clean(text):
 
 
 def _title(text, source):
-    """O texto do link ou da legenda; None quando falta, pode ter segredo ou só repete o endereço ou o nome do arquivo."""
+    """O texto do link ou da legenda; None quando falta ou só repete o endereço ou o nome do arquivo."""
     text = " ".join(re.sub(r"[*`]", "", text or "").split())
     names = {source, unquote(source), re.split(r"[\\/]", source.rstrip("\\/"))[-1]}
-    return None if not text or text in names or _doubtful(text, free=True) or re.match(r"https?://|file:|[A-Za-z]:[\\/]", text) else text[:TITLE]
+    return None if not text or text in names or re.match(r"https?://|file:|[A-Za-z]:[\\/]", text) else text[:TITLE]
 
 
 def _page(raw, ports):
@@ -216,6 +216,14 @@ def _file(raw, cwd, sent=False):
     return None
 
 
+def _named(item, text, known):
+    """O item com o título, ou o que o alvo já tinha. O que o filtro anula vai em `anulados` até `record` conferir os termos."""
+    title, void = _title(text, item["fonte"]), []
+    if title and _doubtful(" ".join(text.split()), free=True):
+        title, void = None, [text]
+    return dict(item, titulo=title or known.get("titulo"), anulados=known.get("anulados", []) + void)
+
+
 def links(message, cwd, ports=(BOARD_PORT,)):
     """Itens da última resposta: link de Markdown e endereço solto. Trecho de código não mostra nada."""
     text = CODE.sub("", message or "")
@@ -228,8 +236,7 @@ def links(message, cwd, ports=(BOARD_PORT,)):
         except ValueError:  # endereço com porta ou colchete inválido
             continue
         if item:
-            item["titulo"] = _title(title, item["fonte"]) or found.get(item["alvo"], {}).get("titulo")
-            found[item["alvo"]] = item
+            found[item["alvo"]] = _named(item, title, found.get(item["alvo"], {}))
     return found
 
 
@@ -337,8 +344,7 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
     found = links(message, cwd, (BOARD_PORT, tasks_cfg.get("port") or BOARD_PORT))
     for ident, name, caption in current["envios"]:
         if item := _file(name, cwd, sent=True):
-            known = found.get(item["alvo"], {}).get("titulo")
-            found[item["alvo"]] = dict(item, titulo=_title(caption, item["fonte"]) or known, envio=ident)
+            found[item["alvo"]] = dict(_named(item, caption, found.get(item["alvo"], {})), envio=ident)
     known = load()  # antes da trava: o papel e o Git são a parte lenta, e só conferem o que pode entrar
     fresh = {key: item for key, item in found.items() if _news(known.get(key), item)}
     if not fresh:
@@ -352,10 +358,16 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
         return 0
     for key in _versioned(fresh):
         del fresh[key]
+    void = [title] if _doubtful(title, free=True) else []
+    for key, item in list(fresh.items()):
+        if texts := item.pop("anulados") + void:  # o termo que só estava ali não chega ao arquivo: confere agora e deixa a marca
+            if _cites(store, tasks_cfg, texts):
+                del fresh[key]
+            item["semNome"] = True
     if not fresh:
         return 0
     when = datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")
-    about = dict(hora=when, agente=face, referencia=agents.reference(agent) if agent else None, chat=None if _doubtful(title, free=True) else title,
+    about = dict(hora=when, agente=face, referencia=agents.reference(agent) if agent else None, chat=None if void else title,
                  conversa=conversation, card=card, pasta=str(cwd or ""))
     with lock(wait) as target:
         known = load()
@@ -363,6 +375,14 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
         if entries:
             append(target, entries)
     return len(entries)
+
+
+def _cites(store, tasks_cfg, texts):
+    try:
+        from .shown_screen import cites
+    except ImportError:  # plugins separados: sem a parte que compara, na dúvida o item não é gravado
+        return True
+    return cites(store, tasks_cfg, texts)
 
 
 def _news(known, item):

@@ -262,11 +262,40 @@ class RecordTest(Base):
         self.show("[Tela de senha/nova: passo 2](a.html)", title="Horta: zipcode")
         self.assertEqual((self.items()[0]["titulo"], self.items()[0]["chat"]), ("Tela de senha/nova: passo 2", "Horta: zipcode"))
 
+    def test_term_in_a_voided_name(self):
+        self.file("a.html"), self.file("b.html")
+        plain, secret = "[Tela](a.html)", "Quitandex, senha: abc"
+        cases = ((dict(machine="trabalho", documentos_ocultos=["Quitandex"]), None), (dict(machine="casa"), ["Quitandex"]))
+        for cfg, terms in cases:
+            for message, title in (("[%s](a.html)" % secret, "Horta"), (plain, secret), ("[%s](a.html) %s" % (secret, plain), "Horta")):
+                with self.subTest(cfg=cfg, message=message, title=title):
+                    shown.path().unlink(missing_ok=True)
+                    self.cfg, self.store.terms = cfg, terms
+                    self.assertEqual(self.show(message, title=title), 0)  # há termo no texto original
+                    self.assertFalse(shown.path().exists())
+                    self.cfg, self.store.terms = dict(machine=cfg["machine"]), None
+                    self.assertEqual(self.show(message, title=title), 1)  # ainda sem termo na lista
+                    line = shown.path().read_text(encoding="utf-8")
+                    self.assertTrue(self.items()[0]["semNome"])
+                    self.assertFalse(any(text in line for text in ("Quitandex", "abc", "anulados")))
+                    entry, = shown_screen.overview(self.store, self.cfg)["entregas"]
+                    self.assertNotIn("semNome", entry)
+                    self.cfg, self.store.terms = cfg, terms  # a lista mudou depois
+                    self.assertEqual(shown_screen.visible(self.store, self.cfg), [])
+        shown.path().unlink()
+        self.cfg, self.store.terms = dict(machine="trabalho", documentos_ocultos=["Outra"]), None
+        self.assertEqual(self.show("[Use senha: abc](a.html) [Tela](b.html)", files=[self.file("c.png")], caption="Quitandex token=abc"), 3)
+        self.assertEqual([item["titulo"] for item in shown_screen.visible(self.store, self.cfg)], ["Tela"])  # só o que não tem a marca
+        self.assertNotIn("semNome", next(item for item in self.items() if item["titulo"] == "Tela"))
+        shown.path().unlink()
+        with patch.dict(sys.modules, {"tasks_runtime.shown_screen": None}):
+            self.assertEqual(self.show("[Use senha: abc](a.html) [Tela](b.html)"), 1)
+
     def test_damaged_line_and_concurrent_writes(self):
         shown.path().parent.mkdir(parents=True)
         good = dict(id="a", alvo="pagina|1", tipo="tela", fonte="http://localhost:1/", hora="2026-01-01T10:00:00-03:00", porta=1)
         bad = [dict(good, **change) for change in (dict(agente="Horta"), dict(agente=dict(nome=[1])), dict(card=[1]), dict(titulo=3),
-                                                   dict(porta="1"), dict(referencia={}), dict(chat="\ud800"), dict(hora=1))]
+                                                   dict(porta="1"), dict(referencia={}), dict(chat="\ud800"), dict(hora=1), dict(semNome="sim"))]
         shown.path().write_text("\n".join(['[1]', '"x"', '{"id":"a","alvo":1}', "[" * 200_000, '{"a":' * 200_000, '{"acao":"tirar","id":[1]}',
                                            *map(json.dumps, bad), '{"id": "cortad']), encoding="utf-8")
         self.assertEqual(shown_screen.overview(self.store, self.cfg), dict(entregas=[]))
