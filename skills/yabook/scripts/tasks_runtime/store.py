@@ -23,7 +23,7 @@ PAPEIS = ("entrada", "pronto", "ativo", "validacao", "concluido", "arquivado")
 NIVEIS = ("epico", "historia", "tarefa")
 TIPOS_TRABALHO = ("ideia", "feature", "correcao", "estudo")  # `tipo` já diz se o card é issue, demanda ou tarefa
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
-ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
+ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "assuntos_secundarios", "frente_dona", "tipo_trabalho", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
          "cobertura_estimativa", "reestimativas", "rodada", "pessoal", "subetapas", "entrega", "conversas",
          "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_em", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "documentos_desligados", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
@@ -348,7 +348,7 @@ class TaskStore:
         return identifier
 
     def next_number(self):
-        return max((t["data"].get("numero") or 0 for t in self.list()), default=0) + 1
+        return max((t["data"].get("numero") or 0 for t in self.view()), default=0) + 1
 
     def number_all(self, fix_duplicates=False, cfg=None):
         """Numera as tarefas sem número pela ordem de criação; com `fix_duplicates`, renumera as repetidas
@@ -545,6 +545,8 @@ class TaskStore:
             raise ValueError("`prioridade` precisa ser inteiro de 1 (mais urgente) a 5")
         if "assunto" in data and (not isinstance(data["assunto"], str) or not _ID.fullmatch(data["assunto"])):
             raise ValueError("Assunto precisa ser o id de um assunto cadastrado")
+        if "frente_dona" in data and (not isinstance(data["frente_dona"], str) or not _ID.fullmatch(data["frente_dona"])):
+            raise ValueError("`frente_dona` precisa ser o id de uma frente")
         others = data.get("assuntos_secundarios", [])
         if not isinstance(others, list) or any(not isinstance(item, str) or not _ID.fullmatch(item) for item in others):
             raise ValueError("Assuntos secundários precisam ser uma lista de ids de assuntos cadastrados")
@@ -605,6 +607,23 @@ class TaskStore:
     def render(self, data, body=""):
         return fmt.join_frontmatter(data, body, ORDER)
 
+    def refuse_terms(self, data, text):
+        """Recusa o card que cita termo confidencial, no arquivo pronto (`text`) ou em algum campo."""
+        def values(value):
+            if isinstance(value, dict):
+                for item in value.values():
+                    yield from values(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from values(item)
+            elif isinstance(value, str):
+                yield value
+
+        hits = find_terms("\n".join((text, *values(data))), self.terms)
+        if hits:
+            raise ValueError("Texto com termo confidencial (%s); mova para o complemento confidencial"
+                             % ", ".join(hits))
+
     def save(self, data, body="", expected_revision=None, touch=True):
         """Grava a tarefa. Sem `expected_revision`, a tarefa precisa ser nova.
 
@@ -656,20 +675,7 @@ class TaskStore:
             validate_title(data, previous)
             self.validate(data)
             text = self.render(data, body)
-            def values(value):
-                if isinstance(value, dict):
-                    for item in value.values():
-                        yield from values(item)
-                elif isinstance(value, list):
-                    for item in value:
-                        yield from values(item)
-                elif isinstance(value, str):
-                    yield value
-
-            hits = find_terms("\n".join((text, body, *values(data))), self.terms)
-            if hits:
-                raise ValueError("Texto com termo confidencial (%s); mova para o complemento confidencial"
-                                 % ", ".join(hits))
+            self.refuse_terms(data, text)
             from .calibration import record_estimate
             record_estimate(self, data, previous, stamp)
             # A revisão devolvida é a do arquivo relido, que só tem \n.
