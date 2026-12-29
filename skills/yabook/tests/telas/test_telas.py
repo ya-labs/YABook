@@ -6,7 +6,9 @@ Fica fora da suíte comum, que não entra nesta pasta. Precisa do Chrome, do Edg
 
 `YABOOK_TELAS_IMAGENS=<pasta>` guarda a imagem do fim de cada teste; sem ela, só a falha deixa imagem.
 """
+import contextlib
 import datetime
+import io
 import json
 import os
 import re
@@ -15,10 +17,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import CHATS, Exemplo, dia
-from tasks_runtime import routines
+import yabook_tasks as cli
+from tasks_runtime import agents, fronts, routines, team
 from navegador import Navegador, encontrar
 
 ABERTO = "!document.getElementById('painel').hidden && !document.querySelector('#painel.fechando')"
@@ -896,6 +900,46 @@ class TelasTest(unittest.TestCase):
         self.assertEqual(self.web.js("[icone.isConnected, document.activeElement.innerText.includes('Loja')]"), [True, True])
         self.web.clicar(".agt-quatro button", "Curso")
         self.web.ver("Fazendo agora", "#painel")
+
+    def test_agentes_mostra_o_cargo_assumido_na_tela_ja_aberta(self):
+        base, casa = self.base.base, self.base.casa
+        (casa / "config.json").write_text(json.dumps(dict(tasks=dict(root=str(base.root), machine="casa"))), encoding="utf-8")
+        dono, gente = agents.create(base, "claude", "casa", "c-dono", None), agents.create(base, "claude", "casa", CHATS["antiga"], self.base.id["pessoal"])
+        conversa = casa / ".claude/projects/exemplo" / (CHATS["antiga"] + ".jsonl")  # em turno: a equipe só aparece com alguém trabalhando
+        conversa.write_text(json.dumps(dict(type="user", timestamp=datetime.datetime.now().astimezone().isoformat(), message=dict(role="user", content="Comece")),
+                                       separators=(",", ":")) + "\n", encoding="utf-8")
+        fronts.define(base, "Loja", agent=agents.reference(dono))
+        fronts.create_plan(base, "Loja", "$%d: telas" % gente["numero"])
+        fronts.link(base, "Loja", 2, self.base.id["pessoal"])
+
+        def cargo(*nome):
+            with patch("tasks_runtime.sync_worker.schedule"), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["--config", str(casa / "config.json"), "agente", "cargo", "$%d" % gente["numero"], *nome]), 0)
+
+        def reler(texto):
+            self.web.js("app.equipe.em = 0; teamAgain()")
+            self.web.ver(texto, ".agt-membro .agt-cargo")
+
+        self.web.js("location.hash = 'agentes'")
+        self.web.clicar(".agt-equipe > summary")
+        self.web.ver("Desenvolvedor · telas", ".agt-membro .agt-cargo")
+        desenho = "document.querySelector('.agt-membro .agt-icone svg').innerHTML"
+        antes = self.web.js(desenho)
+        cargo("desenhista", "de", "telas")
+        reler(team.NAMES["desenhista"])
+        self.assertEqual(self.web.js("document.querySelector('.agt-membro .agt-cargo').innerText"), team.NAMES["desenhista"])  # sem repetir "telas"
+        self.assertNotEqual(self.web.js(desenho), antes)
+        self.assertTrue(self.web.js("document.querySelector('.agt-equipe').open"))
+        self.assertIn("1 na fila", self.web.texto(".agt-membro"))
+        self.assertEqual(self.web.js("(() => { const face = app.equipeTela.model.everyone.find((item) => item.item).item.desenvolvedores[0];"
+                                     " return frontTag({ papel: 'desenvolvedor', nome: '+Loja', numero: 1, cor: 'azul', cargo: face.cargo }).title; })()"), team.NAMES["desenhista"] + " do +Loja")
+        self.web.clicar(".agt-frente > button, .agt-vagas button", "Loja")
+        self.web.ver("Equipe", "#painel")
+        self.assertNotIn("Desenvolvedores", self.web.texto("#painel"))
+        self.web.tecla("Escape")
+        cargo("desenvolvedor")
+        reler("Desenvolvedor · telas")
+        self.assertEqual(self.web.js(desenho), antes)
 
     def test_agentes_abre_a_equipe_a_fila_e_o_card_e_continua_aberto_na_releitura(self):
         self.web.js("""(() => {

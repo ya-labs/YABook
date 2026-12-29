@@ -15,7 +15,7 @@ import subprocess
 import unicodedata
 from pathlib import Path
 
-from . import agents, events, subjects, tree
+from . import agents, events, subjects, team, tree
 from .choice import finished
 from .precommit_hook import find_terms
 from .store import atomic_write, now, slug
@@ -84,6 +84,7 @@ def face(item, number=None, role="coordenador"):
 
 def identities(store):
     """Quem é cada agente e de que frente é cada card: (`agente -> {nome, cor, papel}`, `card -> {nome, cor, agente}`).
+    Quem não é o coordenador traz também `cargo`, quando há um gravado para esta frente.
 
     O desenvolvedor herda a cor do coordenador: pelo segundo papel da frente ou pelo card dela em que trabalha."""
     items = listing(store)
@@ -94,6 +95,8 @@ def identities(store):
         ref = agents.reference(data)
         if item := crew.get(ref) or cards.get(data.get("frente")):
             people[ref] = face(item, data["numero"], "coordenador" if item["agente"] == ref else "desenvolvedor")
+            if item["agente"] != ref and (role := team.shown(data, item["id"])):
+                people[ref]["cargo"] = role
     return people, {task: face(item) for task, item in cards.items()}
 
 

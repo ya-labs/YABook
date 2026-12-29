@@ -16,7 +16,7 @@ from . import agents, authors, conversations, decisions, rounds, tree, waiting
 from .company import WORK_MACHINE, Company as _Company
 
 try:
-    from . import fronts
+    from . import fronts, team
 except ImportError:  # plugins separados: sem a parte de Agentes
     fronts = None
 CLOSED = ("concluido", "arquivado")
@@ -347,7 +347,7 @@ def cards(store, cfg, now=None):
                      else (identities.get(ref) or {}).get("nome") == front["nome"] or opened.get(ref) == owner)]
         used.update([owner, *crew])
         plans = teams.get(front["id"], [])
-        developers = [dict(_public(person), area="", fila=[]) for person in map(board.person, crew) if person and person["ultimo"]]
+        developers = [dict(_public(person), area="", cargo=team.shown(board.agents[person["referencia"]], front["id"]), fila=[]) for person in map(board.person, crew) if person and person["ultimo"]]
         queue, free = _queue(board, front), []
         if any(plan["agente"] for plan in plans):
             queue, people = [], {person["referencia"]: person for person in developers}
