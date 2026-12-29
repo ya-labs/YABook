@@ -2,7 +2,7 @@
 
 Lê o fim de cada chat desta máquina, os cards, as pastas da fila e, no Git, o trabalho pronto e não publicado. Nenhum
 texto de chat vai para o repositório de tarefas; nesta máquina ficam só o horário em que a decisão surgiu e o que a pessoa
-fez com ela. A decisão de um chat sai quando a pessoa responde, quando o agente responde com outro campo ou quando é marcada
+fez com ela. A descartada vale em todas as máquinas: `decisoes/<maquina>.jsonl`, somente acréscimo, guarda a chave e a hora. A decisão de um chat sai quando a pessoa responde, quando o agente responde com outro campo ou quando é marcada
 como resolvida; a de um card, quando ele é respondido ou concluído. Recado de outra sessão e aviso automático não a tiram.
 """
 import datetime
@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 from . import authors, conversations, recorded, rounds, tree, unpublished, work_queue, working
+from .events import _append, _machine
 from .store import atomic_write
 
 try:
@@ -28,7 +29,8 @@ STATE = Path("local", "decisoes.json")
 CLOSED = ("concluido", "arquivado")  # colunas do que já saiu do quadro
 KEPT = 2000
 EARLY = "_antes_do_aviso"  # o registro nasceu de uma marca, antes da primeira volta do aviso
-MARKS = ("depois", "resolvida")
+DISCARDED, DISCARDS = "descartada", "decisoes"  # a marca e a pasta dela no repositório de tarefas
+MARKS = ("depois", "resolvida", DISCARDED)
 TAIL = 4 * 1024 * 1024
 FIELD, DECIDES = (re.compile(r"^\s*(?:[-*]\s+)?\*\*\s*(?:%s)\s*:?\s*\*\*\s*:?\s*" % names, re.M | re.I)
                   for names in ("Você decide|Espera você", "Você decide"))
@@ -443,21 +445,48 @@ def save_state(store, data):
     atomic_write(path, json.dumps(dict(list(data.items())[-KEPT:]), ensure_ascii=False))
 
 
-def handle(store, body, by="tela"):
-    """Deixa para depois, resolve ou traz de volta, com quem marcou e quando. Vale nesta máquina, em qualquer navegador."""
-    key, mark = body.get("chave") if isinstance(body, dict) else None, (body or {}).get("marca")
-    if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{16}", key) or mark not in (None, *MARKS):
+def discarded(store):
+    """{decisão: hora em que foi descartada}, de todas as máquinas: vale a linha mais nova de cada uma."""
+    rows = [(rounds._moment(item["ts"]), str(item.get("marca") or ""), item) for path in (store.root / DISCARDS).glob("*.jsonl")
+            for item in rounds._records(path, None)]
+    latest = {item.get("chave"): item for _, _, item in sorted((row for row in rows if row[0]), key=lambda row: row[:2])}
+    return {key: item["ts"] for key, item in latest.items() if item.get("marca") == DISCARDED}
+
+
+def _discard(store, machine, key, mark):
+    """Cada máquina só acrescenta no próprio arquivo: as duas marcam ao mesmo tempo sem conflito."""
+    _append(store.root / DISCARDS / (_machine(machine) + ".jsonl"),
+            dict(ts=datetime.datetime.now().astimezone().isoformat(timespec="microseconds"), chave=key, marca=mark))
+
+
+def handle(store, body, by="tela", machine=None):
+    """Deixa para depois, resolve, descarta ou traz de volta, uma (`chave`) ou várias (`chaves`), com quem marcou e quando.
+
+    "Depois" e "resolvida" valem nesta máquina, em qualquer navegador; "descartada", em todas. Trazer de volta uma descartada
+    devolve a marca que ela tinha antes, em `marcas`."""
+    body = body if isinstance(body, dict) else {}
+    keys, mark = body.get("chaves", [body.get("chave")]), body.get("marca")
+    if not isinstance(keys, list) or not keys or not all(isinstance(key, str) and re.fullmatch(r"[0-9a-f]{16}", key) for key in keys) or mark not in (None, *MARKS):
         raise ValueError("Ação de decisão inválida")
+    marks, when = {}, datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     with store.lock():
-        data = state(store)
+        data, gone = state(store), discarded(store)
         if data is None:
             data = {EARLY: {}}
-        entry = data.pop(key, None) or dict(visto=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
-        for field in ("marca", "por", "quando"):
-            entry.pop(field, None)
-        data[key] = dict(entry, marca=mark, por=by, quando=datetime.datetime.now().astimezone().isoformat(timespec="seconds")) if mark else entry
+        for key in dict.fromkeys(keys):
+            entry = data.pop(key, None) or dict(visto=when)
+            if mark != DISCARDED and not (mark is None and key in gone):
+                for field in ("marca", "por", "quando"):
+                    entry.pop(field, None)
+                if mark:
+                    entry.update(marca=mark, por=by, quando=when)
+            data[key] = entry
+            marks[key] = mark or entry.get("marca")
         save_state(store, data)
-    return dict(chave=key, marca=mark)
+        for key in marks:
+            if (key in gone) != (mark == DISCARDED):
+                _discard(store, machine, key, DISCARDED if mark == DISCARDED else None)
+    return dict(chave=keys[0], marca=marks[keys[0]], marcas=marks)
 
 
 def _marks(store):
@@ -476,6 +505,17 @@ def _forget(store, key):
             return
         if data.pop(key, None) is not None:
             save_state(store, data)
+
+
+def _reopen(store, machine, key):
+    """A espera recomeçou depois do descarte: a decisão volta, e o aviso a trata como nova."""
+    _forget(store, key)
+    try:
+        with store.lock():
+            if key in discarded(store):
+                _discard(store, machine, key, None)
+    except OSError:  # a tela já a mostra; a próxima leitura tenta de novo
+        pass
 
 
 def _newer(asked, marked):
@@ -598,7 +638,7 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
     coordinator = waiting.coordinators(store, owners, cards)
     pending = []
     ready = list(_ready(app, since, index, store.root, pending, wait)) if entregas else []  # sem elas, o Git não é lido
-    known = _marks(store)
+    known, gone = _marks(store), discarded(store)
     for item in [*shown, *chats, *_waiting(store, index, app, files, since, owners), *_cards(index, app), *ready, *_queue(cfg, index)]:
         same = item["tarefa"], item.get("repositorio"), re.sub(r"\W+", " ", item["texto"]).lower()
         conversation = (item["chat"] or {}).get("conversa")
@@ -633,13 +673,18 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
         if entry.get("marca") and _newer(asked_at, entry.get("quando")):
             _forget(store, item["chave"])  # sem o registro, o aviso também a trata como nova
             entry = {}
+        dropped = gone.get(item["chave"])
+        # A mesma pergunta do chat continua descartada; o card que voltou a esperar e a branch com commit novo reaparecem.
+        if dropped and item["origem"] != "chat" and _newer(asked_at, dropped):
+            _reopen(store, cfg.get("machine"), item["chave"])
+            dropped = None
         # O horário do card muda a cada edição: vale a primeira vez em que a decisão foi vista.
         item["em"] = min(filter(None, (item["em"], entry.get("visto"))), key=lambda ts: rounds._moment(ts) or now, default=None)
-        kept[same] = dict(item, prazo=item.get("prazo") or task.get("prazo"), marca=entry.get("marca"), frente=front, equipe=team, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo"))
+        kept[same] = dict(item, prazo=item.get("prazo") or task.get("prazo"), marca=DISCARDED if dropped else entry.get("marca"), frente=front, equipe=team, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo"))
         found.append(kept[same])
     found.sort(key=lambda item: str(item["em"] or ""), reverse=True)
     return dict(decisoes=[item for item in found if "mensagem_em" not in item],
-                talvez_resolvidas=[item for item in found if "mensagem_em" in item and item["marca"] != "resolvida"],
+                talvez_resolvidas=[item for item in found if "mensagem_em" in item and item["marca"] not in ("resolvida", DISCARDED)],
                 andando=fronts.working(store, now) if fronts else {}, conferindo=bool(pending))
 
 

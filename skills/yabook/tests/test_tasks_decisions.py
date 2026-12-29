@@ -559,6 +559,81 @@ class DecisionsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decisions.handle(self.store, body)
 
+    # Descartar (#1237)
+    def mark(self, marca, *keys, machine="casa"):
+        return decisions.handle(self.store, dict(chaves=list(keys), marca=marca), machine=machine)
+
+    def marks(self):
+        return {item["texto"]: item["marca"] for item in self.found()}
+
+    def test_the_discarded_question_does_not_return_and_a_new_one_of_the_same_chat_does(self):
+        self.app(1)
+        self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", days=1)
+        watch, shown = self.watch()
+        watch.tick()
+        old, = self.found()
+        self.mark("descartada", old["chave"])
+        self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", "P: espere", "Certo.\n\nPosso publicar?")
+        same, = self.found()
+        self.assertEqual((same["chave"], same["marca"]), (old["chave"], "descartada"))
+        watch.tick(), watch.tick()
+        self.assertEqual(shown, [])
+        self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", "P: espere", "Certo.\n\nPosso apagar o antigo?")
+        new, = self.found()
+        self.assertNotEqual(new["chave"], old["chave"])
+        self.assertIsNone(new["marca"])
+
+    def test_discard_reaches_the_other_computer_without_alert_text_or_conflict(self):
+        card = self.ask("Vitrine secreta", "Qual cor usar?")
+        key = self.found()[0]["chave"]
+        self.mark("descartada", key, machine="trabalho")
+        (self.store.root / decisions.STATE).unlink()  # aqui é o outro PC: só chegou o que sincroniza
+        self.mark("descartada", key)  # os dois marcam: cada um só escreve no próprio arquivo
+        decisions._discard(self.store, "casa", key, "descartada")
+        files = sorted((self.store.root / decisions.DISCARDS).iterdir())
+        self.assertEqual([path.name for path in files], ["casa.jsonl", "trabalho.jsonl"])
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("Vitrine", text), self.assertNotIn("cor", text.replace("descartada", "")), self.assertNotIn(card, text)
+            self.assertEqual(set(json.loads(text.splitlines()[0])), {"ts", "chave", "marca"})
+        self.assertEqual(self.marks(), {"Qual cor usar?": "descartada"})
+        self.mark(None, key)  # a linha mais nova vale, de qualquer máquina
+        self.assertEqual(self.marks(), {"Qual cor usar?": None})
+
+    def test_a_question_discarded_elsewhere_never_alerts_here(self):
+        watch, shown = self.watch()
+        watch.tick()
+        self.ask("Vitrine", "Qual cor usar?")
+        decisions._discard(self.store, "trabalho", self.found()[0]["chave"], "descartada")
+        watch.tick(), watch.tick()
+        self.assertEqual(shown, [])
+
+    def test_bringing_back_restores_the_mark_it_had(self):
+        for title in ("A", "B"):
+            self.ask(title, "Cor de %s?" % title)
+        keys = {item["texto"]: item["chave"] for item in self.found()}
+        self.mark("depois", keys["Cor de A?"])
+        answer = self.mark("descartada", *keys.values())
+        self.assertEqual(set(answer["marcas"].values()), {"descartada"})
+        self.assertEqual(set(self.marks().values()), {"descartada"})
+        answer = self.mark(None, *keys.values())
+        self.assertEqual(answer["marcas"], {keys["Cor de A?"]: "depois", keys["Cor de B?"]: None})
+        self.assertEqual(self.marks(), {"Cor de A?": "depois", "Cor de B?": None})
+        for keys in ([], ["../x"], "0" * 16, None):
+            with self.assertRaises(ValueError):
+                decisions.handle(self.store, dict(chaves=keys, marca="descartada"))
+
+    def test_discarded_delivery_returns_only_with_a_new_commit(self):
+        item = dict(repositorio="loja", nomes=["vitrine"], assunto="feat: trocar a vitrine", em=int(NOW.timestamp()) - 60)
+        with patch.object(decisions.unpublished, "overview", return_value=[item]), patch.object(decisions.authors, "find", return_value=None):
+            self.mark("descartada", self.found()[0]["chave"])
+            self.assertEqual(self.found()[0]["marca"], "descartada")
+            item["em"] = int(time.time()) + 60
+            self.assertIsNone(self.found()[0]["marca"])
+            size = (self.store.root / decisions.DISCARDS / "casa.jsonl").stat().st_size
+            self.found()  # a volta é gravada uma vez só
+            self.assertEqual((self.store.root / decisions.DISCARDS / "casa.jsonl").stat().st_size, size)
+
     def add(self, title):
         return self.tasks.add("tarefa", title)["id"]
 
