@@ -33,7 +33,7 @@ W=$(xdotool search --name '^YABook$' | tail -1); [ -n "$W" ]; diz $? "o atalho a
 xdotool windowfocus "$W"; sleep 1; xdotool key shift+Tab; sleep 1; xdotool key Return; sleep 7; import -window root "$R/fotos/inst-2-desligada.png"
 systemctl --user is-enabled $T.timer 2>&1; [ ! -e "$HOME/.config/systemd/user/$T.timer" ]; diz $? "desligada pela janela"
 cmp "$C" <(python3 -c "import json;print(json.dumps(json.load(open('$C')),ensure_ascii=False,indent=2))"); grep -q pcs_iguais "$C"; diz $((! $?)) "configuração como antes"
-xdotool windowfocus "$W"; xdotool key shift+Tab; sleep 1; xdotool key Return; sleep 7; import -window root "$R/fotos/inst-3-religada.png"; systemctl --user is-enabled $T.timer; diz $? "religada pela janela"
+xdotool windowfocus "$W"; sleep 1; xdotool key Return; sleep 7; import -window root "$R/fotos/inst-3-religada.png"; systemctl --user is-enabled $T.timer; diz $? "religada pela janela"
 pkill -f yabook_launcher; pkill -f abrir.py; sleep 1
 chega c; systemctl --user start $T.service; for n in tasks memoria docs; do git -C "$R/casa/$n" rev-parse HEAD; done > "$R/dados.txt"
 $L desinstalar --sim; diz $? "desinstalar"; for n in tasks memoria docs; do git -C "$R/casa/$n" rev-parse HEAD; done | diff - "$R/dados.txt"; diz $? "dados iguais depois de desinstalar"
