@@ -223,6 +223,7 @@ def listing(store, machine=None, now=None):
     index, files = tree.index_of(store.view()), _files()
     owners = {(chat.get("provedor"), chat.get("conversa")): agent for agent in agents.all_agents(store)
               if agent.get("estado") != "mesclado" for chat in agent.get("chats", [])}
+    codes = agents.tickets(store, owners.values(), index)
     result, seen = [], set()
     for chat in rounds.chats(store, now, HOURS, machine=machine):
         conversation = chat.get("conversa") or ""
@@ -249,7 +250,7 @@ def listing(store, machine=None, now=None):
         done, step = rounds.summarize(detail["turnos"][-1]["resposta"])
         working = not detail["encerrado"] and now - moment <= datetime.timedelta(minutes=WORKING_MINUTES)
         result.append(dict(agente="claude", conversa=conversation, maquina=machine or "", agente_id=owner.get("numero"),
-                           agente_chave=owner.get("_arquivo"), agente_rotulo=None, ts=moment.astimezone().isoformat(timespec="seconds"),
+                           agente_chave=owner.get("_arquivo"), agente_rotulo=codes.get(agents.reference(owner)) if owner else None, ts=moment.astimezone().isoformat(timespec="seconds"),
                            estado="precisa de voce" if detail["pergunta"] else "trabalhando" if working else "terminou",
                            aguardando=None, tarefa=task.get("id"), numero=task.get("numero"),
                            demanda=tree.inherited(task, index, "demanda") if task else None, titulo=task.get("titulo"),
@@ -298,6 +299,20 @@ def _running_editor():
     return str(min(found)[1]) if found else None
 
 
+CHAT_ROUTE = (0, 24, 0)  # primeira versão da extensão do YABook que abre a conversa pelo link
+
+
+def _claude_link(conversation):
+    """O link do Claude abre sempre uma aba; pela extensão do YABook, vale o lugar que a pessoa escolheu (#1220)."""
+    versions = []
+    for folder in (Path.home() / ".vscode" / "extensions").glob("yalabs.yabook-*"):
+        if match := re.fullmatch(r"yalabs\.yabook-(\d+)\.(\d+)\.(\d+)", folder.name):
+            versions.append(tuple(map(int, match.groups())))
+    if versions and max(versions) >= CHAT_ROUTE:
+        return "vscode://yalabs.yabook/conversa?id=" + conversation
+    return "vscode://anthropic.claude-code/open?session=" + conversation
+
+
 def open_chat(agent, conversation):
     """Abre a conversa onde a pessoa a usa. Nunca inicia o VS Code: sem ele aberto, só avisa."""
     path = _transcript(agent, conversation)
@@ -310,7 +325,7 @@ def open_chat(agent, conversation):
         # O PowerShell 5.1 não aceita `&&`; `pushd` também troca de unidade no cmd.
         joined = "cd %s && %s" if os.name == "posix" else "pushd %s\n%s"
         return dict(modo="comando", texto=joined % (quoted, resume) if folder else resume)
-    link = ("vscode://openai.chatgpt/local/" if agent == "codex" else "vscode://anthropic.claude-code/open?session=") + conversation
+    link = "vscode://openai.chatgpt/local/" + conversation if agent == "codex" else _claude_link(conversation)
     if not sys.platform.startswith("linux"):
         return dict(modo="link", url=link)
     editor = _running_editor()

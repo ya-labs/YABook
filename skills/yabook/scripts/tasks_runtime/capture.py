@@ -781,11 +781,14 @@ def _app_agent(store, tasks_cfg, state, agent, conversation, text=""):
 
 
 def _app_title(store, path, state, data, automatic, current):
-    """`$n` na frente do nome do chat. Só o nome automático do YABook acompanha a tarefa; qualquer outro é mantido."""
+    """`$n` na frente do nome do chat. Só o nome automático do YABook acompanha a tarefa; qualquer outro é mantido.
+
+    Chat aberto para um chamado fica só com o código dele; o nome que a pessoa deu não muda (#1219)."""
     applied = [title for title in (state.get("titulo_aplicado"), *state.get("titulos_anteriores", [])) if title]
     own = not current or current in applied or bool(agents.OLD_TITLE.match(current))
     name = automatic if own else current
-    desired = agents.numbered(store, data, name) if name else ""
+    ticket = agents.tickets(store, [data])
+    desired = agents.numbered(store, data, name) if name and not ticket else name
     # Uma vez por nome: se o aplicativo recusar ou a pessoa tirar o `$n`, o YABook não insiste.
     if not desired or desired == current or state.get("titulo_pedido") == desired:
         return ""
@@ -807,7 +810,7 @@ def app_number(cfg, session, agent="", conversation="", wait=None):
         if state.get("titulo_pedido") or state.get("numero_pedido"):
             return ""
         data = agents.find_chat(store, agent, conversation) or _app_agent(store, tasks_cfg, state, agent, conversation)
-        if not data:
+        if not data or agents.tickets(store, [data]):
             return ""
         state.update(numero_pedido=data["numero"], agente_id=data["numero"])
         _write_session(path, state)

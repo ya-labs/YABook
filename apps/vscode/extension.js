@@ -1071,6 +1071,8 @@ function activate(context) {
           }
           refresh();
           await openSession(session, sessions.viewArg(params.get('visao') || 'sessao'));
+        } else if (uri.path === '/conversa') {
+          await agoraLib.openConversation(vscode, { agente: 'claude', conversa: params.get('id') });
         }
       },
     })

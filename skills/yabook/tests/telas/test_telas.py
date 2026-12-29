@@ -1012,6 +1012,23 @@ class TelasTest(unittest.TestCase):
         self.web.js("document.querySelectorAll('.agt-equipe').forEach((item) => { item.open = false; }); 0")
         self.web.esperar("new Set([...document.querySelectorAll('.agt-frente')].map((item) => item.getBoundingClientRect().top)).size === 1", "todas fechadas, na mesma linha")
 
+    def test_agentes_mostra_o_codigo_do_chamado_no_lugar_do_numero(self):
+        self.web.js("""(() => {
+          const agora = new Date(Date.now() - 60000).toISOString();
+          const pessoa = (numero, chamado) => ({ numero, chamado, turno: true, proprio: true, referencia: "$" + numero + "@casa", desde: agora, ultimo: agora, abertos: [], ajudantes: [], card: null, titulo: "" });
+          const dados = { orquestradores: [], coordenadores: [], lido_em: agora, outros: [pessoa(41, "111222"), pessoa(42)] };
+          const respostas = { "/api/tela-agentes": dados, "/api/tela-agentes/conversas": { conversas: [] }, "/api/tela-agentes/entregas": { entregas: null }, "/api/tela-agentes/esperas": { esperas: [] } };
+          const pedir = chatRequest;
+          chatRequest = (rota, ...resto) => respostas[rota] ? Promise.resolve(structuredClone(respostas[rota])) : pedir(rota, ...resto);
+          app.equipe = null;
+          location.hash = "agentes";
+        })()""")
+        self.web.clicar(".agt-outros > summary", "Outros agentes (2)")
+        nomes = self.web.js("[...document.querySelectorAll('.agt-outros b')].map((item) => item.textContent).sort()")
+        self.assertEqual(nomes, ["$42", "111222"])
+        self.web.js("[...document.querySelectorAll('.agt-outros button')].find((item) => item.textContent.includes('111222')).click()")
+        self.web.esperar("document.querySelector('.agt-topo h2')?.textContent === '111222'", "o painel só com o código")
+
     def test_aviso_de_lembrete_espera_o_painel_fechar_e_nao_se_repete(self):
         self.web.js("""(() => { window.avisados = []; postReminder = async (corpo) => { avisados.push(...(corpo.ids || [])); return {}; };
           const pedir = api; window.lista = [];
