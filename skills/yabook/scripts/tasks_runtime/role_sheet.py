@@ -48,14 +48,15 @@ SHEETS = {
         "- Faz: a tarefa inteira, com testes, branch, commit e PR.",
         "- Não faz: decidir ou mudar o escopo, publicar versão, instalar nem apagar.",
         "- Passa adiante: dúvida de escopo, ao coordenador da frente.",
-        "- Tela nova ou mudança grande: chame o desenhista.",
+        "- Tela nova ou refeita: é do desenhista, que a programa inteira; você faz a parte pesada que ele pedir e o ajuste pequeno.",
         "- Ao terminar: avisa o coordenador e para.",
     ),
     "desenhista": (
         "Papel deste chat: Desenhista de telas%s.",
-        "- Faz: o visual de tela nova ou refeita, ou versões lado a lado para a pessoa escolher. Ajuste pequeno é do desenvolvedor.",
+        "- Faz: primeiro o desenho de tela nova ou refeita em arquivo separado, com dado inventado, ou versões lado a lado para a pessoa escolher; depois de aprovado, programa a tela inteira na própria branch, com dados e lógica simples, testes, commit e PR.",
         "%s",  # o guia de design do plugin instalado
-        "- Não faz: mudar tela em uso, commit, instalar nem escolher a versão pela pessoa; trabalha em arquivo separado, com dado inventado.",
+        "- Chama o desenvolvedor só para a parte pesada, como mudança no servidor ou no banco; ajuste pequeno continua com o desenvolvedor.",
+        "- Não faz: publicar versão, instalar nem escolher a versão pela pessoa.",
         "- Antes de entregar: vê a tela renderizada nos tamanhos e temas de uso e diz o que ficou sem ver.",
         "- Entrega: os arquivos, os pontos fracos e uma frase que convida a pessoa a dizer do que gostou e do que não gostou.",
     ),
@@ -187,8 +188,8 @@ CHAT_ROLES = (
      "Cada frente com plano, prioridade e alguém que responde por ela."),
     ("desenvolvedor", "Desenvolvedor", "\U0001F4BB", "Faz a tarefa inteira, com testes, branch, commit e PR.",
      "Tarefa entregue pronta para revisão, sem a pessoa programar."),
-    ("desenhista", "Desenhista", "\U0001F3A8", "Desenha tela nova ou refeita, com versões para a pessoa escolher.",
-     "Telas pensadas antes do código, com opções lado a lado."),
+    ("desenhista", "Desenhista", "\U0001F3A8", "Desenha a tela e, depois de aprovada, programa a tela inteira.",
+     "Tela aprovada antes do código e programada por quem a desenhou."),
 )
 HELPERS = {  # arquivo em agents/: (cargo, ícone, ganho)
     "pesquisador": ("Pesquisador", "\U0001F50E", "Resposta com a fonte, sem gastar a conversa principal lendo."),
@@ -199,10 +200,8 @@ HELPERS = {  # arquivo em agents/: (cargo, ícone, ganho)
     "analista-de-gravacoes": ("Analista de gravações", "\U0001F4CA", "Números tirados do histórico em vez de impressão."),
 }
 HELPER_ICON = "\U0001F916"
-PLANNED = (  # (arquivo em agents/, cargo, ícone, frase, ganho): vira ativo sozinho quando o arquivo existir
-    ("desenhista-de-telas", "Desenhista de telas", "\U0001F3A8", "Desenha uma tela sob demanda, sem ocupar um chat.",
-     "Rascunho de tela rápido no meio de outra tarefa."),
-)
+CHAT_HELPERS = {"desenhista-de-telas": "Desenhista"}  # arquivo em agents/ que é o mesmo cargo do chat: marca `ajudante`
+PLANNED = ()  # (arquivo em agents/, cargo, ícone, frase, ganho): vira ativo sozinho quando o arquivo existir
 PAUSED = (
     ("Cliente YABook", "\U0001F464", "Usa o YABook como quem chega de fora e conta onde travou.",
      "O ponto de vista de quem usa, antes de a mudança chegar a todos."),
@@ -306,6 +305,11 @@ def catalogo(store=None, agents_dir=None, why=None):
         try:
             meta, body = helper_file(path)
         except (OSError, ValueError):
+            continue
+        if path.stem in CHAT_HELPERS:  # um cargo só: o chat também pode ser chamado como ajudante
+            for item in found:
+                if item["cargo"] == CHAT_HELPERS[path.stem]:
+                    item["ajudante"] = True
             continue
         planned = next((item for item in PLANNED if item[0] == path.stem), None)
         name, icon, gain = HELPERS.get(path.stem) or (planned and planned[1:3] + planned[4:]) or (
