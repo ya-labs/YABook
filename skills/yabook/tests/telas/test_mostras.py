@@ -99,6 +99,29 @@ class MostrasTest(unittest.TestCase):
             self.assertEqual(self.web.js("fetch('/api/estado').then(() => 'leu', () => 'barrado')"), "barrado")
         self.assertEqual(self.hits, [])
 
+    def test_frames_only_from_the_board_and_this_computer(self):
+        away = ThreadingHTTPServer(("127.0.0.2", 0), self.other.RequestHandlerClass)  # faz as vezes de um endereço da rede
+        threading.Thread(target=away.serve_forever, daemon=True).start()
+        self.addCleanup(away.server_close)
+        self.addCleanup(away.shutdown)
+        outside = "http://127.0.0.2:%d" % away.server_address[1]
+        self.web.abrir(self.url + "/")
+        self.web.js("window.recusas = []; document.addEventListener('securitypolicyviolation', (event) => recusas.push(event.violatedDirective))")
+        self.embed(self.away + "/previa")
+        self.web.esperar("carregou", "a prévia deste PC abrir")
+        self.assertEqual((self.hits, self.web.js("recusas")), (["/previa"], []))
+        self.web.js("document.getElementById('obra').remove()")
+        self.web.js("window.blob = URL.createObjectURL(new Blob(['<script>parent.postMessage({rodou: true}, \"*\")</script>'], { type: 'text/html' }))")
+        self.embed(self.web.js("blob"))
+        self.web.esperar("ouvidos.length", "o arquivo do visualizador abrir")
+        self.web.js("document.getElementById('obra').remove()")
+        self.embed(outside + "/direto")
+        self.web.esperar("recusas.length === 1", "o endereço de fora ser recusado")
+        self.web.js("document.getElementById('obra').remove()")
+        self.embed(self.show("foge.html", "<script>location.href = '%s/fuga'</script>" % outside))
+        self.web.esperar("recusas.length === 2", "a página do agente não sair para a rede")
+        self.assertEqual(self.hits, ["/previa"])
+
     def test_drawing_shows_as_image_and_its_script_never_runs(self):
         url = self.show("d.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><script>parent.postMessage({rodou: true}, "*");'
                                  'new Image().src = "%s/svg"</script></svg>' % self.away)

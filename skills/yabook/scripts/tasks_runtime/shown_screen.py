@@ -58,13 +58,35 @@ def _words(value):
     return re.sub(r"[\W_]+", " ", text)
 
 
+def _hidden(cfg, index):
+    """O que `tasks.documentos_ocultos` tira neste PC, pela comparação da tela Documentos."""
+    if not cfg.get("documentos_ocultos"):
+        return lambda item: False
+    try:
+        from .docs_screen import Restricted
+    except ImportError:  # plugins separados: há termos e falta a parte que os compara; na dúvida, nada aparece
+        return lambda item: True
+    restricted = Restricted(cfg)
+
+    def hidden(item):
+        cards = tree.chain(index.get(item.get("card")) or {}, index)
+        texts = [item["fonte"], item.get("titulo"), item.get("chat"), item.get("pasta"), item.get("card"),
+                 (item.get("agente") or {}).get("nome"), *(card.get("titulo") for card in cards)]
+        return restricted.match(*(str(text) for text in texts if text), *map(_words, texts))
+    return hidden
+
+
 def _allowed(store, cfg):
-    """Regra da empresa: fora do PC do trabalho, sai o que a cita no link, no título, no caminho ou no card. Na dúvida, sai."""
+    """Regra da empresa: fora do PC do trabalho, sai o que a cita no link, no título, no caminho ou no card. Na dúvida, sai.
+    Em qualquer PC, sai o que `tasks.documentos_ocultos` esconde."""
     company = Company(tree.index_of(store.view()), store.terms, cfg.get("machine"))
+    hidden = _hidden(cfg, company.index)
     listed = bool(cfg.get("terms"))
     unread = listed and store.terms is None  # a lista de termos existe na configuração e não pôde ser lida
 
     def allowed(item):
+        if hidden(item):
+            return False
         if not company.hide:
             return True
         if unread:

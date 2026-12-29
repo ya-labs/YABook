@@ -388,6 +388,43 @@ class ScreenTest(Base):
         self.assertNotIn("Tela única", after)
 
 
+class HiddenTest(ScreenTest):
+    """`tasks.documentos_ocultos` vale em qualquer PC, inclusive no do trabalho."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg.update(machine="trabalho", documentos_ocultos=["Loja Quitandex"])
+
+    def test_title_path_link_chat_and_card(self):
+        tasks = Tasks(self.store, dict(machine="trabalho"))
+        tasks.add("issue", "Vitrine da loja quitandex", nivel="epico")
+        parent = next(task["data"]["id"] for task in self.store.view())
+        tasks.add("issue", "Trocar a cor", pai=parent)
+        child = next(task["data"]["id"] for task in self.store.view() if task["data"]["id"] != parent)
+        self.file("a.html"), self.file("loja_quitandex.html"), self.file("LojaQuitandex/b.html")
+        cases = (("[Tela da Lojá Quitandex](a.html)", {}), ("[t](loja_quitandex.html)", {}), ("[t](LojaQuitandex/b.html)", {}),
+                 ("[t](http://localhost:4100/loja%20quitandex)", {}), ("[t](a.html)", dict(title="Loja-Quitandex")),
+                 ("[t](a.html)", dict(card=parent)), ("[t](a.html)", dict(card=child)))
+        for message, extra in cases:
+            with self.subTest(message=message, extra=extra):
+                shown.path().unlink(missing_ok=True)
+                self.assertEqual(self.show(message, **extra), 1)
+                self.assertEqual(self.listing(), [])
+                ident = self.items()[0]["id"]
+                signed = shown_screen.address(self.server.RequestHandlerClass.signing_key, ident)
+                self.assertEqual(self.request(signed, X_YABook_Token="")[0], 404)
+                self.assertEqual(self.request("/api/mostras", dict(acao="visto", id=ident))[0], 400)
+        shown.path().unlink()
+        self.show("[Tela da loja](a.html)")
+        self.assertEqual(len(self.listing()), 1)
+
+    def test_without_the_part_that_compares_nothing_appears(self):
+        self.file("a.html")
+        self.show("[tela](a.html)")
+        with patch.dict(sys.modules, {"tasks_runtime.docs_screen": None}):
+            self.assertEqual(self.listing(), [])
+
+
 class CompanyTest(ScreenTest):
     """Fora do PC do trabalho, o que é da empresa não sai na lista, no arquivo nem na marca."""
 
@@ -448,6 +485,24 @@ class CompanyTest(ScreenTest):
         self.file("quitandex.html")
         self.show("[Quitandex](quitandex.html)")
         self.assertEqual(len(self.listing()), 1)
+
+
+class ProjectTest(Base):
+    def test_yabook_is_not_a_company_project(self):
+        tasks = Tasks(self.store, self.cfg)
+        for name in ("YABook", " ya-book "):
+            with self.assertRaisesRegex(ValueError, "código de projeto da empresa"):
+                tasks.add("issue", "Trocar a cor", projeto=name)
+        tasks.add("issue", "Trocar a cor", projeto="2468")
+        card = self.store.view()[0]
+        change = lambda **fields: editing.save(self.store, self.cfg, dict(tarefas=[dict(id=card["data"]["id"], revision=card["revision"], campos=fields)]))
+        with self.assertRaisesRegex(ValueError, "código de projeto da empresa"):
+            change(projeto="yabook")
+        path = self.store.path(card["data"]["id"])  # gravado antes da regra: o resto do card continua editável
+        path.write_text(path.read_text(encoding="utf-8").replace("2468", "YABook"), encoding="utf-8")
+        card = self.store.get(card["data"]["id"])
+        change(proximo_passo="Pintar")
+        self.assertEqual(self.store.get(card["data"]["id"])["data"]["proximo_passo"], "Pintar")
 
 
 class MeasureTest(unittest.TestCase):

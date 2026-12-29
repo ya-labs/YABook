@@ -42,6 +42,8 @@ STATE_SOURCES = (*(name + "/*" for name in WATCHED_DIRS), "frentes/planos/*", *W
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
+# Quadro dentro da página: só do Tasks (`blob:` é o PDF do visualizador) e deste PC. Página de agente não leva o dela para a rede.
+FRAMES = "frame-src 'self' blob: http://127.0.0.1:* http://localhost:*"
 PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js")
 SHELL = ("index.html", "app.css", "app.js", *PANELS, "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
@@ -798,7 +800,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.schedule_sync:
                 self.schedule_sync()
             data = data.replace(b"{{TOKEN}}", self.token.encode())
-        extra = {"Service-Worker-Allowed": "/"} if name == "sw.js" else None
+        extra = {"Service-Worker-Allowed": "/"} if name == "sw.js" else {"Content-Security-Policy": FRAMES} if name == "index.html" else None
         return self._send(HTTPStatus.OK, data, content_type, extra)
 
     def _stream(self):
