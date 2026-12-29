@@ -32,7 +32,7 @@ AGENTES = """(() => {
     esperas: [{ chave: "q1", frente: "+Jardim", agente: "$56@casa", texto: "Há duas mudas.\\n\\n- Rosa\\n- Lírio\\n\\nPosso plantar a rosa?", pergunta: "Posso plantar a rosa?", em: atras(25), mais: 0, link: "claude://exemplo/56" },
       { chave: "q2", frente: "+Telhado", agente: "$59@casa", texto: "Parou", pergunta: "", parou: true, em: atras(12) }],
     dados: { aqui: "casa", outros: [pessoa(70, true, 3, { titulo: "$70 · Conferir links" })],
-      orquestradores: [{ ...pessoa(6, true, 2), nome: "Orquestrador da casa" }, { ...pessoa(6, false, 7200), nome: "Orquestrador do trabalho", fora: true }],
+      orquestradores: [{ ...pessoa(6, true, 2), nome: "Orquestrador da casa" }, { ...pessoa(6, false, 7200), nome: "$90 · Orquestrador do trabalho", fora: true }],
       coordenadores: [
         frente(58, "+Obra", "azul", pessoa(58, true, 4), [pessoa(8, true, 3, { area: "telas", fila: [dividido, card(13, "Lixar a porta", "Pronto para dev")] }), pessoa(9, false, 4320, { fila: [card(14, "Medir a sala", "Backlog")] })],
           [], [{ titulo: "Depois", fila: [card(15, "Comprar tinta", "Backlog")] }, { titulo: "Ideias", fila: [dividido, ...Array.from({ length: 12 }, (_, n) => card(20 + n, "Ideia " + n, "Backlog"))] }]),
@@ -263,8 +263,8 @@ class PaineisTest(unittest.TestCase):
         self.assertEqual(self.web.js("[document.querySelector('.ap-busca input').value, document.querySelector('.ap-busca').hidden, document.querySelectorAll('.ap-co').length]"), ["pint", False, 1])
 
     def test_o_foco_fica_onde_estava_quando_os_dados_mudam(self):
-        self.web.js("document.querySelector('[data-foco=af98]').focus(); app.equipe.dados.coordenadores.push({ ...app.equipe.dados.coordenadores[1], numero: 50, frente: '+Piscina' }); document.dispatchEvent(new Event('visibilitychange'))")
-        self.web.ver("Piscina", "#pn-agentes")
+        self.web.js("document.querySelector('[data-foco=af98]').focus(); app.equipe.dados.coordenadores[1].agente.turno = null; app.equipe.dados.coordenadores[1].desenvolvedores = []; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.ver("Pintura", "#pn-agentes .ap-parados")  # parou: a linha mudou de seção
         self.assertEqual(self.web.js("document.activeElement.dataset.foco"), "af98")
 
     def test_pergunta_abre_inteira_e_leva_ao_chat(self):

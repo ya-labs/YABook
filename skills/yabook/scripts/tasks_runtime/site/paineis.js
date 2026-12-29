@@ -630,7 +630,7 @@
       [app.busca, app.equipeConversas] = [campo.value, ui.todas];
       let m;
       try { m = teamModel(leitura.dados, leitura.esperas, leitura); } finally { [app.busca, app.equipeConversas] = antes; }
-      const chefes = m.bosses.map((chefe) => ({ ...chefe, item: { desenvolvedores: [], agente: chefe.person, fila: [], filas_livres: [] }, developers: [], work: personWork(chefe.person),
+      const chefes = m.bosses.map((chefe) => ({ ...chefe, face: { ...chefe.face, nome: teamBoss(chefe.face.nome.replace(/^[$%]?\d+ · /, "")) }, item: { desenvolvedores: [], agente: chefe.person, fila: [], filas_livres: [] }, developers: [], work: personWork(chefe.person),
         working: Boolean(chefe.person.turno && !chefe.person.fora), workingSince: chefe.person.desde, since: chefe.waits[0]?.em || chefe.person.ultimo, shown: !m.text || chefe.face.nome.toLowerCase().includes(m.text) }));
       const vistos = (lista) => lista.filter((entrada) => entrada.shown), coordenadores = m.everyone.filter((entrada) => entrada.item);
       const parou = (entrada) => leitura.esperas.some((item) => item.parou && (item.agente ? item.agente === entrada.person?.referencia : entrada.item && item.frente === entrada.face.nome));
@@ -717,7 +717,7 @@
         : h("h3", { class: "ap-sec" }, h("button", { type: "button", "data-a": id === "pre" ? "ir" : "conversas", "data-foco": "s" + id, ...(id === "pre" ? {} : { "aria-expanded": String(dobra) }) }, dentro,
           id === "pre" ? h("span", { class: "ap-nomes" }, modelo.pre.map((entrada) => shortFront(entrada.face.nome)).join(", ")) : seta())));
     }
-    const parado = (entrada) => h("button", { type: "button", class: "ap-parado", "data-chave": "l" + entrada.key, "data-a": "abrir", "data-k": entrada.key, "data-foco": "a" + entrada.key, "aria-expanded": "false",
+    const parado = (entrada) => h("button", { type: "button", class: "ap-parado" + (/\S{12}/.test(shortFront(entrada.face.nome)) ? " longo" : ""), "data-chave": "l" + entrada.key, "data-a": "abrir", "data-k": entrada.key, "data-foco": "a" + entrada.key, "aria-expanded": "false",
       "data-dica": [entrada.interrompido ? "O chat foi interrompido" : "", entrada.since ? "Parado " + ha(entrada.since) : "Sem chat neste PC", resumo(entrada.item)].filter(Boolean).join("\n") },
       icone(entrada, 28, { luz: false }), h("span", {}, shortFront(entrada.face.nome), entrada.interrompido ? h("small", { class: "ap-inter" }, "interrompido") : null));
 
