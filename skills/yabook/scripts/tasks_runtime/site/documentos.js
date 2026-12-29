@@ -279,12 +279,14 @@
   const ORIGENS = { mapa: "Mapa", perguntas: "Decisões", agentes: "Agentes" };
   function entrar(salvo, era) {
     const rota = rotaDe(location.hash), antes = era ? E : null;
-    if (salvo) E = { ...inicio(), ...salvo };
-    else {
+    if (salvo) {
+      E = { ...inicio(), ...salvo, trilha: (salvo.trilha || []).map(({ c, p }) => ({ c, p })) };  // a versão antiga guardava também o título
+      history.replaceState({ ...history.state, documentos: E }, "");
+    } else {
       E = { ...inicio(), pos: antes ? antes.pos + 1 : 0 };
       if (rota.tipo === "pagina") {
         const passo = { c: rota.alvo, p: E.pos }, mesma = antes?.trilha.at(-1)?.c === rota.alvo;
-        const de = !antes && marcada && Date.now() - marcada.em < 3000 ? marcada : { nome: antes ? null : ORIGENS[app.viewAntes] };
+        const de = !antes && marcada ? marcada : { nome: antes ? null : ORIGENS[app.viewAntes] };
         E = { ...(antes || E), id: E.id, pos: E.pos, y: 0, foco: null, busca: "", parte: rota.secao || "", trilha: mesma ? antes.trilha : [...(antes?.trilha || []), passo],
           origem: antes ? antes.origem : de.nome ? { nome: de.nome, tarefa: de.tarefa || null } : null };
       } else if (rota.tipo === "area") Object.assign(E, rota.alvo === "aprender" ? { aba: "estudos" } : { frente: rota.alvo });
@@ -411,8 +413,8 @@
       total > itens.length ? h("p", { class: "doc-nota fim" }, `Mostrando os ${itens.length} primeiros. Escreva mais uma palavra para achar melhor.`) : null];
   }
 
-  // O número do card no fim não diz nada na lista; na leitura ele vira a etiqueta.
-  const semCard = (texto) => texto.replace(/(?:[\s,;(]*@\d+\)?)+\.?\s*$/, "") || texto;
+  // O número do card sozinho no fim, ou entre parênteses, não diz nada na lista; no meio de uma frase ele fica.
+  const semCard = (texto) => texto.replace(/(?:(?<!@\d+\s*(?:,|;|e|ou)?)\s+@\d+|\s*\(@\d+(?:(?:\s*[,;]\s*|\s+e\s+)@\d+)*\))\.?\s*$/, "") || texto;
 
   // Coluna da direita --------------------------------------------------------------
   function telaLado() {
@@ -687,9 +689,9 @@
     // De onde a pessoa vem, quando o link está num painel por cima da tela.
     document.addEventListener("click", (ev) => {
       const link = ev.target instanceof Element && ev.target.closest('a[href^="#documentos/pagina/"]');
-      if (!link || tela?.contains(link)) return;
+      if (!link || tela?.contains(link) || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;  // em outra aba, esta não sai do lugar
       const card = link.closest("#painel") && cardDe(app.painelTarefa), nome = card ? "Tarefa @" + card.numero : link.closest(".pn")?.querySelector(".pn-nome").textContent.trim();
-      marcada = nome ? { nome, tarefa: card?.id, em: Date.now() } : null;
+      marcada = nome ? { nome, tarefa: card?.id } : null;
     }, true);
     const virou = () => { if (dentro && !document.hidden) { conferir(); desenhar(); } };  // "hoje" virou "ontem"
     setInterval(virou, 60000);

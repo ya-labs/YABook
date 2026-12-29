@@ -160,8 +160,9 @@ class DocumentosTest(unittest.TestCase):
         self.titulo("Plano da vitrine")
         self.web.ver("Cores da vitrine", ".doc-trilha")
         self.base.cfg["documentos_ocultos"] = ["Cores"]
+        self.web.js("window.velha = 1, 0")
         self.web.chamar("Page.reload")
-        self.web.esperar("window.Documentos?.pronta() && " + TITULO % "Plano da vitrine", "o plano de novo")
+        self.web.esperar("!window.velha && window.Documentos?.pronta() && " + TITULO % "Plano da vitrine", "o plano de novo")
         self.assertNotIn("Cores", self.web.texto(".doc-trilha"))
         self.assertNotIn("Cores da vitrine", self.web.js("JSON.stringify(history.state)"))
 
@@ -377,6 +378,26 @@ class DocumentosTest(unittest.TestCase):
         self.web.clicar(".doc-voltar")
         self.web.ver("Trocar a vitrine", "#painel")
         self.web.esperar("document.documentElement.dataset.visao === 'quadro'", "o Quadro")
+
+    def test_origem_no_card_vale_com_a_pagina_travada(self):
+        self.ligar()
+        self.web.abrir(self.base.url)
+        self.web.ver("Trocar a vitrine")
+        self.web.clicar(".card .card-titulo", "Trocar a vitrine")
+        self.web.ver("Trocar a vitrine", "#painel")
+        self.web.js("""document.querySelector('#painel .painel-corpo, #painel').insertAdjacentHTML('beforeend', '<a id="teste" href="#documentos/pagina/%s">Plano</a>')""" % PLANO.replace("/", "%2F"))
+        self.web.js("document.getElementById('teste').click(); for (const fim = performance.now() + 3500; performance.now() < fim;); 0")
+        self.titulo("Plano da vitrine")
+        self.assertEqual(self.web.texto(".doc-voltar"), "Tarefa @%d" % self.numero)
+
+    def test_titulo_da_versao_antiga_sai_do_historico(self):
+        self.ligar()
+        self.ler()
+        self.web.js("""(() => { const antes = history.state; antes.documentos.trilha = antes.documentos.trilha.map((passo) => ({ ...passo, t: 'Titulo guardado' })); history.replaceState(antes, ''); })(), 0""")
+        self.web.js("window.velha = 1, 0")
+        self.web.chamar("Page.reload")
+        self.web.esperar("!window.velha && window.Documentos?.pronta() && " + TITULO % "Plano da vitrine", "o plano de novo")
+        self.assertNotIn("Titulo guardado", self.web.js("JSON.stringify(history.state)"))
 
     def test_origem_num_painel_leva_o_nome_dele(self):
         self.ligar()
