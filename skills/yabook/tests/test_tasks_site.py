@@ -1665,6 +1665,12 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
             helperRole("general-purpose"), helperRole(""), helperRole("yabook:conferente-de-docs")]""", []),
             ["Desenvolvedor", "Desenvolvedor · telas", "Especialista em testes", "Ajudante", "Ajudante", "Especialista · conferente de docs"])
 
+    def test_the_role_taken_by_the_agent_wins_over_the_plan(self):
+        self.assertEqual(self.evaluate("""[["Desenhista de telas", "telas"], ["Desenhista de telas", "Telas"], ["Desenhista de telas", "vitrine"], ["Desenhista de telas", ""],
+            ["Desenhista", "telas"], ["Desenvolvedor", "telas"], ["Desenvolvedor", "especialista em testes"], [null, "telas"]].map(([cargo, area]) => teamRole({ cargo, area }))""", []),
+            ["Desenhista de telas", "Desenhista de telas", "Desenhista de telas · vitrine", "Desenhista de telas", "Desenhista · telas",
+             "Desenvolvedor · telas", "Especialista em testes", "Desenvolvedor · telas"])
+
     def test_the_working_card_names_the_card_or_the_helper_and_never_a_message(self):
         shown = self.evaluate("""
             const person = (extra) => ({ turno: true, abertos: [], frase: "Sim", passo: "Peça pro time", ...extra });
