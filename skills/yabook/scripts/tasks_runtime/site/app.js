@@ -7495,7 +7495,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("visibilitychange", teamBack);
   document.addEventListener("visibilitychange", backToTab);
   document.addEventListener("visibilitychange", rereadFailed);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && decisionAlert.buttons.size) loadDecisionAlert(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && [...decisionAlert.buttons].some((button) => button.offsetParent)) loadDecisionAlert(); });
   refresh().then(openFromLink);
   listen();
   // Sem PWA: remove o service worker e o cache deixados pelas versões antigas.

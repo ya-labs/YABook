@@ -144,7 +144,7 @@ class OcultarPaineisTest(unittest.TestCase):
     def test_oculto_nao_le_e_ao_mostrar_vem_o_que_ja_estava_lido(self):
         self.abrir(agentes="livre", decisoes="livre")
         self.web.ver("Obra", "#pn-agentes")
-        self.web.js("window.leituras = 0; window.loadTeam = () => { window.leituras++; return app.equipe; }; window.loadDecisions = async () => { window.leituras++; }")
+        self.web.js("window.leituras = 0; window.loadTeam = () => { window.leituras++; return app.equipe; }; window.loadDecisions = async () => { window.leituras++; }; window.loadDecisionAlert = async () => { window.leituras++; }")
         self.web.clicar(".pn-olho")
         self.web.js("document.dispatchEvent(new Event('visibilitychange'))")
         self.assertEqual(self.web.js("new Promise((fim) => setTimeout(() => fim(window.leituras), 2500))"), 0)
