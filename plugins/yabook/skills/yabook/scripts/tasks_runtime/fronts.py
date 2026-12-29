@@ -27,7 +27,7 @@ MAX_CARES = 160  # `cuida`: uma linha com os assuntos da frente
 MAX_CARDS = 200
 CLOSED = ("concluido", "arquivado")
 # Cor da frente, na ordem em que o programa entrega; o tom de cada nome está em `site/app.css`. A décima frente em diante usa as mesmas em um quadrado.
-COLORS = ("azul", "verde", "laranja", "roxo", "marrom", "amarelo", "vermelho", "preto", "branco", "rosa", "ciano", "cinza")
+COLORS = ("azul", "verde", "laranja", "roxo", "marrom", "amarelo", "vermelho", "preto", "branco", "rosa", "ciano", "cinza", "limao")
 COLORS += tuple(color + "-quadrado" for color in COLORS)
 POSITIONS = ("agora", "seguida", "fim")
 # Vários planos por frente (#901): só se grava a situação que os cards não dizem.
@@ -73,7 +73,7 @@ def listing(store):
 
 def _free_color(items):
     used = {item["cor"] for item in items}
-    return next((color for color in COLORS if color not in used), COLORS[0])
+    return next((color for color in COLORS if color not in used and not color.startswith("limao")), COLORS[0])  # limão só se alguém pedir
 
 
 def face(item, number=None, role="coordenador"):
