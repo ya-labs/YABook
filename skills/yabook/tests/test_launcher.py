@@ -282,7 +282,7 @@ class WindowTest(Base):
         return [canvas.itemcget(item, "text") for canvas in (window.canvas, window.body) for item in canvas.find_all() if canvas.type(item) == "text"]
 
     def labels(self, window):
-        return [key for _, key, *_ in window.buttons]
+        return [key for _, key, *_ in window.buttons if key != "automatica"]  # existe só no Linux e tem o teste dela
 
     def news(self, window, found):
         window.done.put(("versao", found, None))
@@ -301,6 +301,26 @@ class WindowTest(Base):
             window.start()
             self.wait(window, lambda: not window.busy)
         self.assertEqual(asked, [["tasks"]])
+
+    @unittest.skipIf(os.name == "nt", "a automática é do Linux")
+    def test_the_automatic_round_is_turned_on_and_off_in_the_footer(self):
+        self.write(memory_root=self.folder("memoria"))
+        window, asked = self.open(), []
+        self.assertIn("Ligar automática", self.texts(window))
+        with patch.object(launcher, "switch", side_effect=lambda config, wanted: asked.append(wanted)):
+            window.switch()
+            window.switch()  # um segundo clique no meio não pede de novo
+            self.wait(window, lambda: not window.turning)
+            window.alone = dict(ligada=True, pode=True, texto="Sozinha a cada 2 horas: Memória.")
+            window.show()
+            self.assertIn("Desligar", self.texts(window))
+            window.switch()
+            self.wait(window, lambda: not window.turning)
+        self.assertEqual(asked, [True, False])
+        with patch.object(launcher, "switch", side_effect=ValueError("sem agendador")):
+            window.switch()
+            self.wait(window, lambda: window.note)
+        self.assertIn("sem agendador", " ".join(self.texts(window)))
 
     def test_situation_that_cannot_be_read_is_told(self):
         self.write(pcs_iguais=dict(repositorios=["outra"]))

@@ -795,6 +795,15 @@ class SchedulerTest(unittest.TestCase):
             scheduler.on(["x"])
         self.assertEqual([args for args, _ in self.calls()], [["-l"]])  # sem ler a tabela, não grava
 
+    def test_cron_every_two_hours_and_when_the_pc_starts(self):
+        self.use("cron")
+        self.answer(1, "", "no crontab for t")
+        scheduler.on(["/usr/bin/python3", "/casa/iniciar.py"], 120)
+        text = "%%s/usr/bin/python3 /casa/iniciar.py # %s\n" % scheduler.NAME
+        self.assertEqual(self.calls()[-1], [["-"], text % "0 */2 * * * " + text % "@reboot sleep 120; "])
+        with self.assertRaises(ValueError):
+            scheduler.on(["x"], 90)
+
     def test_refused_schedule_leaves_it_off(self):
         with patch.object(scheduler, "on", side_effect=ValueError("recusou")), self.assertRaises(ValueError):
             pcs.turn_on(self.config)
@@ -806,7 +815,7 @@ class SchedulerTest(unittest.TestCase):
             script.parent.mkdir(parents=True)
             script.write_text("print(%r)" % version, encoding="utf-8")
         launcher = self.root / "iniciar.py"
-        launcher.write_text(pcs.LAUNCHER % str(self.root / "plugin/1.9.0/skills/yabook/scripts/yabook_pcs.py"), encoding="utf-8")
+        launcher.write_text(pcs.LAUNCHER % ("", str(self.root / "plugin/1.9.0/skills/yabook/scripts/yabook_pcs.py")), encoding="utf-8")
         shown = subprocess.run([sys.executable, str(launcher)], capture_output=True, text=True, check=True)
         self.assertEqual(shown.stdout.strip(), "1.10.0")
 

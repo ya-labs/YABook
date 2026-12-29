@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Janela do YABook (#1115): a situação de cada parte, sincronizar a pedido e as mudanças da versão nova. A tela é do `yabook_janela.py`.
 
-Só abre quando a pessoa pede; nada roda sozinho nem fica na memória depois de fechada. Quem sincroniza é o
+Só abre quando a pessoa pede e não fica na memória depois de fechada. A rodada automática vem desligada
+e é do `yabook_automatic.py`; o atalho do menu, do `yabook_install.py`. Quem sincroniza é o
 `yabook_pcs.py`, em outro processo e com a trava dele. Precisa do Tk, que no Linux é o pacote `python3-tk`.
 """
 import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from datetime import datetime, timedelta
@@ -141,7 +143,15 @@ def _part(key, root, last, state, automatic, now):
 
 def automatic_round(cfg):
     mine = cfg.get("pcs_iguais") or {}
-    return mine.get("ligado") is True and not mine.get("olhar")
+    return not mine.get("olhar") if mine.get("ligado") is True else bool(mine.get("janela"))
+
+
+def automatic_parts(cfg):
+    """As partes que sincronizam sozinhas."""
+    if not automatic_round(cfg):
+        return ()
+    mine = cfg["pcs_iguais"]
+    return tuple(NAMES if mine.get("ligado") is True else mine["janela"]["partes"])
 
 
 def parts(config):
@@ -152,7 +162,7 @@ def parts(config):
     state, now, found = _read(Path(config).parent / "pcs-iguais/estado.json"), datetime.now().astimezone(), []
     for key, name in NAMES.items():
         if key in active:
-            item = dict(_part(key, active[key], (state.get("partes") or {}).get(key), state, automatic_round(cfg), now), pasta=str(active[key]), roda=True)
+            item = dict(_part(key, active[key], (state.get("partes") or {}).get(key), state, key in automatic_parts(cfg), now), pasta=str(active[key]), roda=True)
         else:
             item = dict(estado="desligada", texto="Não sincroniza neste PC" if key in known else "Não configurad%s neste PC" % ("a" if key == "memoria" else "o"))
         found.append(dict(id=key, nome=name, **item))
@@ -200,8 +210,13 @@ def sync(config, chosen=()):
     return _program("yabook_pcs.py", config, "rodar", "--agora", *chosen).splitlines()
 
 
+def switch(config, wanted):
+    """Liga ou desliga a rodada automática, a pedido da pessoa."""
+    return _program("yabook_automatic.py", config, "ligar" if wanted else "desligar").strip()
+
+
 def situation(config):
-    """{partes, ultima, automatico}, lidas em outro processo: carregar aqui o que as lê aumentaria a memória da janela enquanto ela existir."""
+    """{partes, ultima, automatico, sozinha}, lidas em outro processo: carregar aqui o que as lê aumentaria a memória da janela enquanto ela existir."""
     return json.loads(_program("yabook_launcher.py", config, "situacao"))
 
 
@@ -240,7 +255,7 @@ def python_with_tk():
     if os.name == "nt" or not system.exists() or system.resolve() == Path(sys.executable).resolve():
         return None
     check = "import sys, tkinter; sys.exit(sys.version_info < (3, 10))"
-    return None if subprocess.run([str(system), "-c", check], capture_output=True).returncode else str(system)
+    return None if subprocess.run([str(system), "-c", check], capture_output=True, cwd=str(SCRIPTS)).returncode else str(system)
 
 
 def in_text(config):
@@ -251,7 +266,8 @@ def in_text(config):
             lines.append("  %s: %s" % (item["nome"], ". ".join(filter(None, (item.get("rotulo"), item["texto"])))))
     except (OSError, ValueError) as error:
         lines.append("  Não deu para ler: %s" % error)
-    return "\n".join([*lines, "O Sincronizar de sempre continua funcionando. Pelo terminal: python3 %s rodar --agora" % (SCRIPTS / "yabook_pcs.py")])
+    return "\n".join([*lines, "O Sincronizar de sempre continua funcionando. Pelo terminal: %s" % shlex.join(
+        ["python3", str(SCRIPTS / "yabook_pcs.py"), "--config", str(config), "rodar", "--agora"])])
 
 
 def main(argv=None):
@@ -261,10 +277,24 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="acao", required=True)
     sub.add_parser("janela", help="Abre a janela").add_argument("--sem-rede", action="store_true", help="Não consulta se há versão nova")
     sub.add_parser("situacao", help="A mesma situação da janela, em JSON")
+    for name, text in dict(instalar="Cria o atalho no menu do Linux", desinstalar="Tira o atalho e a rodada automática").items():
+        action = sub.add_parser(name, help=text)
+        action.add_argument("--sim", action="store_true", help="Não pergunta: a pessoa já concordou com o que muda")
+        if name == "instalar":
+            action.add_argument("--automatica", action="store_true", help="Liga também a sincronização a cada 2 horas")
     args = parser.parse_args(argv)
+    if args.acao in ("instalar", "desinstalar"):
+        import yabook_install
+        try:
+            return yabook_install.run(args.config, args.acao, args.sim, getattr(args, "automatica", False))
+        except (OSError, ValueError) as error:
+            print("Instalador do YABook: %s" % error, file=sys.stderr)
+            return 1
     if args.acao == "situacao":
         try:
-            found = dict(versao=installed_version(), partes=parts(args.config), ultima=last_round(args.config), automatico=automatic_round(_read(args.config)))
+            import yabook_automatic
+            found = dict(versao=installed_version(), partes=parts(args.config), ultima=last_round(args.config), automatico=automatic_round(_read(args.config)),
+                         sozinha=yabook_automatic.state(args.config))
         except (OSError, ValueError) as error:  # a janela mostra este texto à pessoa
             print("Não deu para ler a situação: %s" % error, file=sys.stderr)
             return 1
