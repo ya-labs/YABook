@@ -97,7 +97,11 @@ def _merge_participations(base, ours, theirs):
     for line in _lines(ours) + _lines(theirs):
         row = json.loads(line)
         key = row["tool_use_id"]
-        rows[key] = participations.newer(rows[key], row) if key in rows else row
+        old = rows.setdefault(key, row)
+        if old != row:
+            if not all(participations.instant(side.get("fim")) for side in (old, row)):
+                raise ValueError("Participação repetida sem horário válido")
+            rows[key] = participations.joined(old, row)
     return "".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n" for row in rows.values())
 
 

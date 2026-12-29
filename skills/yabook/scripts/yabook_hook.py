@@ -225,8 +225,11 @@ def link_used_memories(found, items, session):
                 continue
             with store.lock(lock_wait()):
                 current = store.get(task)
-                memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"],
-                                    deliberate=False)
+                try:
+                    memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"],
+                                        deliberate=False)
+                except ValueError:  # registro que fica só neste PC não entra em card, que é enviado
+                    continue
             linked += 1
         return linked
     except Exception as error:
@@ -282,7 +285,10 @@ def harvest_case(event, state, command):
         result = json.loads(output[output.find("{"):]) if "{" in output else None
         cfg = config()
         if result and cfg.get("memory_root"):
-            from memory_runtime import cases
+            from memory_runtime import cases, so_neste_pc
+            from memory_runtime.core import Vault
+            if so_neste_pc.is_open(Vault(cfg["memory_root"]), cfg, event.get("cwd") or os.getcwd()):
+                return  # caso aprovado vai para o repositório da memória
             injected = [item["id"] for item in state.get("memory_injected") or []]
             if cases.from_retrieve(Path(cfg["memory_root"]).expanduser(), question, result, injected):
                 record_stats("CasoCandidato", 0, origem="retrieve")

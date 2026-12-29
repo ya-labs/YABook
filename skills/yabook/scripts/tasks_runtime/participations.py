@@ -25,7 +25,9 @@ ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhis
          "yabook:conferente-de-docs": "Conferente de documentação", "yabook:analista-de-gravacoes": "Analista de gravações"}
 OPENING = ("tarefa", "sessao", "tool_use_id_pai", "frente", "cargo", "agent_type", "tipo_tarefa", "size", "comeco")
 COUNTS = ("entrada", "cache_leitura", "cache_escrita", "saida")
+MEASURED = COUNTS + ("modelo", "esforco")
 APPROVAL_DAYS = 7
+UNKNOWN = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)  # horário que não se conhece vem antes
 STAGES = ("ativo", "validacao", "concluido")  # papéis que contam: trabalho, revisão e conclusão
 
 
@@ -36,6 +38,15 @@ def _version():
         return found["version"] if found["version"] != "0.0.0" else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def instant(value):
+    """O instante de um horário com fuso; None quando ele é inválido ou não diz o fuso."""
+    try:
+        found = datetime.datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return found if found.utcoffset() is not None else None
 
 
 def _front(store, task):
@@ -56,9 +67,11 @@ def _front(store, task):
 def build(store, tool_use_id, session, agent_type, parent, opening, measured, end=None):
     """Linha do ajudante. `opening` é a da sombra ({} sem ela) e `measured`, a leitura do registro do ajudante."""
     agent_type = agent_type or opening.get("papel") or None
-    began = measured.get("comeco") or opening.get("ts")
-    if began:
-        began = datetime.datetime.fromisoformat(began).astimezone().isoformat(timespec="seconds")
+    # Fork: não sabemos se o registro dele repete o histórico do pai, e os tokens e o começo do pai contariam de novo.
+    fork = "fork" in (agent_type, opening.get("papel"))
+    began = None if fork else measured.get("comeco")
+    with contextlib.suppress(ValueError, TypeError):
+        began = datetime.datetime.fromisoformat(began or opening.get("ts")).astimezone().isoformat(timespec="seconds")
     task = opening.get("tarefa")
     return dict(
         tarefa=task, sessao=hashlib.sha256(session.encode()).hexdigest() if session else None,  # a mesma de `tokens/`
@@ -67,8 +80,8 @@ def build(store, tool_use_id, session, agent_type, parent, opening, measured, en
         agent_type=None if store.terms and find_terms(agent_type or "", store.terms) else agent_type,
         tipo_tarefa=opening.get("tipo_tarefa"), size=opening.get("size"), modelo=measured.get("modelo_completo"),
         esforco=measured.get("esforco") or opening.get("esforco_real"), comeco=began, fim=end,
-        como_terminou=measured.get("como_terminou"),
-        **{field: measured.get(field) if measured.get("respostas") else None for field in COUNTS}, versao=_version())
+        como_terminou=measured.get("como_terminou"), fork=fork, leitura_falhou=bool(measured.get("leitura_falhou")),
+        **{field: measured.get(field) if measured.get("respostas") and not fork else None for field in COUNTS}, versao=_version())
 
 
 def record(store, machine, row):
@@ -87,10 +100,19 @@ def drain(store, machine):
             path.unlink()
 
 
-def newer(left, right):
-    """A linha de fim mais recente das duas do mesmo ajudante; no empate, a segunda."""
-    at = lambda row: datetime.datetime.fromisoformat(row["fim"])
-    return right if at(right) >= at(left) else left
+def _unread(row):
+    """O registro do ajudante não abriu nesse fim. Fork não conta: os tokens dele ficam vazios de propósito."""
+    return not row.get("fork") and row.get("leitura_falhou", all(row.get(field) is None for field in COUNTS))
+
+
+def joined(left, right):
+    """Das duas linhas do mesmo ajudante, a de fim mais recente; no empate, a segunda. Se a leitura dela falhou e ela não
+    tem número nenhum, ficam os da outra."""
+    at = lambda row: instant(row["fim"]) or UNKNOWN
+    old, new = (left, right) if at(right) >= at(left) else (right, left)
+    if _unread(new) and all(new.get(field) is None for field in COUNTS):
+        return dict(new, **{field: old.get(field) for field in MEASURED})
+    return new
 
 
 def _put(root, machine, row):
@@ -103,7 +125,7 @@ def _put(root, machine, row):
     for index, line in enumerate(lines):
         old = _parsed(line)
         if old and old.get("tool_use_id") == key:
-            chosen = newer(old, row)
+            chosen = joined(old, row)
             lines[index], found = _dump(dict(chosen, **{field: old.get(field) for field in OPENING})), True
     if not found:
         lines.append(_dump(row))
@@ -136,7 +158,7 @@ def _recorded(store, machine):
             key = row.get("tool_use_id")
             if key and row.get("fim"):
                 old = found.get(key)
-                merged = dict(newer(old, row), **{field: old.get(field) for field in OPENING}) if old else row
+                merged = dict(joined(old, row), **{field: old.get(field) for field in OPENING}) if old else row
                 found[key] = dict(merged, maquina=origin)
     return found
 
@@ -145,7 +167,8 @@ def of_task(store, task, machine=None):
     """Participações do card, da mais antiga à mais nova.
 
     O ajudante sem fim gravado (parado, com falha ou ainda trabalhando) aparece com `fim` null e os tokens lidos agora do
-    registro dele. Isso só existe no PC em que ele rodou; o que já tem linha gravada não é lido de novo."""
+    registro dele. Isso só existe no PC em que ele rodou. O que já tem linha gravada só é lido de novo se aquela leitura
+    falhou."""
     recorded = _recorded(store, machine)
     rows = [row for row in recorded.values() if row.get("tarefa") == task]
     try:
@@ -156,22 +179,36 @@ def of_task(store, task, machine=None):
         from .conversations import _homes
         projects = _homes()
         for key, opening in modelo_sombra.aberturas().items():
-            if opening.get("tarefa") != task or key in recorded:
+            known = recorded.get(key)
+            if (known or opening).get("tarefa") != task or known and not _unread(known):
                 continue
             # Sem registro do ajudante, nada prova que ele abriu: a chamada pode ter sido recusada.
-            with contextlib.suppress(OSError, ValueError, TypeError):  # registro ilegível não esconde os outros ajudantes
+            with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):  # ficha estragada só esconde o próprio
                 if transcript := modelo_sombra.registro_do_ajudante(projects, opening.get("sessao"), key):
                     meta = modelo_sombra.ficha(transcript)
-                    rows.append(dict(build(store, key, opening.get("sessao"), meta.get("agentType"),
-                                           modelo_sombra.chamada_do_pai(transcript, meta, opening), opening,
-                                           modelo_sombra.medir(transcript, meta)), maquina=events._machine(machine)))
-    return sorted(rows, key=lambda row: datetime.datetime.fromisoformat(row["comeco"] or row["fim"]))
+                    row = build(store, key, opening.get("sessao"), meta.get("agentType"),
+                                modelo_sombra.chamada_do_pai(transcript, meta, opening), opening, modelo_sombra.medir(transcript, meta))
+                    if not known:
+                        rows.append(dict(row, maquina=events._machine(machine)))
+                    elif not _unread(row):
+                        known.update({field: row[field] for field in (*MEASURED, "como_terminou", "leitura_falhou")})
+    return sorted(rows, key=lambda row: instant(row.get("comeco")) or instant(row.get("fim")) or UNKNOWN)
 
 
 def _order(event):
-    """Movimentos do mesmo segundo na ordem em que foram gravados: o número do fim do id, não o texto (`-10` < `-9`)."""
+    """Pelo instante, com fuso; os do mesmo segundo, na ordem em que foram gravados: o número do fim do id, não o texto (`-10` < `-9`)."""
     prefix, _, number = str(event.get("id") or "").rpartition("-")
-    return str(event.get("ts") or ""), prefix, int(number) if number.isdecimal() else 0
+    return instant(event.get("ts")) or UNKNOWN, prefix, int(number) if number.isdecimal() else 0
+
+
+def _reason(store, task, roles):
+    """Motivo da conclusão gravado no card; sem o campo, `entregue`, como no resto do Tasks. None quando o card não está
+    mais em concluído: o motivo saiu dele, e o histórico não registrou a saída."""
+    try:
+        data = store.get(task)["data"]
+    except (KeyError, ValueError, OSError):
+        return None
+    return data.get("motivo_conclusao", "entregue") if roles.get(data.get("coluna")) == "concluido" else None
 
 
 def outcome(store, task, now=None):
@@ -179,29 +216,35 @@ def outcome(store, task, now=None):
 
     Refeito: voltou de revisão (papel `validacao`) ou de `concluido` para o trabalho (`ativo`), com a data de cada volta.
     Entrada, pronto e arquivado não contam: a volta que passa pela fila vale quando o trabalho recomeça. Aprovado: está em
-    `concluido`, ou arquivado depois dele, há 7 dias sem voltar.
+    `concluido`, ou arquivado depois dele, há 7 dias sem voltar. O encerrado com motivo `cancelada` não conta.
 
-    None quando o histórico não diz: sem movimento, ou com etapa que saiu do quadro e cujo papel não se conhece."""
+    None quando o histórico não diz: sem movimento, com horário inválido, com etapa que saiu do quadro ou, no arquivado
+    antes de o histórico guardar o motivo, sem saber se foi cancelado. Volta sem horário válido entra como None."""
     roles = {column["id"]: column["papel"] for column in store.columns()}
-    last, done, since, returns, moved, lost = None, False, None, [], False, False
-    for event in sorted(events.read_all(store.root), key=_order):
-        if event.get("acao") != "mover" or event.get("tarefa") != task:
-            continue
+    last, done, since, reason, returns, moved, lost, unordered = None, False, None, None, [], False, False, False
+    moves = [event for event in events.read_all(store.root) if event.get("acao") == "mover" and event.get("tarefa") == task]
+    for event in sorted(moves, key=_order):
+        at = event["ts"] if instant(event.get("ts")) else None
+        unordered = unordered or not at
         before, after, moved = roles.get(event.get("de")), roles.get(event.get("para")), True
         lost = lost or not before or not after
         last = before if before in STAGES else last
         if after == "ativo" and last in ("validacao", "concluido"):
-            returns.append(event["ts"])
+            returns.append(at)
         if after == "concluido":
-            done, since = True, since if before == "concluido" else event["ts"]
+            done, since = True, since if before == "concluido" else at
+            reason = _reason(store, task, roles)
         elif after == "arquivado":
             done = True if before == "concluido" else done if before else None
+            reason = event.get("motivo_conclusao") if before == "concluido" else reason
         else:
             done, since = False if after else None, None
         last = after if after in STAGES else last
     now = now or datetime.datetime.now().astimezone()
-    if not moved or done is None or done and not since:
+    if not moved or unordered or done is None or done and not since:
         approved = None
     else:
-        approved = done and now - datetime.datetime.fromisoformat(since) >= datetime.timedelta(days=APPROVAL_DAYS)
-    return dict(refeito=bool(returns) if returns or moved and not lost else None, voltas=returns, concluido_em=since, aprovado=approved)
+        approved = done and now - instant(since) >= datetime.timedelta(days=APPROVAL_DAYS)
+        if approved and reason != "entregue" and reason != "repassada":
+            approved = False if reason == "cancelada" else None
+    return dict(refeito=bool(returns) if returns or moved and not lost and not unordered else None, voltas=returns, concluido_em=since, aprovado=approved)

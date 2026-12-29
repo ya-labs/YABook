@@ -75,6 +75,13 @@ class CommandTest(Base):
         self.assertEqual(team.role("desenhista de telas da +Vendas"), ("desenhista", "+Vendas"))
         self.assertEqual(team.role("gerente"), (None, None))
         self.assertEqual(team.role("coordenador"), (None, None))
+        names = ["+Fluxo", "+Fluxo Git", "+Comitê"]
+        self.assertEqual(team.role("coordenador do +fluxo git, depois revise", names), ("coordenador", "+Fluxo Git"))
+        self.assertEqual(team.role("coordenador do +Fluxo.", names), ("coordenador", "+Fluxo"))
+        self.assertEqual(team.role("desenvolvedor do +COMITE!", names), ("desenvolvedor", "+Comitê"))
+        self.assertEqual(team.role("coordenador do +Novo, já", names), ("coordenador", "+Novo"))
+        with self.assertRaisesRegex(ValueError, "cita 2 frentes; diga uma só"):
+            team.role("coordenador do +Vendas e +Compras", names)
 
 
 class AssumeTest(Base):
@@ -124,11 +131,62 @@ class AssumeTest(Base):
         self.assertEqual(self.saved(self.worker)["equipe"], dict(self.saved(self.worker)["equipe"], frente="compras", cargo="desenhista"))
         self.assertIn("Desenhista de telas da frente +Compras.", self.hook_text("SessionStart", "c-dev", source="compact"))
 
-    def test_orchestrator_is_refused(self):
+    def test_orchestrator_is_refused_in_every_role(self):
         self.say("c-orq", "oi")
-        text = team.assume(self.store, "casa", hook.state_path(dict(session_id="c-orq")).stem, "claude", "c-orq",
-                           "desenhista", agents.ORCHESTRATOR_MARK + " Orquestrador")
-        self.assertIn("é o Orquestrador", text)
+        fronts.define(self.store, "+Compras")
+        for asked in ("desenhista", "coordenador do +Compras"):
+            text = team.assume(self.store, "casa", hook.state_path(dict(session_id="c-orq")).stem, "claude", "c-orq",
+                               asked, agents.ORCHESTRATOR_MARK + " Orquestrador")
+            self.assertIn("é o Orquestrador", text, asked)
+        self.assertIsNone(fronts.find(self.store, "+Compras")["agente"])
+
+    def test_front_with_space_and_two_fronts(self):
+        fronts.define(self.store, "+Painel Web")
+        fronts.define(self.store, "+Painel")
+        text = self.say("c-dev", "YABook assume coordenador do +painel web, depois revise")
+        self.assertIn("Papel deste chat: Coordenador da frente +Painel Web.", text)
+        self.assertIn("diga uma só", self.say("c-novo", "YABook assume desenvolvedor do +Vendas e +Compras"))
+
+    def test_hyphen_old_name_and_file_id_find_the_front(self):
+        fronts.define(self.store, "+Docs")
+        names = [("+Docs", "+Docs")]
+        self.assertEqual(team.role("coordenador do +Docs-Web", names), ("coordenador", "+Docs-Web"))
+        fronts.define(self.store, "+Docs Web")
+        names = team.front_names(self.store)
+        self.assertEqual(team.role("coordenador do +Docs-Web", names), ("coordenador", "+Docs Web"))
+        self.assertEqual(team.role("coordenador do +docs-web.", names), ("coordenador", "+Docs Web"))
+        fronts.rename(self.store, "+Vendas", "+Comercial")
+        names = team.front_names(self.store)
+        self.assertEqual(team.role("desenvolvedor do +Vendas", names), ("desenvolvedor", "+Comercial"))
+        self.assertIn("Papel deste chat: Desenvolvedor da frente +Comercial.", self.say("c-dev", "YABook assume desenvolvedor do +Vendas"))
+
+    def test_only_different_fronts_count(self):
+        names = team.front_names(self.store)
+        self.assertEqual(team.role("desenvolvedor do +Vendas, prazo +2 dias", names), ("desenvolvedor", "+Vendas"))
+        self.assertEqual(team.role("desenvolvedor do +Vendas e +vendas", names), ("desenvolvedor", "+Vendas"))
+        with self.assertRaisesRegex(ValueError, "cita 2 frentes"):
+            team.role("desenvolvedor do +Vendas e +Compras", names)
+
+    def test_owner_repeating_coordinator_clears_the_pending_sheet(self):
+        self.owner[team.PENDING] = True
+        agents.save(self.store, self.owner)
+        text = self.say("c-dono", "YABook assume coordenador do +Vendas")
+        self.assertIn("nada mudou", text)
+        self.assertNotIn(team.PENDING, self.saved(self.owner))
+        self.assertEqual(fronts.find(self.store, "+Vendas")["agente"], agents.reference(self.owner))
+
+    def test_chat_title_reads_only_this_machine(self):
+        folder = self.home / ".claude" / "projects" / "proj"
+        folder.mkdir(parents=True)
+        for conversation, title in (("c-casa", agents.ORCHESTRATOR_MARK + " Orquestrador"), ("c-longe", "Outro chat")):
+            (folder / (conversation + ".jsonl")).write_text(json.dumps(dict(type="custom-title", customTitle=title)) + "\n",
+                                                            encoding="utf-8")
+        data = dict(numero=9, chats=[dict(provedor="claude", maquina="casa", conversa="c-casa", ultimo="2026-12-28T10:00:00-03:00"),
+                                     dict(provedor="claude", maquina="trabalho", conversa="c-longe", ultimo="2026-12-28T11:00:00-03:00")])
+        with patch.object(Path, "home", return_value=self.home):
+            self.assertTrue(agents.orchestrates(team.chat_title(data, "casa")))
+            self.assertEqual(team.chat_title(data, "trabalho"), "Outro chat")
+            self.assertEqual(team.chat_title(dict(data, chats=data["chats"][1:]), "casa"), "")
 
     def test_owner_is_refused_and_coordinator_of_an_existing_front(self):
         self.assertIn("é dono da frente +Vendas", self.say("c-dono", "YABook assume desenhista"))
@@ -178,6 +236,24 @@ class CoordinatorCommandTest(Base):
         self.assertEqual((code, again["ficha_pendente"]), (0, False))
         self.assertIn("nada mudou", again["aviso"])
         self.assertEqual(len(self.saved(self.worker)["historico_equipe"]), 1)
+
+    def test_repeated_role_by_the_coordinator_keeps_the_pending_sheet(self):
+        self.say("c-dev", "oi")
+        self.run_cli("agente", "cargo", agents.reference(self.worker), "desenhista")
+        code, again = self.run_cli("agente", "cargo", agents.reference(self.worker), "desenhista")
+        self.assertEqual((code, again["ficha_pendente"]), (0, True))
+        self.assertEqual(len(self.saved(self.worker)["historico_equipe"]), 1)
+        self.assertIn("o coordenador mudou o cargo", self.say("c-dev", "continua"))
+        self.assertNotIn("o coordenador mudou o cargo", self.say("c-dev", "e agora?"))
+
+    def test_same_role_assumed_by_the_chat_clears_the_pending_sheet(self):
+        self.say("c-dev", "oi")
+        self.run_cli("agente", "cargo", agents.reference(self.worker), "desenhista")
+        text = self.say("c-dev", "YABook assume desenhista de telas")
+        self.assertIn("nada mudou", text)
+        self.assertIn("Papel deste chat: Desenhista de telas", text)
+        self.assertNotIn(team.PENDING, self.saved(self.worker))
+        self.assertNotIn("o coordenador mudou o cargo", self.say("c-dev", "continua"))
 
     def test_refuses_the_orchestrator_by_the_chat_name(self):
         boss = agents.create(self.store, "claude", "casa", "c-bussola", None)
