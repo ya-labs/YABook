@@ -1042,6 +1042,72 @@ class TelasTest(unittest.TestCase):
         self.web.esperar(FECHADO, "o painel fechado")
         self.assertEqual(self.web.js(aviso), 0)
 
+    def test_aviso_de_lembrete_nao_cobre_painel(self):
+        self.web.tamanho(1440)
+        self.web.js("""(() => { postReminder = async () => ({}); const pedir = api, lista = [{ id: 'a', texto: 'Regar as plantas', destino: { tipo: 'maquina', valor: 'qualquer' } }];
+          api = (rota, ...resto) => rota === "/api/lembretes" ? Promise.resolve({ lembretes: lista }) : pedir(rota, ...resto); loadReminders(); })()""")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
+        lugar = """(() => { const no = document.querySelector('.aviso-lembrete'), r = no.getBoundingClientRect(), p = [...document.querySelectorAll('.pn:not([hidden])')].map((pn) => pn.getBoundingClientRect());
+          return [no.checkVisibility(), Math.round(innerWidth - r.right), p.some((b) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top)]; })()"""
+        canto = self.web.js(lugar)
+        self.assertEqual([canto[0], canto[2]], [True, False])
+        por = "(() => { const mesa = Paineis.mesa; mesa.fechar('agentes'); mesa.fechar('decisoes'); %s })()"
+        for modo in ("livre", "dir"):
+            with self.subTest(modo=modo):
+                self.web.js(por % "mesa.abrir('agentes')")
+                self.web.clicar("#pn-agentes .pn-onde button[data-modo=%s]" % modo)
+                self.web.js("""(() => { const pn = document.getElementById('pn-agentes'); if ('%s' !== 'livre') return;
+                  Object.assign(pn.style, { left: innerWidth - pn.offsetWidth - 8 + 'px', top: innerHeight - pn.offsetHeight - 8 + 'px' }); window.dispatchEvent(new Event('mesa:mudou')); })()""" % modo)
+                visivel, direita, cobre = self.web.js(lugar)
+                self.assertEqual([visivel, cobre], [True, False])
+                self.assertGreater(direita, canto[1] + 300)
+        self.web.tamanho(700)  # sem espaço ao lado do painel, espera
+        self.web.esperar("!document.querySelector('.aviso-lembrete')?.checkVisibility()", "o aviso esperar o painel sair")
+        self.web.js("Paineis.mesa.fechar('agentes')")
+        self.assertEqual(self.web.js(lugar)[::2], [True, False])
+        self.web.tamanho(1440)
+        self.web.esperar("%s[1] === %d" % (lugar, canto[1]), "o aviso voltar ao canto")
+
+    def sem_espaco_para_o_aviso(self, *lembretes):
+        """Janela de 700 px com o painel Agentes aberto e os lembretes pendentes no servidor."""
+        self.web.tamanho(700)
+        self.web.js("""(() => { postReminder = async () => ({}); const pedir = api; window.lista = %s;
+          api = (rota, ...resto) => rota === "/api/lembretes" ? Promise.resolve({ lembretes: structuredClone(lista) }) : pedir(rota, ...resto); })()""" % json.dumps(
+            [dict(id=texto, texto=texto, destino=dict(tipo="maquina", valor="qualquer")) for texto in lembretes]))
+        self.web.js("Paineis.mesa.abrir('agentes'); loadReminders()")
+        self.web.esperar("document.getElementById('sino-contador').textContent === '%d'" % len(lembretes), "o sino contar")
+        self.assertFalse(self.web.js("!!document.querySelector('.aviso-lembrete')?.checkVisibility()"))
+
+    def test_aviso_sem_espaco_nao_se_perde_ao_recarregar(self):
+        self.sem_espaco_para_o_aviso("Regar as plantas")
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url)
+        self.web.ver("Trocar a vitrine")
+        self.sem_espaco_para_o_aviso("Regar as plantas")
+        self.web.js("Paineis.mesa.fechar('agentes')")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
+
+    def test_aviso_sem_espaco_conta_tambem_o_lembrete_que_chega_depois(self):
+        self.sem_espaco_para_o_aviso("Regar as plantas")
+        self.web.js("lista.push({ ...lista[0], id: 'b', texto: 'Lavar o carro' }); loadReminders()")
+        self.web.esperar("document.getElementById('sino-contador').textContent === '2'", "o sino contar os dois")
+        self.web.js("Paineis.mesa.fechar('agentes')")
+        self.web.ver("2 lembretes novos", ".aviso-lembrete")
+        self.web.clicar(".aviso-lembrete button[aria-label='Dispensar aviso']")
+        self.web.js("Paineis.mesa.abrir('agentes'); Paineis.mesa.fechar('agentes'); loadReminders()")
+        self.assertEqual(self.web.js("document.querySelectorAll('.aviso-lembrete').length"), 0)
+
+    def test_leitura_antiga_de_lembretes_nao_apaga_a_nova(self):
+        self.web.js("""(() => { postReminder = async () => ({}); const pedir = api, espera = []; window.soltar = (n, lista) => espera[n]({ lembretes: lista });
+          api = (rota, ...resto) => rota === "/api/lembretes" ? new Promise((ok) => espera.push(ok)) : pedir(rota, ...resto); loadReminders(); loadReminders(); })()""")
+        self.web.js("soltar(1, [{ id: 'a', texto: 'Regar as plantas', destino: { tipo: 'maquina', valor: 'qualquer' } }])")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
+        self.web.js("soltar(0, [])")
+        self.assertEqual(self.web.js("new Promise((fim) => setTimeout(() => fim(document.getElementById('sino-contador').textContent), 100))"), "1")
+        self.abrir_card("Trocar a vitrine")
+        self.web.tecla("Escape")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
+
     # Conteúdo guardado
     def esconder(self, escondida):
         self.web.js("Object.defineProperty(document, 'hidden', { configurable: true, get: () => %s });"
