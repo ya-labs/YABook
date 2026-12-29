@@ -295,6 +295,7 @@ class Window(Settings):
 
     def rounded(self, width, height, radius, inside, outside, border=None):
         """Imagem de um retângulo pequeno de canto arredondado sobre a cor de trás; o Tk não tem um pronto."""
+        radius = min(radius, width // 2, height // 2)  # o arredondamento da escala passaria da metade e cortaria a borda
         key = (width, height, radius, inside, outside, border)
         self.used.add(key)
         if key not in self.images:

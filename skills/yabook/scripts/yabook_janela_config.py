@@ -70,7 +70,11 @@ class Settings:
         behind = self.colors["cartao"]
         inside = self.colors["acento"] if on else behind
         tag = self.clickable(self.body, right - 36, y, 36, 20, 10, (inside, inside), behind, None if on else self.colors["borda"], key, action)
-        self.box(self.body, right - 36 + (19 if on else 3), y + 3, 14, 14, 7, self.colors["sobre_acento" if on else "texto2"], inside, tags=(tag,))
+        tall = self.px(20)
+        size = self.px(14) - (tall - self.px(14)) % 2  # sobra igual em cima e embaixo, em qualquer escala
+        gap = (tall - size) // 2
+        self.body.create_image(self.px(right - 36) + (self.px(36) - size - gap if on else gap), self.px(y) + gap, anchor="nw", tags=(tag,),
+                               image=self.rounded(size, size, size // 2, self.colors["sobre_acento" if on else "texto2"], inside))
 
     def option(self, y, title, lines, extra=6, soon=False):
         """Cartão de um ajuste. `lines` são pares (texto, cor). Devolve (onde termina, onde vai o controle)."""
@@ -90,7 +94,7 @@ class Settings:
 
     # Abas --------------------------------------------------------------------
     def partes(self):
-        hint = self.lines("Desligada, sai da sincronização desta janela. Sair das conversas e desinstalar vêm depois.", self.wide - 40, "apoio")
+        hint = self.lines("Desligar vale só para esta janela: Memória e Tasks ainda podem se enviar por fora dela.", self.wide - 40, "apoio")
         self.small(20, 12, hint, 17)
         right, top, rows = self.wide - 32, 12 + 17 * len(hint), []
         known = {item["id"]: item for item in self.items}
@@ -137,7 +141,7 @@ class Settings:
             x += 8
         return self.option(end + 8, "Avisar quando der erro", [(
             "O aviso já aparece quando a sincronização sozinha falha. Desligar o aviso vem depois." if os.name != "nt" else
-            "Vem junto com a sincronização sozinha.", "texto2")], soon=True)[0]
+            "Por enquanto, só no Linux, junto com a sincronização sozinha.", "texto2")], soon=True)[0]
 
     def atualizacao(self):
         end, _ = self.option(12, "Atualizar sozinho", [("Por enquanto, peça ao agente. Ver mudanças mostra o que muda.", "texto2")], soon=True)
