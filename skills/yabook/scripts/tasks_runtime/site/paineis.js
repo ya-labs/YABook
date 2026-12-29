@@ -831,7 +831,7 @@
         h("span", { class: "ap-curta" }, teamAsked(pergunta)))];
       const chave = { "data-foco": "w" + entrada.key };
       // Na lista, o painel Decisões responde por ela, mesmo que saia até o clique. Fora dela, o destino é decidido no clique.
-      const conhecida = pergunta.chave && (!app.decisoes || openDecisions().some((item) => item.chave === pergunta.chave));
+      const conhecida = pergunta.chave && openDecisions().some((item) => item.chave === pergunta.chave);
       return h("div", { class: "ap-espera", "data-chave": "w" + entrada.key },
         h("button", { type: "button", "data-a": conhecida ? "decisoes" : "espera", "data-k": conhecida ? pergunta.chave : entrada.key, ...chave }, dentro));
     }
@@ -1027,7 +1027,7 @@
       const entrada = modelo.todos.get(k), pergunta = entrada?.waits[0];
       if (!pergunta) return;
       const naLista = () => openDecisions().some((item) => item.chave === pergunta.chave);
-      if (pergunta.chave && app.decisoes && !naLista()) await loadDecisions().catch(() => {});
+      if (pergunta.chave && !naLista()) await loadDecisions()?.catch(() => {});
       if (pergunta.chave && (!app.decisoes || naLista())) return showDecision(pergunta.chave);
       if (!pergunta.link) return detalhe(k);
       const link = h("a", { href: pergunta.link, hidden: true });
