@@ -871,6 +871,11 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
         self.assertEqual(result, [[["span", "Projeto 2468"]], [], [], [],
                                   [["button", "Projeto 2468 · Abrir epico"]], []])
 
+    def test_the_reading_note_of_decisions_keeps_its_style(self):
+        """A tela usa a classe, e a limpeza do CSS de outra tela já a levou junto."""
+        self.assertIn('"decisoes-lido"', SITE.with_name("app.js").read_text(encoding="utf-8"))
+        self.assertIn("\n.decisoes-lido {", SITE.with_name("app.css").read_text(encoding="utf-8").replace("\r\n", "\n"))
+
     def test_screens_being_reread_are_asked_again_with_a_growing_wait(self):
         waits = self.evaluate("""
             const asked = [];

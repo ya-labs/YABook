@@ -155,7 +155,11 @@ def _gain(score, names):
         measure, rest = "aprovadas", said
     else:
         said.sort(key=lambda item: item[2])  # o que ele ganhou vem antes do que ele gastou a mais
-        (headline, measure, _), rest = said[0] if said else ("aprovou mais", "aprovadas", False), said[1:]
+        near = [field for key, field in (("equivalente_usd", "custo"), ("api_seg", "tempo"))
+                if (dif := (score["medidas"].get(key) or {}).get("dif")) is not None and not round(dif * 100)]
+        # venceu sem número a mostrar: a diferença some no arredondamento ou não dá para dividir por zero
+        plain = ("Diferença abaixo de 1%", near[0], False) if near else ("Sem medida do ganho", None, False)
+        (headline, measure, _), rest = said[0] if said else plain, said[1:]
     better, worse = ([item for item in rest if item[2] is kind] for kind in (False, True))
     join = lambda items: " e ".join(item[0] for item in items)
     return dict(vencedor=names[other if won else base], contra=names[base if won else other],
@@ -198,6 +202,8 @@ def _state(data, path, running, reasons, done):
 def _duel(root, path, labels, running, reasons, scored=None):
     """`scored(root, path)` dá o placar de um duelo terminado; sem ele, o resumo sai sem resultado."""
     data = _json(path / "duelo.json")
+    if not data:  # vazio, cortado no meio ou que não abre: conta como ilegível, em vez de sumir
+        raise ValueError("duelo.json ilegível")
     pairs, ways = data.get("grupos") or [], data.get("jeitos") or []
     contract, names = data.get("contrato") or {}, {way: (labels.get(way) or {}).get("nome") or way for way in ways}
     sides = {way: dict(nome=names[way], entregas=0, aprovadas=0, julgadas=0, gasto=0.0) for way in ways}
@@ -266,7 +272,7 @@ def _reasons(root):
 
 def _running(root, paths):
     """O duelo que roda agora nesta pasta: o programa roda um por vez."""
-    open_ones = [path for path in paths if not (data := _json(path / "duelo.json")).get("concluido") and not data.get("invalido")]
+    open_ones = [path for path in paths if (data := _json(path / "duelo.json")) and not data.get("concluido") and not data.get("invalido")]
     return max(open_ones, key=_changed) if open_ones and _busy(root) else None
 
 

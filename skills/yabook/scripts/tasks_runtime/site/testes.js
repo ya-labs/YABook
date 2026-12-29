@@ -47,6 +47,13 @@ const Testes = (() => {
   const blocos = (feitos, total, vivo) => h("span", { class: "ts-blocos", "data-vivo": String(vivo), style: `--n:${total}`, role: "img", "aria-label": `${feitos} de ${total} prontos` },
     Array.from({ length: total }, (_, n) => h("i", { class: n < feitos ? "ts-feito" : vivo && n === feitos ? "ts-agora-bloco" : null })));
 
+  // O combinado é até 90 caracteres. Com folga; o que passar disso é cortado, e o texto inteiro fica na dica.
+  const EFEITO = 120;
+  function efeitoDe(duelo) {
+    const letras = [...(duelo.efeito || "")];
+    return letras.length > EFEITO ? { texto: letras.slice(0, EFEITO - 1).join("").trimEnd() + "…", dica: duelo.efeito } : { texto: letras.join(""), dica: null };
+  }
+
   // O que abre no lugar: guarda o que a pessoa abriu e mantém o foco na troca.
   const abre = (chave, classe, resumo, ...resto) => h("details", { class: classe, open: aberto.has(chave),
     ontoggle: (evento) => { if (evento.target.open) aberto.add(chave); else aberto.delete(chave); } }, h("summary", { "data-foco": chave }, resumo, seta()), resto);
@@ -155,14 +162,14 @@ const Testes = (() => {
         lido.calculando ? "A conclusão aparece aqui quando a conta terminar." : falta === 1 ? "O primeiro sai quando terminar a tarefa que falta." : falta ? `O primeiro sai quando terminarem as ${falta} tarefas que faltam.`
           : "Quando um teste terminar, a conclusão aparece aqui.").childNodes);
     }
-    const chave = "ultimo:" + item.id, visto = aberto.has(chave), lado = confronto(item), efeito = item.duelo.efeito;
+    const chave = "ultimo:" + item.id, visto = aberto.has(chave), lado = confronto(item), efeito = efeitoDe(item.duelo);
     const alternar = () => { if (visto) aberto.delete(chave); else aberto.add(chave); desenhar(); };
     return h("section", { class: "ts-ultimo" + (lado ? "" : " ts-so"), "aria-label": "Último resultado" },
       h("header", {}, icone("metricas", 36), h("span", {}, h("b", {}, "Último resultado"), h("small", {}, [GENTE.metricas.nome, item.quando].filter(Boolean).join(", ")))),
       h("div", { class: "ts-frase" }, h("h2", {}, item.veredito === "venceu" ? `${item.nome} venceu` : item.nome), h("p", { class: "ts-grande", "data-v": item.veredito }, item.destaque),
         item.tambem ? h("p", { class: "ts-tambem" }, frase(item.tambem.replace(/^ e /, "também ").replace(/^, /, ""))) : null),
       lado,
-      h("div", { class: "ts-pe" + (efeito ? " ts-efeito" : "") }, efeito ? h("span", {}, h("small", {}, "O que mudou no YABook"), h("b", {}, efeito)) : null,
+      h("div", { class: "ts-pe" + (efeito.texto ? " ts-efeito" : "") }, efeito.texto ? h("span", { title: efeito.dica }, h("small", {}, "O que mudou no YABook"), h("b", {}, efeito.texto)) : null,
         h("button", { type: "button", class: "ts-acao", "data-foco": chave, "aria-expanded": String(visto), "aria-controls": "ts-porque", onclick: alternar },
           visto ? "Recolher" : item.porque.length ? "Ver por quê" : "Ver detalhes")),
       h("div", { id: "ts-porque", hidden: !visto }, porques(item)));
@@ -173,7 +180,7 @@ const Testes = (() => {
     const resto = item.veredito === "venceu" ? ` ${item.contra}: ${minuscula(item.destaque)}${item.tambem}` : ": " + (item.resto || item.tambem);
     return abre("antes:" + item.id, "ts-res", [icone("metricas", 36), h("span", { class: "ts-res-txt" }, h("b", {}, item.nome),
       h("span", {}, h("span", { class: "ts-palavra", "data-v": item.veredito }, sinal(item.veredito), PALAVRAS[item.veredito]), resto)), item.quando ? h("small", {}, item.quando) : null],
-      h("div", { class: "ts-res-mais" }, confronto(item), h("div", {}, porques(item), h("p", { class: "ts-efeito-l" }, "O que mudou no YABook: " + (item.duelo.efeito || "sem registro")))));
+      h("div", { class: "ts-res-mais" }, confronto(item), h("div", {}, porques(item), h("p", { class: "ts-efeito-l", title: efeitoDe(item.duelo).dica }, "O que mudou no YABook: " + (efeitoDe(item.duelo).texto || "sem registro")))));
   }
 
   function antes(lista) {

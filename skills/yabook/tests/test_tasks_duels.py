@@ -173,6 +173,17 @@ class DuelsTest(unittest.TestCase):
         self.assertEqual(gain("inconclusivo", -0.04, 0)[1], "custo")
         self.assertEqual(gain("inconclusivo", None, 0)[1], "aprovadas")
 
+    def test_a_win_without_a_number_never_says_it_approved_more(self):
+        def gain(verdict, cost, time):
+            sides = dict(A=dict(aprovadas=8, julgadas=8), B=dict(aprovadas=8, julgadas=8))
+            measures = dict(equivalente_usd=dict(dif=cost), api_seg=dict(dif=time))
+            found = duels._gain(dict(veredito=verdict, base="A", des="B", lados=sides, medidas=measures), dict(A="Puro", B="Novo"))
+            return found["vencedor"], found["destaque"], found["medida"], found["tambem"], found["mas"]
+        self.assertEqual(gain("venceu", 0, 0), ("Novo", "Diferença abaixo de 1%", "custo", None, None))
+        self.assertEqual(gain("perdeu", 0.004, None), ("Puro", "Diferença abaixo de 1%", "custo", None, None))
+        self.assertEqual(gain("venceu", None, -0.001), ("Novo", "Diferença abaixo de 1%", "tempo", None, None))
+        self.assertEqual(gain("perdeu", -1, None), ("Puro", "Sem medida do ganho", None, None, None))
+
     def test_the_effect_is_only_read_and_only_when_it_is_text(self):
         for value, expected in ((None, None), ("", None), ("  ", None), (7, None), (["x"], None), ("Nada muda.", "Nada muda."), ("x" * 300, "x" * 300)):
             self.duel("um", **({} if value is None else dict(efeito=value)))
@@ -202,6 +213,11 @@ class DuelsTest(unittest.TestCase):
         self.write("duelos/outro/duelo.json", dict(jeitos=["A", "B"], grupos=[dict(x=1)]))
         found = duels.overview(self.cfg)
         self.assertEqual(([item["id"] for item in found["duelos"]], found["ilegiveis"]), (["um"], ["outro"]))
+        for broken in ('{"titulo": "Cortado no me', "", "[]"):
+            (self.root / "duelos/outro/duelo.json").write_text(broken, encoding="utf-8")
+            for wait in (True, False):
+                found = duels.overview(dict(self.cfg, placar_duelos=str(self.root.parent / "guardado.json")), wait=wait)
+                self.assertEqual(([item["id"] for item in found["duelos"]], found["ilegiveis"]), (["um"], ["outro"]), broken)
         self.write("duelos/um/duelo.json", dict(jeitos=["A", "B"], titulo="Nome próprio", pergunta="Vale a pena?"))
         self.assertEqual((found := duels.overview(self.cfg)["duelos"][0])["nome"] + found["pergunta"], "Nome próprioVale a pena?")
 

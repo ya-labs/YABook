@@ -194,6 +194,7 @@ class TestesTest(unittest.TestCase):
                  ((-0.3, 0.1, 9), "30% mais barato, com os mesmos acertos, mas foi 10% mais lento", "Com os mesmos acertos, mas foi 10% mais lento."),
                  ((0.2, -0.1, 9), "10% mais rápido, com os mesmos acertos, mas saiu 20% mais caro", "Com os mesmos acertos, mas saiu 20% mais caro."),
                  ((-0.3, 0.1, 6), "30% mais barato, mas foi 10% mais lento", "Mas foi 10% mais lento."),
+                 ((0, 0, 9), "diferença abaixo de 1%, com os mesmos acertos", "Com os mesmos acertos."),
                  ((-0.3, 0, 6), "30% mais barato", None))
         for (custo, tempo, outro), linha, complemento in casos:
             for nome, horas in (("um", 2), ("dois", 9)):
@@ -245,6 +246,32 @@ class TestesTest(unittest.TestCase):
             self.assertFalse(self.web.js("!!document.querySelector('.ts-ultimo')"))
             com_espera.set()
             self.web.esperar("document.querySelector('.ts-ultimo')", "a conta chegar sozinha", 25)
+
+    def test_duelo_json_quebrado_entra_na_conta(self):
+        self.duelos.comum()
+        quebrado = self.duelos.raiz / "duelos/cortado/duelo.json"
+        quebrado.parent.mkdir()
+        quebrado.write_text('{"titulo": "Cortado no me', encoding="utf-8")
+        self.abrir()
+        self.web.ver("Não consegui ler 1 teste.", ".ts-antes")
+
+    def test_efeito_enorme_e_cortado_e_fica_inteiro_na_dica(self):
+        noventa, enorme = "x" * 90, "mudou tudo " * 2900
+        self.duelos.terminado("um", "Revisor curto", 2, efeito=noventa)
+        self.duelos.terminado("dois", "Regra curta", 9, efeito=enorme)
+        self.abrir()
+        self.assertEqual(self.web.js("[document.querySelector('.ts-efeito b').innerText, document.querySelector('.ts-efeito > span').title]"), [noventa, ""])
+        self.web.clicar(".ts-res summary")
+        texto, dica, alto = self.web.js("(() => { const no = document.querySelector('.ts-efeito-l'); return [no.innerText, no.title, no.offsetHeight]; })()")
+        self.assertTrue(texto.endswith("…") and len(texto) < 150, texto)
+        self.assertEqual(dica, enorme.strip())
+        self.assertLess(alto, 80)
+        self.duelos.terminado("um", "Revisor curto", 2, efeito=enorme)
+        self.web.tamanho(1366, 630)
+        self.abrir()
+        self.assertTrue(self.web.js("document.querySelector('.ts-efeito b').innerText.endsWith('…')"))
+        self.assertEqual(self.web.js("document.querySelector('.ts-efeito > span').title"), enorme.strip())
+        self.assertLess(self.web.js("document.querySelector('.ts-ultimo').offsetHeight"), 500)
 
     # Uso ----------------------------------------------------------------------
     def test_abre_no_lugar_com_mouse_e_teclado(self):
