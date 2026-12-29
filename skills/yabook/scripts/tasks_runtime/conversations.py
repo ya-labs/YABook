@@ -298,6 +298,20 @@ def _running_editor():
     return str(min(found)[1]) if found else None
 
 
+CHAT_ROUTE = (0, 24, 0)  # primeira versão da extensão do YABook que abre a conversa pelo link
+
+
+def _claude_link(conversation):
+    """O link do Claude abre sempre uma aba; pela extensão do YABook, vale o lugar que a pessoa escolheu (#1220)."""
+    versions = []
+    for folder in (Path.home() / ".vscode" / "extensions").glob("yalabs.yabook-*"):
+        if match := re.fullmatch(r"yalabs\.yabook-(\d+)\.(\d+)\.(\d+)", folder.name):
+            versions.append(tuple(map(int, match.groups())))
+    if versions and max(versions) >= CHAT_ROUTE:
+        return "vscode://yalabs.yabook/conversa?id=" + conversation
+    return "vscode://anthropic.claude-code/open?session=" + conversation
+
+
 def open_chat(agent, conversation):
     """Abre a conversa onde a pessoa a usa. Nunca inicia o VS Code: sem ele aberto, só avisa."""
     path = _transcript(agent, conversation)
@@ -310,7 +324,7 @@ def open_chat(agent, conversation):
         # O PowerShell 5.1 não aceita `&&`; `pushd` também troca de unidade no cmd.
         joined = "cd %s && %s" if os.name == "posix" else "pushd %s\n%s"
         return dict(modo="comando", texto=joined % (quoted, resume) if folder else resume)
-    link = ("vscode://openai.chatgpt/local/" if agent == "codex" else "vscode://anthropic.claude-code/open?session=") + conversation
+    link = "vscode://openai.chatgpt/local/" + conversation if agent == "codex" else _claude_link(conversation)
     if not sys.platform.startswith("linux"):
         return dict(modo="link", url=link)
     editor = _running_editor()
