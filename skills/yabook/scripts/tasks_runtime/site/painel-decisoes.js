@@ -8,6 +8,8 @@
   const MOVE = { duration: 340, easing: "cubic-bezier(.3, .85, .25, 1)" };
   const LONGA = 180, CORPO = [[62, 23, 24], [110, 21, 22], [LONGA, 19, 20], [Infinity, 16.5, 17]];  // letra da pergunta: até quantos caracteres, painel estreito, painel largo
   const EMPRESA = /Conteúdo da empresa/;  // a recusa do servidor
+  const ANDANDO = /ainda não terminou esta resposta/;  // perguntou pela ferramenta de perguntas: não é falha, e tentar de novo não adianta
+  const ESPERANDO = "O agente está esperando você; a resposta inteira ainda não terminou.";
   const LINHA = 22.5, LER = 38;  // altura da linha da resposta inteira e do botão "Ler inteira"
 
   const pergunta = (item) => (item.campos?.pergunta || item.texto || "").trim();
@@ -109,8 +111,8 @@
     // Todo estado ocupa a mesma altura: ao responder, o que está embaixo não se move. "Abrir o chat" fica sempre à vista,
     // menos quando o botão principal já é ele; decisão sem chat não reserva o lugar.
     function resolver(item, saiu) {
-      const { copia, chat, comandoCopiado, velha: passou } = estadoDe(item);
-      if (passou && !saiu) return [h("div", { class: "dc-resolve" }, h("p", { class: "dc-feito", "data-chave": "feito" }, "A pergunta mudou. Lendo a nova."))];
+      const { copia, chat, comandoCopiado, busca, velha: passou } = estadoDe(item);
+      if (passou && !saiu) return busca === "erro" ? [] : [h("div", { class: "dc-resolve" }, h("p", { class: "dc-feito", "data-chave": "feito" }, "A pergunta mudou. Lendo a nova."))];
       const onde = destino(item), feito = (dentro) => h("p", { class: "dc-feito", "data-chave": "feito" }, dentro);
       const recomendado = item.recomendacao ? h("div", { class: "dc-bloco", "data-chave": "rec" }, h("small", {}, "Recomendado"), h("span", {}, item.recomendacao)) : null;
       const abrir = onde !== "chat" || !item.recomendacao ? null : item.link ? h("a", { class: "botao discreto", "data-chave": "ir", "data-foco": "ir", href: item.link }, "Abrir o chat")
@@ -145,10 +147,11 @@
     // Resposta inteira: buscada ao abrir e guardada na própria decisão. A que chega tarde não tem como aparecer em outra.
     function resposta(item) {
       const { busca, texto, erro, inteira, velha: passou } = estadoDe(item), empresa = EMPRESA.test(erro);
+      if (busca === "erro" && !passou && ANDANDO.test(erro)) return h("p", { class: "dc-nota", "data-chave": "r" + item.chave }, ESPERANDO);
       return h("div", { class: "dc-resposta" + (inteira ? " inteira" : ""), role: "region", tabindex: "-1", "data-chave": "r" + item.chave, "data-foco": "resposta", "aria-label": "Resposta inteira", "aria-busy": String(busca === "lendo") },
         h("h3", {}, "Resposta inteira", busca === "lendo" ? h("small", {}, "Buscando") : null),
         busca === "ok" ? [h("div", { class: "dc-texto" }, markdown(texto)), h("div", { class: "dc-ler" }, h("button", { type: "button", class: "botao discreto", "data-a": "inteira", "data-foco": "inteira", "aria-expanded": String(Boolean(inteira)) }, inteira ? "Mostrar menos" : "Ler inteira", desenho(DESCE)))]
-          : busca === "erro" ? h("div", { class: "dc-falha" }, h("p", {}, empresa ? "Conteúdo da empresa: abra no computador do trabalho." : passou ? "A lista não foi lida de novo." : "Não carregou. Você já pode responder com o que está acima."), empresa ? null : h("button", { type: "button", class: "botao", "data-a": "denovo", "data-foco": "denovo" }, "Tentar de novo"))
+          : busca === "erro" ? h("div", { class: "dc-falha" }, h("p", {}, empresa ? "Conteúdo da empresa: abra no computador do trabalho." : passou ? "A pergunta mudou, e a lista não foi lida de novo." : "Não carregou. Você já pode responder com o que está acima."), empresa ? null : h("button", { type: "button", class: "botao", "data-a": "denovo", "data-foco": "denovo" }, "Tentar de novo"))
             : h("div", { class: "dc-linhas", "aria-hidden": "true" }, h("i"), h("i"), h("i")));
     }
     async function buscar(item, estado) {
@@ -160,7 +163,7 @@
       if (!visivel || !aberta || estadoDe(aberta.item) !== estado) return;
       desenhar();
       if (estado.busca === "ok" && !calmo.matches) uma.querySelector(".dc-texto")?.animate([{ opacity: 0 }, { opacity: 1 }], 280);
-      dizer(estado.busca === "ok" ? "Resposta inteira na tela" : "A resposta não carregou");
+      dizer(estado.busca === "ok" ? "Resposta inteira na tela" : ANDANDO.test(estado.erro) ? ESPERANDO : "A resposta não carregou");
     }
     // A resposta já é de outra pergunta, e a recomendação na tela é da anterior: nada se responde até a lista ser relida.
     async function trocada(item, estado) {
@@ -246,7 +249,7 @@
         if (agora && temResposta(agora) && !estado.busca) { estado.busca = "lendo"; pede = estado; }
       }
       contar(grupos.reduce((soma, grupo) => soma + grupo.itens.length - (grupo.saiu ? 1 : 0), 0));  // junto com a lista
-      velha.hidden = !(app.decisoes?.erro || app.decisoes?.falhou) || !(grupos.length || aberta);
+      velha.hidden = !(app.decisoes?.erro || app.decisoes?.falhou) || !(grupos.length || aberta) || Boolean(aberta && estadoDe(aberta.item).velha);  // a decisão aberta já avisa
       patchChildren(velha, h("div", {}, velha.hidden ? null : [h("span", {}, "Lista desatualizada: a leitura falhou."), h("button", { type: "button", class: "botao discreto", "data-a": "reler", "data-foco": "reler" }, "Tentar de novo")]));
       ["est", "med", "amp"].forEach((nome, i) => raiz.classList.toggle(nome, i === largo));
       resto.hidden = true;

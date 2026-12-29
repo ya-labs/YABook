@@ -276,10 +276,40 @@ class PainelDecisoesTest(unittest.TestCase):
     def test_lista_que_nao_muda_nao_deixa_responder(self):
         self.abrir("muda")
         self.web.js("window.chega.muda('Texto novo.', 'depois')")
-        self.web.ver("A lista não foi lida de novo.", ".dc-resposta")
+        self.web.ver("A pergunta mudou, e a lista não foi lida de novo.", ".dc-resposta")
         self.assertEqual(self.web.js("document.querySelectorAll('.dc-resolve button').length"), 0)
         self.web.clicar(".dc-resposta button", "Tentar de novo")
         self.web.ver("Buscando", ".dc-resposta")
+
+    def test_releitura_que_falha_avisa_uma_vez_so(self):
+        self.abrir("muda")
+        self.web.js("window.queda = { erro: 'sem rede' }; window.chega.muda('Texto novo.', 'depois')")
+        self.web.ver("A pergunta mudou, e a lista não foi lida de novo.", ".dc-resposta")
+        texto = self.web.texto("#pn-decisoes")
+        self.assertEqual([texto.count(parte) for parte in ("Tentar de novo", "A pergunta mudou", "Lendo a nova", "Lista desatualizada")], [1, 1, 0, 0])
+        self.web.clicar(".dc-resposta button", "Tentar de novo")
+        self.web.ver("A pergunta mudou. Lendo a nova.", ".dc-resolve")
+        self.assertNotIn("Tentar de novo", self.web.texto("#pn-decisoes"))
+        self.web.clicar(".dc-recolhe")
+        self.web.ver("Lista desatualizada", ".dc-velha")  # na lista, o aviso dela volta
+
+    def test_pergunta_pela_ferramenta_nao_e_falha(self):
+        """Com o servidor de verdade: o agente perguntou no meio da rodada, e a resposta inteira ainda não existe."""
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url)
+        self.web.ver("Trocar a vitrine")
+        dela = "app.decisoes?.itens.find((item) => item.chat?.conversa === '%s')" % CHATS["pedido"]
+        self.web.esperar(dela, "a pergunta chegar", 20)
+        self.web.js("Paineis.mesa.abrir('decisoes')")
+        cartao = ".dc-item[data-chave=\"%s\"] .dc-alvo" % self.web.js(dela + ".chave")
+        self.web.esperar("document.querySelector('%s')" % cartao, "o cartão")
+        self.web.js("document.querySelector('%s').click()" % cartao)
+        self.web.ver("O agente está esperando você; a resposta inteira ainda não terminou.", ".dc-uma")
+        self.web.ver("Qual tamanho da vitrine?", ".dc-uma h2")
+        self.assertEqual(self.web.texto(".dc-resolve button"), "Responder no chat")
+        for sobra in ("Tentar de novo", "Não carregou"):
+            self.assertNotIn(sobra, self.web.texto(".dc-uma"))
+        self.web.erros[:] = [erro for erro in self.web.erros if "404" not in erro]  # o navegador anota a resposta 404 esperada
 
     def test_resposta_no_ar_da_pergunta_antiga_nao_entra_na_nova(self):
         self.abrir("muda")
