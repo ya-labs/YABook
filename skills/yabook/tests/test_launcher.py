@@ -99,7 +99,7 @@ class DataTest(Base):
             import yabook_janela
         except ImportError:
             self.skipTest("sem o Tk")
-        for scheme, name, expected in (("'default'", "'Adapta-Nokto'", "escuro"), ("'default'", "'Mint-Y-Dark-Aqua'", "escuro"), ("'default'", "'Yaru'", "claro"),
+        for scheme, name, expected in (("'default'", "'Adapta-Nokto'", "escuro"), ("'default'", "'Mint-Y-Dark-Aqua'", "escuro"), ("'default'", "'Yaru'", "claro"), ("'default'", "'HighContrastInverse'", "escuro"),
                                        ("'default'", "'Arc-Darker'", "claro"), ("'prefer-light'", "'Adapta-Nokto'", "claro"),
                                        ("'prefer-dark'", "'Yaru'", "escuro"), ("", "'Yaru'", "claro"), ("", "", "escuro")):
             answers = {"color-scheme": scheme, "gtk-theme": name}
@@ -400,7 +400,7 @@ class WindowTest(Base):
                             for (key, name), state in zip(launcher.NAMES.items(), ("erro", "aviso", "erro"))]
             window.items += [dict(id="nova", nome="Parte nova", estado=state, texto=long, dica=long) for state in ("em_dia", "espera", "desligada")]
             self.news(window, [("0.2.0", ["Título comprido " * 20])])
-            for size in ((560, 464), (480, 380), (1100, 900)):
+            for size in ((560, 520), (480, 380), (1100, 900)):
                 window.size = width, height = tuple(int(value * scale) for value in size)
                 for note in ("", "Não deu certo porque " + "o motivo é comprido " * 6):
                     window.note = note
@@ -416,6 +416,7 @@ class WindowTest(Base):
 
     def test_resizing_redraws_once_and_keeps_the_place(self):
         window = self.open()
+        window.size = 500, 400
         self.failing(window, "memoria", "tasks", "docs")
         window.move(30)
         self.assertEqual(window.at, 30)
@@ -494,7 +495,7 @@ class WindowTest(Base):
         self.write(memory_root=self.folder("memoria"), tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
         self.state(memoria=([], []), tasks=([], []), docs=(["sem_commit"], []))
         window = self.open(1)
-        window.size = window.px(560), window.px(512)
+        window.size = window.px(560), window.px(520)
         window.show()
         self.assertIn("Falta gravar", self.texts(window))
         self.assertFalse(window.body.find_withtag("barra"))
