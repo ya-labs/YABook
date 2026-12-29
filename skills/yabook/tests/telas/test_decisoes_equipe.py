@@ -6,7 +6,7 @@ from navegador import Navegador, encontrar
 from test_painel_decisoes import DECISOES, FIM
 from test_paineis import AGENTES
 
-# A pergunta que Agentes mostra em "Precisam de você" (chave q1) está nas decisões; sem endereço de chat, o botão é "Ver em Decisões".
+# A pergunta que Agentes mostra em "Precisam de você" (chave q1) está nas decisões: a linha leva a ela.
 LIGADA = """(() => { app.equipe.esperas[0].link = null;
   window.pergunta = { ...window.lidas[0], chave: "q1", texto: "Posso plantar a rosa?", campos: null, frente: window.lidas[3].frente, em: new Date().toISOString(), espera_desde: new Date().toISOString(), chat: { agente: "claude", conversa: "c-q1" } };
   window.reler([...window.lidas, window.pergunta]); })()"""
@@ -57,7 +57,6 @@ class DecisoesDaEquipeTest(unittest.TestCase):
     def pedir(self):
         self.web.esperar("document.querySelector('#pn-agentes .ap-espera button')", "a pergunta em Agentes")
         self.web.clicar(".ap-espera button", "Jardim")
-        self.web.clicar(".ap-resposta button", "Ver em Decisões")
 
     def conferir_aberta(self, endereco):
         self.web.esperar("(%s) === 'Posso plantar a rosa?'" % ABERTA, "a decisão abrir")
@@ -140,8 +139,9 @@ class DecisoesDaEquipeTest(unittest.TestCase):
 
     def test_a_que_acabou_de_sair_avisa(self):
         self.preparar()
-        self.web.js("window.reler(window.lidas.filter((i) => i.chave !== 'q1')); 0")
         self.lados("agentes")
+        self.web.esperar("document.querySelector('#pn-agentes .ap-espera button')", "a pergunta em Agentes")
+        self.web.js("window.reler(window.lidas.filter((i) => i.chave !== 'q1')); 0")  # sai antes de Agentes redesenhar
         self.pedir()
         self.web.ver("Essa decisão já não espera por você.", ".pn-recado")
         self.assertEqual(self.web.js(ABERTA), "")

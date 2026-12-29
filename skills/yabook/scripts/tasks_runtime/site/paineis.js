@@ -638,7 +638,7 @@
 
   function painelAgentes(no, { dizer }) {
     const doc = no.ownerDocument, win = doc.defaultView;
-    const ui = { abertas: [], auto: true, trocado: "", membros: new Set(), espera: "", tudo: false, conversas: false, todas: false, outros: false, uso: false, longe: false, ordem: lerOrdem() };
+    const ui = { abertas: [], auto: true, trocado: "", membros: new Set(), fechadas: new Set(), larga: "", conversas: false, todas: false, outros: false, uso: false, longe: false, ordem: lerOrdem() };
     const campo = h("input", { type: "search", placeholder: "Buscar em agentes…", "aria-label": "Buscar em agentes", autocomplete: "off" });
     const busca = h("div", { class: "ap-busca", hidden: true }, campo), rola = h("div", { class: "ap-rola", tabindex: "-1" }), uso = h("div", { class: "ap-uso" });
     const dica = h("div", { class: "ap-dica", role: "tooltip", hidden: true }), raiz = h("div", { class: "ap" }, busca, rola, uso, dica);
@@ -722,8 +722,8 @@
         h("button", { type: "button", "data-a": "membro", "data-k": k, "data-foco": "m" + k, "aria-expanded": String(aberto), "data-dica": aberto ? null : estado + (feito ? ": " + feito : "") },
           cargo(desenho || nome, entrada.face.cor, turno), h("span", { class: "ap-quem" }, nome, numero ? h("small", {}, " $" + numero) : null, nota ? h("small", { class: "ap-linha" }, nota) : null, h("span", { class: "sr-only" }, turno ? ", trabalhando" : "")),
           turno ? h("small", {}, tempo(pessoa.desde)) : null, h("span", { class: "ap-n" }, cards.length || "", h("span", { class: "sr-only" }, " na fila")), seta()),
-        aberto ? h("div", { class: "ap-dentro" }, feito && !cards.some((card) => card.titulo === feito) ? h("p", { class: "ap-nota" }, feito) : null, !turno && pessoa?.ultimo ? h("p", { class: "ap-nota" }, estado) : null,
-          (pessoa?.ajudantes || []).map((ajuda, i) => ajudante(entrada, ajuda, "aj" + i)), filaDe(cards), chat(pessoa?.link, "$" + numero)) : null);
+        aberto ? h("div", { class: "ap-dentro" }, h("div", { class: "ap-rolo" }, feito && !cards.some((card) => card.titulo === feito) ? h("p", { class: "ap-nota" }, feito) : null, !turno && pessoa?.ultimo ? h("p", { class: "ap-nota" }, estado) : null,
+          (pessoa?.ajudantes || []).map((ajuda, i) => ajudante(entrada, ajuda, "aj" + i)), filaDe(cards)), chat(pessoa?.link, "$" + numero)) : null);
     }
     const ajudante = (entrada, ajuda, chave) => h("div", { class: "ap-membro", "data-chave": chave }, h("div", { class: "ap-ajudante" }, cargo(ajuda.tipo || "", entrada.face.cor, true),
       h("span", { class: "ap-quem" }, helperRole(ajuda.tipo || ""), h("small", { class: "ap-linha" }, ajuda.descricao || "Sem descrição do trabalho"))));
@@ -737,11 +737,11 @@
         ...looseQueues(item).map((plano, i, todas) => membro(entrada, "livre" + plano.titulo + "·" + todas.slice(0, i).filter((outro) => outro.titulo === plano.titulo).length, { nome: plano.titulo, desenho: plano.dono ? "coordenador" : "", nota: plano.dono ? "Do próprio coordenador" : "Fila sem dono", cards: plano.fila })),
       ];
       return h("article", { class: "ap-aberto", "data-frente": entrada.key, "data-troca-largura": true },
-        h("header", {}, h("button", { type: "button", class: "ap-titulo", "data-a": "detalhe", "data-k": entrada.key, "data-foco": "d" + entrada.key, title: "Ver detalhes de " + nome }, icone(entrada, 40),
+        h("header", {}, h("button", { type: "button", class: "ap-titulo", "data-a": "detalhe", "data-k": entrada.key, "data-foco": "d" + entrada.key, title: "Ver detalhes" }, icone(entrada, 40),
           h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome), h("small", {}, quando))),
           h("button", { type: "button", class: "ap-trocar", "data-a": "trocar", "data-trocar": true, "data-k": entrada.key, "data-foco": "t" + entrada.key, "aria-haspopup": "menu", "aria-expanded": String(troca.aberta() && troca.dono()?.dataset.k === entrada.key) },
             h("span", { class: "ap-quadros", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i")), "Trocar"),
-          h("button", { type: "button", class: "ap-recolher", "data-a": "abrir", "data-k": entrada.key, "data-foco": "r" + entrada.key, "aria-expanded": "true", "aria-label": "Recolher " + nome }, seta())),
+          h("button", { type: "button", class: "ap-recolher", "data-a": "abrir", "data-k": entrada.key, "data-foco": "r" + entrada.key, "aria-expanded": "true", "aria-label": "Recolher " + nome, title: "Recolher" }, seta())),
         entrada.interrompido ? h("p", { class: "ap-parou" }, "O chat foi interrompido", chat(person?.link, nome)) : null,
         entrada.working && entrada.work.texto ? h("p", { class: "ap-faz" }, entrada.work.texto) : null,
         etapas.length ? h("p", { class: "ap-etapas" }, etapas.map(([etapa, texto]) => h("span", {}, h("i", { "data-s": situacao(etapa) }), texto))) : null,
@@ -755,17 +755,17 @@
         h("span", { class: "ap-ativos" }, ativos.slice(0, 4).map((quem) => cargo(quem, entrada.face.cor)), ativos.length > 4 ? h("small", {}, "+" + (ativos.length - 4)) : null, h("span", { class: "sr-only" }, ativos.join(", "))), seta()));
     }
 
-    // A decisão é a pergunta; o texto inteiro fica a um clique.
+    // A linha leva à pergunta em Decisões. A que não está lá abre o chat: nenhum clique fica sem efeito.
     function esperando(entrada) {
-      const pergunta = entrada.waits[0], nome = shortFront(entrada.face.nome), decisao = teamAsked(pergunta), aberta = ui.espera === entrada.key, mais = teamMore(entrada.waits);
-      const inteiro = pergunta.texto && pergunta.texto.trim() !== decisao.trim();
-      return h("div", { class: "ap-espera" + (aberta ? " aberta" : ""), "data-chave": "w" + entrada.key },
-        h("button", { type: "button", "data-a": "espera", "data-k": entrada.key, "data-foco": "w" + entrada.key, "aria-expanded": String(aberta) }, icone(entrada, 40),
-          h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome, aberta ? null : h("small", {}, tempo(pergunta.em))), aberta ? h("small", {}, ha(pergunta.em)) : h("span", { class: "ap-curta" }, decisao))),
-        aberta ? h("div", { class: "ap-resposta" }, ui.tudo && inteiro ? h("div", { class: "ler" }, markdown(pergunta.texto)) : h("p", { class: "ap-decisao" }, decisao),
-          mais ? h("p", { class: "ap-nota" }, `e mais ${mais}`) : null,
-          h("div", { class: "ap-pe" }, chat(pergunta.link, nome, "botao primario") || h("button", { type: "button", class: "botao primario", "data-a": "decisoes", "data-k": pergunta.chave }, "Ver em Decisões"),
-            inteiro ? h("button", { type: "button", class: "botao discreto", "data-a": "tudo", "data-foco": "tudo" }, ui.tudo ? "Só a pergunta" : "Ler tudo") : null)) : null);
+      const pergunta = entrada.waits[0], nome = shortFront(entrada.face.nome), mais = teamMore(entrada.waits);
+      const fora = !pergunta.chave || app.decisoes && !openDecisions().some((item) => item.chave === pergunta.chave);
+      const dentro = [icone(entrada, 40), h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome, h("small", {}, tempo(pergunta.em)), mais ? h("small", {}, "+" + mais) : null),
+        h("span", { class: "ap-curta" }, teamAsked(pergunta)))];
+      const chave = { "data-foco": "w" + entrada.key };
+      return h("div", { class: "ap-espera", "data-chave": "w" + entrada.key },
+        !fora ? h("button", { type: "button", "data-a": "decisoes", "data-k": pergunta.chave, ...chave }, dentro)
+          : pergunta.link ? h("a", { href: pergunta.link, title: "Abrir o chat", ...chave }, dentro)
+            : h("button", { type: "button", "data-a": "detalhe", "data-k": entrada.key, ...chave }, dentro));
     }
 
     // O título é a alça da seção: arrasta-se por ele; os seis pontos levam o teclado e o dedo.
@@ -824,10 +824,14 @@
     function secoes(leitura) {
       const m = modelo, existe = (chave) => m.todos.get(chave)?.shown;
       if (ui.auto) ui.abertas = colunas > 1 ? m.trab.filter((entrada) => !m.chefes.includes(entrada)).slice(0, colunas).map((entrada) => entrada.key) : [];
-      const vistas = ui.abertas.filter(existe).slice(-colunas), trabalha = (chave) => m.todos.get(chave).working;
+      // Cada um que já foi aberto guarda o lugar: recolhido vira a linha curta ali mesmo.
+      const vistas = ui.abertas.filter(existe), trabalha = (chave) => m.todos.get(chave).working;
       const alto = vistas.filter((chave) => colunas > 1 || chave === ui.trocado || m.todos.get(chave).waits.length || !m.trab.concat(m.par).some((entrada) => entrada.key === chave));
-      const inteiro = colunas > 1 && vistas.length === 1, emColunas = colunas > 1 && !inteiro && vistas.length > 0 && vistas.every(trabalha);
-      const itens = (lista, fechado) => lista.filter((entrada) => !alto.includes(entrada.key)).map((entrada) => (vistas.includes(entrada.key) ? aberto(entrada) : fechado(entrada)));
+      // Quem ocupou a linha inteira continua nela enquanto a largura do painel não muda: abrir outro não o encolhe.
+      if (colunas < 2 || !vistas.includes(ui.larga)) ui.larga = colunas > 1 && vistas.length === 1 ? vistas[0] : "";
+      const inteiro = Boolean(ui.larga), emColunas = colunas > 1 && !inteiro && vistas.length > 0 && vistas.every(trabalha);
+      const mostrar = (entrada, fechado) => (ui.fechadas.has(entrada.key) ? fechado(entrada) : aberto(entrada));
+      const itens = (lista, fechado) => lista.filter((entrada) => !alto.includes(entrada.key)).map((entrada) => (vistas.includes(entrada.key) ? mostrar(entrada, fechado) : fechado(entrada)));
       const altura = (entrada) => 150 + 46 * teamTotal(entrada.item).etapas.length + 46 * equipeDe(entrada).length;
       const blocos = {};
       const trabalhando = itens(m.trab, linha), parados = itens(m.par, parado);
@@ -839,7 +843,7 @@
       if (!m.texto || m.falas.length) blocos.con = { peso: ui.conversas ? 260 : 40, dentro: conversas(leitura) };
       if (m.orq.length) blocos.orq = { peso: 50, dentro: orquestradores() };
 
-      const noAlto = alto.map((chave) => ({ chave: "ab" + chave, sec: trabalha(chave) && colunas > 1 ? "trab" : null, fixa: true, peso: altura(m.todos.get(chave)), dentro: aberto(m.todos.get(chave)) }));
+      const noAlto = alto.map((chave) => ({ chave: "ab" + chave, sec: trabalha(chave) && colunas > 1 ? "trab" : null, fixa: true, peso: altura(m.todos.get(chave)), dentro: mostrar(m.todos.get(chave), linha) }));
       const lista = ui.ordem.filter((id) => blocos[id]).map((id) => ({ chave: "sec" + id, sec: id, ...blocos[id] }));
       const caixa = ({ chave, sec, solta, dentro }) => h("div", { class: "ap-bloco" + (solta ? " solta" : ""), "data-chave": chave, "data-sec": sec }, dentro);
       const grade = (chave, conteudo, n) => {
@@ -853,7 +857,8 @@
         return h("div", { class: "ap-grade", "data-chave": chave, style: `--n:${n}` }, cols.map((coluna) => coluna.no));
       };
       const vazio = m.texto && !lista.length ? h("p", { class: "ap-nota" }, "Nenhum agente ou conversa com esse texto.") : null;
-      if (inteiro) return [caixa(noAlto[0]), grade("g", lista, colunas), vazio];
+      const larga = noAlto.find((bloco) => bloco.chave === "ab" + ui.larga);
+      if (larga) return [caixa(larga), grade("g", [...noAlto.filter((bloco) => bloco !== larga), ...lista], colunas), vazio];
       if (!emColunas) return [grade("g", [...noAlto, ...lista], colunas), vazio];
       // Com colunas o título "Trabalhando" vale para todas; a seção levada para cima dele fica num grupo próprio.
       const corte = ui.ordem.indexOf("trab"), antes = lista.filter((bloco) => ui.ordem.indexOf(bloco.sec) < corte), depois = lista.filter((bloco) => !antes.includes(bloco));
@@ -881,9 +886,11 @@
       const leitura = app.equipe;
       if (!visivel || !leitura || arraste?.ficha && foco !== arraste) return;
       const alto = rola.scrollTop, tinha = rola.contains(doc.activeElement) || uso.contains(doc.activeElement) ? doc.activeElement.dataset.foco : null;
+      if (colunas !== colunasPara(raiz.offsetWidth)) ui.larga = "";
       colunas = colunasPara(raiz.offsetWidth);
       raiz.dataset.col = colunas;
       patchChildren(rola, h("div", {}, conteudo(leitura)));
+      medirPainel();
       patchChildren(uso, h("div", {}, rodape(teamAccounts(leitura.uso))));
       rola.querySelectorAll(".ap-aberto > header").forEach((cabeca) => { medirCabeca(cabeca); olhar(cabecas, cabeca); });
       olhar(olho, rola.querySelector(".ap-pre-corpo"));
@@ -892,6 +899,14 @@
       if (troca.aberta() && !troca.dono().isConnected) troca.fechar();
       const alvo = typeof foco === "string" ? foco : tinha;
       if (alvo && doc.activeElement?.dataset?.foco !== alvo) raiz.querySelector(`[data-foco="${CSS.escape(alvo)}"]`)?.focus({ preventScroll: true });
+    }
+    // As colunas da equipe ocupam o que o painel tem abaixo do coordenador.
+    function medirPainel() {
+      rola.style.setProperty("--painel", rola.clientHeight + "px");
+      for (const bloco of rola.querySelectorAll(".ap-aberto")) {
+        const equipe = bloco.querySelector(".ap-equipe");
+        if (equipe) bloco.style.setProperty("--acima", Math.ceil(equipe.getBoundingClientRect().top - bloco.getBoundingClientRect().top) + "px");
+      }
     }
     function trazer(alvo) {
       if (!alvo) return;
@@ -902,7 +917,8 @@
     // Abrir e trocar de coordenador
     function abrirFrente(chave) {
       ui.auto = false;
-      ui.abertas = [...ui.abertas.filter((outra) => outra !== chave), chave].slice(-colunas);
+      ui.fechadas.delete(chave);
+      if (!ui.abertas.includes(chave)) ui.abertas = [...ui.abertas, chave];
       ui.trocado = "";
       desenhar("r" + chave);
       trazer(rola.querySelector(`[data-frente="${CSS.escape(chave)}"]`));
@@ -915,7 +931,10 @@
       troca.trocar(botao, itens, (chave) => {
         if (chave !== atual) {  // escolher um já aberto troca os dois de lugar
           ui.auto = false;
+          if (!ui.abertas.includes(chave)) ui.fechadas.delete(atual);
           ui.abertas = ui.abertas.map((outra) => (outra === atual ? chave : outra === chave ? atual : outra));
+          if (ui.larga === atual) ui.larga = chave;
+          ui.fechadas.delete(chave);
           ui.trocado = chave;
         }
         desenhar("t" + chave);
@@ -929,9 +948,9 @@
     const inverter = (campo_, foco) => { ui[campo_] = !ui[campo_]; desenhar(foco); };
     const ACOES = {
       abrir(k) {
-        if (!ui.abertas.includes(k)) return abrirFrente(k);
+        if (!ui.abertas.includes(k) || ui.fechadas.has(k)) return abrirFrente(k);
         ui.auto = false;
-        ui.abertas = ui.abertas.filter((outra) => outra !== k);
+        ui.fechadas.add(k);
         desenhar("a" + k);
       },
       membro(k) {
@@ -945,8 +964,6 @@
         troca.prender();  // o mouse já tinha aberto: o clique só prende
         troca.focar();
       },
-      espera(k) { ui.espera = ui.espera === k ? "" : k; ui.tudo = false; desenhar("w" + k); },
-      tudo: () => inverter("tudo", "tudo"),
       conversas: () => inverter("conversas", "scon"),
       todas: () => inverter("todas", "todas"),
       outros: () => inverter("outros", "outros"),
@@ -1098,6 +1115,7 @@
     const aoTeclar = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); largar(false); } };
 
     new win.ResizeObserver(() => { if (visivel && raiz.offsetWidth && colunasPara(raiz.offsetWidth) !== colunas) desenhar(); }).observe(raiz);
+    new win.ResizeObserver(medirPainel).observe(rola);
 
     return {
       acoes: [lupa],
@@ -1118,6 +1136,7 @@
         if (modelo?.todos.has(foco)) return abrirFrente(foco);
         ui.auto = false;
         ui.abertas = [foco];
+        ui.fechadas.clear();
       },
       padrao() { ui.ordem = [...ORDEM]; guardarOrdem(); ui.auto = true; desenhar(); },
     };

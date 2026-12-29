@@ -527,13 +527,101 @@ class PaineisTest(unittest.TestCase):
         self.web.ver("Pintura", "#pn-agentes .ap-parados")  # parou: a linha mudou de seção
         self.assertEqual(self.web.js("document.activeElement.dataset.foco"), "af98")
 
-    def test_pergunta_abre_inteira_e_leva_ao_chat(self):
-        self.web.clicar(".ap-espera button", "Jardim")
-        self.assertEqual(self.web.js("document.querySelector('.ap-pe a').getAttribute('href')"), "claude://exemplo/56")
-        self.web.clicar(".ap-pe button", "Ler tudo")
-        self.web.ver("Lírio", ".ap-resposta")
-        self.web.clicar(".ap-pe button", "Só a pergunta")
-        self.assertNotIn("Lírio", self.web.texto(".ap-resposta"))
+    def test_pergunta_que_nao_esta_em_decisoes_abre_o_chat(self):
+        linha = "document.querySelector('#pn-agentes .ap-espera > *')"
+        self.assertEqual(self.web.js("[%s.tagName, %s.getAttribute('href')]" % (linha, linha)), ["A", "claude://exemplo/56"])
+        self.assertEqual(self.web.js("document.querySelectorAll('.ap-resposta').length"), 0)
+        self.web.js("app.equipe.esperas[0].link = ''; document.dispatchEvent(new Event('visibilitychange'))")
+        self.assertEqual(self.web.js("[%s.tagName, %s.dataset.a]" % (linha, linha)), ["BUTTON", "detalhe"])
+
+    def largura(self, largura, tela=(1440, 900), modo="livre"):
+        self.web.tamanho(*tela)
+        self.web.js("(() => { const mesa = JSON.parse(localStorage['yabook.mesa']); Object.assign(mesa.p.agentes, { l: %d, lf: %d, x: 260, y: 40, a: %d, modo: '%s' }); localStorage['yabook.mesa'] = JSON.stringify(mesa); })()" % (largura, largura, tela[1] - 80, modo))
+        self.recarregar()
+
+    LUGARES = """Object.fromEntries([...document.querySelectorAll('.ap-rola :is([data-frente], .ap-co)')].map((no) => {
+      const chave = no.dataset.frente || no.querySelector('[data-k]').dataset.k, r = no.getBoundingClientRect();
+      return [chave, [no.classList.contains('ap-co'), Math.round(r.left), Math.round(r.width)]];
+    }))"""
+
+    def test_a_seta_so_recolhe_ou_abre_e_o_vizinho_fica_onde_esta(self):
+        for largura in (700, 1100):
+            self.largura(largura)
+            antes = self.web.js(self.LUGARES)
+            abertos = [chave for chave, lugar in antes.items() if not lugar[0]]
+            self.assertEqual(len(abertos), 2)
+            for chave in abertos:
+                self.web.clicar(".ap-recolher[data-k=%s]" % chave)
+                agora = self.web.js(self.LUGARES)
+                self.assertEqual(agora[chave], [True] + antes[chave][1:], largura)
+                self.assertEqual({k: v for k, v in agora.items() if k != chave}, {k: v for k, v in antes.items() if k != chave})
+                self.web.clicar(".ap-co button[data-k=%s]" % chave)
+                self.assertEqual(self.web.js(self.LUGARES), antes)
+            for chave in abertos:  # os dois recolhidos, cada um no lugar dele
+                self.web.clicar(".ap-recolher[data-k=%s]" % chave)
+            agora = self.web.js(self.LUGARES)
+            self.assertEqual([agora[k] for k in abertos], [[True] + antes[k][1:] for k in abertos])
+            self.web.js("app.equipe.dados.coordenadores.reverse(); document.dispatchEvent(new Event('visibilitychange'))")
+            self.assertEqual(self.web.js(self.LUGARES), agora)
+
+    def so_a_obra(self):
+        """Só a Obra trabalhando: é o único aberto, na linha inteira."""
+        self.web.js("app.equipe.dados.coordenadores.forEach((item) => { if (item.frente !== '+Obra') [item.agente, ...item.desenvolvedores].forEach((pessoa) => { pessoa.turno = false; }); }); document.dispatchEvent(new Event('visibilitychange'))")
+
+    def test_sozinho_na_linha_continua_nela_ao_recolher_e_ao_abrir_outro(self):
+        self.largura(700)
+        self.so_a_obra()
+        chave, = [chave for chave, lugar in self.web.js(self.LUGARES).items() if not lugar[0]]
+        lugar = self.web.js(self.LUGARES)[chave]
+        self.web.clicar(".ap-recolher[data-k=%s]" % chave)
+        self.assertEqual(self.web.js(self.LUGARES)[chave], [True] + lugar[1:])
+        self.web.clicar(".ap-co button[data-k=%s]" % chave)
+        self.web.clicar(".ap-parado", "Telhado")
+        self.assertEqual(self.web.js(self.LUGARES)[chave], lugar)
+
+    COLUNAS = """(() => [...document.querySelectorAll('.ap-membro.aberto')].map((no) => {
+      const r = no.getBoundingClientRect(), rolo = no.querySelector('.ap-rolo'), chat = no.querySelector('.ap-dentro > .botao')?.getBoundingClientRect();
+      return { altura: Math.round(r.height), rola: rolo.scrollHeight > rolo.clientHeight + 1, por: getComputedStyle(rolo).overflowY, chat: !chat || chat.bottom <= r.bottom && chat.top > r.top };
+    }))()"""
+
+    def filas(self, *tamanhos):
+        obra = "app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra')"
+        for i, tamanho in enumerate(tamanhos):
+            self.web.js("%s.desenvolvedores[%d] = { ...%s.desenvolvedores[0], numero: %d, referencia: '$%d@casa', turno: false, fila: Array.from({ length: %d }, (_, n) => ({ id: 'x%d-' + n, numero: 100 + n, titulo: 'Passo ' + n, etapa: 'Backlog' })) }; 0"
+                        % (obra, i, obra, 30 + i, 30 + i, tamanho, i))
+        self.web.js("document.dispatchEvent(new Event('visibilitychange'))")
+        for i in range(len(tamanhos)):
+            self.web.js("""document.querySelector(".ap-membro button[data-k$='p$%d@casa']").click()""" % (30 + i))
+
+    def test_colunas_da_equipe_tem_a_mesma_altura_e_cada_uma_rola(self):
+        for largura, tela, modo, tema, tamanhos in ((700, (1366, 630), "livre", "dark", (1, 30)), (1100, (1920, 1080), "livre", "light", (1, 5, 30)), (700, (1920, 1080), "dir", "dark", (5, 30))):
+            with self.subTest(largura=largura, tela=tela, modo=modo):
+                self.web.js("localStorage.removeItem('yabook.agentes.ordem')")
+                self.largura(largura, tela, modo)
+                self.web.js("document.documentElement.style.colorScheme = '%s'" % tema)
+                self.so_a_obra()
+                chave = self.web.js("[...document.querySelectorAll('.ap-aberto')].find((no) => no.innerText.includes('Obra')).dataset.frente")
+                self.filas(*tamanhos)
+                colunas = self.web.js(self.COLUNAS)
+                espaco = self.web.js("(() => { const no = document.querySelector('[data-frente=%s]'); return document.querySelector('.ap-rola').clientHeight - Math.ceil(no.querySelector('.ap-equipe').getBoundingClientRect().top - no.getBoundingClientRect().top) - 20; })()" % chave)
+                self.assertEqual({c["altura"] for c in colunas}, {max(320, espaco)})
+                self.assertEqual([c["por"] for c in colunas], ["auto"] * len(tamanhos))
+                self.assertEqual([c["rola"] for c in colunas if c["rola"]], [True] * sum(n == 30 for n in tamanhos))
+                self.assertTrue(all(c["chat"] for c in colunas))
+                if espaco >= 320:  # sem rolar o painel, a coluna inteira e o botão dela estão à vista
+                    self.assertTrue(self.web.js("[...document.querySelectorAll('.ap-membro.aberto')].every((no) => no.getBoundingClientRect().bottom <= document.querySelector('.ap-rola').getBoundingClientRect().bottom)"))
+                ultima = "[...document.querySelectorAll('.ap-membro.aberto .ap-rolo')].at(-1)"
+                self.web.js(ultima + ".scrollTop = 200")
+                self.web.js("app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').desenvolvedores[0].fila[0].titulo = 'Outro nome'; document.dispatchEvent(new Event('visibilitychange'))")
+                self.assertEqual(self.web.js(ultima + ".scrollTop"), 200)
+                self.web.js("[...document.querySelectorAll('.ap-membro.aberto .ap-tarefa')].at(-1).focus()")
+                self.assertTrue(self.web.js("(() => { const r = document.activeElement.getBoundingClientRect(), c = document.activeElement.closest('.ap-rolo').getBoundingClientRect(); return r.top >= c.top - 1 && r.bottom <= c.bottom + 1; })()"))
+
+    def test_em_uma_coluna_quem_rola_e_o_painel(self):
+        self.largura(400)
+        self.web.clicar(".ap-co button", "Obra")
+        self.filas(30, 5)
+        self.assertEqual([(c["rola"], c["por"]) for c in self.web.js(self.COLUNAS)], [(False, "visible")] * 2)
 
     def test_ver_todas_as_conversas(self):
         self.web.clicar("[data-a=conversas]")
@@ -606,8 +694,7 @@ class PaineisTest(unittest.TestCase):
             self.assertEqual(self.web.js("(() => { const lista = document.querySelector('.ap-rola'); return lista.scrollWidth - lista.clientWidth; })()"), 0)
 
     def test_pesos_de_letra_valem_sobre_a_regra_geral(self):
-        self.web.clicar(".ap-espera button", "Jardim")
-        pesos = {".pn-nome": "600", ".ap-nome": "600", ".ap-dono b": "600", ".ap-pe .botao.primario": "600", ".ap-sec > button": "500", ".ap-nome small, .ap-sec small": "400", ".ap-janela b": "400"}
+        pesos = {".pn-nome": "600", ".ap-nome": "600", ".ap-dono b": "600", ".ap-sec > button": "500", ".ap-nome small, .ap-sec small": "400", ".ap-janela b": "400"}
         self.assertEqual(self.web.js("Object.fromEntries(%s.map((alvo) => [alvo, getComputedStyle(document.querySelector('#pn-agentes ' + alvo.replace(', ', ', #pn-agentes '))).fontWeight]))" % json.dumps(list(pesos))), pesos)
 
     def test_projetos_tem_o_desenho_dele(self):

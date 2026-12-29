@@ -157,8 +157,8 @@
 
 /* Fechado: ícone grande, nome e quem da equipe trabalha. */
 .ap-co { container: ap-co / inline-size; }
-.ap :is(.ap-co, .ap-espera) > button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 6px 10px; border-radius: 12px; }
-.ap :is(.ap-co, .ap-espera) > button:hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
+.ap :is(.ap-co, .ap-espera) > :is(button, a) { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 6px 10px; border-radius: 12px; }
+.ap :is(.ap-co, .ap-espera) > :is(button, a):hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
 .ap-txt { display: grid; flex: 1; min-width: 0; }
 .ap-nome { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; color: var(--texto); font-size: 15px; font-weight: 600 !important; line-height: 1.35; }
 .ap-oque { display: none; overflow: hidden; color: var(--tema-texto-2); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
@@ -174,8 +174,9 @@
 .ap .ap-trocar:is(:hover, [aria-expanded="true"]) { background: color-mix(in oklab, var(--tema-texto) 14%, var(--tema-hover)); }
 .ap-trocar::after { content: ""; position: absolute; inset: 100% -20px auto; height: 14px; } /* folga para o ponteiro chegar aos ícones */
 .ap-quadros { display: grid; grid-template-columns: 5px 5px; gap: 2px; } .ap-quadros i { width: 5px; height: 5px; border-radius: 1.5px; background: currentColor; }
-.ap .ap-recolher { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 9px; }
-.ap .ap-recolher:hover { background: var(--tema-hover); }
+.ap .ap-titulo:hover .ap-nome { text-decoration: underline; text-underline-offset: 3px; }
+.ap .ap-recolher { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 9px; background: light-dark(var(--tema-hover), var(--tema-linha-forte)); }
+.ap .ap-recolher:hover { background: color-mix(in oklab, var(--tema-texto) 14%, var(--tema-hover)); }
 .ap-faz { display: -webkit-box; padding: 0 6px; overflow: hidden; color: var(--tema-texto-2); font-size: 13px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .ap-etapas { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--tema-texto-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .ap .ap-etapas { padding: 6px 6px 0; }
@@ -199,7 +200,18 @@
 .ap-n { flex: none; color: var(--tema-texto-2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .ap-dentro { display: grid; gap: 8px; padding: 8px 0 2px; }
 .ap .ap-dentro > .ap-nota { padding: 0 6px; } .ap-dentro > .botao { justify-self: start; }
+.ap-rolo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; min-width: 0; }
+.ap-rolo:empty { display: none; }
 .ap-fila { column-gap: 10px; }
+/* Colunas lado a lado: mesma altura, fundo próprio e rolagem só na fila. Em uma coluna só, quem rola é o painel. */
+@container ap-aberto (min-width: 600px) {
+  .ap-membro.aberto:not(.so) { display: flex; flex-direction: column; height: max(320px, calc(var(--painel, 600px) - var(--acima, 100px) - 20px)); overflow: hidden; border: 1px solid var(--tema-linha-forte); --coluna: light-dark(var(--tema-sutil), var(--tema-pagina)); background: var(--coluna); }
+  .ap .ap-membro.aberto:not(.so) > button { position: static; flex: none; }
+  .ap-membro.aberto:not(.so) > .ap-dentro { display: flex; flex: 1; flex-direction: column; min-height: 0; padding-bottom: 8px; }
+  .ap-membro.aberto:not(.so) .ap-rolo { flex: 1; min-height: 0; padding: 0 6px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
+  .ap-membro.aberto:not(.so) .ap-rolo::after { content: ""; position: sticky; bottom: 0; height: 22px; margin-top: -8px; background: linear-gradient(transparent, var(--coluna)); pointer-events: none; }
+  .ap-membro.aberto:not(.so) .ap-dentro > .botao { align-self: flex-start; flex: none; margin: 0 6px; }
+}
 .ap-etapa + .ap-etapa { margin-top: 8px; }
 .ap .ap-etapa h4 { display: flex; align-items: center; gap: 9px; padding: 0 6px 6px; break-after: avoid; color: var(--tema-texto-2); font-size: 13px; font-weight: 500 !important; }
 .ap .ap-etapa[data-etapa="faz"] h4 { color: light-dark(color-mix(in oklab, rgb(var(--c-blue)) 85%, var(--tema-texto)), rgb(var(--c-blue))); }
@@ -216,19 +228,8 @@
 .ap-pre.longe { border-top: 1px solid var(--tema-linha-forte); }
 .ap-pre.longe .ap-nomes { display: block; }
 .ap .ap-pre.longe .ap-sec > button { min-height: 40px; }
-.ap-espera { border-radius: 12px; }
-.ap-espera.aberta { background: var(--tema-plano); --fundo: var(--tema-plano); }
-.ap .ap-espera.aberta > button:hover { background: none; --fundo: var(--tema-plano); }
-.ap-espera.aberta :is(small, .ap-nota) { color: var(--texto); }
+.ap .ap-espera > a { color: inherit; text-decoration: none; }
 .ap-curta { display: -webkit-box; overflow: hidden; color: var(--tema-texto-2); line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.ap-resposta { padding: 2px 12px 12px; }
-.ap .ap-resposta .ap-nota { padding: 6px 0 0; font-size: 12.5px; }
-.ap-decisao { font-size: 17px; line-height: 1.45; letter-spacing: -.012em; text-wrap: pretty; }
-.ap-resposta .ler { max-width: 62ch; font-size: 15px; line-height: 1.65; }
-.ap-pe { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.ap-pe .botao { min-height: 34px; padding: 0 14px; }
-.ap-pe .botao.discreto { border-color: transparent; background: transparent; box-shadow: none; color: var(--texto); }
-
 .ap-parados { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 2px 4px; }
 .ap-parados > .ap-aberto { grid-column: 1 / -1; }
 .ap-parados > .longo { grid-column: span 2; }  /* palavra que não cabe em uma coluna */
