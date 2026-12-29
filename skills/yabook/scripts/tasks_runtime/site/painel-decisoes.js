@@ -511,7 +511,7 @@
     new win.ResizeObserver(() => { const agora = raiz.clientWidth + "x" + raiz.clientHeight; if (visivel && agora !== medida) { medida = agora; desenhar(); atender(); } }).observe(raiz);
 
     return {
-      acoes: [],
+      acoes: SNAPSHOT || !TOKEN ? [] : [decisionAlertButton("pn-bt")],
       aoMostrar(sim) {
         clearInterval(vigia);
         visivel = sim;
@@ -523,6 +523,7 @@
         vigia = setInterval(conferir, 1000);
         desenhar();
         ler();
+        loadDecisionAlert();
       },
       aoEsc() {
         if (troca.fechar(true)) return true;

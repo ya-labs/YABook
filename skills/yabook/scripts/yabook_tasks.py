@@ -1275,7 +1275,7 @@ def run(args):
         from functools import partial
         from tasks_runtime.sync_worker import schedule
         return server.serve(store, cfg, args.port, writer=editing.handle,
-                            schedule_sync=partial(schedule, cfg, args.config))
+                            schedule_sync=partial(schedule, cfg, args.config), config=args.config)
     if args.command == "issue":
         from tasks_runtime import issueflow
         if args.acao == "criar":

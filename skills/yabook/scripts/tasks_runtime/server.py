@@ -43,7 +43,7 @@ ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do qua
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
 PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js", "painel-mapa.css", "painel-mapa.js",
-          "documentos.css", "documentos.js", "testes.css", "testes.js", "equipe.css", "equipe.js")
+          "documentos.css", "documentos.js", "testes.css", "testes.js", "equipe.css", "equipe.js", "vscode.js")
 SHELL = ("index.html", "app.css", "app.js", *PANELS, "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
@@ -82,6 +82,8 @@ def testers(store, cfg):
 
 class Board:
     """Leitura do repositório de dados para o site; a escrita entra pelo mesmo `Tasks` do agente."""
+
+    config = None  # o config.json deste PC; sem ele, a tela não muda a configuração
 
     def __init__(self, store, cfg=None):
         self.store, self.cfg = store, cfg or {}
@@ -678,6 +680,11 @@ class Handler(BaseHTTPRequestHandler):
                 folder = work_queue.folder(self.board.cfg)
                 return self._send(HTTPStatus.OK, self.board.shared(
                     "fila", lambda: dict(work_queue.overview(folder), agora=self.board.working())))
+            if url.path == "/api/avisos/decisoes":
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import decision_alert
+                return self._send(HTTPStatus.OK, decision_alert.read(self.board.config))
             if url.path == "/api/decisoes":
                 if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -816,7 +823,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.BAD_REQUEST, str(error).strip("'\""))
         except Exception as error:  # nunca derruba a conexão sem resposta
             return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "%s: %s" % (type(error).__name__, error))
-        if status == HTTPStatus.OK and self.schedule_sync:
+        if status == HTTPStatus.OK and self.schedule_sync and urlparse(self.path).path != "/api/avisos/decisoes":  # só deste PC
             self.schedule_sync()
         return self._send(status, result)
 
@@ -899,10 +906,11 @@ class Handler(BaseHTTPRequestHandler):
             return
 
 
-def make_server(store, cfg=None, port=None, poll_seconds=POLL_SECONDS, writer=None, schedule_sync=None):
+def make_server(store, cfg=None, port=None, poll_seconds=POLL_SECONDS, writer=None, schedule_sync=None, config=None):
     """Cria o servidor sem iniciá-lo; porta 0 escolhe uma livre (testes)."""
     cfg = cfg or {}
     board = Board(store, cfg)
+    board.config = config
     handler = type("BoundHandler", (Handler,), dict(board=board, token=secrets.token_urlsafe(24), signing_key=secrets.token_bytes(32),
                                                     writer=staticmethod(writer) if writer else None,
                                                     schedule_sync=staticmethod(schedule_sync) if schedule_sync else None))
@@ -913,19 +921,19 @@ def make_server(store, cfg=None, port=None, poll_seconds=POLL_SECONDS, writer=No
     return server
 
 
-def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
+def serve(store, cfg=None, port=None, writer=None, schedule_sync=None, config=None):
     # O quadro aberto por um chat herdaria o id dele, e o que a pessoa faz na tela sairia como do agente.
     for variable, _ in agents.OWN_CONVERSATION:
         os.environ.pop(variable, None)
     libc = freed_memory.library()
     freed_memory.limit(libc)
     server = make_server(store, cfg, port or (cfg or {}).get("port") or DEFAULT_PORT,
-                         writer=writer, schedule_sync=schedule_sync)
+                         writer=writer, schedule_sync=schedule_sync, config=config)
     url = "http://127.0.0.1:%d/" % server.server_address[1]
     print(json.dumps(dict(url=url, pid=os.getpid()), ensure_ascii=False), flush=True)
     from . import decision_alert
     screens = server.RequestHandlerClass.board.screens
-    server.decisions = decision_alert.Watch(store, cfg, url, changed=lambda: screens.drop("decisoes"))
+    server.decisions = decision_alert.Watch(store, cfg, url, changed=lambda: screens.drop("decisoes"), config=config)
     threading.Thread(target=server.decisions.run, args=(server,), daemon=True).start()
     threading.Thread(target=server.RequestHandlerClass.board.warm, daemon=True).start()
     threading.Thread(target=freed_memory.run, args=(libc, server), kwargs=dict(release=store.release), daemon=True).start()

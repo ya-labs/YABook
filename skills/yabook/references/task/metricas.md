@@ -84,7 +84,8 @@ cards com `aguardando` Você e as perguntas da fila. A recomendação é lida da
 `Recomendo …` junto da pergunta. Dá para deixar uma decisão para depois; a
 escolha vale nesta máquina. Trabalhos locais, em seção própria, são as branches prontas
 que nenhum remoto tem. Com o quadro ligado, cada decisão nova dá um aviso do sistema, uma vez só;
-`tasks.avisar_decisoes: false` desliga o aviso e mantém o número no menu. O agente também pode
+o sino no topo da tela e do painel Decisões liga e desliga esse aviso neste PC, sem reiniciar o quadro
+(`tasks.avisar_decisoes` na configuração), e o número no menu continua. O agente também pode
 [gravar a decisão](decisoes.md) em campos curtos.
 
 A tela Análises tem as abas Métricas e Revisões. Revisões mostra a última
