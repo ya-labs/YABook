@@ -130,14 +130,14 @@ def _sentence(score, names):
 
 def _gain(score, names):
     """Quem ganhou e por quanto. Sem vencedor no placar do programa, nunca é vitória. `medida` é o campo dos lados que deu o
-    destaque: custo, tempo ou aprovadas."""
+    destaque: custo, tempo ou aprovadas. `tambem` é o que mais ele ganhou, e `mas`, o que ele gastou a mais."""
     if not score or not score.get("lados"):
         return None
     base, other = score["base"], score["des"]
     if score["veredito"] not in ("venceu", "perdeu"):
         same = score["lados"][base]["aprovadas"] == score["lados"][other]["aprovadas"]
         cost = (score["medidas"].get("equivalente_usd") or {}).get("dif")
-        return dict(vencedor=None, contra=names[base], destaque="Empate" if same and not round((cost or 0) * 100) else "Sem diferença clara", tambem=None,
+        return dict(vencedor=None, contra=names[base], destaque="Empate" if same and not round((cost or 0) * 100) else "Sem diferença clara", tambem=None, mas=None,
                     medida="aprovadas" if cost is None else "custo")
     won = score["veredito"] == "venceu"
     said, cheaper = [], False
@@ -156,8 +156,11 @@ def _gain(score, names):
     else:
         said.sort(key=lambda item: item[2])  # o que ele ganhou vem antes do que ele gastou a mais
         (headline, measure, _), rest = said[0] if said else ("aprovou mais", "aprovadas", False), said[1:]
+    better, worse = ([item for item in rest if item[2] is kind] for kind in (False, True))
+    join = lambda items: " e ".join(item[0] for item in items)
     return dict(vencedor=names[other if won else base], contra=names[base if won else other],
-                destaque=headline, tambem="e " + " e ".join(item[0] for item in rest) if rest else None, medida=measure)
+                destaque=headline, tambem=join(better) or None,
+                mas=("saiu " if worse[0][1] == "custo" else "foi ") + join(worse) if worse else None, medida=measure)
 
 
 def _task_name(root, ref):

@@ -72,8 +72,9 @@ const Testes = (() => {
     const acertos = iguais ? `Os dois acertaram ${lados[0].aprovadas} de ${lados[0].julgadas}` : lados.map((lado, n) => `${nomes(duelo)[n]} acertou ${lado.aprovadas} de ${lado.julgadas}`).join("; ");
     if (!ganho.vencedor) return { ...comum, veredito: "igual", destaque: "Sem diferença clara", tambem: duelo.porque?.[0] || acertos.replace(/^Os dois/, "os dois"), acertos };
     // "Aprovou mais (8 de 8 contra 3 de 8)": o destaque fica curto, e a conta vai para o complemento
-    const [, destaque, conta] = /^(.*?)(?: \((.*)\))?$/s.exec(ganho.destaque), extra = ganho.tambem || "";
-    const tambem = conta ? [conta, extra].filter(Boolean).join(" ") : [extra, iguais ? "com os mesmos acertos" : ""].filter(Boolean).join(", ");
+    const [, destaque, conta] = /^(.*?)(?: \((.*)\))?$/s.exec(ganho.destaque), mas = ganho.mas ? ", mas " + ganho.mas : "";
+    // continua a frase do destaque: " e 12% mais rápido, com os mesmos acertos" ou ", 9 de 9 contra 6 de 9, mas saiu 20% mais caro"
+    const tambem = (conta ? `, ${conta}${ganho.tambem ? ", e foi " + ganho.tambem : ""}` : (ganho.tambem ? " e " + ganho.tambem : "") + (iguais ? ", com os mesmos acertos" : "")) + mas;
     return { ...comum, ...vencedor(duelo), veredito: "venceu", destaque: maiuscula(destaque), tambem, acertos: ganho.medida === "aprovadas" ? null : acertos };
   }
 
@@ -159,7 +160,7 @@ const Testes = (() => {
     return h("section", { class: "ts-ultimo" + (lado ? "" : " ts-so"), "aria-label": "Último resultado" },
       h("header", {}, icone("metricas", 36), h("span", {}, h("b", {}, "Último resultado"), h("small", {}, [GENTE.metricas.nome, item.quando].filter(Boolean).join(", ")))),
       h("div", { class: "ts-frase" }, h("h2", {}, item.veredito === "venceu" ? `${item.nome} venceu` : item.nome), h("p", { class: "ts-grande", "data-v": item.veredito }, item.destaque),
-        item.tambem ? h("p", { class: "ts-tambem" }, frase(item.tambem.replace(/^e /, "também "))) : null),
+        item.tambem ? h("p", { class: "ts-tambem" }, frase(item.tambem.replace(/^ e /, "também ").replace(/^, /, ""))) : null),
       lado,
       h("div", { class: "ts-pe" + (efeito ? " ts-efeito" : "") }, efeito ? h("span", {}, h("small", {}, "O que mudou no YABook"), h("b", {}, efeito)) : null,
         h("button", { type: "button", class: "ts-acao", "data-foco": chave, "aria-expanded": String(visto), "aria-controls": "ts-porque", onclick: alternar },
@@ -169,7 +170,7 @@ const Testes = (() => {
 
   const PALAVRAS = { venceu: "Ganhou de", igual: "Sem diferença clara", invalido: "Não valeu", parou: "Parou", semconta: "Terminou" };
   function linha(item) {
-    const resto = item.veredito === "venceu" ? ` ${item.contra}: ${minuscula(item.destaque)}${item.tambem ? (item.tambem.startsWith("e ") ? " " : ", ") + item.tambem : ""}` : ": " + (item.resto || item.tambem);
+    const resto = item.veredito === "venceu" ? ` ${item.contra}: ${minuscula(item.destaque)}${item.tambem}` : ": " + (item.resto || item.tambem);
     return abre("antes:" + item.id, "ts-res", [icone("metricas", 36), h("span", { class: "ts-res-txt" }, h("b", {}, item.nome),
       h("span", {}, h("span", { class: "ts-palavra", "data-v": item.veredito }, sinal(item.veredito), PALAVRAS[item.veredito]), resto)), item.quando ? h("small", {}, item.quando) : null],
       h("div", { class: "ts-res-mais" }, confronto(item), h("div", {}, porques(item), h("p", { class: "ts-efeito-l" }, "O que mudou no YABook: " + (item.duelo.efeito || "sem registro")))));

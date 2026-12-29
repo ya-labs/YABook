@@ -59,9 +59,9 @@ class Duelos:
         for n in range(1, prontos + 1):
             self.par(nome, n)
 
-    def par(self, nome, n):
-        for jeito in "AB":
-            self.gravar("duelos/%s/resultados/loja_%d-%s-r%d.json" % (nome, n % 2 + 1, jeito, n), dict(equivalente_usd=0.5, julgado="x", passou=True))
+    def par(self, nome, n, aprovadas=(9, 9)):
+        for jeito, certas in zip("AB", aprovadas):
+            self.gravar("duelos/%s/resultados/loja_%d-%s-r%d.json" % (nome, n % 2 + 1, jeito, n), dict(equivalente_usd=0.5, julgado="x", passou=n <= certas))
 
     def placar(self, nome, veredito, custo=-0.3, tempo=-0.12, base=(9, 9), novo=(9, 9), porque=()):
         lado = lambda par: dict(entregas=par[1], julgadas=par[1], aprovadas=par[0])
@@ -70,6 +70,8 @@ class Duelos:
 
     def terminado(self, nome, titulo, horas, veredito="venceu", efeito=None, **placar):
         self.duelo(nome, titulo, prontos=9, criado=horas + 3, concluido=atras(horas), **({} if efeito is None else dict(efeito=efeito)))
+        for n in range(1, 10):  # as entregas dizem o mesmo que o placar
+            self.par(nome, n, (placar.get("base", (9, 9))[0], placar.get("novo", (9, 9))[0]))
         self.placar(nome, veredito, **placar)
 
     def comum(self):
@@ -156,7 +158,7 @@ class TestesTest(unittest.TestCase):
         self.assertNotIn("US$", self.web.texto(".ts"))
         linhas = self.web.texto(".ts-lista")
         self.assertIn("Sem diferença clara: a diferença de custo ou de tempo pode ser sorte", linhas)
-        self.assertIn("Ganhou de Regra no fim: aprovou mais, 9 de 9 contra 6 de 9 e 20% mais caro", linhas)
+        self.assertIn("Ganhou de Regra no fim: aprovou mais, 9 de 9 contra 6 de 9, mas saiu 20% mais caro e 10% mais lento", linhas)
         lado = self.web.texto(".ts-coluna")
         for texto in ("Métricas Testando", "Próxima sem hora", "Observador da semana", "Última sem registro", "Uma pergunta por vez Na fila, sem hora"):
             self.assertIn(texto, lado)
@@ -179,6 +181,26 @@ class TestesTest(unittest.TestCase):
         self.assertIn("Sem diferença clara: Regra no começo aprovou menos entregas", self.web.texto(".ts-lista"))  # nome não perde a maiúscula
         self.assertIn("Parou: o programa fechou no meio, com 3 de 9 prontos", self.web.texto(".ts-lista"))
         self.assertIn("Não valeu: algo mudou no meio", self.web.texto(".ts-lista"))
+
+    def test_a_frase_da_vitoria_le_bem_em_todas_as_combinacoes(self):
+        """(custo, tempo, aprovadas do outro lado) -> a linha da lista e o complemento do último resultado."""
+        casos = (((0.2, 0.1, 6), "aprovou mais, 9 de 9 contra 6 de 9, mas saiu 20% mais caro e 10% mais lento", "9 de 9 contra 6 de 9, mas saiu 20% mais caro e 10% mais lento."),
+                 ((0.2, 0, 6), "aprovou mais, 9 de 9 contra 6 de 9, mas saiu 20% mais caro", "9 de 9 contra 6 de 9, mas saiu 20% mais caro."),
+                 ((0, 0.1, 6), "aprovou mais, 9 de 9 contra 6 de 9, mas foi 10% mais lento", "9 de 9 contra 6 de 9, mas foi 10% mais lento."),
+                 ((0.2, -0.1, 6), "aprovou mais, 9 de 9 contra 6 de 9, e foi 10% mais rápido, mas saiu 20% mais caro", "9 de 9 contra 6 de 9, e foi 10% mais rápido, mas saiu 20% mais caro."),
+                 ((0, -0.1, 6), "aprovou mais, 9 de 9 contra 6 de 9, e foi 10% mais rápido", "9 de 9 contra 6 de 9, e foi 10% mais rápido."),
+                 ((0, 0, 6), "aprovou mais, 9 de 9 contra 6 de 9", "9 de 9 contra 6 de 9."),
+                 ((-0.3, -0.1, 9), "30% mais barato e 10% mais rápido, com os mesmos acertos", "Também 10% mais rápido, com os mesmos acertos."),
+                 ((-0.3, 0.1, 9), "30% mais barato, com os mesmos acertos, mas foi 10% mais lento", "Com os mesmos acertos, mas foi 10% mais lento."),
+                 ((0.2, -0.1, 9), "10% mais rápido, com os mesmos acertos, mas saiu 20% mais caro", "Com os mesmos acertos, mas saiu 20% mais caro."),
+                 ((-0.3, 0.1, 6), "30% mais barato, mas foi 10% mais lento", "Mas foi 10% mais lento."),
+                 ((-0.3, 0, 6), "30% mais barato", None))
+        for (custo, tempo, outro), linha, complemento in casos:
+            for nome, horas in (("um", 2), ("dois", 9)):
+                self.duelos.terminado(nome, "Teste", horas, custo=custo, tempo=tempo, base=(outro, 9))
+            self.abrir()
+            self.assertEqual(self.web.texto(".ts-res-txt > span"), "Ganhou de Regra no fim: " + linha)
+            self.assertEqual(self.web.js("document.querySelector('.ts-tambem')?.innerText ?? null"), complemento)
 
     def test_efeito_ausente_vazio_de_outro_tipo_ou_comprido(self):
         for efeito in (None, "", 7, ["x"]):

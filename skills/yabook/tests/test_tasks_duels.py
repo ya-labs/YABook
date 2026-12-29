@@ -130,7 +130,7 @@ class DuelsTest(unittest.TestCase):
         duels._scores.clear()  # outra abertura do Tasks: vale o que está no disco
         second = duels.overview(cfg, wait=False)
         self.assertEqual((second["calculando"], second["duelos"][0]["ganho"]),
-                         (0, dict(vencedor="Atual", contra="Novo", destaque="12% mais barato", tambem=None, medida="custo")))
+                         (0, dict(vencedor="Atual", contra="Novo", destaque="12% mais barato", tambem=None, mas=None, medida="custo")))
         self.assertEqual((self.root.parent / "chamadas").read_text(), "x")
 
     def test_no_clear_difference_is_never_a_victory(self):
@@ -145,7 +145,7 @@ class DuelsTest(unittest.TestCase):
         self.assertEqual(self.only()["ganho"]["destaque"], "Empate")
         self.write("placar.json", score("venceu", -0.34, []))
         duels._scores.clear()
-        self.assertEqual(self.only()["ganho"], dict(vencedor="Novo", contra="Atual", destaque="34% mais barato", tambem=None, medida="custo"))
+        self.assertEqual(self.only()["ganho"], dict(vencedor="Novo", contra="Atual", destaque="34% mais barato", tambem=None, mas=None, medida="custo"))
 
     def test_winning_by_approving_more_never_shows_the_extra_cost_as_the_gain(self):
         def card(verdict, cost, approved):
@@ -153,7 +153,7 @@ class DuelsTest(unittest.TestCase):
             return duels._gain(dict(veredito=verdict, base="A", des="B", lados=sides, medidas=dict(equivalente_usd=dict(dif=cost))),
                                dict(A="Puro", B="Novo"))
         gain = card("perdeu", -0.2, (8, 3))  # o Puro venceu o Novo custando 25% mais
-        self.assertEqual((gain["vencedor"], gain["destaque"], gain["tambem"]), ("Puro", "Aprovou mais (8 de 8 contra 3 de 8)", "e 25% mais caro"))
+        self.assertEqual((gain["vencedor"], gain["destaque"], gain["mas"]), ("Puro", "Aprovou mais (8 de 8 contra 3 de 8)", "saiu 25% mais caro"))
         self.assertEqual(card("perdeu", -1, (8, 3))["destaque"], "Aprovou mais (8 de 8 contra 3 de 8)")  # o outro lado custou zero
 
     def test_the_gain_says_which_measure_gave_the_headline(self):
@@ -161,11 +161,15 @@ class DuelsTest(unittest.TestCase):
             sides = dict(A=dict(aprovadas=approved[0], julgadas=8), B=dict(aprovadas=approved[1], julgadas=8))
             measures = dict(equivalente_usd=dict(dif=cost), api_seg=dict(dif=time))
             found = duels._gain(dict(veredito=verdict, base="A", des="B", lados=sides, medidas=measures), dict(A="Puro", B="Novo"))
-            return found["destaque"], found["medida"], found["tambem"]
-        self.assertEqual(gain("venceu", -0.3, -0.12), ("30% mais barato", "custo", "e 12% mais rápido"))
-        self.assertEqual(gain("venceu", 0, -0.4), ("40% mais rápido", "tempo", None))
-        self.assertEqual(gain("venceu", 0.1, -0.4), ("40% mais rápido", "tempo", "e 10% mais caro"))  # o ganho vem antes do que custou a mais
-        self.assertEqual(gain("venceu", 0.2, 0, (3, 8))[1:], ("aprovadas", "e 20% mais caro"))
+            return found["destaque"], found["medida"], found["tambem"], found["mas"]
+        self.assertEqual(gain("venceu", -0.3, -0.12), ("30% mais barato", "custo", "12% mais rápido", None))
+        self.assertEqual(gain("venceu", 0, -0.4), ("40% mais rápido", "tempo", None, None))
+        self.assertEqual(gain("venceu", 0.1, -0.4), ("40% mais rápido", "tempo", None, "saiu 10% mais caro"))  # o ganho vem antes do que custou a mais
+        self.assertEqual(gain("venceu", 0.2, 0, (3, 8))[1:], ("aprovadas", None, "saiu 20% mais caro"))
+        self.assertEqual(gain("venceu", 0.2, 0.1, (3, 8))[1:], ("aprovadas", None, "saiu 20% mais caro e 10% mais lento"))
+        self.assertEqual(gain("venceu", 0.2, -0.1, (3, 8))[1:], ("aprovadas", "10% mais rápido", "saiu 20% mais caro"))
+        self.assertEqual(gain("venceu", 0, 0.1, (3, 8))[1:], ("aprovadas", None, "foi 10% mais lento"))
+        self.assertEqual(gain("venceu", -0.3, 0.1), ("30% mais barato", "custo", None, "foi 10% mais lento"))
         self.assertEqual(gain("inconclusivo", -0.04, 0)[1], "custo")
         self.assertEqual(gain("inconclusivo", None, 0)[1], "aprovadas")
 
