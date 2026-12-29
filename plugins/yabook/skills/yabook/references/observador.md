@@ -7,7 +7,7 @@ não grava memória, não muda card e não abre issue. Sem agendamento.
 ## Rodada
 
 1. **Separar**, sem IA:
-   `python <skill>/scripts/yabook_observador.py separar`. Lê o que é novo nos
+   `python3 <skill>/scripts/yabook_observador.py separar`. Lê o que é novo nos
    últimos 8 dias, ou desde a última rodada se passou mais tempo (`--dias`,
    `--conversa <início do id>`), pula outros projetos e
    grava `trechos.json` na pasta `observador/`, ao lado da configuração. Sem

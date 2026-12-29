@@ -4,7 +4,11 @@ No Windows, o Python anterior ao 3.15 usa a página de código local (cp1252) qu
 stdin ou stdout são pipes. O agente, os hooks do host e a extensão do VS Code
 trocam texto em UTF-8, e acentos chegariam trocados.
 """
+import os
 import sys
+
+# Nome do Python nos comandos sugeridos ao agente: há Linux e macOS só com `python3`.
+PYTHON = "python" if os.name == "nt" else "python3"
 
 
 def utf8_stdio():
