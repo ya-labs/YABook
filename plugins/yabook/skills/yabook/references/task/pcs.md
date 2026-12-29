@@ -29,7 +29,7 @@ chama a cada 5 minutos, sem modelo. Vem desligado.
 - **`index.lock` num `git commit` direto no Docs:** era a rodada baixando; nada se perdeu, repita o commit.
 - **Termos restritos:** a lista é o arquivo de `tasks.terms`, fora do Git, um termo por linha. Sem ela, o envio segue com
   aviso; com `exigir_termos` ligado, como no PC do trabalho, o Docs espera a lista.
-- **Tela Documentos:** `tasks.documentos_ocultos`, lista no config deste PC, tira da tela a área e o título com esses termos; só exibição, sem relação com `tasks.terms`, vale ao reabrir o quadro.
+- **Tela Documentos:** `tasks.documentos_ocultos`, lista no config deste PC, tira da tela a área e o título com esses termos e, do Mapa, o item que os cita; só exibição, sem relação com `tasks.terms`, vale ao reabrir o quadro.
 - **Memória:** com commit manual à espera, não envia nem baixa até a pessoa enviar.
 - A situação também aparece no rodapé do quadro, com destaque quando há aviso.
 - **Opções:** seção `pcs_iguais` do config, descritas no início do script. O que cada rodada fez fica em
