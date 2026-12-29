@@ -1158,6 +1158,16 @@ def waiting(cfg, provider, conversation, tool):
         records.halted(store, provider, conversation, tool)
 
 
+def shown(cfg, session, agent, conversation, transcript, message, cwd, title="", wait=None):
+    """O que a resposta mostrou à pessoa, para o painel Mapa (#1157), em `tasks_runtime/shown.py`."""
+    from . import shown as records
+    store, tasks_cfg = open_store(cfg)
+    if store:
+        records.record(store, tasks_cfg, session, agent, conversation, transcript, message, cwd, title,
+                       1 if wait is None else min(wait, 1))
+    return ""
+
+
 def unrecorded(cfg, conversation, message, since, wait=None):
     """A resposta preencheu "Você decide" sem gravar a decisão nesta rodada (#1079)."""
     from . import decisions, recorded

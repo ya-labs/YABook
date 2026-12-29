@@ -21,7 +21,7 @@ DIRECTORY = "participacoes"
 PENDING = Path("local", DIRECTORY)
 NO_ROLE = "sem cargo"
 # Tabela fechada: os agentes do plugin. Fora dela, "sem cargo"; o texto do pedido nunca decide.
-ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhista", "yabook:pesquisador": "Pesquisador",
+ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhista de telas", "yabook:pesquisador": "Pesquisador",
          "yabook:revisor-as-cegas": "Revisor", "yabook:critico": "Crítico", "yabook:provador-real": "Provador real",
          "yabook:conferente-de-docs": "Conferente de documentação", "yabook:analista-de-gravacoes": "Analista de gravações"}
 OPENING = ("tarefa", "sessao", "tool_use_id_pai", "frente", "cargo", "agent_type", "tipo_tarefa", "size", "comeco")
