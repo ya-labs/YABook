@@ -172,6 +172,7 @@ function snapshotTask(id) {
 
 // Componentes compartilhados --------------------------------------------------
 const ICONS = {
+  github: '<path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/>',
   pausa: '<path d="M5.5 3.5v9M10.5 3.5v9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   conversa: '<path d="M2 3h12v8H7l-3 2.5V11H2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   lista: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
@@ -604,8 +605,8 @@ function card(task, options = {}) {
   const demand = cardCode(task, tasks, "demanda");
   const deadline = CLOSED.includes(task.papel) ? null : task.prazo;
   const remaining = deadline ? daysUntil(deadline) : null;
-  const lean = Boolean(options.enxuto);  // no Quadro: número, frente, prioridade, dependência, prazo e tamanho (#1022); no épico, também o progresso
-  return h("div", { class: `card papel-${task.papel}` + (task.nivel === "epico" ? " card-epico" : "") + (deadline && remaining < 0 ? " prazo-vencido" : "") + (task.editado ? " editado" : ""), role: "button", tabindex: "0", "data-id": task.id,
+  const lean = Boolean(options.enxuto);  // no Quadro e no épico: o conteúdo é o de cardBody
+  return h("div", { class: `card papel-${task.papel}` + (task.nivel === "epico" ? " card-epico" : "") + (deadline && remaining < 0 ? " prazo-vencido" : "") + (task.editado ? " editado" : "") + (lean ? " card-enxuto" : ""), role: "button", tabindex: "0", "data-id": task.id,
     title: [task.titulo, task.descricao, changeText(changeStamp(task))].filter(Boolean).join("\n\n"),
     draggable: editable ? "true" : null,
     ondragstart: editable ? (e) => { app.dragId = task.id; e.dataTransfer.setData("text/plain", task.id); e.dataTransfer.effectAllowed = "move"; e.currentTarget.classList.add("arrastando"); } : null,
@@ -613,21 +614,22 @@ function card(task, options = {}) {
     onclick: () => openTask(task.id), onkeydown: (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openTask(task.id); }
     } },
-    // Card compacto: identificadores no topo, depois título e rótulos.
-    // Próximo passo, descrição e última alteração ficam no painel (e no título ao passar o mouse).
-    h("header", { class: "card-rodape card-topo" },
-      h("span", { class: "card-identificadores" },
-        h("span", { class: "card-chave" }, stateIcon(task), cardKey(task, issue, demand)), lean ? null : inheritedRepository(task, tasks)),
-      lean ? null : h("span", { class: "card-sinais" },
-        task.pessoal ? signal("usuario", "Pessoal") : null,
-        task.confidencial ? signal("cadeado", task.confidencial === "disponivel" ? "Referência confidencial disponível nesta máquina" : "Base confidencial ausente nesta máquina") : null,
-        task.perguntas_abertas ? signal("pergunta", `${task.perguntas_abertas} perguntas abertas`, String(task.perguntas_abertas)) : null),
-      deadline ? h("time", { class: "card-prazo" + (remaining < 0 ? " vencida" : remaining <= 2 ? " proxima" : ""),
-        datetime: deadline, title: "Prazo: " + fullDate(deadline) },
-        icon("ficha"), `${deadline.slice(8, 10)}/${deadline.slice(5, 7)}`) : null),
-    h("div", { class: "card-titulo" }, completedTitleIcon(task), task.titulo),
-    lean ? leanMeta(task, tasks) : cardMeta(task, parent, options, demand, tasks),
-    lean && task.nivel !== "epico" ? null : epicProgress(task));
+    lean ? cardBody(task, tasks) : [
+      // Card completo: identificadores no topo, depois título e rótulos.
+      // Próximo passo, descrição e última alteração ficam no painel (e no título ao passar o mouse).
+      h("header", { class: "card-rodape card-topo" },
+        h("span", { class: "card-identificadores" },
+          h("span", { class: "card-chave" }, stateIcon(task), cardKey(task, issue, demand)), inheritedRepository(task, tasks)),
+        h("span", { class: "card-sinais" },
+          task.pessoal ? signal("usuario", "Pessoal") : null,
+          task.confidencial ? signal("cadeado", task.confidencial === "disponivel" ? "Referência confidencial disponível nesta máquina" : "Base confidencial ausente nesta máquina") : null,
+          task.perguntas_abertas ? signal("pergunta", `${task.perguntas_abertas} perguntas abertas`, String(task.perguntas_abertas)) : null),
+        deadline ? h("time", { class: "card-prazo" + (remaining < 0 ? " vencida" : remaining <= 2 ? " proxima" : ""),
+          datetime: deadline, title: "Prazo: " + fullDate(deadline) },
+          icon("ficha"), `${deadline.slice(8, 10)}/${deadline.slice(5, 7)}`) : null),
+      h("div", { class: "card-titulo" }, completedTitleIcon(task), task.titulo),
+      cardMeta(task, parent, options, demand, tasks),
+      epicProgress(task)]);
 }
 
 const CARD_DATE = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", timeZone: "UTC" });
@@ -871,9 +873,125 @@ function prioritySeal(task) {
   return app.editando && task.tipo !== "pergunta" && !CLOSED.includes(task.papel) ? prioritySelect(task) : priorityBadge(task);
 }
 
-function leanMeta(task, tasks) {
-  const seals = [...planBadges(task), prioritySeal(task), task.size ? sizeNumber(task, true) : null, dependencyBadge(task, tasks)].filter(Boolean);
-  return seals.length ? h("div", { class: "card-meta" }, h("div", { class: "card-selos" }, seals)) : null;
+// Coordenador dono do card: o servidor manda o id em `task.dono`; nome, cor e ícone vêm da frente. Sem dono, ou com
+// um id que nenhuma frente tem, o card fica sem a linha do alto.
+const frontId = (entry) => entry.id.split(":")[0];  // os planos extras de uma frente saem como `frente:plano`
+
+function cardOwner(task) {
+  return (task.dono && (effectiveState().frentes || []).find((front) => frontId(front) === task.dono)) || null;
+}
+
+function ownerSeal(front) {
+  const name = shortFront(front.nome);
+  return h("span", { class: "card-frente", role: "img", title: `Coordenador ${name}`, "aria-label": `Coordenador ${name}`, ...frontColor(front) },
+    agentIcon({ ...front, papel: "coordenador" }, 20), h("span", { class: "frente-nome" }, name));
+}
+
+// Ícone de plano: um alvo, aonde o trabalho quer chegar. Grade 24, traço 1,75, como os ícones dos coordenadores.
+function planIcon() {
+  const box = h("span", { class: "plano-icone", "aria-hidden": "true" });
+  box.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12h.01" stroke-width="2.5"/></svg>';
+  return box;
+}
+
+// Plano com rótulo, do dono do card, logo depois do coordenador. O clique filtra.
+function planChip(task, owner) {
+  const plan = owner && boardPlans(effectiveState()).find((item) => item.rotulo && frontId(item) === task.dono
+    && item.itens.some((entry) => entry.id === task.id));
+  if (!plan) return null;
+  const number = /-(\d+)$/.exec(plan.rotulo)?.[1], name = plan.titulo || plan.rotulo;
+  const title = `${shortFront(plan.nome)} · plano ${number}: ${name}`;
+  // "$112: núcleo e skill" mostra "Núcleo e skill". No card confidencial sem a base, o nome fica só no balão.
+  const rest = name.replace(/^\$\d+:\s*/, "");
+  const text = task.confidencial === "bloqueado" ? plan.rotulo : rest ? rest[0].toUpperCase() + rest.slice(1) : name;
+  return boardCardAction("card-plano-nome", title, () => filterByPlan(plan.id), planIcon(), h("span", { class: "plano-nome" }, text));
+}
+
+// Repositório (sem o dono) e número. O clique abre a issue; o clique direito e Shift+F10 filtram ou ocultam o repositório.
+function issueLine(task, ref) {
+  if (!ref) return null;
+  const github = !ref.repository.startsWith("http") || ref.repository.includes("//github.com/");
+  const content = [icon(github ? "github" : "repo"), h("span", { class: "card-agente-texto" }, `${ref.repo} #${ref.number}`)];
+  const focus = `issue:${task.id}`;  // o foco volta à linha quando os dados se atualizam
+  const line = ref.url ? h("a", { class: "card-issue-linha", "data-focus": focus, href: ref.url, target: "_blank", rel: "noopener noreferrer", title: ref.full,
+      "aria-label": `Abrir ${ref.full}`, onclick: (e) => e.stopPropagation() }, content)
+    : h("span", { class: "card-issue-linha", "data-focus": focus, title: ref.full, tabindex: "0", onclick: (e) => e.stopPropagation() }, content);
+  const repo = ref.repository.toLowerCase();
+  const openMenu = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const active = pref("quadro.repositorio", "") === repo;
+    const option = (text, action) => h("button", { type: "button", class: "botao", onclick: () => { menu.remove(); action(); } }, text);
+    const menu = openCardMenu(line, event, "",
+      option(active ? "Remover filtro do repositório" : "Filtrar este repositório", () => applyBoardFilter("repositorio", active ? "" : repo)),
+      option("Ocultar", () => {
+        const hidden = hiddenBoardValues("repositoriosOcultos");
+        hidden.add(repo);
+        applyBoardFilter("repositoriosOcultos", JSON.stringify([...hidden]));
+        document.querySelector(".quadro-ocultas summary")?.focus();
+      }));
+  };
+  line.addEventListener("contextmenu", openMenu);
+  line.addEventListener("keydown", (event) => {
+    event.stopPropagation();  // Enter no link não abre o card junto
+    if (isMenuKey(event)) openMenu(event);
+  });
+  return line;
+}
+
+// Prazo só entra quando pesa: vencido ou a até 7 dias.
+const DUE_DAYS = 7;
+function dueSeal(task) {
+  if (!task.prazo || CLOSED.includes(task.papel)) return null;
+  const days = daysUntil(task.prazo);
+  if (days > DUE_DAYS) return null;
+  const date = `${task.prazo.slice(8, 10)}/${task.prazo.slice(5, 7)}`;
+  return h("time", { class: "card-prazo" + (days < 0 ? " vencida" : days <= 2 ? " proxima" : ""), datetime: task.prazo,
+    title: "Prazo: " + fullDate(task.prazo) }, icon("ficha"), days < 0 ? `venceu ${date}` : days === 0 ? "vence hoje" : `vence ${date}`);
+}
+
+// Escada de cinco degraus no lugar das três barras.
+function sizeSteps(size) {
+  const box = document.createElement("span");
+  box.innerHTML = `<svg class="escada" viewBox="0 0 18 12" aria-hidden="true">${[4, 6, 8, 10, 12].map((alt, i) =>
+    `<rect x="${i * 3.8}" y="${12 - alt}" width="2.8" height="${alt}" rx=".8"${i < size ? "" : ' class="vazio"'}/>`).join("")}</svg>`;
+  return box.firstChild;
+}
+
+// Tamanho no Quadro: o número de sempre com a escada na frente.
+function sizeSeal(task) {
+  const node = sizeNumber(task);
+  node.prepend(sizeSteps(task.size));
+  return node;
+}
+
+// Conteúdo do card no Quadro: de quem (alto), título, situação (só quando há) e quanto (pé).
+function cardBody(task, tasks) {
+  const owner = cardOwner(task), ref = issueRef(task);
+  const number = task.numero ? `@${task.numero}` : null;
+  const demand = cardCode(task, tasks, "demanda");
+  // Código com "/" é repositório: toma o lugar do plano e fica no detalhe.
+  const code = !ref && task.codigo && !String(task.codigo).includes("/") && ![String(number), String(demand)].includes(String(task.codigo)) ? task.codigo : null;
+  const level = task.tipo === "pergunta" || task.nivel === "epico" || task.nivel === "historia" ? stateIcon(task) : null;
+  const key = h("span", { class: "card-chave" }, level,
+    code ? boardCodeAction(task, "card-codigo", code, code) : null,
+    number ? boardCodeAction(task, "card-numero", number, number) : null,
+    number || code ? null : h("span", { class: "card-codigo" }, label(task.tipo)));
+  const chat = taskChats(task)[0];  // o servidor põe quem está trabalhando primeiro
+  const agent = chat && ["trabalhando", "precisa de voce"].includes(chat.estado) ? agentBadge(task) : null;
+  const issue = issueLine(task, ref), plan = planChip(task, owner);  // dependência fica no detalhe
+  const foot = [prioritySeal(task), dueSeal(task), demand ? codeBadge("demanda", demand, task, tasks) : null,
+    task.size ? sizeSeal(task) : null].filter(Boolean);
+  // Pé só com o tamanho e uma linha de situação: o tamanho sobe para a direita dela, sem pé vazio.
+  const risen = !!issue !== !!agent && foot.length === 1 && !!task.size ? foot.pop() : null;
+  // Sem coordenador não há linha do alto: nível, código e número vão para o canto do título, no mesmo lugar dos outros cards.
+  return [
+    owner ? h("header", { class: "card-rodape card-topo" }, ownerSeal(owner), plan, key) : null,
+    h("div", { class: "card-titulo" }, owner ? null : key, completedTitleIcon(task), task.titulo),
+    issue || agent ? h("div", { class: "card-situacao" + (risen ? " com-tamanho" : "") }, issue, agent, risen) : null,
+    foot.length ? h("div", { class: "card-pe" + (!task.prioridade && [1, 2].includes(task.prioridade_regra?.valor) ? " alta-herdada" : "") }, foot) : null,
+    task.nivel === "epico" ? epicProgress(task) : null,
+  ].filter(Boolean);
 }
 
 function cardMeta(task, parent, options, demand = null, tasks = []) {
@@ -2833,7 +2951,7 @@ function waitingGroup(columnId, cards) {
       h("span", { class: "grupo-espera-seta", "aria-hidden": "true" }, open ? "▾" : "▸"),
       h("span", { class: "nome" }, "Em espera"), h("span", { class: "contador" }, String(cards.length))),
     open ? cards.map((task) => h("div", { class: "espera-item" },
-      h("p", { class: "espera-motivo" }, `Aguardando: ${task.aguardando}${days(task)}`), card(task))) : null);
+      h("p", { class: "espera-motivo" }, `Aguardando: ${task.aguardando}${days(task)}`), card(task, { enxuto: true }))) : null);
 }
 
 // Cards da coluna na ordem mostrada, sem os do grupo de espera, que tem ordem própria.
@@ -3521,6 +3639,7 @@ function teamName_(name, number, face) {
 
 // Ícone do agente: o símbolo do que ele cuida, em traço de 24 por 24.
 const TEAM_ICONS = {
+  comite: "M12 3.500a2.500 2.500 0 1 0 0 5a2.500 2.500 0 1 0 0-5zM4.500 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM19.500 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM3 13h18v3.500H3zM6 16.500V21M18 16.500V21",
   orquestrador: "M9 3h6v5h-6zM12 8v4M5 16v-4h14v4M12 12v4M3 16h4v4h-4zM10 16h4v4h-4zM17 16h4v4h-4z",
   memoria: "M3 4h18v5H3zM5 9v11h14V9M9 13h6",
   agentes: "M6 4h6v6H6zM3 20l2-6h8l2 6zM15 5h4v5h-4M17 14h2.5l1.5 6h-3",
@@ -4449,46 +4568,143 @@ function boardSelect(name, label, options) {
     options.map(([value, title]) => h("option", { value, selected: selected === value }, title)));
 }
 
-let boardShortcutObserver;
+let boardEdgeHandle;
 
-function boardColumnShortcuts(board) {
-  const sides = ["esquerda", "direita"].map((side) =>
-    h("nav", { class: `quadro-atalhos quadro-atalhos-${side}`, "aria-label": `Colunas à ${side}` }));
-  board.after(...sides);
-  const columns = [...board.children].map((column) => {
-    const name = column.querySelector("header .nome").textContent;
-    const count = column.querySelector("header .contador")?.textContent || "";
-    const dot = getComputedStyle(column.querySelector("header .status"));
+// Borda do Quadro: esmaece só o lado em que há mais e, no lugar da barra de rolagem, um trilho mostra todas as
+// colunas, com as visíveis acesas. O que flutuar sobre a borda informa a largura em --cobre-esq e --cobre-dir.
+function boardEdge(board) {
+  const GAP = 28, FADE = 56, READABLE = 140, SEGMENT = 100;
+  const content = board.parentElement;
+  const covers = (side) => parseFloat(getComputedStyle(content).getPropertyValue("--cobre-" + side)) || 0;
+  // Leva a coluna para a primeira posição legível.
+  const go = (column) => {
+    const target = board.getBoundingClientRect().left + covers("esq") + GAP;
+    column.node.tabIndex = -1;
+    column.node.focus({ preventScroll: true });
+    board.scrollBy({ left: column.node.getBoundingClientRect().left - target,
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  };
+  const columns = [...board.children].map((node) => {
+    const name = node.querySelector("header .nome").textContent;
+    const count = node.querySelector("header .contador")?.textContent || "";
+    const dot = getComputedStyle(node.querySelector("header .status"));
     const color = dot.backgroundColor !== "rgba(0, 0, 0, 0)" ? dot.backgroundColor : dot.borderColor;
-    const content = (index) => [index === 0 ? icon("seta", "atalho-seta") : null,
-      h("span", { class: "status", style: color ? `border-color:${color};background-color:${color}` : null }),
-      h("span", { class: "atalho-nome" }, name), count ? h("span", { class: "atalho-contador" }, count) : null,
-      index === 1 ? icon("seta", "atalho-seta") : null];
-    const buttons = sides.map((_, index) => h("button", { class: "quadro-atalho", type: "button", hidden: true,
-      title: `Ir para ${name}`, "aria-label": `Ir para ${name}${count ? ` (${count})` : ""}`,
-      onclick: () => {
-        const distance = column.getBoundingClientRect().left - board.getBoundingClientRect().left;
-        column.tabIndex = -1;
-        column.focus({ preventScroll: true });
-        board.scrollTo({ left: board.scrollLeft + distance, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-      } }, ...content(index)));
-    buttons.forEach((button, index) => sides[index].append(button));
-    return { column, buttons };
+    const column = { node, name, state: "" };
+    column.button = h("button", { class: "borda-seg", type: "button", title: `Ir para ${name}`,
+      "aria-label": `Ir para ${name}${count ? ` (${count})` : ""}`, onclick: () => go(column) },
+      h("i", { class: "borda-ponto", style: color ? `background:${color}` : null }),
+      h("span", { class: "borda-nome" }, name), count ? h("span", { class: "borda-conta" }, count) : null);
+    return column;
   });
-  const update = () => {
-    const left = board.getBoundingClientRect().left, right = left + board.clientWidth;
-    for (const { column, buttons } of columns) {
-      const bounds = column.getBoundingClientRect();
-      buttons[0].hidden = bounds.right > left + 1;
-      buttons[1].hidden = bounds.left < right - 1;
+  const next = {};  // a primeira coluna fora de cada lado
+  const ends = Object.fromEntries(["antes", "depois"].map((side) =>
+    [side, h("button", { class: "borda-ponta " + side, type: "button", onclick: () => next[side] && go(next[side]) })]));
+  const track = h("div", { class: "borda-faixa" }, columns.map((column) => column.button));
+  const nav = h("nav", { class: "borda-aviso", "aria-label": "Colunas do Quadro" }, ends.antes, track, ends.depois);
+  content.classList.add("borda");
+  board.after(nav);
+  // Arrastar o trilho rola como a barra de rolagem rolava; um clique sem arrasto vai para a coluna.
+  let from = null, dragged = false;
+  const release = () => {  // a atualização que chegou durante o arrasto entra agora
+    if (!app.draggingTrack) return;
+    app.draggingTrack = false;
+    if (app.renderHeld) { app.renderHeld = false; render(true); }
+  };
+  track.addEventListener("pointerdown", (e) => { if (e.button === 0) { from = e.clientX; dragged = false; } });
+  track.addEventListener("pointermove", (e) => {
+    if (from === null || !(e.buttons & 1)) { from = null; release(); return; }
+    if (!dragged && Math.abs(e.clientX - from) < 5) return;
+    if (!dragged) { dragged = app.draggingTrack = true; track.setPointerCapture(e.pointerId); track.classList.add("arrastando"); }
+    const bounds = track.getBoundingClientRect();
+    board.scrollLeft = (e.clientX - bounds.left) / bounds.width * board.scrollWidth - board.clientWidth / 2;
+  });
+  const drop = () => { from = null; track.classList.remove("arrastando"); setTimeout(() => { dragged = false; }, 0); release(); };
+  track.addEventListener("pointerup", drop);
+  track.addEventListener("pointercancel", drop);
+  track.addEventListener("lostpointercapture", drop);
+  track.addEventListener("click", (e) => { if (dragged) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  track.addEventListener("keydown", (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    const at = columns.findIndex((column) => column.button === document.activeElement);
+    if (!step || at < 0) return;
+    e.preventDefault();
+    columns[Math.min(columns.length - 1, Math.max(0, at + step))].button.focus();
+  });
+
+  let drawn = "";
+  const measure = () => {
+    const overflows = board.scrollWidth - covers("esq") - covers("dir") > board.clientWidth + 1;
+    nav.hidden = !overflows;
+    board.style.setProperty("--esm-e", board.scrollLeft > 2 ? FADE + "px" : "0px");
+    board.style.setProperty("--esm-d", board.scrollLeft < board.scrollWidth - board.clientWidth - 2 ? FADE + "px" : "0px");
+    const bounds = board.getBoundingClientRect();
+    const start = bounds.left + covers("esq"), end = bounds.left + board.clientWidth - covers("dir");
+    for (const column of columns) {
+      const box = column.node.getBoundingClientRect();
+      const seen = Math.min(box.right, end) - Math.max(box.left, start);
+      column.state = seen >= Math.min(box.width * .75, READABLE) ? "" : box.left + box.width / 2 < (start + end) / 2 ? "antes" : "depois";
+      column.button.classList.toggle("vista", !column.state);
+      if (column.state) column.button.removeAttribute("aria-current"); else column.button.setAttribute("aria-current", "true");
+    }
+    if (!overflows) return;
+    // Sem largura para os nomes, o trilho fica só com os pontos e as pontas dizem o nome da coluna vizinha.
+    const narrow = nav.clientWidth < columns.length * SEGMENT;
+    const state = narrow + columns.map((column) => column.state || "-").join(",");
+    if (state === drawn) return;  // refazer as pontas a cada quadro de rolagem atrasa o Quadro cheio
+    drawn = state;
+    nav.classList.toggle("curto", narrow);
+    for (const side of ["antes", "depois"]) {
+      const hidden = columns.filter((column) => column.state === side), count = hidden.length, button = ends[side];
+      next[side] = side === "antes" ? hidden[count - 1] : hidden[0];
+      const label = !count ? "" : narrow ? next[side].name : String(count);
+      const parts = !count ? [] : [h("span", { class: "borda-nome" }, label),
+        h("span", { class: "borda-conta" }, narrow && count > 1 ? " +" + (count - 1) : "")];
+      const arrow = h("span", { class: "borda-seta", "aria-hidden": "true" }, side === "antes" ? "‹" : "›");
+      button.replaceChildren(...(!count ? [] : side === "antes" ? [arrow, ...parts] : [...parts, arrow]));
+      button.disabled = !count;
+      button.title = count ? `${count} ${count === 1 ? "coluna" : "colunas"} ${side}: ${hidden.map((column) => column.name).join(", ")}` : "";
+      button.setAttribute("aria-label", count ? `${button.title}. Ir para ${next[side].name}` : `Nada ${side}`);
     }
   };
-  board.addEventListener("scroll", update, { passive: true });
-  const observer = new ResizeObserver(update);
+  // Sobre uma coluna longa o navegador rola a lista, não o Quadro: perto da beira, o Quadro anda por aqui.
+  const pull = (e) => {
+    if (!app.dragId) return;
+    const bounds = board.getBoundingClientRect();
+    if (e.clientX > bounds.right - FADE) board.scrollLeft += 20;
+    else if (e.clientX < bounds.left + FADE) board.scrollLeft -= 20;
+  };
+  board.addEventListener("dragover", pull);
+  board.addEventListener("dragenter", pull);  // oscilando entre dois cards, o `dragover` não chega a vir
+  // O foco que vem do Tab não pode ficar sob o esmaecido: o navegador não rola o que já está à vista, o `scrollIntoView` sim.
+  // O foco que o código devolve (atualização, Esc) não rola: a pessoa fica onde deixou o Quadro.
+  let tabbing = false;
+  const tab = (e) => {
+    if (e.key !== "Tab") return;
+    tabbing = true;
+    setTimeout(() => { tabbing = false; });  // o foco muda ainda dentro da tecla
+  };
+  document.addEventListener("keydown", tab, true);
+  const reveal = (e) => { if (tabbing) e.target.scrollIntoView({ block: "nearest", inline: "nearest" }); };
+  board.addEventListener("focusin", reveal);
+  let frame = 0;
+  const ask = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; measure(); }); };
+  board.addEventListener("scroll", ask, { passive: true });
+  const observer = new ResizeObserver(ask);
   observer.observe(board);
-  for (const { column } of columns) observer.observe(column);
-  update();
-  return observer;
+  for (const column of columns) observer.observe(column.node);
+  measure();
+  return { disconnect() {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+    board.removeEventListener("scroll", ask);
+    board.removeEventListener("dragover", pull);
+    board.removeEventListener("dragenter", pull);
+    document.removeEventListener("keydown", tab, true);
+    board.removeEventListener("focusin", reveal);
+    release();
+    nav.remove();
+    content.classList.remove("borda");
+  } };
 }
 
 // `#n` na busca é o número inteiro da issue, em qualquer repositório.
@@ -6843,7 +7059,7 @@ function loadingState() {
     h("div", { class: "esqueleto-pilha", "aria-hidden": "true" }, Array.from({ length: 3 }, () => h("div", { class: "esqueleto" }))));
 }
 
-const CONTROLS = "button, input, select, .card";
+const CONTROLS = "button, input, select, a, .card, .card-issue-linha";
 
 function rememberControl() {
   const focused = document.activeElement;
@@ -6887,6 +7103,7 @@ function detailKey(node) {
 
 // `updating`: os dados mudaram com a pessoa na tela; o que ela lê ou abriu continua no lugar.
 async function render(updating) {
+  if (app.draggingTrack) { app.renderHeld = true; return; }  // trocar o Quadro agora soltaria o trilho da mão
   // Tela com dados próprios desenha sem esperar o estado do quadro; o que depende dele entra depois.
   if (!app.estado && !(VIEWS[currentView()].semEstado && !SNAPSHOT)) return;
   const request = app.renderRequest = (app.renderRequest || 0) + 1;
@@ -6963,6 +7180,8 @@ async function render(updating) {
     if (asynchronous && !quiet) loading = setTimeout(() => {
       if (request !== app.renderRequest) return;
       app.viewPronta = null;
+      boardEdgeHandle?.disconnect();  // a tela anterior sai agora, não quando a resposta chegar
+      boardEdgeHandle = null;
       main.replaceChildren(VIEWS[name].esperando?.() || loadingState());
       restoreControl(savedFocus);
     }, changedView ? 120 : 30);  // o que já foi lido aparece antes disso, sem piscar
@@ -6970,8 +7189,8 @@ async function render(updating) {
     if (request !== app.renderRequest) return;
     clearTimeout(loading);
     node = prepareTables(node, name);
-    boardShortcutObserver?.disconnect();
-    boardShortcutObserver = null;
+    boardEdgeHandle?.disconnect();
+    boardEdgeHandle = null;
     document.getElementById("menu-codigo-tarefa")?.remove();
     if (main.childNodes.length !== 1 || main.firstChild !== node) {  // mesmo nó: preserva foco e seleção
       if (opened.size) for (const details of node.querySelectorAll("details:not(.agt-outros)")) if (opened.has(detailKey(details))) details.open = true;
@@ -6981,6 +7200,7 @@ async function render(updating) {
     const next = !SNAPSHOT && VIEWS[name].adiante?.(estado);
     if (next) setTimeout(() => readAhead(name, next), 50);  // depois de a aba atual aparecer
     const board = main.querySelector(".quadro");
+    if (board) boardEdgeHandle = boardEdge(board);  // antes da rolagem: o trilho muda a altura das colunas
     if (scroll) {
       if (board) {
         board.scrollLeft = scroll.x;
@@ -6992,7 +7212,6 @@ async function render(updating) {
       }
       main.scrollLeft = scroll.mainX; main.scrollTop = scroll.mainY;
     } else if (changedView) { main.scrollTop = 0; main.scrollLeft = 0; }
-    if (board) boardShortcutObserver = boardColumnShortcuts(board);
     if (changedView) {
       main.classList.remove("entrando");
       requestAnimationFrame(() => { if (request === app.renderRequest) main.classList.add("entrando"); });
@@ -7050,7 +7269,7 @@ const PALETTES = [
   ["turquesa", "Turquesa", "#78d7cc"],
   ["preto", "Preto", "#111111"],
   ["neutro", "Grafite", "#5e6775"],
-  ["ya-labs", "YABook", "#e8ac39"],
+  ["ya-labs", "YABook", "#fa973f"],
 ];
 
 function renderPalettes() {
@@ -7222,7 +7441,7 @@ function shortcutIconLegend() {
     ["usuario", "Pessoal"], ["bandeira", "Prioridade, P1 é a mais urgente"], ["escala", "Tamanho"], ["etiqueta", "Código do chamado"], ["camadas", "Código do projeto"],
     ["clipe", "Documentos ou anexos"], ["corrente", "Links"], [LEVEL.epico[2], "Épico"],
     [LEVEL.historia[2], "História, descrição ou anotação"], [LEVEL.tarefa[2], "Tarefa"],
-    ["relacoes", "Pai ou tarefa relacionada"], ["repo", "Código ou repositório"],
+    ["relacoes", "Pai ou tarefa relacionada"], ["repo", "Código ou repositório"], ["github", "Issue no GitHub"],
     ["cadeado", "Informação confidencial"], ["pergunta", "Pergunta ou pendência"],
     ["seta", "Próximo passo"], ["seta", "Rodada de ajustes", "legenda-retorno"],
     ["descer", "Ir para as filhas no card aberto"],

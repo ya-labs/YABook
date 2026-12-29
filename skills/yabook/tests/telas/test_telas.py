@@ -59,7 +59,7 @@ class TelasTest(unittest.TestCase):
     def titulos(self, coluna=None):
         """Cards à vista, na ordem da tela; os épicos têm coluna própria e ficam de fora."""
         onde = "[data-coluna=%s]" % coluna if coluna else ".coluna:not(.coluna-epicos)"
-        return self.web.js("[...document.querySelectorAll('%s .card .card-titulo')].map((node) => node.innerText.trim())" % onde)
+        return self.web.js("[...document.querySelectorAll('%s .card .card-titulo')].map((node) => [...node.childNodes].filter((n) => n.className !== 'card-chave').map((n) => n.textContent).join('').trim())" % onde)
 
     def esperar_titulos(self, esperados, coluna=None):
         fim = time.monotonic() + 8
@@ -214,7 +214,7 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".filtro-ativo-remover")
         self.esperar_titulos(todos)
         self.web.clicar("#abrir-planos")
-        self.web.clicar(".frente-nome", "Loja")
+        self.web.clicar("#painel .frente-nome", "Loja")
         self.esperar_titulos(["Corrigir o caixa", "Trocar a vitrine", "Revisar o cadastro"])
 
     def test_filtro_salvo_volta_com_um_clique_e_depois_de_recarregar(self):
@@ -251,6 +251,253 @@ class TelasTest(unittest.TestCase):
         self.assertNotIn("Corrigir o caixa", self.titulos())
         self.web.clicar(".filtro-ativo-remover")
         self.esperar_titulos(todos)
+
+    # Card do Quadro
+    def dar_dono_e_issue(self):
+        """O dono vem do servidor em `task.dono`; aqui ele é posto na página, com a frente e um plano de exemplo."""
+        self.web.js("""(() => { const task = app.estado.tarefas.find((t) => t.id === %r);
+            task.dono = "f1"; task.issue = ["exemplo/loja#7"];
+            app.estado = { ...app.estado, frentes: [{ id: "f1", nome: "Tasks", cor: "azul", papel: "coordenador", rotulo: "Tasks-1",
+              titulo: "Um plano com um título bem comprido para cortar com reticências", cards: [{ id: task.id }] }] };
+            render(); })()""" % self.base.id["caixa"])
+        self.web.ver("Tasks", ".card-frente")
+
+    def test_rolar_o_quadro_nao_refaz_o_trilho_nem_mede_o_conteudo_dos_cards(self):
+        self.estreitar()
+        self.assertEqual(self.web.js("getComputedStyle(document.querySelector('.quadro')).flexBasis"), "0px")
+        mudancas = self.web.js("""(async () => { const q = document.querySelector('.quadro'); let n = 0;
+            q.scrollLeft = 2; await new Promise((r) => setTimeout(r, 200));
+            const o = new MutationObserver((l) => { n += l.filter((m) => m.type === 'childList').length; });
+            o.observe(document.querySelector('.borda-aviso'), { childList: true, subtree: true });
+            for (let i = 0; i < 8; i++) { q.scrollLeft += 1; await new Promise((r) => requestAnimationFrame(r)); }
+            o.disconnect(); return n; })()""")
+        self.assertEqual(mudancas, 0)
+
+    def test_o_foco_do_teclado_fica_fora_do_esmaecido(self):
+        ruim = """(() => { const q = document.querySelector('.quadro'), card = document.activeElement.closest('.card');
+            if (!card || !q.contains(card)) return null;
+            const c = card.getBoundingClientRect(), b = q.getBoundingClientRect();
+            const esq = parseFloat(q.style.getPropertyValue('--esm-e')), dir = parseFloat(q.style.getPropertyValue('--esm-d'));
+            return c.width + 112 <= b.width && (c.left < b.left + esq - 1 || c.right > b.right - dir + 1) ? card.dataset.id : ''; })()"""
+        for largura in (375, 1366, 1440):
+            self.web.tamanho(largura, 700)
+            self.web.js("document.querySelector('.quadro').scrollLeft = 0; document.querySelector('.quadro .card').focus()")
+            vistos, fora = 0, []
+            for _ in range(80):
+                self.web.tecla("Tab")
+                time.sleep(0.05)
+                achado = self.web.js(ruim)
+                vistos += achado is not None
+                if achado:
+                    fora.append(achado)
+            self.assertGreater(vistos, 8, "o Tab anda pelos cards")
+            self.assertEqual(fora, [], "largura %d" % largura)
+
+    def test_o_foco_devolvido_pelo_codigo_nao_rola_o_quadro_nem_a_coluna(self):
+        self.web.tamanho(900, 340)
+        posicao = """(() => { const q = document.querySelector('.quadro'), c = document.querySelector('.coluna[data-coluna="%s"] .itens');
+            return [q.scrollLeft, c.scrollTop]; })()"""
+        lista = "[...document.querySelectorAll('.coluna .itens')].find((n) => n.scrollHeight > n.clientHeight + 40 && n.querySelector('.card'))"
+        self.web.esperar(lista, "uma coluna rolável")
+        self.esperar_quadro_parado()
+        coluna = self.web.js(lista + ".closest('.coluna').dataset.coluna")
+        ficar_longe = """(() => { const q = document.querySelector('.quadro'), c = document.querySelector('.coluna[data-coluna="%s"] .itens');
+            c.scrollTop = 1e6; q.scrollLeft = 600; })()""" % coluna
+        self.web.js("document.querySelector('.coluna[data-coluna=\"%s\"] .card').click()" % coluna)
+        self.web.esperar("document.querySelector('#painel:not([hidden])')", "o card aberto")
+        self.web.tecla("Escape")
+        self.web.js(ficar_longe)
+        antes = self.web.js(posicao % coluna)
+        self.assertGreater(antes[0], 100)
+        self.web.js("document.querySelector('.coluna[data-coluna=\"%s\"] .card').focus({ preventScroll: true })" % coluna)
+        self.agente_grava()
+        self.assertEqual(self.web.js(posicao % coluna), antes, "a atualização")
+        self.web.js("document.activeElement.blur(); document.querySelector('.coluna[data-coluna=\"%s\"] .card').focus({ preventScroll: true })" % coluna)
+        self.web.tecla("Escape")
+        time.sleep(0.2)
+        self.assertEqual(self.web.js(posicao % coluna), antes, "o foco devolvido depois do Esc")
+
+    def test_shift_tab_tambem_tira_o_card_do_esmaecido(self):
+        self.web.tamanho(375, 700)
+        self.web.js("document.querySelector('.quadro').scrollLeft = 1e6; [...document.querySelectorAll('.quadro .card')].at(-1).focus({ preventScroll: true })")
+        vistos = 0
+        for _ in range(30):
+            self.web.tecla("Tab", shift=True)
+            time.sleep(0.05)
+            fora = self.web.js("""(() => { const q = document.querySelector('.quadro'), card = document.activeElement.closest('.card');
+                if (!card || !q.contains(card)) return null;
+                const c = card.getBoundingClientRect(), b = q.getBoundingClientRect();
+                return c.width + 112 <= b.width && (c.left < b.left + parseFloat(q.style.getPropertyValue('--esm-e')) - 1
+                  || c.right > b.right - parseFloat(q.style.getPropertyValue('--esm-d')) + 1); })()""")
+            vistos += fora is not None
+            self.assertNotEqual(fora, True)
+        self.assertGreater(vistos, 3)
+
+    def test_a_coluna_rolada_ate_o_fim_nao_sobe_na_atualizacao(self):
+        self.web.tamanho(900, 340)
+        lista = "[...document.querySelectorAll('.coluna .itens')].find((n) => n.scrollHeight > n.clientHeight + 20)"
+        self.web.esperar(lista, "uma coluna rolável")
+        antes = self.web.js("(() => { const n = %s; n.scrollTop = 1e6; return [n.closest('.coluna').dataset.coluna, n.scrollTop]; })()" % lista)
+        self.agente_grava()
+        self.assertEqual(self.web.js("document.querySelector('.coluna[data-coluna=\"%s\"] .itens').scrollTop" % antes[0]), antes[1])
+
+    def esperar_quadro_parado(self):
+        self.web.js("""new Promise((pronto) => { let timer; const alvo = document.getElementById('conteudo');
+            const observador = new MutationObserver(() => arma());
+            const arma = () => { clearTimeout(timer); timer = setTimeout(() => { observador.disconnect(); pronto(true); }, 1500); };
+            observador.observe(alvo, { childList: true, subtree: true }); arma(); })""")
+
+    def mudar_card(self, **campos):
+        self.web.js("""(() => { const task = app.estado.tarefas.find((t) => t.id === %r); Object.assign(task, %s); render(); })()"""
+                    % (self.base.id["caixa"], json.dumps(campos)))
+
+    def test_a_linha_da_issue_termina_no_texto_e_mantem_o_foco_na_atualizacao(self):
+        self.dar_dono_e_issue()
+        card = ".card[data-id=%s]" % self.base.id["caixa"]
+        self.web.js("app.estado.tarefas.find((t) => t.id === %r).issue = ['https://github.com/exemplo/loja/issues/7']; render()" % self.base.id["caixa"])
+        self.assertFalse(self.web.js("""(() => { const s = document.querySelector('%s .card-situacao'); s.scrollIntoView({ block: 'center', inline: 'center' });
+            const link = s.querySelector('.card-issue-linha').getBoundingClientRect(), b = s.getBoundingClientRect();
+            return !!document.elementFromPoint(b.right - 6, link.top + link.height / 2)?.closest('a'); })()""" % card), "o vazio à direita abre o card")
+        self.web.js("document.querySelector('%s a.card-issue-linha').focus()" % card)
+        self.web.js("render(true)")
+        self.web.esperar("document.activeElement.matches('%s .card-issue-linha')" % card, "o foco na linha da issue")
+
+    def test_o_nome_do_coordenador_so_corta_quando_falta_espaco(self):
+        self.dar_dono_e_issue()
+        self.assertTrue(self.web.js("""(() => { const c = document.querySelector('.card[data-id=%s]');
+            const nome = c.querySelector('.frente-nome'), plano = c.querySelector('.plano-nome');
+            return nome.scrollWidth <= nome.clientWidth && plano.scrollWidth > plano.clientWidth; })()""" % self.base.id["caixa"]))
+
+    def test_card_confidencial_bloqueado_nao_mostra_o_nome_do_plano(self):
+        self.dar_dono_e_issue()
+        card = ".card[data-id=%s]" % self.base.id["caixa"]
+        self.mudar_card(confidencial="bloqueado")
+        chip = "document.querySelector('%s .card-plano-nome')" % card
+        self.assertEqual(self.web.js(chip + ".innerText.trim()"), "Tasks-1")
+        self.assertIn("um título bem comprido", self.web.js(chip + ".title"))
+
+    def test_card_sobe_o_tamanho_encurta_o_plano_e_nao_mostra_repositorio_como_codigo(self):
+        self.dar_dono_e_issue()
+        card = ".card[data-id=%s]" % self.base.id["caixa"]
+        self.web.js("app.estado = { ...app.estado, frentes: [{ ...app.estado.frentes[0], titulo: '$112: núcleo e skill' }] }")
+        self.mudar_card(size=2, prioridade=None, prioridade_regra=None, prazo=None, pai=None)
+        partes = ("(() => { const c = document.querySelector('%s'); return [c.querySelector('.plano-nome').innerText,"
+                  " !!c.querySelector('.card-situacao > .size-numero'), !!c.querySelector('.card-pe')]; })()" % card)
+        self.assertEqual(self.web.js(partes), ["Núcleo e skill", True, False])
+        self.assertIn("$112: núcleo e skill", self.web.js("document.querySelector('%s .card-plano-nome').title" % card))
+        self.mudar_card(issue=[], codigo="EXEMPLO/loja", size=None)
+        self.assertNotIn("EXEMPLO/loja", self.web.js("document.querySelector('%s').innerText" % card))
+
+    def test_card_mostra_dono_plano_e_issue_e_o_teclado_chega_neles(self):
+        self.dar_dono_e_issue()
+        card = ".card[data-id=%s]" % self.base.id["caixa"]
+        linhas = "[...document.querySelector(%r).children].map((n) => n.className.split(' ').pop())" % card
+        self.assertEqual(self.web.js(linhas)[:3], ["card-topo", "card-titulo", "card-situacao"])
+        self.assertEqual(self.web.js("document.querySelector('%s .card-issue-linha').innerText.trim()" % card), "loja #7")
+        self.web.js("document.querySelector('%s .card-plano-nome').focus()" % card)
+        self.web.tecla("Enter")
+        self.web.ver("Tasks", "#filtros-ativos")
+        self.assertTrue(self.web.js(FECHADO), "o plano filtra sem abrir o card")
+        self.esperar_quadro_parado()  # uma releitura por trás redesenha o Quadro e fecharia o menu
+        self.web.js("document.querySelector('%s .card-issue-linha').focus()" % card)
+        self.web.tecla("F10", shift=True)
+        self.web.ver("Filtrar este repositório", "#menu-codigo-tarefa")
+        self.web.clicar("#menu-codigo-tarefa button", "Ocultar")
+        self.esperar_titulos([t for t in ["Trocar a vitrine", "Ajustar o relatório", "Revisar o estoque"] if t in self.titulos()])
+        self.assertNotIn("Corrigir o caixa", self.titulos())
+
+    def test_a_atualizacao_espera_o_trilho_ser_solto(self):
+        self.estreitar()
+        self.esperar_quadro_parado()  # uma releitura por trás ainda troca o Quadro logo após abrir
+        x, y = self.web.js("(() => { const b = document.querySelector('.borda-faixa').getBoundingClientRect(); return [b.left + 20, b.top + b.height / 2]; })()")
+        self.web.js("window.__ev = []; for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'])"
+                    " document.querySelector('.borda-faixa').addEventListener(t, (e) => window.__ev.push(t + ' ' + e.buttons), true);"
+                    " window.__q = document.querySelector('.quadro')")
+        self.web._mouse("mouseMoved", x, y)
+        self.web._mouse("mousePressed", x, y, button="left", clickCount=1)
+        self.web._mouse("mouseMoved", x + 120, y, button="left", buttons=1)
+        self.web.js("render(true)")
+        time.sleep(0.3)
+        meio = self.web.js(self.ROLAGEM)
+        self.web._mouse("mouseMoved", x + 400, y, button="left", buttons=1)
+        time.sleep(0.2)
+        self.assertTrue(self.web.js("window.__q === document.querySelector('.quadro')"), "o Quadro não é trocado no meio do arrasto: %s"
+                        % self.web.js("[app.draggingTrack, app.renderHeld, window.__ev]"))
+        self.assertGreater(self.web.js(self.ROLAGEM), meio, "o arrasto segue rolando")
+        self.web._mouse("mouseReleased", x + 400, y, button="left", clickCount=1)
+        self.web.esperar("window.__q !== document.querySelector('.quadro')", "a atualização entrar ao soltar")
+
+    def test_card_sobre_coluna_longa_perto_da_beira_rola_o_quadro(self):
+        self.web.tamanho(900, 480)
+        self.esperar_quadro_parado()  # uma releitura por trás troca o Quadro e o botão
+        self.web.clicar("#edicao button", "Editar")
+        self.web.esperar("document.querySelector('.card[draggable]')", "o modo Editar")
+        x, y = self.web._ponto(".card .card-titulo", "Corrigir o caixa")
+        self.web._mouse("mouseMoved", x, y)
+        self.web._mouse("mousePressed", x, y, button="left", clickCount=1)
+        # Uma coluna longa fica atravessada na beira direita, com o card arrastado sobre os cards dela.
+        ex, ey, antes = self.web.js("""(() => { const q = document.querySelector('.quadro');
+            const lista = [...q.querySelectorAll('.coluna .itens')].find((n) => n.scrollHeight > n.clientHeight
+              && n.offsetParent && n.getBoundingClientRect().left > q.getBoundingClientRect().left + 300);
+            const borda = q.getBoundingClientRect(), b = lista.getBoundingClientRect();
+            q.scrollLeft += b.left + b.width / 2 - borda.right;
+            const agora = lista.getBoundingClientRect(); return [borda.right - 30, agora.top + agora.height / 2, q.scrollLeft]; })()""")
+        for passo in range(12):
+            self.web._mouse("mouseMoved", ex, ey + passo % 2, button="left", buttons=1)
+            time.sleep(0.03)
+        self.assertGreaterEqual(self.web.js(self.ROLAGEM), antes + 100)
+        self.web._mouse("mouseReleased", ex, ey, button="left", clickCount=1)
+
+    # Borda do Quadro
+    ROLAGEM = "document.querySelector('.quadro').scrollLeft"
+
+    def estreitar(self):
+        self.web.tamanho(900)
+        self.web.esperar("!document.querySelector('.borda-aviso').hidden", "o trilho das colunas")
+
+    def segurar_na_beira(self, lado):
+        """Segura o card arrastado junto da beira até o Quadro parar de rolar."""
+        x, y = self.web.js("(() => { const b = document.querySelector('.quadro').getBoundingClientRect();"
+                           " return [b.%s, b.top + b.height / 2]; })()" % ("right - 8" if lado > 0 else "left + 8"))
+        fim, anterior, igual = time.monotonic() + 10, None, 0
+        while time.monotonic() < fim and igual < 8:
+            self.web._mouse("mouseMoved", x, y + igual % 2, button="left", buttons=1)
+            time.sleep(0.05)
+            atual = self.web.js(self.ROLAGEM)
+            igual, anterior = (igual + 1, atual) if atual == anterior else (0, atual)
+        return x, y
+
+    def test_card_arrastado_ate_a_beira_rola_o_quadro_nos_dois_lados(self):
+        self.estreitar()
+        self.web.clicar("#edicao button", "Editar")
+        self.web.esperar("document.querySelector('.card[draggable]')", "o modo Editar")
+        maximo = self.web.js("(() => { const q = document.querySelector('.quadro'); return q.scrollWidth - q.clientWidth; })()")
+        self.assertGreater(maximo, 100)
+        x, y = self.web._ponto(".card .card-titulo", "Corrigir o caixa")
+        self.web._mouse("mouseMoved", x, y)
+        self.web._mouse("mousePressed", x, y, button="left", clickCount=1)
+        self.segurar_na_beira(1)
+        self.assertTrue(self.web.js("!!document.querySelector('.card.arrastando')"), "o card está sendo arrastado")
+        self.assertGreater(self.web.js(self.ROLAGEM), maximo - 2)
+        x, y = self.segurar_na_beira(-1)
+        self.assertLess(self.web.js(self.ROLAGEM), 2)
+        self.web._mouse("mouseReleased", x, y, button="left", clickCount=1)
+
+    def test_trilho_mostra_as_colunas_e_leva_ate_elas_pelo_clique_e_pelo_teclado(self):
+        self.estreitar()
+        colunas = self.web.js("document.querySelectorAll('.quadro > .coluna').length")
+        self.assertEqual(self.web.js("document.querySelectorAll('.borda-seg').length"), colunas)
+        esmaece = "['--esm-e', '--esm-d'].map((v) => document.querySelector('.quadro').style.getPropertyValue(v))"
+        self.assertEqual(self.web.js(esmaece), ["0px", "56px"])
+        self.assertTrue(self.web.js("document.querySelector('.borda-ponta.antes').disabled"))
+        self.web.clicar(".borda-ponta.depois")
+        self.web.esperar(self.ROLAGEM + " > 0", "o Quadro rolar pela ponta")
+        self.web.js("document.querySelector('.borda-seg:last-child').focus()")
+        self.web.tecla("Enter")
+        self.web.esperar("document.querySelector('.borda-seg:last-child').getAttribute('aria-current') === 'true'", "a última coluna à vista")
+        self.web.esperar("document.querySelector('.quadro').style.getPropertyValue('--esm-d') === '0px'", "o fim sem esmaecer")
+        self.ir("Semana")
+        self.web.esperar("!document.querySelector('.borda-aviso') && !document.getElementById('conteudo').classList.contains('borda')", "a borda sair")
 
     # Abas: o que não é outra aba não some enquanto lê
     CARREGANDO = "!!document.querySelector('#conteudo .carregando')"
@@ -306,12 +553,15 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(*self.ROTINAS)
         self.web.ver(self.NOVA)
 
-    def test_dois_cliques_na_aba_enquanto_carrega_mostram_o_dado_novo(self):
-        self.atrasar("/api/rotinas", 1.5)
+    def test_dois_cliques_na_aba_durante_a_releitura_mostram_o_dado_novo(self):
         self.ir("Semana")
-        self.web.clicar(*self.ROTINAS)
-        self.web.esperar(self.CARREGANDO, "o Carregando")
+        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
+        self.esperar_leitura_por_tras()
+        self.atrasar("/api/rotinas", 1.5)
+        antes = self.web.js("app.estado.revisao")
         self.decidir_por_fora()
+        self.web.esperar("app.estado.revisao !== %r" % antes, "o estado novo chegar")
+        self.web.clicar(*self.ROTINAS)
         self.web.clicar(*self.ROTINAS)
         self.web.ver(self.NOVA)
 
