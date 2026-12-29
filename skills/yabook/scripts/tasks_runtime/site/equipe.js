@@ -91,7 +91,7 @@
     const por = (pessoa, chefe) => {
       const papel = pessoas[pessoa.referencia];
       const dona = papel?.frente ? chefes.find((outro) => outro.frente === papel.frente) : chefe;
-      (dona ? dona.equipe : soltos).push({ cargo: papel?.cargo || DESENVOLVEDOR, chave: pessoa.referencia, ordem: pessoa.numero, numero: "$" + pessoa.numero });
+      (dona ? dona.equipe : soltos).push({ cargo: papel?.cargo || DESENVOLVEDOR, chave: pessoa.referencia, ordem: pessoa.numero, numero: personRef(pessoa) });
     };
     for (const chefe of chefes) for (const pessoa of chefe.item.desenvolvedores) por(pessoa, chefe);
     // Agente antigo sem frente não é equipe: entra quem tem cargo gravado ou trabalha agora.

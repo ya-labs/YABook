@@ -175,6 +175,7 @@ class _Board:
         self.fronts = fronts.listing(store) if fronts else []
         self.files, self.app = _listed(store.root, conversations._files), _listed(store.root, decisions.app_chats)
         self.agents = {agents.reference(data): data for data in agents.all_agents(store) if data.get("estado") != "mesclado"}
+        self.tickets = agents.tickets(store, self.agents.values(), self.index)
         self.running = rounds.running(store, self.now, self.files, self.machine)
 
     def card(self, data):
@@ -193,7 +194,7 @@ class _Board:
         card = self.card(data)
         person = self.speaking(chats, data.get("atualizado") or "", bool(card), card and card["titulo"])
         return person and dict(person, chave=data.get("_arquivo"), numero=data["numero"], referencia=ref, card=card,
-                               coordena=data.get("coordenador"))
+                               chamado=self.tickets.get(ref), coordena=data.get("coordenador"))
 
     def speaking(self, chats, last, known, *about):
         """O que os chats dizem: em turno e desde quando, o passo de agora, a última resposta e o link.

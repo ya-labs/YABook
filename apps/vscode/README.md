@@ -113,6 +113,10 @@ Clique na conversa para abrir a sessão no agente. O Codex usa a barra lateral e
 o Claude escolhe a superfície da sessão, que pode ser uma aba. Use o menu de
 contexto para abrir o card no Tasks.
 
+Os botões do quadro que abrem uma conversa do Claude, como **Responder no chat**,
+passam por esta extensão e respeitam `claudeCode.preferredLocation`: `sidebar`
+abre na barra lateral. Conversa já aberta em uma aba é mostrada nessa aba.
+
 O **✕** ao passar o mouse remove a conversa do painel, também nos arquivados. Ela
 volta com mensagem nova ou, se foi removida durante um turno, quando ele termina.
 Para trazer de volta antes disso, use **Restaurar** no fim do painel. Isso vale só

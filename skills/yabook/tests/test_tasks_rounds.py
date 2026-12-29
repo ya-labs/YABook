@@ -464,6 +464,14 @@ class RoundsTest(unittest.TestCase):
         self.assertEqual(labels(machine="trabalho"),
                          {"chat-casa": (1, "$1@casa"), "chat-trabalho": (1, "$1@trabalho")})
 
+    def test_chat_opened_for_a_ticket_is_labeled_with_the_code_and_keeps_its_number(self):
+        ticket = self.tasks.add("demanda", "Chamado de teste", demanda="111222")["id"]
+        for conversation, front in (("chamado", ticket), ("equipe", self.task)):  # quem já tinha frente segue com o número
+            agents.create(self.store, "claude", "casa", conversation, front, WHEN)
+            rounds.record(self.store, "casa", ticket, "claude", conversation, "", ANSWER, WHEN)
+        self.assertEqual({chat["conversa"]: (chat["agente_id"], chat["agente_rotulo"]) for chat in rounds.chats(self.store, WHEN, hours=0)},
+                         {"chamado": (1, "111222"), "equipe": (2, None)})
+
     def test_recent_chat_stays_listed_after_several_rounds_of_another_one(self):
         rounds.record(self.store, "casa", self.task, "claude", "chat-b", "", ANSWER, WHEN)
         for minute in range(1, 4):

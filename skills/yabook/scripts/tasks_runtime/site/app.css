@@ -613,6 +613,8 @@ input.horas { width: 70px; padding: 5px 8px; text-align: right; border: 1px soli
 .selo.grande { padding: 5px 9px; font-size: 11px; }
 button.selo { cursor: pointer; text-align: left; }
 .painel-colunas { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 0; min-height: calc(100% - 180px); }
+.painel-colunas[inert] { opacity: .6; }
+.card-falha { padding: 18px 28px 0; }
 .painel-principal { min-width: 0; display: grid; align-content: start; gap: 24px; padding: 26px 28px; }
 /* Atalho para as filhas: sem altura própria, gruda no rodapé enquanto a lista está abaixo. */
 .ir-filhos { position: sticky; bottom: 20px; z-index: 3; height: 0; margin-bottom: -24px; display: flex; align-items: flex-end; justify-content: center; pointer-events: none; }
