@@ -955,7 +955,7 @@
       card: (k) => openTask(k),
       conversa: (k) => openTalk(modelo.falas.find((fala) => fala.chave === k)),
       detalhe,
-      decisoes(k) { (app.decisoesTexto = app.decisoesTexto || new Set()).add(k); win.location.hash = "perguntas"; },
+      decisoes: (k) => showDecision(k),
     };
     raiz.addEventListener("click", (e) => {
       const alvo = e.target.closest("[data-a]");
