@@ -8,7 +8,8 @@ Desligado por padrão. Opções em `pcs_iguais`, no config do YABook:
   ligado        true faz a rodada agendada valer
   olhar         true só registra o que faria
   repositorios  quais acompanhar: tasks, memoria e docs; sem a opção, os três
-  exigir_termos true só envia o Docs com a lista de termos restritos (`tasks.terms`); sem a opção, avisa e envia
+  exigir_termos true só envia o Docs com a lista de termos restritos (`tasks.terms`); sem a opção, avisa e envia.
+                No pedido à mão, a lista é sempre exigida
 """
 import argparse
 import contextlib
@@ -45,6 +46,9 @@ ROUND_LIMIT = 15 * 60
 WAIT = dict(parado=timedelta(hours=1), sem_commit=timedelta(minutes=30), ocupado=timedelta(minutes=30))  # antes disso, só tenta de novo
 LOG_LINES = 3000
 QUIET = 3 * 60  # o Docs só avança com a pasta parada por este tempo
+# Motivos de uma parte sair sem sincronizar; a janela do YABook trata estes de forma própria.
+TURNED_OFF, ONLY_HERE = "o envio automático do Tasks está desligado", "a base fica só neste PC"
+SENDING, FIRST_SEND = "o envio da própria memória está rodando", "falta o primeiro envio, que é feito pela própria memória"
 
 
 # Git -------------------------------------------------------------------------
@@ -73,8 +77,10 @@ def _forward(git, target):
 # Dados -----------------------------------------------------------------------
 def tasks(cfg, root, found, say):
     data = cfg["tasks"]
-    if not data.get("repository") or data.get("sync_automatico") is False:
-        return
+    if not data.get("repository"):
+        return "falta dizer na configuração para qual repositório enviar"
+    if data.get("sync_automatico") is False:
+        return TURNED_OFF
     store, git = TaskStore(root, data.get("terms")), _git(root)
     with data_lock(store.root, timeout=LOCK_WAIT):
         if _halted(git, root):
@@ -112,20 +118,20 @@ def _manual(git, vault):
 def memory(cfg, root, found, say):
     vault, git = Vault(root), _git(root)
     if not (vault.root / ".git").exists():
-        return
+        return ONLY_HERE
     vault.local.mkdir(exist_ok=True)
     with contextlib.ExitStack() as stack:
         stream = stack.enter_context((vault.local / "publish-worker.lock").open("a+", encoding="utf-8"))
         try:
             stack.enter_context(file_lock(stream, blocking=False))
         except BlockingIOError:
-            return  # o envio da própria memória está rodando
+            return SENDING
         with vault.lock():
             if _halted(git, root):
                 found["interrompido"] = 1
                 return
         if not _upstream(git):
-            return  # base só neste PC, ou à espera do primeiro envio, que é da própria memória
+            return FIRST_SEND  # ou a base é só deste PC
         if number := _manual(git, vault):
             found["manual"] = number
             return
@@ -316,24 +322,54 @@ def _folder(config):
     return Path(config).expanduser().parent / "pcs-iguais"
 
 
-def _each(cfg, action, say):
-    """Cada repositório por si: a falha de um vira o motivo dele e não para os outros."""
-    results = {}
+def _progress(path, results, skipped, current):
+    """Até onde a rodada foi, para a janela do YABook. Sem conseguir gravar, a rodada segue."""
+    with contextlib.suppress(OSError):
+        atomic_write(path, json.dumps(dict(em=datetime.now().astimezone().isoformat(), agora=current,
+                                           feitas={name: [*sorted(found), *(["pulou"] if name in skipped else [])] for name, found in results.items()})))
+
+
+def _each(cfg, action, say, skipped=None, step=None):
+    """Cada repositório por si: a falha de um vira o motivo dele e não para os outros.
+
+    `skipped` recebe o motivo de quem saiu sem sincronizar. Não é problema, mas também não é estar em dia.
+    `step` é chamado antes de cada parte, com o que já terminou."""
+    results, skipped = {}, {} if skipped is None else skipped
     for name, root in folders(cfg).items():
+        if step:
+            step(results, name)
         found = results[name] = {}
         try:
-            action(name, root, found)
+            if reason := action(name, root, found):
+                skipped[name] = reason
         except Exception as error:  # noqa: BLE001
             found["parado"] = 1
             say("%s: %s" % (NAMES[name], error))
     return results
 
 
-def round_once(config, only_look=False, now=None):
-    """Uma rodada; devolve as linhas do que foi feito, ou do que seria, e dos avisos."""
+def _record(state, results, skipped, lines, now):
+    """O que aconteceu com cada repositório na última rodada, para a janela do YABook. Fica só neste PC."""
+    state["partes"] = {**(state.get("partes") or {}), **{name: dict(
+        em=now.isoformat(timespec="seconds"), codigos=sorted(found), pulou=skipped.get(name),
+        linhas=[line.partition(": ")[2] for line in lines if line.startswith(NAMES[name] + ": ")])
+        for name, found in results.items()}}
+
+
+def round_once(config, only_look=False, now=None, asked=None):
+    """Uma rodada; devolve as linhas do que foi feito, ou do que seria, e dos avisos.
+
+    `asked` é o pedido da pessoa agora, com os repositórios escolhidos: vale mesmo com a rodada agendada desligada ou só olhando."""
     os.environ.update(QUIET_GIT)
     cfg, now, lines = task_init.read_config(config), now or datetime.now().astimezone(), []
     mine = cfg.get("pcs_iguais") or {}
+    shared = mine.get("ligado") is True and not mine.get("olhar")
+    if asked is not None:
+        if cfg.get("tasks"):  # quem desligou o envio automático conta com o pedido à mão
+            cfg["tasks"] = dict(cfg["tasks"], sync_automatico=True)
+        chosen = [name for name in folders(cfg) if not asked or name in asked]
+        cfg["pcs_iguais"] = mine = dict(mine, ligado=True, olhar=False, repositorios=chosen,
+                                         exigir_termos=True)  # quem clica pode nem saber que o Docs vai junto
     if only_look or mine.get("olhar"):
         results = _each(cfg, lambda name, root, found: look(cfg, name, root, found, lines.append), lines.append)
         return lines + [describe(dict(repositorio=name, codigo=problem, desde=now.isoformat(), quantidade=number), now)
@@ -353,15 +389,30 @@ def round_once(config, only_look=False, now=None):
             state = json.loads(path.read_text(encoding="utf-8"))
         except (FileNotFoundError, json.JSONDecodeError):
             state = {}
-        results = _each(cfg, lambda name, root, found: STEPS[name](cfg, root, found, lines.append), lines.append)
+        skipped, doing = {}, folder / "andamento.json"
+        results = _each(cfg, lambda name, root, found: STEPS[name](cfg, root, found, lines.append), lines.append, skipped,
+                        lambda done, name: _progress(doing, done, skipped, name))
+        with contextlib.suppress(OSError):
+            doing.unlink(missing_ok=True)
+        # a rodada agendada que pula uma parte não apaga o resultado que a pessoa viu ao pedir à mão
+        before = state.get("partes") or {}
+        held = {name for name in skipped if asked is None and name in before and not before[name].get("pulou")}
+        _record(state, {name: found for name, found in results.items() if name not in held}, skipped, lines, now)
+        keep = held | ((set(NAMES) - set(results)) if asked else set())
+        kept = {key: since for key, since in (state.get("desde") or {}).items() if key.partition(":")[0] in keep}
         notices = _notices(state, results, now)
+        state["desde"].update(kept)
+        if asked:  # rodada de uma parte só: não apaga os avisos das outras nem diz que o PC inteiro está em dia
+            atomic_write(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+            return lines + [describe(item, now) for item in notices]
         if not any(set(found) - {"sem_termos"} for found in results.values()):
             state["em_dia"] = now.isoformat(timespec="seconds")
         elif state.get("em_dia") and moment(state["em_dia"]) > now:
             state["em_dia"] = None
         atomic_write(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
         data = cfg.get("tasks") or {}
-        if data.get("root"):
+        # sem a rodada agendada, a situação envelheceria e os outros PCs veriam este como "sem notícia"
+        if shared and data.get("root"):
             try:
                 store = TaskStore(data["root"], data.get("terms"))
                 if publish(store, data.get("machine"), notices, state.get("em_dia"), now) and results.get("tasks") == {}:
@@ -449,7 +500,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", default=task_init.default_config())
     sub = parser.add_subparsers(dest="acao", required=True)
-    sub.add_parser("rodar", help="Faz uma rodada").add_argument("--olhar", action="store_true", help="Só diz o que faria")
+    run = sub.add_parser("rodar", help="Faz uma rodada")
+    run.add_argument("--olhar", action="store_true", help="Só diz o que faria")
+    run.add_argument("--agora", nargs="*", choices=list(NAMES), metavar="PARTE",
+                     help="A pedido da pessoa, mesmo com a rodada agendada desligada; sem parte, todas")
     sub.add_parser("situacao", help="Mostra se cada PC está em dia, e desde quando")
     start = sub.add_parser("ligar", help="Agenda a rodada a cada 5 minutos neste PC")
     start.add_argument("--olhar", action="store_true", help="A rodada agendada só registra o que faria")
@@ -460,7 +514,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.acao == "rodar":
-            lines = round_once(args.config, args.olhar)
+            lines = round_once(args.config, args.olhar, asked=args.agora)
         elif args.acao == "situacao":
             cfg = task_init.read_config(args.config)
             if not (cfg.get("tasks") or {}).get("root"):

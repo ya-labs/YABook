@@ -7,6 +7,8 @@ chama a cada 5 minutos, sem modelo. Vem desligado.
 | --- | --- |
 | ver a situação | `situacao`: "Casa em dia às 10h39 · Trabalho em dia às 18h02 de ontem" |
 | ver o que faria | `rodar --olhar`: não altera nada |
+| sincronizar agora, a pedido | `rodar --agora [docs tasks memoria]`: vale com o agendador desligado, sem ligá-lo; o Docs só é enviado com a lista de termos |
+| abrir a janela | `python3 scripts/yabook_launcher.py janela`: situação, sincronizar agora e mudanças da versão nova; sem o Tk (`python3-tk`), diz a situação em texto |
 | ligar neste PC | `ligar [--olhar] [--so docs tasks memoria]` |
 | liberar um commit do Docs retido por engano | `liberar <commit>` |
 | desligar | `desligar` |
