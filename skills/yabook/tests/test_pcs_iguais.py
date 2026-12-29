@@ -543,6 +543,13 @@ class PcsTest(unittest.TestCase):
         Tasks(TaskStore(self.home / "tasks"), dict(machine="casa")).add("tarefa", "De casa", size=1)
         self.assertEqual(self.round(self.home, asked=["tasks"]), ["Tasks: atualizado"])  # o pedido à mão vale
         self.assertIsNone(parts()["tasks"]["pulou"])
+        with patch("yabook_pcs.commands.sync", side_effect=pcs.commands.SyncConflict("conflito de teste", "conflito")):
+            self.round(self.home, minutes=5, asked=["tasks"])
+        seen = parts()["tasks"]
+        self.assertEqual(self.round(self.home, minutes=10), [])  # a agendada pula o Tasks e mantém o que a pessoa viu
+        self.assertEqual((parts()["tasks"], seen["codigos"]), (seen, ["conflito"]))
+        state = json.loads((self.home / "config/pcs-iguais/estado.json").read_text(encoding="utf-8"))
+        self.assertIn("tasks:conflito", state["desde"])
 
     def test_round_asked_with_the_schedule_off_does_not_announce_this_pc(self):
         self.use("tasks")

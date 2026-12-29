@@ -376,11 +376,15 @@ def round_once(config, only_look=False, now=None, asked=None):
             state = {}
         skipped = {}
         results = _each(cfg, lambda name, root, found: STEPS[name](cfg, root, found, lines.append), lines.append, skipped)
-        _record(state, results, skipped, lines, now)
-        kept = {key: since for key, since in (state.get("desde") or {}).items() if key.partition(":")[0] not in results}
+        # a rodada agendada que pula uma parte não apaga o resultado que a pessoa viu ao pedir à mão
+        before = state.get("partes") or {}
+        held = {name for name in skipped if asked is None and name in before and not before[name].get("pulou")}
+        _record(state, {name: found for name, found in results.items() if name not in held}, skipped, lines, now)
+        keep = held | ((set(NAMES) - set(results)) if asked else set())
+        kept = {key: since for key, since in (state.get("desde") or {}).items() if key.partition(":")[0] in keep}
         notices = _notices(state, results, now)
+        state["desde"].update(kept)
         if asked:  # rodada de uma parte só: não apaga os avisos das outras nem diz que o PC inteiro está em dia
-            state["desde"].update(kept)
             atomic_write(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
             return lines + [describe(item, now) for item in notices]
         if not any(set(found) - {"sem_termos"} for found in results.values()):
