@@ -127,7 +127,7 @@ class Window(Settings):
         self.colors = THEMES[self.theme]
         self.version = data.installed_version()
         self.plugin = dict(id="plugin", nome="Plugin", estado="lendo", texto=self.mine())
-        if os.environ.pop("YABOOK_ATUALIZADA", ""):
+        if os.environ.pop("YABOOK_ATUALIZADA", "") == self.version:
             self.plugin["dica"] = "Atualizado agora. " + NEW_TALKS
         self.root = root = tk.Tk(className="YABook")
         self.scale = scale or root.winfo_fpixels("1i") / 96
@@ -257,9 +257,9 @@ class Window(Settings):
                 try:
                     if error:
                         raise error
-                    data.reopen(result)
+                    data.reopen(result, self.found[0][0])
                     return self.close()
-                except (OSError, ValueError) as reason:
+                except Exception as reason:  # noqa: BLE001 - sem isto, a janela ficaria presa em "Atualizando"
                     self.updating, self.failed = False, "Não consegui atualizar. %s" % reason
             elif kind == "automatica":
                 self.refused = "Não consegui %s. %s" % ("desligar" if self.alone["ligada"] else "ligar", error) if error else ""
