@@ -223,7 +223,7 @@
       }
       contar(novos.reduce((soma, grupo) => soma + grupo.itens.length, 0));
       velha.hidden = !(app.decisoes?.erro || app.decisoes?.falhou) || !(grupos.length || aberta);
-      patchChildren(velha, h("div", {}, velha.hidden ? null : [h("span", {}, "Lista desatualizada: a última leitura falhou."), h("button", { type: "button", class: "botao discreto", "data-a": "reler", "data-foco": "reler" }, "Tentar de novo")]));
+      patchChildren(velha, h("div", {}, velha.hidden ? null : [h("span", {}, "Lista desatualizada: a leitura falhou."), h("button", { type: "button", class: "botao discreto", "data-a": "reler", "data-foco": "reler" }, "Tentar de novo")]));
       ["est", "med", "amp"].forEach((nome, i) => raiz.classList.toggle(nome, i === largo));
       resto.hidden = true;
       nota.hidden = Boolean(grupos.length || aberta);

@@ -440,7 +440,7 @@ class PainelDecisoesTest(unittest.TestCase):
     def test_falha_de_leitura_com_lista_avisa(self):
         self.assertTrue(self.web.js("document.querySelector('.dc-velha').hidden"))
         self.web.js("app.decisoes = { itens: window.lidas, erro: 'sem rede' }")
-        self.web.ver("Lista desatualizada: a última leitura falhou.", ".dc-velha")
+        self.web.ver("Lista desatualizada: a leitura falhou.", ".dc-velha")
         self.assertEqual(self.web.js("document.querySelectorAll('.dc-item').length"), 5)
         self.web.clicar(".dc-velha button", "Tentar de novo")
         self.web.esperar("document.querySelector('.dc-velha').hidden", "o aviso sair")
