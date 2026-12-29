@@ -35,14 +35,51 @@ def command(prompt):
     return words[2].strip() if len(words) > 2 else ""
 
 
-def role(text):
+def _key(name):
+    """A chave da frente, o mesmo slug do nome do arquivo (`fronts._plain`): "Docs Web" e "docs-web" são a mesma."""
+    from .store import slug
+    return slug(str(name).lstrip("+"), limit=60)
+
+
+def _named(rest, names):
+    """A frente cadastrada com o nome mais longo com que `rest` (o texto depois do `+`) começa, pela chave do arquivo.
+
+    `names`: nomes, ou pares (nome ou id, nome atual); devolve o nome atual com `+`."""
+    words, found = str(rest).split(), None
+    pairs = [(item, item) if isinstance(item, str) else tuple(item) for item in names]
+    for size in range(min(len(words), 6), 0, -1):
+        key = _key(" ".join(words[:size]).rstrip(".,;:!?"))
+        if found := next((shown for name, shown in pairs if _key(name) == key), None):
+            return "+" + str(found).lstrip("+")
+    return None
+
+
+def _fronts_said(text, names):
+    """As frentes ditas, sem repetir: cada `+` vira uma cadastrada ou o token até o espaço; "+2 dias" não é frente."""
+    said = []
+    for mark in re.finditer(r"(?<![\w+])\+(?=\w)", text):
+        front = _named(text[mark.end():], names) or re.match(r"\+[^\s.,;:!?]+", text[mark.start():]).group()
+        if front[1:2].isdigit() and not _named(text[mark.end():], names):
+            continue
+        if _key(front) not in {_key(item) for item in said}:
+            said.append(front)
+    return said
+
+
+def role(text, names=()):
     """(cargo, frente dita) de um texto, como ("desenhista", "+X"), ("desenvolvedor", None) ou ("coordenador", "+X").
 
-    A frente é só o token `+Nome`, sem a pontuação do fim: "coordenador do +Vendas, depois revise" dá "+Vendas"."""
-    token = re.search(r"\+[^\s.,;:!?]+", str(text or ""))
-    base = _plain(str(text or "")[:token.start()] if token else text).strip(" .,;:!?")
+    `names`: as frentes cadastradas. Depois do `+` vale a de nome mais longo, comparada pela chave do arquivo, para
+    "+Fluxo Git" não virar "+Fluxo" nem "+Docs-Web" virar "+Docs"; sem nenhuma, o token até o espaço. A pontuação do fim
+    sai: "coordenador do +Vendas, depois revise" dá "+Vendas". Duas frentes diferentes no pedido são recusadas."""
+    text = str(text or "")
+    said = _fronts_said(text, names)
+    if len(said) > 1:
+        raise ValueError("O pedido cita %d frentes; diga uma só, como \"coordenador do +X\"" % len(said))
+    token = re.search(r"(?<![\w+])\+(?=\w)", text)
+    base = _plain(text[:token.start()] if token else text).strip(" .,;:!?")
     base = re.sub(r"\s+(?:d[oa]|de)$", "", base)
-    front = token.group() if token else None
+    front = said[0] if said else None
     if base in ("desenhista", "desenhista de telas", "desenhista de tela", "desenhista de interface"):
         return "desenhista", front
     if base in ("desenvolvedor", "desenvolvedora", "dev"):
@@ -50,6 +87,13 @@ def role(text):
     if base in ("coordenador", "coordenadora") and front:
         return "coordenador", front
     return None, None
+
+
+def front_names(store):
+    """(nome, id ou nome antigo; nome atual) de cada frente, para achar a dita no pedido."""
+    from . import fronts
+    return [(name, item["nome"]) for item in fronts.listing(store)
+            for name in (item["nome"], item["id"], *item.get("nomes_antigos", []))]
 
 
 def unknown(text):
@@ -94,10 +138,12 @@ def _history(data, front, cargo, origin, stamp):
     return lines
 
 
-def chat_title(data):
-    """Nome do último chat do Claude do agente, pelo fim do histórico; vazio sem histórico nesta máquina."""
+def chat_title(data, machine=None):
+    """Nome do último chat do Claude do agente nesta máquina, pelo fim do histórico; vazio sem histórico aqui."""
     from chat_title import chat_titles
-    chats = sorted((chat for chat in data.get("chats", []) if chat.get("provedor") == "claude" and chat.get("conversa")),
+    here = agents._machine(machine) if machine else None
+    chats = sorted((chat for chat in data.get("chats", []) if chat.get("provedor") == "claude" and chat.get("conversa")
+                    and (here is None or agents._machine(chat.get("maquina")) == here)),
                    key=lambda chat: chat.get("ultimo") or chat.get("desde") or "", reverse=True)
     if not chats:
         return ""
@@ -106,7 +152,12 @@ def chat_title(data):
     return titles.get("custom") or titles.get("ai") or ""
 
 
-def give(store, data, cargo, origin, when=None, title=None, front_name=None):
+def _not_orchestrator(data, title, machine):
+    if agents.orchestrates(chat_title(data, machine) if title is None else title):
+        raise ValueError("$%d é o Orquestrador, que o nome do chat identifica; o cargo não mudaria a ficha dele" % data["numero"])
+
+
+def give(store, data, cargo, origin, when=None, title=None, front_name=None, machine=None):
     """Grava o cargo `desenhista` ou `desenvolvedor` no agente; recusa o dono de frente e o Orquestrador.
 
     Devolve (agente, mudou): o mesmo cargo na mesma frente não grava nada. `title`: o nome do chat, quando já se sabe;
@@ -116,11 +167,12 @@ def give(store, data, cargo, origin, when=None, title=None, front_name=None):
     if owned := _owned(store, data):
         raise ValueError("$%d é dono da frente %s e por isso é o coordenador dela; passe a frente a outro agente antes "
                          "de mudar o cargo" % (data["numero"], owned["nome"]))
-    if agents.orchestrates(chat_title(data) if title is None else title):
-        raise ValueError("$%d é o Orquestrador, que o nome do chat identifica; o cargo não mudaria a ficha dele" % data["numero"])
+    _not_orchestrator(data, title, machine)
     stamp, front = _now(when), _front(store, data, front_name)
     team = data.get("equipe") or {}
     if (team.get("cargo"), team.get("frente")) == (cargo, front):
+        if origin == "assumiu" and data.pop(PENDING, None):  # o próprio chat já recebe a ficha na resposta
+            data = agents.save(store, data)
         return data, False
     data["equipe"] = dict(frente=front, cargo=cargo, desde=stamp, origem=origin)
     data["historico_equipe"] = _history(data, front, cargo, origin, stamp)
@@ -132,16 +184,19 @@ def give(store, data, cargo, origin, when=None, title=None, front_name=None):
     return agents.save(store, data), True
 
 
-def coordinate(store, data, name, when=None):
+def coordinate(store, data, name, when=None, title=None, machine=None):
     """Faz do agente o dono de uma frente que já existe; a frente nova fica para o `frente definir`."""
     from . import fronts
+    _not_orchestrator(data, title, machine)
     try:
         item = fronts.find(store, name)
     except KeyError:
         raise ValueError("A frente %s não existe. Para criar: task frente definir %s --agente '%s' --cuida \"<assuntos>\""
                          % (name, name, agents.reference(data))) from None
     ref = agents.reference(data)
-    if item["agente"] == ref:
+    if item["agente"] == ref:  # já é o dono: a ficha vai na resposta, e a pendente não volta
+        if data.pop(PENDING, None):
+            data = agents.save(store, data)
         return data, item, False
     if item["agente"]:
         raise ValueError("A frente %s já tem coordenador, %s. Para trocar, quem decide roda: task frente definir %s --agente '%s'"
@@ -159,7 +214,10 @@ def coordinate(store, data, name, when=None):
 def assume(store, machine, session, provider, conversation, text, title="", local=None, wait=None):
     """Resposta ao "YABook assume <cargo>" deste chat: a confirmação e a ficha do cargo, ou o porquê de não ter mudado."""
     from . import role_sheet
-    cargo, front = role(text)
+    try:
+        cargo, front = role(text, front_names(store))
+    except ValueError as error:
+        return "YABook assume: %s." % error
     if not cargo:
         return unknown(text)
     if not conversation:
@@ -169,10 +227,10 @@ def assume(store, machine, session, provider, conversation, text, title="", loca
             agents.ensure(store, provider, machine, conversation, None)
         try:
             if cargo == "coordenador":
-                data, item, changed = coordinate(store, data, front)
+                data, item, changed = coordinate(store, data, front, title=title, machine=machine)
                 done = "coordenador da frente %s" % item["nome"]
             else:
-                data, changed = give(store, data, cargo, "assumiu", title=title, front_name=front)
+                data, changed = give(store, data, cargo, "assumiu", title=title, front_name=front, machine=machine)
                 done = NAMES[cargo].lower()
         except ValueError as error:
             return "YABook assume: %s." % str(error).rstrip(".")
