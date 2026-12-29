@@ -541,7 +541,7 @@ def medir(transcricao, dados, parou=False):
         grande = transcricao.stat().st_size > TRANSCRICAO_MAX if transcricao.is_file() else None
     except OSError:
         grande = None
-    item["transcricao_grande"] = bool(grande)
+    item.update(transcricao_grande=bool(grande), leitura_falhou=not grande)  # grande demais não é falha: reler não resolve
     if grande is False:
         try:
             item.update(_ler(transcricao, parou), leitura_falhou=False)

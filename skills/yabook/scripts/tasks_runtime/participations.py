@@ -106,11 +106,11 @@ def _unread(row):
 
 
 def joined(left, right):
-    """Das duas linhas do mesmo ajudante, a de fim mais recente; no empate, a segunda. Se a leitura dela falhou, ficam os
-    números da outra."""
+    """Das duas linhas do mesmo ajudante, a de fim mais recente; no empate, a segunda. Se a leitura dela falhou e ela não
+    tem número nenhum, ficam os da outra."""
     at = lambda row: instant(row["fim"]) or UNKNOWN
     old, new = (left, right) if at(right) >= at(left) else (right, left)
-    if _unread(new) and any(old.get(field) is not None for field in COUNTS):
+    if _unread(new) and all(new.get(field) is None for field in COUNTS):
         return dict(new, **{field: old.get(field) for field in MEASURED})
     return new
 

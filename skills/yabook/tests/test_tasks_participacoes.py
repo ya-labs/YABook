@@ -287,6 +287,22 @@ class ParticipacoesTest(unittest.TestCase):
             [row] = map(json.loads, sync_data._merge_participations(None, json.dumps(ours) + "\n", json.dumps(theirs) + "\n").splitlines())
             self.assertEqual((row["entrada"], row["saida"], row["fim"]), (20, 10, nova["fim"]))
 
+    def test_juncao_nao_troca_o_total_guardado_por_um_mais_antigo(self):
+        antiga = dict(tool_use_id="t1", fim="2026-12-10T10:00:00+00:00", entrada=10, leitura_falhou=False)
+        nova = dict(tool_use_id="t1", fim="2026-12-10T12:00:00+00:00", entrada=30, leitura_falhou=True)
+        for ours, theirs in ((antiga, nova), (nova, antiga)):
+            [row] = map(json.loads, sync_data._merge_participations(None, json.dumps(ours) + "\n", json.dumps(theirs) + "\n").splitlines())
+            self.assertEqual((row["entrada"], row["fim"]), (30, nova["fim"]))
+
+    def test_registro_acima_do_limite_nao_mantem_o_total_antigo(self):
+        self.abrir("t1"); self.registro("a1", "t1", 2); self.terminar("a1")
+        self.registro("a1", "t1", 5)
+        with patch.object(sombra, "TRANSCRICAO_MAX", 10):
+            self.terminar("a1")
+        [row] = self.gravadas()
+        self.assertEqual([row[campo] for campo in participations.COUNTS], [None] * 4)
+        self.assertIs(row["leitura_falhou"], False)
+
     def test_leitura_que_falhou_e_refeita_quando_o_registro_abre(self):
         self.abrir("t1"); self.registro("a1", "t1", 2)
         self.abrir("t2", "fork"); self.registro("a2", "t2", 2, tipo="fork")
