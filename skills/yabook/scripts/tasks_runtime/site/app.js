@@ -79,6 +79,16 @@ function readScreen(path, entry) {
   return (entry.pending = mine);
 }
 
+// Guarda no máximo 40 leituras: a mais antiga sai.
+function keptEntry(path) {
+  let entry = screens.get(path);
+  if (!entry) {
+    if (screens.size >= 40) screens.delete(screens.keys().next().value);
+    screens.set(path, entry = {});
+  }
+  return entry;
+}
+
 // As outras abas da tela são lidas por trás, uma de cada vez, para o clique já achar o conteúdo. Ficam fora de
 // `screenReads`: falha nelas não avisa nada na tela atual, e o clique pede de novo.
 let ahead = null;
@@ -88,9 +98,10 @@ async function readAhead(view, paths) {
   try {
     for (const path of paths) {
       if (document.hidden || currentView() !== view) return;
-      let entry = screens.get(path);
-      if (!entry) screens.set(path, entry = {});
-      if (entry.data === undefined) await readScreen(path, entry);
+      const entry = keptEntry(path), unseen = entry.data === undefined;
+      // O lido antes de o estado mudar ficou velho: lê de novo por trás.
+      if (unseen || entry.mark !== generation) await readScreen(path, entry);
+      if (unseen) entry.ahead = true;  // ainda não apareceu na tela
     }
   } catch (error) { /* o clique na aba mostra o erro */ } finally { ahead = null; }
 }
@@ -135,13 +146,14 @@ function rereadFailed() {
 
 async function api(path) {
   if (!SNAPSHOT && KEPT.test(path)) {
-    let entry = screens.get(path);
-    if (!entry) {
-      if (screens.size >= 40) screens.delete(screens.keys().next().value);
-      screens.set(path, entry = {});
-    }
+    const entry = keptEntry(path);
     screenReads.add(path);
     if (entry.data === undefined) return (await readScreen(path, entry)).data;
+    if (entry.ahead) {
+      entry.ahead = false;
+      // Lido só por trás e o estado já mudou: a primeira vez na tela não mostra o velho. Se falhar, vale o guardado.
+      if (entry.mark !== generation) try { return (await readScreen(path, entry)).data; } catch (error) { /* avisa abaixo */ }
+    }
     if (!reading(entry) && (entry.error || entry.mark !== generation || Date.now() - entry.at > KEPT_AGE)) rereadScreen(path, entry);
     return entry.data;
   }
@@ -4593,17 +4605,23 @@ function boardEdge(board) {
   board.after(nav);
   // Arrastar o trilho rola como a barra de rolagem rolava; um clique sem arrasto vai para a coluna.
   let from = null, dragged = false;
+  const release = () => {  // a atualização que chegou durante o arrasto entra agora
+    if (!app.draggingTrack) return;
+    app.draggingTrack = false;
+    if (app.renderHeld) { app.renderHeld = false; render(true); }
+  };
   track.addEventListener("pointerdown", (e) => { if (e.button === 0) { from = e.clientX; dragged = false; } });
   track.addEventListener("pointermove", (e) => {
-    if (from === null || !(e.buttons & 1)) { from = null; return; }
+    if (from === null || !(e.buttons & 1)) { from = null; release(); return; }
     if (!dragged && Math.abs(e.clientX - from) < 5) return;
-    if (!dragged) { dragged = true; track.setPointerCapture(e.pointerId); track.classList.add("arrastando"); }
+    if (!dragged) { dragged = app.draggingTrack = true; track.setPointerCapture(e.pointerId); track.classList.add("arrastando"); }
     const bounds = track.getBoundingClientRect();
     board.scrollLeft = (e.clientX - bounds.left) / bounds.width * board.scrollWidth - board.clientWidth / 2;
   });
-  const drop = () => { from = null; track.classList.remove("arrastando"); setTimeout(() => { dragged = false; }, 0); };
+  const drop = () => { from = null; track.classList.remove("arrastando"); setTimeout(() => { dragged = false; }, 0); release(); };
   track.addEventListener("pointerup", drop);
   track.addEventListener("pointercancel", drop);
+  track.addEventListener("lostpointercapture", drop);
   track.addEventListener("click", (e) => { if (dragged) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
   track.addEventListener("keydown", (e) => {
     const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
@@ -4613,6 +4631,7 @@ function boardEdge(board) {
     columns[Math.min(columns.length - 1, Math.max(0, at + step))].button.focus();
   });
 
+  let drawn = "";
   const measure = () => {
     const overflows = board.scrollWidth - covers("esq") - covers("dir") > board.clientWidth + 1;
     nav.hidden = !overflows;
@@ -4630,6 +4649,9 @@ function boardEdge(board) {
     if (!overflows) return;
     // Sem largura para os nomes, o trilho fica só com os pontos e as pontas dizem o nome da coluna vizinha.
     const narrow = nav.clientWidth < columns.length * SEGMENT;
+    const state = narrow + columns.map((column) => column.state || "-").join(",");
+    if (state === drawn) return;  // refazer as pontas a cada quadro de rolagem atrasa o Quadro cheio
+    drawn = state;
     nav.classList.toggle("curto", narrow);
     for (const side of ["antes", "depois"]) {
       const hidden = columns.filter((column) => column.state === side), count = hidden.length, button = ends[side];
@@ -4644,6 +4666,17 @@ function boardEdge(board) {
       button.setAttribute("aria-label", count ? `${button.title}. Ir para ${next[side].name}` : `Nada ${side}`);
     }
   };
+  // Sobre uma coluna longa o navegador rola a lista, não o Quadro: perto da beira, o Quadro anda por aqui.
+  const pull = (e) => {
+    if (!app.dragId) return;
+    const bounds = board.getBoundingClientRect();
+    if (e.clientX > bounds.right - FADE) board.scrollLeft += 20;
+    else if (e.clientX < bounds.left + FADE) board.scrollLeft -= 20;
+  };
+  board.addEventListener("dragover", pull);
+  // O foco do teclado não pode ficar sob o esmaecido: o navegador não rola o que já está à vista, o `scrollIntoView` sim.
+  const reveal = (e) => { if (e.target.matches(":focus-visible")) e.target.scrollIntoView({ block: "nearest", inline: "nearest" }); };
+  board.addEventListener("focusin", reveal);
   let frame = 0;
   const ask = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; measure(); }); };
   board.addEventListener("scroll", ask, { passive: true });
@@ -4655,6 +4688,9 @@ function boardEdge(board) {
     observer.disconnect();
     cancelAnimationFrame(frame);
     board.removeEventListener("scroll", ask);
+    board.removeEventListener("dragover", pull);
+    board.removeEventListener("focusin", reveal);
+    release();
     nav.remove();
     content.classList.remove("borda");
   } };
@@ -5760,7 +5796,7 @@ const VIEWS = {
     titulo: "Documentos",
     descricao: "Páginas do Docs deste computador, só para leitura.",
     icone: "livro",
-    parte: () => location.hash,
+    parte: () => { const { type, target } = docRoute(); return [type, target].join("/"); },  // trocar de seção não é outra página
     render: () => renderDocs(),
   },
   historico: {
@@ -5851,7 +5887,7 @@ const VIEWS = {
     titulo: "Análises",
     descricao: "Métricas dos resumos diários de cada máquina e as revisões do YABook (plan retro).",
     icone: "grafico",
-    parte: () => [pref("analises.aba", "metricas"), pref("analises.revisao", ""), pref("metricas.dias", "7"), pref("metricas.maquina", "")].join(" "),
+    parte: () => pref("analises.aba", "metricas"),  // período, máquina e revisão ficam na tela enquanto leem
     async render() {
       if (pref("analises.aba", "metricas") === "revisoes") return renderReviews();
       const days = pref("metricas.dias", "7");
@@ -7056,6 +7092,7 @@ function detailKey(node) {
 
 // `updating`: os dados mudaram com a pessoa na tela; o que ela lê ou abriu continua no lugar.
 async function render(updating) {
+  if (app.draggingTrack) { app.renderHeld = true; return; }  // trocar o Quadro agora soltaria o trilho da mão
   // Tela com dados próprios desenha sem esperar o estado do quadro; o que depende dele entra depois.
   if (!app.estado && !(VIEWS[currentView()].semEstado && !SNAPSHOT)) return;
   const request = app.renderRequest = (app.renderRequest || 0) + 1;
@@ -7152,6 +7189,7 @@ async function render(updating) {
     const next = !SNAPSHOT && VIEWS[name].adiante?.(estado);
     if (next) setTimeout(() => readAhead(name, next), 50);  // depois de a aba atual aparecer
     const board = main.querySelector(".quadro");
+    if (board) boardEdgeHandle = boardEdge(board);  // antes da rolagem: o trilho muda a altura das colunas
     if (scroll) {
       if (board) {
         board.scrollLeft = scroll.x;
@@ -7163,7 +7201,6 @@ async function render(updating) {
       }
       main.scrollLeft = scroll.mainX; main.scrollTop = scroll.mainY;
     } else if (changedView) { main.scrollTop = 0; main.scrollLeft = 0; }
-    if (board) boardEdgeHandle = boardEdge(board);
     if (changedView) {
       main.classList.remove("entrando");
       requestAnimationFrame(() => { if (request === app.renderRequest) main.classList.add("entrando"); });
@@ -7221,7 +7258,7 @@ const PALETTES = [
   ["turquesa", "Turquesa", "#78d7cc"],
   ["preto", "Preto", "#111111"],
   ["neutro", "Grafite", "#5e6775"],
-  ["ya-labs", "YABook", "#e8ac39"],
+  ["ya-labs", "YABook", "#fa973f"],
 ];
 
 function renderPalettes() {
