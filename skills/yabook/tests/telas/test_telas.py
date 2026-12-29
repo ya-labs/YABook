@@ -22,7 +22,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import CHATS, Exemplo, dia
 import yabook_tasks as cli
-from tasks_runtime import agents, fronts, routines, team
+from tasks_runtime import agents, fronts, routines, team, tree
 from navegador import Navegador, encontrar
 from test_paineis import AGENTES
 
@@ -411,6 +411,30 @@ class TelasTest(unittest.TestCase):
             const nome = c.querySelector('.frente-nome'), plano = c.querySelector('.plano-nome');
             return nome.scrollWidth <= nome.clientWidth && plano.scrollWidth > plano.clientWidth; })()""" % self.base.id["caixa"]))
 
+    def test_prioridade_herdada_nao_tem_tracejado_e_alinha_com_a_normal(self):
+        """Cada prioridade nos dois cards, normal e herdada, com o desenho de verdade da página."""
+        medidas = self.web.js("""(() => { const base = app.estado.tarefas.find((t) => t.id === %r), vistos = {};
+            for (const enxuto of [true, false]) for (const n of [1, 2, 3, 4, 5]) vistos[(enxuto ? "enxuto" : "completo") + n] = [false, true].map((herdada) => {
+              const no = card({ ...base, prioridade: herdada ? null : n, prioridade_regra: herdada ? { valor: n, motivo: "herdada do épico" } : null }, { enxuto });
+              document.querySelector(".coluna .itens").append(no);
+              const selo = no.querySelector(".card-prioridade"), e = getComputedStyle(selo);
+              const visto = { alto: selo.offsetHeight, largo: selo.getBoundingClientRect().width, borda: e.borderTopWidth === "0px" ? "none" : e.borderTopStyle, contorno: e.outlineStyle, fundo: e.backgroundColor, sombra: e.boxShadow, cor: e.color, espaco: e.paddingLeft, dica: selo.title };
+              no.remove(); return visto; });
+            return vistos; })()""" % self.base.id["caixa"])
+        self.assertEqual(len(medidas), 10)
+        for caso, (normal, herdada) in medidas.items():
+            with self.subTest(caso):
+                self.assertIn("pela regra: herdada do épico", herdada.pop("dica"))
+                normal.pop("dica")
+                self.assertEqual((normal["alto"], normal["largo"]), (herdada["alto"], herdada["largo"]))
+                self.assertNotIn("dashed", (herdada["borda"], herdada["contorno"]))
+                if caso[-1] in "12":
+                    self.assertTrue(herdada["contorno"] == "solid" or herdada["sombra"].endswith("0px 0px 0px 1px inset"), herdada)
+                    self.assertEqual(herdada["fundo"], "rgba(0, 0, 0, 0)")
+                    self.assertNotEqual(normal["fundo"], herdada["fundo"])
+                else:
+                    self.assertEqual(normal, herdada)
+
     def test_card_confidencial_bloqueado_nao_mostra_o_nome_do_plano(self):
         self.dar_dono_e_issue()
         card = ".card[data-id=%s]" % self.base.id["caixa"]
@@ -761,6 +785,15 @@ class TelasTest(unittest.TestCase):
 
     # Decisões
     def test_decisao_abre_o_card_e_sai_da_lista_quando_resolvida(self):
+        # As duas perguntas vêm do coordenador de uma frente; a vitrine sai do plano, que neste PC a esconderia.
+        base, chat = self.base.base, CHATS["pedido"]
+        coordenador = agents.reference(agents.create(base, "claude", "casa", chat, None))
+        fronts.define(base, "+Obra", agent=coordenador)
+        fronts.define(base, "Loja", plan=dict(frente="Loja", assunto="loja", documentos=[], cards=[dict(card=self.base.card("teste")["numero"], titulo="x")]))
+        pergunta = next(card["id"] for card in tree.index_of(base.view()).values() if card.get("tipo") == "pergunta")
+        self.base.tarefas().edit(pergunta, dict(perguntado_por=dict(provedor="claude", conversa=chat)))
+        self.web.abrir(self.base.url)  # a página já estava aberta: abre de novo com a frente e a pergunta criadas
+        self.web.ver("Trocar a vitrine")
         self.web.clicar(".nav-mais")
         self.ir("Decisões")
         self.web.ver("Qual cor usar na vitrine?", ".decisoes")
@@ -910,10 +943,13 @@ class TelasTest(unittest.TestCase):
                 self.assertEqual(cli.main(["--config", str(casa / "config.json"), "agente", "cargo", "$%d" % gente["numero"], *nome]), 0)
 
         def reler(texto):
+            # com uma leitura em andamento, pedir outra não faz nada; com o computador ocupado, cada uma demora
+            self.web.esperar("!app.equipe.andando", "a leitura em andamento terminar", 60)
             self.web.js("app.equipe.em = 0; teamAgain()")
-            self.web.ver(texto, ".agt-membro .agt-cargo")
+            self.web.esperar("document.querySelector('.agt-membro .agt-cargo')?.innerText.toLowerCase().includes(%s)" % json.dumps(texto.lower()), "o cargo " + texto, 60)
 
         self.web.js("location.hash = 'agentes'")
+        self.web.esperar("document.querySelector('.agt-equipe > summary')", "a equipe", 60)
         self.web.clicar(".agt-equipe > summary")
         self.web.ver("Desenvolvedor · telas", ".agt-membro .agt-cargo")
         desenho = "document.querySelector('.agt-membro .agt-icone svg').innerHTML"

@@ -157,9 +157,9 @@ def _gain(score, names):
         said.sort(key=lambda item: item[2])  # o que ele ganhou vem antes do que ele gastou a mais
         near = [field for key, field in (("equivalente_usd", "custo"), ("api_seg", "tempo"))
                 if (dif := (score["medidas"].get(key) or {}).get("dif")) is not None and not round(dif * 100)]
-        # venceu sem número a mostrar: a diferença some no arredondamento ou não dá para dividir por zero
+        # venceu sem ganho a mostrar: a diferença some no arredondamento, só há piora ou não dá para dividir por zero
         plain = ("Diferença abaixo de 1%", near[0], False) if near else ("Sem medida do ganho", None, False)
-        (headline, measure, _), rest = said[0] if said else plain, said[1:]
+        (headline, measure, _), *rest = said if said and not said[0][2] else [plain, *said]
     better, worse = ([item for item in rest if item[2] is kind] for kind in (False, True))
     join = lambda items: " e ".join(item[0] for item in items)
     return dict(vencedor=names[other if won else base], contra=names[base if won else other],

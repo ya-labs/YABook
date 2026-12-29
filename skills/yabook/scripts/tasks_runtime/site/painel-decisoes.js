@@ -343,6 +343,7 @@
       const atual = aberta && !aberta.saiu && donoDe(aberta.item), itens = vizinhos(aberta.item).map((grupo) => (grupo.dono === atual ? aberta.item : grupo.itens[0]));
       troca.trocar(botao, itens.map((item, i) => ({ chave: String(i), atual: donoDe(item) === atual, nome: nomeDe(item), icone: balao(item, 36), marca: permissao(item) ? "pede permissão" : "", detalhe: assunto(item) })), (i) => {
         const item = itens[i];
+        pedida = "";
         if (aberta && !aberta.saiu && marcaDe(item) === marcaDe(aberta.item)) return botao.focus({ preventScroll: true });
         if (viva(item)) return abrir(item, { foco: "trocar", cresce: false });
         desenhar("trocar");
@@ -407,8 +408,8 @@
     }
 
     const ACOES = {
-      abrir: (k) => { const item = achar(k); if (item) abrir(item); },
-      outra: (k) => { const item = achar(k); if (item) abrir(item, { cresce: false }); },
+      abrir: (k) => { const item = achar(k); pedida = ""; if (item) abrir(item); },  // quem escolheu outra não é mais levado à pedida
+      outra: (k) => { const item = achar(k); pedida = ""; if (item) abrir(item, { cresce: false }); },
       recolher,
       responder(k, botao, e) {
         const item = achar(k);
@@ -476,7 +477,7 @@
       if (!pedida || buscando || !visivel || !raiz.clientWidth || !app.decisoes || !app.estado) return;
       const chave = pedida, procurar = () => agrupar().flatMap((grupo) => grupo.itens).find((item) => item.chave === chave);
       let item = procurar();
-      if (!item) {  // pode ser mais nova que a última leitura
+      if (!item && !app.decisoes.atualizando) {  // pode ser mais nova que a última leitura
         buscando = true;
         await loadDecisions();
         buscando = false;
@@ -484,13 +485,22 @@
         item = procurar();
       }
       if (!visivel) return;
+      const leitura = app.decisoes, falhou = leitura.erro || leitura.falhou;
+      // O servidor devolveu a lista guardada e ainda lê: o pedido fica, e conferir() o traz quando ela chegar.
+      if (!item && leitura.atualizando && !falhou) return;
       pedida = "";
-      if (!item) { desenhar(); return dizer("Essa decisão já não espera por você.", true); }
+      if (!item) {
+        desenhar();
+        const marcada = leitura.itens.find((outra) => outra.chave === chave)?.marca;
+        return dizer(marcada === "depois" ? "Essa decisão foi deixada para depois: está na tela Decisões, em “Deixadas para depois”."
+          : marcada ? "Essa decisão já foi marcada como resolvida: está na tela Decisões, em “Já resolvi”."
+            : falhou ? "Não consegui ler as decisões. Tente de novo." : "Essa decisão já não espera por você.", true);
+      }
       grupos = agrupar();
       outros ||= !fromTeam(item);
       abrir(item, { cresce: false });
     }
-    const conferir = () => { if (!doc.hidden && Date.now() - apertou > 5000 && (pendente && !segura() || visto.decisoes !== app.decisoes || visto.estado !== app.estado || Date.now() - visto.em > 60000)) desenhar(); };
+    const conferir = () => { atender(); if (!doc.hidden && Date.now() - apertou > 5000 && (pendente && !segura() || visto.decisoes !== app.decisoes || visto.estado !== app.estado || Date.now() - visto.em > 60000)) desenhar(); };
     let medida = "";
     new win.ResizeObserver(() => { const agora = raiz.clientWidth + "x" + raiz.clientHeight; if (visivel && agora !== medida) { medida = agora; desenhar(); atender(); } }).observe(raiz);
 

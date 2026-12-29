@@ -33,6 +33,7 @@ THE = dict(memoria="A Memória", tasks="O Tasks", docs="O Docs")
 MARKS = dict(em_dia=("ok", "em dia", "texto2"), espera=("relogio", "esperando", "aviso"), nunca=("traco", "nunca", "texto2"),
              so_neste_pc=("computador", "só neste PC", "texto2"), desligada=("desligado", "desligado", "apagado"),
              agora=("girando", "sincronizando", "texto2"), fila=("relogio", "na fila", "texto2"))
+NEW_TALKS = "Vale para conversas novas, não para as abertas."
 FEW = ("", "uma", "duas", "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez")
 
 
@@ -119,12 +120,15 @@ class Window(Settings):
         self.items, self.last, self.ready, self.screen = [], None, False, "inicio"
         self.alone, self.turning, self.refused, self.foot, self.next = {}, False, "", 0, ""
         self.saving, self.settling, self.unsaved = "", False, ("", "")  # a parte que está sendo salva; a que não deu para salvar, e o motivo
+        self.updating, self.failed = False, ""  # a troca de versão em andamento; o motivo de não ter dado certo
         self.images, self.buttons, self.focus, self.at, self.span = {}, [], None, 0, (1, 1)
         self.steps, self.began, self.ticks, self.redraw = ({}, None), None, 0, None
         self.fixed, self.theme = bool(theme), theme or (system_theme() if os.name == "nt" else "escuro")
         self.colors = THEMES[self.theme]
         self.version = data.installed_version()
         self.plugin = dict(id="plugin", nome="Plugin", estado="lendo", texto=self.mine())
+        if os.environ.pop("YABOOK_ATUALIZADA", "") == self.version:
+            self.plugin["dica"] = "Atualizado agora. " + NEW_TALKS
         self.root = root = tk.Tk(className="YABook")
         self.scale = scale or root.winfo_fpixels("1i") / 96
         families = set(tkfont.families(root))
@@ -196,12 +200,19 @@ class Window(Settings):
         return tuple(item["id"] for item in known if item.get("roda") and item["estado"] != "so_neste_pc") if known else tuple(data.NAMES)
 
     def start(self, chosen=()):
-        if self.busy or not (chosen or self.active()):
+        if self.busy or self.updating or not (chosen or self.active()):
             return
         self.busy, self.note = tuple(chosen) or self.active(), ""
         self.steps, self.began = ({}, None), datetime.now().astimezone()
         self.show()
         self.work("sincronizar", data.sync, self.config, chosen)
+
+    def update(self):
+        """Troca o plugin pela versão publicada. Enquanto isso nada mais começa: a pasta de onde esta janela roda está sendo trocada."""
+        if not self.updating and not self.busy:
+            self.updating, self.failed = True, ""
+            self.show()
+            self.work("atualizar", data.update, self.config)
 
     def listen(self):
         changed, self.ticks = False, self.ticks + 1
@@ -209,7 +220,7 @@ class Window(Settings):
             steps = data.progress(self.config, self.began)
             if steps[1] and steps != self.steps:  # sem parte atual, a rodada ainda não começou ou acabou de terminar
                 self.steps, changed = steps, True
-        if self.ticks % 100 == 0 and self.ready and self.alone.get("ligada") and not self.alone.get("manual") and not self.busy:  # a rodada automática não passa por esta janela
+        if self.ticks % 100 == 0 and self.ready and self.alone.get("ligada") and not self.alone.get("manual") and not self.busy and not self.updating:  # a rodada automática não passa por esta janela
             changed = changed or self.next != data.next_round(self.alone["horas"])
             if data.last_round(self.config) != self.last:
                 self.read()
@@ -242,6 +253,14 @@ class Window(Settings):
                     self.plugin.update(estado="novidade", texto="Versão %s disponível. A sua é a %s." % (result[0][0], self.version))
                 else:
                     self.plugin.update(estado="em_dia", texto="%s, a mais nova" % self.mine())
+            elif kind == "atualizar":
+                try:
+                    if error:
+                        raise error
+                    data.reopen(result, self.found[0][0])
+                    return self.close()
+                except Exception as reason:  # noqa: BLE001 - sem isto, a janela ficaria presa em "Atualizando"
+                    self.updating, self.failed = False, "Não consegui atualizar. %s" % reason
             elif kind == "automatica":
                 self.refused = "Não consegui %s. %s" % ("desligar" if self.alone["ligada"] else "ligar", error) if error else ""
                 self.settling = True
@@ -455,10 +474,10 @@ class Window(Settings):
 
     # Telas -------------------------------------------------------------------
     def go(self, screen):
-        if screen != self.screen:
+        if screen != self.screen and not self.updating:
             self.screen, self.focus, self.chosen, self.at = screen, None, None, 0
             if screen == "inicio":  # entre as abas, o motivo da falha espera a pessoa voltar
-                self.refused, self.unsaved = "", ("", "")
+                self.refused, self.unsaved, self.failed = "", ("", ""), ""
             self.show()
 
     def keep(self, key):
@@ -480,8 +499,9 @@ class Window(Settings):
         self.root.configure(bg=self.colors["fundo"])
         changing = self.screen == "mudancas" and self.found
         if changing:
-            top = self.header("O que muda no Plugin", "É uma versão desde a sua." if len(self.found) == 1 else "São %s versões desde a sua." % count(len(self.found)))
-            self.button(self.canvas, self.wide - 16, 24, "fechar", "Fechar lista", lambda: self.go("inicio"), "ligacao", self.colors["fundo"])
+            top = self.header("Atualizando o Plugin", "Pode fechar a janela: a atualização termina sozinha.") if self.updating else self.header("O que muda no Plugin", "É uma versão desde a sua." if len(self.found) == 1 else "São %s versões desde a sua." % count(len(self.found)))
+            if not self.updating:
+                self.button(self.canvas, self.wide - 16, 24, "fechar", "Fechar lista", lambda: self.go("inicio"), "ligacao", self.colors["fundo"])
         elif self.screen in TABS:
             top = self.header("Configurações", "Algumas opções chegam depois.")
             self.button(self.canvas, self.wide - 16, 24, "voltar", "Voltar", lambda: self.go("inicio"), "ligacao", self.colors["fundo"])
@@ -607,7 +627,9 @@ class Window(Settings):
 
     def changes(self):
         """A linha do Plugin não sai do lugar: o que muda é o que vem abaixo dela."""
-        how = self.lines("Atualizar por aqui: em breve. Por enquanto, peça ao agente.", self.wide - 32 - 84)
+        label = "Atualizando" if self.updating else "Tentar de novo" if self.failed else "Atualizar"
+        how = self.lines("Baixando e instalando a versão %s. No fim, a janela reabre sozinha." % self.found[0][0] if self.updating else self.failed or NEW_TALKS,
+                         self.wide - 32 - 84 - self.button_width(label) - 16)
         top = ROW + LINE * (len(how) - 1)
         room, y, rows = self.wide - 32 - 92, top + 21, []
         for value, titles in self.found:
@@ -623,7 +645,8 @@ class Window(Settings):
         self.tile(self.plugin, 0, self.colors["cartao"])
         self.text(self.body, 84, 24, "Plugin", "nome")
         for index, line in enumerate(how):
-            self.text(self.body, 84, 45 + index * LINE, line, color="texto2")
+            self.text(self.body, 84, 45 + index * LINE, line, color="erro" if self.failed else "texto2")
+        self.button(self.body, self.wide - 32, 18, "atualizar", label, self.update, "parado" if self.updating or self.busy else "principal", self.colors["cartao"])
         self.rule(self.body, 84, self.wide - 32, top)
         for row in rows:
             self.text(self.body, *row)
@@ -631,7 +654,7 @@ class Window(Settings):
 
     def footer(self):
         """Desenha o rodapé e devolve a altura dele."""
-        kind = "parado" if self.busy or not self.ready or not self.active() else "comum"
+        kind = "parado" if self.busy or self.updating or not self.ready or not self.active() else "comum"
         room = self.wide - 16 - self.button_width("Sincronizar agora", kind) - 40
         if self.busy:
             note = "Sincronizando: %d de %d" % (len(set(self.steps[0]) & set(self.busy)), len(self.busy))

@@ -292,6 +292,27 @@ class DataTest(Base):
         self.assertEqual(launcher.when((now - timedelta(days=1)).isoformat(), now), "ontem às 20h00")
         self.assertEqual(launcher.when((now - timedelta(days=9)).isoformat(), now), "em 19/12 às 20h00")
 
+    def test_update_gives_the_command_of_the_new_window_or_the_reason(self):
+        answer = lambda **report: patch.object(launcher, "_program", return_value=json.dumps(dict(components=dict(codex=dict(status="synchronized"), claude=report))))
+        with answer(status="updated", registration="updated") as program:
+            command = launcher.update(self.config)
+        program.assert_called_once_with("yabook_remote_update.py", None, "--apply")
+        self.assertEqual(command[-3:], ["--config", str(self.config), "janela"])
+        compile(command[2], "abrir", "exec")
+        for report, reason in ((dict(status="blocked", reason="alterado à mão"), "Falta o Claude: alterado à mão"), (dict(status="updated", registration="pending: falta o Claude"), "falta o Claude"),
+                               (dict(status="outro"), "não terminou")):
+            with answer(**report), self.assertRaisesRegex(ValueError, reason):
+                launcher.update(self.config)
+
+    def test_window_leaves_the_folder_it_was_opened_from(self):
+        before, opened = Path.cwd(), []
+        self.addCleanup(os.chdir, before)
+        os.chdir(self.config.parent)
+        window = lambda config, check: opened.append((config, Path.cwd())) or unittest.mock.Mock()
+        with patch.dict(sys.modules, yabook_janela=unittest.mock.Mock(Window=window)):
+            launcher.main(["--config", self.config.name, "janela", "--sem-rede"])
+        self.assertEqual(opened, [(self.config.resolve(), Path.home())])
+
     def test_headline_puts_what_needs_the_person_first(self):
         try:
             from yabook_janela import headline
@@ -485,6 +506,36 @@ class WindowTest(Base):
         window.go("inicio")
         self.assertEqual((window.at, self.labels(window)), (0, ["mudancas", "sincronizar"]))
 
+    def test_the_plugin_is_updated_from_the_list_of_changes(self):
+        self.write(tasks=dict(root=self.folder("tasks")))
+        window, opened = self.open(), []
+        self.news(window, [("0.2.0", ["Mudança"])])
+        window.go("mudancas")
+        self.assertEqual(self.labels(window), ["fechar", "atualizar", "sincronizar"])
+        with patch.object(launcher, "update", side_effect=ModuleNotFoundError("sem rede")):  # nem um erro inesperado prende a janela
+            window.keep("atualizar")
+            window.press()
+            self.assertEqual(self.labels(window), [])  # nada mais começa enquanto a pasta do programa é trocada
+            window.go("inicio")
+            window.start()
+            window.update()
+            self.assertEqual((window.screen, window.busy), ("mudancas", ()))
+            self.assertIn("Atualizando o Plugin", self.texts(window))
+            self.wait(window, lambda: not window.updating)
+        self.assertIn("Não consegui atualizar. sem rede", " ".join(self.texts(window)))
+        self.assertIn("Tentar de novo", self.texts(window))
+        with patch.object(launcher, "update", return_value=["comando"]), patch.object(launcher, "reopen", side_effect=lambda *given: opened.append(given)), \
+                patch.object(window, "close") as close:
+            window.update()
+            self.wait(window, lambda: opened)
+        self.assertEqual((opened, close.call_count), ([(["comando"], "0.2.0")], 1))
+
+    def test_the_new_window_tells_it_was_updated(self):
+        for version, told in (("0.2.0", True), ("0.3.0", False)):  # reabriu em outra cópia do plugin: não diz que atualizou
+            with patch.dict(os.environ, YABOOK_ATUALIZADA=version), patch.object(launcher, "installed_version", return_value="0.2.0"):
+                self.assertEqual("Atualizado agora. Vale para conversas novas, não para as abertas." in " ".join(self.texts(self.open())), told)
+                self.assertNotIn("YABOOK_ATUALIZADA", os.environ)
+
     def test_nothing_is_drawn_outside_the_window(self):
         """Texto comprido em todas as partes, janela no mínimo e tela ampliada: o meio rola, o topo e o rodapé cabem."""
         long = "C:/caminho/" + "muito-longo/" * 12 + " e o motivo. " * 9
@@ -500,6 +551,7 @@ class WindowTest(Base):
                     window.note = note
                     for screen in ("mudancas", "inicio"):
                         window.go(screen)
+                        window.failed = note
                         window.show()
                         room, where = 2 * scale + 1, (scale, size, screen)  # o Tk conta a ponta das linhas
                         left, top, right, bottom = window.canvas.bbox("all")
