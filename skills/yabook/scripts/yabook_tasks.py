@@ -715,7 +715,9 @@ def front_command(args, store, cfg, tasks):
         return fronts.who(store, " ".join(filter(None, (args.nome, args.card))), cfg.get("machine"))
     if args.acao == "fichas":
         from tasks_runtime import role_sheet
-        return dict(markdown=role_sheet.board(store, cfg.get("machine"), Path(args.config).expanduser().parent / role_sheet.LOCAL_NAME))
+        folder = Path(args.config).expanduser().parent
+        return dict(markdown=role_sheet.board(store, cfg.get("machine"), folder / role_sheet.LOCAL_NAME),
+                    cargos=role_sheet.catalogo(store, why=folder / role_sheet.WHY_NAME))
     if args.acao == "definir":
         plan = None
         if args.plano:

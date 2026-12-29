@@ -1,0 +1,101 @@
+"""Catálogo de cargos (#1156): papéis de chat, ajudantes de agents/, previstos e pausados, lidos por programa."""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+from tasks_runtime import role_sheet
+
+FIELDS = {"cargo", "icone", "frase", "texto", "ganho", "categoria", "chat", "ajudante", "disponivel", "estado", "porque"}
+
+
+class CatalogoTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.agents = self.root / "agents"; self.agents.mkdir()
+        env = patch.dict(os.environ, dict(YABOOK_CONFIG=str(self.root / "cfg" / "config.json")))
+        env.start(); self.addCleanup(env.stop)
+
+    def helper(self, stem, description, body):
+        (self.agents / (stem + ".md")).write_text(
+            "---\nname: %s\ndescription: %s\nmodel: opus\n---\n%s\n" % (stem, description, body), encoding="utf-8")
+
+    def by_name(self, **kwargs):
+        return {item["cargo"]: item for item in role_sheet.catalogo(agents_dir=self.agents, **kwargs)}
+
+    def test_helper_comes_from_frontmatter(self):
+        self.helper("critico", "Critica um plano.", "Nível: Em teste.\nSó leitura.")
+        item = self.by_name()["Crítico"]
+        self.assertEqual(item["frase"], "Critica um plano.")
+        self.assertEqual(item["texto"], "Nível: Em teste.\nSó leitura.")
+        self.assertEqual((item["categoria"], item["chat"], item["ajudante"]), ("descartável", False, True))
+        self.assertEqual((item["estado"], item["disponivel"], item["icone"]), ("ativo", True, "\u2696\ufe0f"))
+
+    def test_chat_roles_use_the_hook_sheet(self):
+        found = self.by_name()
+        sheet, _ = role_sheet.render(dict(papel="desenvolvedor"))
+        self.assertEqual(found["Desenvolvedor"]["texto"], sheet)
+        self.assertEqual(found["Desenvolvedor"]["icone"], "\U0001F4BB")
+        for name in ("Orquestrador", "Coordenador", "Desenvolvedor", "Desenhista"):
+            self.assertEqual((found[name]["categoria"], found[name]["chat"], found[name]["estado"]), ("fixo", True, "ativo"))
+        paused = found["Cliente YABook"]
+        self.assertEqual((paused["estado"], paused["disponivel"]), ("pausado", False))
+
+    def test_planned_becomes_active_when_the_file_exists(self):
+        planned = self.by_name()["Desenhista de telas"]
+        self.assertEqual((planned["estado"], planned["disponivel"], planned["ajudante"]), ("previsto", False, True))
+        self.helper("desenhista-de-telas", "Desenha uma tela.", "Corpo.")
+        found = role_sheet.catalogo(agents_dir=self.agents)
+        same = [item for item in found if item["cargo"] == "Desenhista de telas"]
+        self.assertEqual(len(same), 1)
+        self.assertEqual((same[0]["estado"], same[0]["disponivel"], same[0]["texto"]), ("ativo", True, "Corpo."))
+
+    def test_why_with_and_without_the_file(self):
+        self.helper("critico", "Critica.", "Corpo.")
+        self.assertIsNone(self.by_name()["Crítico"]["porque"])
+        why = self.root / "cfg" / role_sheet.WHY_NAME
+        why.parent.mkdir()
+        why.write_text("## CRITICO\nEvita decisão sem conta.\n\n## Desenvolvedor\nUm por frente.\n", encoding="utf-8")
+        found = self.by_name()  # o padrão é a pasta do config
+        self.assertEqual(found["Crítico"]["porque"], "Evita decisão sem conta.")
+        self.assertEqual(found["Desenvolvedor"]["porque"], "Um por frente.")
+        self.assertIsNone(found["Orquestrador"]["porque"])
+        other = self.root / "outro.md"
+        other.write_text("## Orquestrador\nOutro motivo.\n", encoding="utf-8")
+        self.assertEqual(self.by_name(why=other)["Orquestrador"]["porque"], "Outro motivo.")
+
+    def test_size_limits(self):
+        why = self.root / "porque.md"
+        why.write_text("## Pesquisador\n" + "x" * (role_sheet.WHY_SIZE * 2), encoding="utf-8")
+        self.helper("pesquisador", "Acha.", "Corpo.")
+        text = self.by_name(why=why)["Pesquisador"]["porque"]
+        self.assertEqual(len(text), role_sheet.WHY_SIZE)
+        self.assertTrue(text.endswith("…"))
+        why.write_text("## Pesquisador\nCurto.\n" + "y" * role_sheet.LOCAL_SIZE, encoding="utf-8")
+        self.assertIsNone(self.by_name(why=why)["Pesquisador"]["porque"])  # arquivo grande não é lido
+
+    def test_fields_always_present(self):
+        (self.agents / "sem-frontmatter.md").write_text("Só corpo.\n", encoding="utf-8")
+        found = role_sheet.catalogo(agents_dir=self.agents)
+        self.assertIn("Sem frontmatter", [item["cargo"] for item in found])
+        for item in found + role_sheet.catalogo():  # o diretório real do plugin também
+            self.assertEqual(set(item), FIELDS, item["cargo"])
+            self.assertIn(item["categoria"], ("fixo", "descartável"))
+            self.assertIn(item["estado"], ("ativo", "previsto", "pausado"))
+            self.assertEqual(item["disponivel"], item["estado"] == "ativo")
+            self.assertNotEqual(item["chat"], item["ajudante"])
+            self.assertTrue(item["icone"] and item["ganho"] is not None and "\n" not in item["frase"])
+
+    def test_real_helpers_have_icon_and_gain(self):
+        for item in role_sheet.catalogo():
+            self.assertTrue(item["ganho"], item["cargo"])
+            self.assertNotEqual(item["icone"], role_sheet.HELPER_ICON, item["cargo"])
+
+
+if __name__ == "__main__":
+    unittest.main()
