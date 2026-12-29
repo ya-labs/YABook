@@ -716,11 +716,13 @@ Na ordem inversa, os PRs esperariam checks que não existem mais.
 Para levar a entrega do PR ao fim em poucos comandos, em qualquer repositório do GitHub:
 
 ```bash
-python <skill>/scripts/yabook_entregar.py                    # confere e diz o que falta
-python <skill>/scripts/yabook_entregar.py --publicar --titulo "Título" --corpo pr.md
-python <skill>/scripts/yabook_entregar.py --integrar 12 --metodo merge --limpar --sincronizar
+python3 <skill>/scripts/yabook_entregar.py                    # confere e diz o que falta
+python3 <skill>/scripts/yabook_entregar.py --publicar --titulo "Título" --corpo pr.md
+python3 <skill>/scripts/yabook_entregar.py --integrar 12 --metodo merge --limpar --sincronizar
 ```
 
+Sem `--base`, o PR vai para a branch de integração de onde a entrega saiu, como `dev` ou `main`; se couber mais de
+uma, o comando pergunta. Branch `release/x.y.z` vai para a `main`. Título com tipo, como `feat:`, só passa onde a maioria dos últimos PRs já usa.
 Em `--metodo`, use o que o repositório define para a branch de destino: `merge` ou `squash`.
 Cada opção autoriza uma etapa: enviar e abrir o PR, integrar aquele PR, apagar a pasta e
 as branches, atualizar o plugin (só no YABook). Sem a opção, o comando espera os checks,

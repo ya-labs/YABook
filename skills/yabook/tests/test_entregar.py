@@ -41,6 +41,7 @@ class DeliveryTest(unittest.TestCase):
         self.body.write_text("O que mudou, com ação.\n\nCloses #12\n", encoding="utf-8")
         self.pr, self.calls, self.release, self.plugin = None, [], [], ["synchronized"]
         self.checks, self.status, self.review = [GREEN], "CLEAN", ""
+        self.titles = []
 
     def start(self):
         origin = self.base / "github.com/org/app.git"
@@ -79,6 +80,8 @@ class DeliveryTest(unittest.TestCase):
 
     def answer(self, args):
         if args[:2] == ("pr", "list"):
+            if "merged" in args:
+                return json.dumps([dict(title=title) for title in self.titles])
             if "--base" in args or not self.pr:
                 return "[]"
             return json.dumps([self.seen()])
@@ -243,6 +246,78 @@ class DeliveryTest(unittest.TestCase):
         for args in (["--titulo", "feat: ação", "--corpo", str(self.body)], ["--titulo", "Ação"]):
             code, output = self.deliver("--publicar", *args)
             self.assertEqual((code, self.remote(), self.did("pr", "create")), (1, "", []))
+
+    def test_title_with_type_passes_where_the_project_uses_it(self):
+        typed = ["--publicar", "--titulo", "feat: ação", "--corpo", str(self.body)]
+        self.titles = ["fix: um", "Dois", "Três"]
+        self.assertEqual((self.deliver(*typed)[0], self.remote()), (1, ""))
+        self.titles = ["fix: um", "feat(tela): dois", "Três"]
+        self.deliver(*typed)
+        self.assertEqual(self.did("pr", "create")[0][7], "feat: ação")
+
+    def test_new_pull_request_goes_to_the_branch_the_delivery_came_from(self):
+        other = self.base / "outro"  # outra máquina
+        self.git(self.base, "clone", "-q", self.origin.as_posix(), str(other))
+        self.commit(other, "outra entrega")
+        self.git(other, "push", "-q", "origin", "HEAD:dev")
+        self.git(self.folder, "fetch", "-q", "origin", "dev")
+        self.git(self.folder, "reset", "-q", "--hard", "FETCH_HEAD")
+        self.commit(self.folder, "feat: entrega")
+        self.commit(other, "mais uma")  # a dev avançou, e este commit ainda não está aqui
+        self.git(other, "push", "-q", "origin", "HEAD:dev")
+        self.assertRegex(self.deliver()[1], r"abrir em dev\.\n.*--base dev\n")
+        output = self.deliver("--publicar", "--titulo", "Entregar", "--corpo", str(self.body))[1]
+        self.assertEqual(self.did("pr", "create")[0][3], "dev")
+        self.assertIn("PR aberto em dev:", output)
+
+    def test_merge_of_the_other_base_does_not_change_where_the_delivery_goes(self):
+        self.git(self.repo, "switch", "-q", "-c", "dev")
+        for cycle in range(3):  # a dev entra na main por merge commit e ninguém traz a main de volta
+            self.commit(self.repo, "dev %d" % cycle)
+            self.git(self.repo, "switch", "-q", "main")
+            self.git(self.repo, "merge", "-q", "--no-ff", "-m", "ciclo", "dev")
+            self.git(self.repo, "switch", "-q", "dev")
+        self.commit(self.repo, "dev à frente")
+        self.git(self.repo, "push", "-q", "origin", "main", "dev")
+        self.git(self.folder, "reset", "-q", "--hard", "dev")
+        self.commit(self.folder, "feat: entrega")
+        self.git(self.folder, "merge", "-q", "--no-ff", "-m", "atualizar", "main")
+        self.assertIn("abrir em dev.", self.deliver()[1])
+
+    def test_release_goes_to_the_main_branch_and_its_fix_goes_back_to_it(self):
+        self.commit(self.repo, "dev à frente")
+        self.git(self.repo, "push", "-q", "origin", "main:dev")
+        self.git(self.folder, "reset", "-q", "--hard", "main")
+        self.git(self.folder, "switch", "-q", "-c", "release/1")
+        self.commit(self.folder, "fix: ajuste final")
+        self.assertIn("release/1 não tem PR: enviar e abrir em main.", self.deliver()[1])
+        self.git(self.folder, "push", "-q", "origin", "release/1")
+        self.git(self.folder, "switch", "-q", "-C", "12-entrega")
+        self.commit(self.folder, "fix: outro ajuste")
+        self.assertIn("abrir em release/1.", self.deliver()[1])
+
+    def test_remote_without_branches_is_explained(self):
+        self.git(self.origin, "update-ref", "-d", "refs/heads/main")
+        code, output = self.deliver()
+        self.assertEqual(code, 1)
+        self.assertIn("não tem branch para receber o PR", output)
+
+    def test_base_that_cannot_be_told_apart_is_asked_before_the_push(self):
+        new = ["--publicar", "--titulo", "Entregar", "--corpo", str(self.body)]
+        self.git(self.repo, "push", "-q", "origin", "main:dev", "main:release/1")
+        code, output = self.deliver(*new)
+        self.assertEqual((code, self.remote(), self.did("pr", "create")), (3, "", []))
+        self.assertIn("--base <dev|main|release/1>", output)
+        self.assertIn("abrir em main.", self.deliver("--base", "main")[1])
+        self.git(self.repo, "config", "branch.12-entrega.gh-merge-base", "release/1")  # gravada pelo gh issue develop
+        self.assertIn("abrir em release/1.", self.deliver()[1])
+        self.git(self.repo, "config", "branch.12-entrega.gh-merge-base", "apagada")
+        self.assertEqual(self.deliver(*new)[0], 3)
+
+    def test_suggested_command_uses_the_python_of_the_system(self):
+        for name in ("python", "python3"):
+            with patch.object(entregar, "PYTHON", name):
+                self.assertRegex(self.deliver()[1], r'pessoa: %s "' % name)
 
     def test_cleanup_that_is_not_safe_keeps_the_folder(self):
         self.open(state="MERGED", mergeCommit=dict(oid="c" * 40))
