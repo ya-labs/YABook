@@ -39,9 +39,12 @@ BARE = re.compile(r"https?://[^\s<>()\[\]\"'`*]+", re.I)
 # Nomes que costumam levar segredo, sem acento e em minúsculas. SECRET vale em qualquer parte do nome já sem separador.
 SECRET = re.compile(r"token|secret|segredo|passw|passphrase|senha|credential|credencia|signature|assinatura|session|sessao|bearer|jwt|cookie|saml"
                     r"|auth(?!or)|authori[sz]")
-# Estes só como palavra inteira ("monkey" e "zipcode" não são segredo) ou nos compostos usuais, como `apikey`.
-WORD = re.compile(r"(?:(?:api|app|access|private|public|client|user|master|encryption|ssh|sas)?keys?|(?:access|login|otp|mfa|sms|pin|invite|verification)?codes?"
-                  r"|(?:magic|invite|convite)(?:s|link|id)?|pw|psw|pwd|pass|passcode|sig|sid|otp|pin|sas|mfa|nonce|ticket|chaves?|claves?|codigo)")
+# Estes só como palavra inteira ("monkey" e "zipcode" não são segredo) ou nos compostos usuais, como `apikey`; número no fim não muda (`key1`).
+WORD = re.compile(r"(?:(?:api|app|access|private|public|client|user|master|encryption|signing|ssh|sas)?keys?|(?:access|login|otp|mfa|sms|pin|invite|verification)?codes?"
+                  r"|(?:magic|invite|convite)(?:s|link|id)?|pw|psw|pwd|pass|passcode|pat|creds?|sig|sid|otp|pin|sas|mfa|nonce|ticket|chaves?|claves?|codigo)\d*")
+# Pastas de documentação, só quando todo o resto do caminho são palavras comuns: `design-tokens/cores.html`.
+FOLDER = re.compile(r"(?:design-)?tokens|authentication", re.I)
+COMMON = re.compile(r"(?!.*[b-df-hj-np-tv-xz]{5})(?:(?=[a-zà-ü]*[aeiouyà-ü])[a-zà-ü]{1,16}(?:-(?=[a-z])|(?=\.|$)))+(?:\.html?)?")
 HIDDEN = re.compile(r"[\x00-\x1f\x7f-\x9f\xad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]")
 ARTIFACT = re.compile(r"^/(?:[\w-]+/)*artifacts?/[\w-]+", re.I)
 
@@ -98,7 +101,7 @@ def append(target, entries):
         since = (datetime.datetime.now().astimezone() - datetime.timedelta(days=DAYS)).isoformat()
         kept = [item for item in load().values() if item["hora"] >= since][-KEPT:]
         atomic_write(target, "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in kept))
-    with target.open("a", encoding="utf-8", newline="\n") as stream:
+    with _patient(lambda: target.open("a", encoding="utf-8", newline="\n")) as stream:
         stream.write("\n" + "".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in entries))
 
 
@@ -135,8 +138,10 @@ def _doubtful(text, free=False):
             if any(map(_secret, re.findall(r"\w[\w-]*", part.rstrip()[-80:])[-1:])):
                 return True
     parts = [] if free else re.split(r"[\\/]+", text)
-    if any(after.strip() and _secret(part[-80:]) for part, after in zip(parts, parts[1:])):
-        return True
+    for index, part in enumerate(parts[:-1]):
+        rest = [after for after in parts[index + 1:] if after.strip()]
+        if rest and _secret(part[-80:]) and not (FOLDER.fullmatch(part) and all(map(COMMON.fullmatch, rest))):
+            return True
     for word in re.findall(r"[\w+~-]{16,}", re.sub(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", " ", text, flags=re.I)):
         pieces = [word] if re.search(r"[a-z]", word) and re.search(r"[A-Z]", word) else re.split(r"[-_+~]", word)
         if any(len(piece) >= 16 and re.search(r"\d", piece) and re.search(r"[^\W\d_]", piece) for piece in pieces):
@@ -154,10 +159,10 @@ def _clean(text):
 
 
 def _title(text, source):
-    """O texto do link ou da legenda; None quando falta ou só repete o endereço ou o nome do arquivo."""
+    """O texto inteiro do link ou da legenda; None quando falta ou só repete o endereço ou o nome do arquivo."""
     text = " ".join(re.sub(r"[*`]", "", text or "").split())
     names = {source, unquote(source), re.split(r"[\\/]", source.rstrip("\\/"))[-1]}
-    return None if not text or text in names or re.match(r"https?://|file:|[A-Za-z]:[\\/]", text) else text[:TITLE]
+    return None if not text or text in names or re.match(r"https?://|file:|[A-Za-z]:[\\/]", text) else text
 
 
 def _page(raw, ports):
@@ -217,11 +222,12 @@ def _file(raw, cwd, sent=False):
 
 
 def _named(item, text, known):
-    """O item com o título, ou o que o alvo já tinha. O que o filtro anula vai em `anulados` até `record` conferir os termos."""
-    title, void = _title(text, item["fonte"]), []
-    if title and _doubtful(" ".join(text.split()), free=True):
-        title, void = None, [text]
-    return dict(item, titulo=title or known.get("titulo"), anulados=known.get("anulados", []) + void)
+    """O item com o título, ou o que o alvo já tinha. O texto que o filtro anula, ou que passa do tamanho, vai inteiro em
+    `perdidos` até `record` conferir os termos."""
+    title = _title(text, item["fonte"]) or ""
+    void = _doubtful(title, free=True)
+    lost = [title] if void or len(title) > TITLE else []
+    return dict(item, titulo=(not void and title[:TITLE]) or known.get("titulo"), perdidos=known.get("perdidos", []) + lost)
 
 
 def links(message, cwd, ports=(BOARD_PORT,)):
@@ -360,7 +366,7 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
         del fresh[key]
     void = [title] if _doubtful(title, free=True) else []
     for key, item in list(fresh.items()):
-        if texts := item.pop("anulados") + void:  # o termo que só estava ali não chega ao arquivo: confere agora e deixa a marca
+        if texts := item.pop("perdidos") + void:  # o termo que só estava ali não chega ao arquivo: confere agora e deixa a marca
             if _cites(store, tasks_cfg, texts):
                 del fresh[key]
             item["semNome"] = True
