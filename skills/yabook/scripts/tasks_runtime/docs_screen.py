@@ -173,11 +173,16 @@ def open_items(name, title, text):
 
 def _parse(name, text):
     title = _title(name, text)
-    return dict(titulo=title, resumo=summary(text), pendentes=open_items(name, title, text), busca_titulo=_simple(title), **_body(text))
+    return dict(titulo=title, resumo=summary(text), pendentes=open_items(name, title, text), busca_titulo=_simple(title), texto=text, busca_texto=_simple(text))
 
 
-def _body(text):
-    return dict(texto=text, busca_texto=_simple(text))
+def _complete(saved, root, name, key, data):
+    """Põe o texto na página que veio do guardado. O título, o resumo e os itens saem dele: o arquivo pode ter sido
+    trocado por outro com a mesma data e o mesmo tamanho."""
+    fresh = _parse(name, _read(root, name, key[1]))
+    if any(fresh[field] != data[field] for field in ("titulo", "resumo", "pendentes")):
+        saved["gravado"] = None  # o próximo pedido regrava
+    data.update(fresh)
 
 
 def _read(root, name, size):
@@ -321,7 +326,12 @@ def _keep(store, root, cfg, saved, index):
            json.dumps([cfg.get("documentos_ocultos"), sorted(store.terms or ()), cfg.get("machine")], default=str))
     if saved.get("gravado") == key and time.monotonic() - saved["conferido"] < RECHECK:
         return
-    private = _private(store, cfg)
+    try:
+        private = _private(store, cfg)
+    except Exception as error:  # um card estragado não derruba a tela; sem saber o que esconder, nada fica no disco
+        print("tela documentos: %s" % error, file=sys.stderr, flush=True)
+        saved["gravado"], saved["conferido"] = key, time.monotonic()
+        return _forget(store)
     pages = {name: (key, {field: page[field] for field in ("titulo", "resumo", "pendentes", "grande")}) for name, (key, page) in saved["paginas"].items()
              if not private.match(name.replace("/", "\n"), page["titulo"], page["resumo"], index.get(name, {}).get("nome", ""),
                                   *(value for item in page["pendentes"] for value in (item["secao"], item["texto"])))}
@@ -354,7 +364,7 @@ def _load(root, store, cfg, texts=()):
                 if not old or old[0] != key:
                     old = (key, dict(_parse(name, _read(root, name, key[1])), grande=key[1] > MAX_BYTES))
                 elif "texto" not in old[1] and (texts is None or name in texts):
-                    old[1].update(_body(_read(root, name, key[1])))
+                    _complete(saved, root, name, key, old[1])
             except OSError:
                 continue
             pages[name] = old
@@ -386,7 +396,7 @@ def _texts_behind(root):
                 with _lock:
                     if "texto" not in data:
                         try:
-                            data.update(_body(_read(root, name, key[1])))
+                            _complete(saved, root, name, key, data)
                         except OSError:  # apagado no meio: a próxima lista já não o traz
                             continue
         finally:

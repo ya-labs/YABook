@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -220,6 +221,78 @@ class DocsScreenTest(unittest.TestCase):
                     change()
                     docs_screen.prepare(self.store, self.cfg)
                     self.assert_kept_is_clean()
+
+    def test_a_broken_card_keeps_the_screen_open_and_nothing_on_disk(self):
+        self.secret()
+        card = self.store.root / "tarefas" / "estragado.md"
+        for restart in (False, True):
+            for action in (self.ask, lambda: docs_screen.prepare(self.store, self.cfg)):
+                with self.subTest(restart=restart):
+                    self.cfg.pop("documentos_ocultos", None)
+                    card.unlink(missing_ok=True)
+                    self.restart()
+                    first = self.ask()
+                    self.assertTrue(docs_screen._kept(self.store).exists())
+                    if restart:
+                        self.restart()
+                    card.write_text("lixo", encoding="utf-8")
+                    self.cfg["documentos_ocultos"] = ["cofre"]
+                    action()
+                    self.assertFalse(docs_screen._kept(self.store).exists())
+                    shown = [page["caminho"] for page in self.ask()["paginas"]]
+                    self.assertEqual(shown, [page["caminho"] for page in first["paginas"] if page["caminho"] not in self.SECRET or page["caminho"] in ("loja/resumo.md", "loja/plano-da-obra.md")])
+                    self.assertFalse(docs_screen._kept(self.store).exists())
+        card.unlink()
+        with patch.object(docs_screen, "RECHECK", 0):
+            self.ask()
+        self.assert_kept_is_clean()  # card consertado: volta a guardar
+
+    def swap(self):
+        """Troca a página por outra com a mesma data e o mesmo tamanho."""
+        path = self.docs / "loja/plano-da-obra.md"
+        stat, data = path.stat(), path.read_bytes()
+        for old, new in ((b"Plano da obra", b"Plano da casa"), (b"Obra pequena", b"Casa pequena"), (b"Quem leva", b"Quem acha")):
+            self.assertIn(old, data)
+            data = data.replace(old, new)
+        path.write_bytes(data)
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        self.assertEqual((path.stat().st_mtime_ns, path.stat().st_size), (stat.st_mtime_ns, stat.st_size))
+
+    def shown(self):
+        result = self.ask()
+        page = next(page for page in result["paginas"] if page["caminho"] == "loja/plano-da-obra.md")
+        return page["titulo"], page["resumo"], [item["texto"] for item in result["pendentes"] if item["caminho"] == "loja/plano-da-obra.md"]
+
+    def test_a_page_swapped_with_the_same_date_and_size_is_fixed_when_its_text_is_read(self):
+        self.secret()
+        new = ("Plano da casa", "Casa pequena.", ["Quem acha o cofre?"])
+        for name, read in {"por trás": lambda: None, "página": lambda: self.ask("/api/docs/pagina", caminho="loja/plano-da-obra.md"),
+                           "busca": lambda: self.ask("/api/docs/busca", q="casa")}.items():
+            with self.subTest(leitura=name):
+                self.write("loja/plano-da-obra.md", self.SECRET["loja/plano-da-obra.md"])
+                self.restart()
+                self.ask()
+                self.swap()
+                self.restart()
+                if name == "por trás":
+                    self.assertEqual(self.shown()[0], "Plano da obra")  # a lista sai na hora, com o guardado
+                    saved = docs_screen._cache[str(self.docs)]
+                    for _ in range(200):
+                        if not saved.get("lendo"):
+                            break
+                        time.sleep(0.05)
+                with patch.object(docs_screen, "_texts_behind"):
+                    read()
+                    self.assertEqual(self.shown(), new)
+                self.assertIn("Plano da casa", docs_screen._kept(self.store).read_text(encoding="utf-8"))
+
+    def test_reading_the_texts_of_unchanged_pages_does_not_rewrite_the_list(self):
+        with patch.object(docs_screen, "_texts_behind"):
+            self.ask()
+            self.restart()
+            self.ask()
+            self.ask("/api/docs/busca", q="vitrine")
+        self.assertIsNotNone(docs_screen._cache[str(self.docs)]["gravado"])
 
     def test_a_list_that_cannot_be_replaced_is_deleted(self):
         self.secret()
@@ -661,6 +734,40 @@ class DocsScreenTest(unittest.TestCase):
         self.assertEqual(get("/api/docs/pagina?caminho=..%2Ffora%2Fsegredo.md", **key)[0], 400)
         self.assertEqual(get("/api/docs/pagina?caminho=sumiu.md", **key)[0], 404)
         self.assertEqual(get("/api/docs/outra", **key)[0], 404)
+
+    def test_a_new_company_term_is_valid_with_the_server_running(self):
+        self.secret()
+        fronts.define(self.store, "Loja", color="verde")
+        self.fronts_file(dict(frente="+Loja", serve="Guarda o cofre."))
+        terms = self.outside / "termos.txt"
+        self.cfg["terms"] = str(terms)
+        for path in ("/api/docs", "/api/docs/busca?q=loja", "/api/docs/pagina?caminho=README.md"):
+            with self.subTest(path=path):
+                terms.write_text("outro\n", encoding="utf-8")
+                self.restart()
+                site = server.make_server(self.store, self.cfg, port=0)
+                thread = threading.Thread(target=site.serve_forever, daemon=True)
+                thread.start()
+
+                def get(path):
+                    connection = http.client.HTTPConnection("127.0.0.1", site.server_address[1], timeout=10)
+                    connection.request("GET", path, headers={"X-YABook-Token": site.RequestHandlerClass.token})
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    text = response.read().decode("utf-8")
+                    connection.close()
+                    return text
+                try:
+                    self.assertIn("Guarda o cofre", get("/api/docs"))
+                    self.assertIn("Troca do Cofre", docs_screen._kept(self.store).read_text(encoding="utf-8"))
+                    terms.write_text("outro\ncofre\n", encoding="utf-8")
+                    get(path)
+                    self.assert_kept_is_clean()
+                    self.assertNotIn("Guarda o cofre", get("/api/docs"))
+                finally:
+                    site.shutdown()
+                    site.server_close()
+                    thread.join()
 
     def test_static_copy_never_carries_the_docs(self):
         with patch.object(docs_screen, "_load", side_effect=AssertionError("a cópia leu o Docs")):

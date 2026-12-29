@@ -659,6 +659,7 @@ class Handler(BaseHTTPRequestHandler):
                     from . import docs_screen
                 except ImportError:  # plugins separados
                     return self._error(HTTPStatus.NOT_FOUND, "Parte Docs não instalada")
+                self.board.fresh_terms()  # só relê a lista de termos, um arquivo pequeno
                 return self._send(HTTPStatus.OK, docs_screen.answer(self.board.store, self.board.cfg, url.path, query))
             if url.path == "/api/estado":
                 return self._send(HTTPStatus.OK, self.board.shared(
