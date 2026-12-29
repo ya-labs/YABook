@@ -81,7 +81,7 @@ class LugarDoCardTest(unittest.TestCase):
         """Pela lista de Agentes, como a pessoa: a frente, quem trabalha nela e um card da fila."""
         self.expandir("Obra")
         if not self.web.js("Boolean(document.querySelector('#pn-agentes .ap-tarefa'))"):
-            self.web.clicar("#pn-agentes .ap-membro > button")
+            self.web.clicar("#pn-agentes .ap-mcab")
         self.web.clicar("#pn-agentes .ap-tarefa")
         return self.medir()
 
@@ -455,7 +455,7 @@ class LugarDoCardTest(unittest.TestCase):
     def test_controle_faz_o_que_faz_e_so_area_vazia_do_quadro_fecha(self):
         self.carregar()
         self.detalhes()
-        for seletor in ("#pn-agentes .ap-recolher", "#pn-agentes .ap-co button", "#pn-agentes [data-mais]", "#edicao button"):
+        for seletor in ("#pn-agentes .ap-aberto .ap-recolher", "#pn-agentes .ap-co button[data-a=abrir]", "#pn-agentes [data-mais]", "#edicao button"):
             self.web.clicar(seletor)
             self.assertTrue(self.web.js(self.ABERTA), seletor)
         self.web.js("window.vazio = (() => { const r = document.querySelector('#pn-agentes .ap-cab').getBoundingClientRect(); return [r.left + r.width * .7, r.top + r.height / 2]; })()")
