@@ -336,7 +336,7 @@ class Tasks:
                 continue
             if nivel and data.get("nivel") != nivel or pai and data.get("pai") != pai:
                 continue
-            haystack = _plain(" ".join(str(v) for v in data.values()) + " " + task["body"])
+            haystack = _plain(" ".join(str(v) for key, v in data.items() if key != "frente_dona") + " " + task["body"])
             if needle in haystack:
                 found.append((secondary, self.brief(task, index)))
         found = [item for _, item in sorted(found, key=lambda entry: entry[0])]  # assunto principal antes do secundário

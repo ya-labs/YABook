@@ -11,18 +11,24 @@ from pathlib import Path
 from . import agents, events, fronts, team, tree
 from .company import Company
 from .precommit_hook import find_terms
+from .store import atomic_write
 
 FIELD = "frente_dona"
 RECONCILED = "Card criado na conciliação"  # quem rodava a conciliação não é quem criou a issue
 
 
-def _names(items):
-    """{id, nome ou nome antigo: id}. A frente unida a outra que ficou com o nome dela é achada por ele; o id vale antes."""
+def _names(store, items):
+    """{id, nome ou nome antigo: id}. O id vale antes. O da frente apagada leva à que hoje atende pelo último nome dela."""
     found = {}
     for item in items:
         for name in fronts.names(item):
             found.setdefault(name, item["id"])
-    return dict(found, **{item["id"]: item["id"] for item in items})
+    found.update({item["id"]: item["id"] for item in items})
+    gone = {}
+    for path in sorted((Path(store.root) / fronts.DIRECTORY / fronts.DELETED).glob("*/*.json")):  # a cópia mais nova por último
+        if path.parent.name not in found:
+            gone[path.parent.name] = found.get(next(iter(fronts._copied_names(fronts._read(path))), None))
+    return dict(found, **{old: front for old, front in gone.items() if front})
 
 
 def _planned(store, items):
@@ -55,22 +61,24 @@ def of_origin(store, origin):
     """Id da frente do chat que está criando o card, ou None. `origin`: o retorno de `agents.caller`."""
     data = _agent(store, origin)
     items = fronts.listing(store) if data else []
-    front = _names(items).get(team.own_front(data, items)) if data else None
+    front = _names(store, items).get(team.own_front(data, items)) if data else None
     return None if front and find_terms(front, store.terms) else front  # o termo recusaria o card inteiro
 
 
-def sign(store, cards, tasks, machine):
-    """Põe `dono`, só o id, nos cards do `/api/estado`. O plano já mostra de quem é o card; a dona que só o campo sabe não
-    sai em card que esta máquina esconde ou cujo texto confidencial não está aqui."""
+def sign(store, cards, tasks, machine, plans):
+    """Põe `dono`, só o id, nos cards do `/api/estado`. O card que esta máquina esconde, ou cujo texto confidencial não está
+    aqui, só leva a dona que `plans`, os planos que o quadro mostra, já diz: neles o arquivado, por exemplo, não aparece."""
     items = fronts.listing(store)
-    names, planned = _names(items), _planned(store, items)
+    names, planned, shown = _names(store, items), _planned(store, items), {}
+    for plan in plans:
+        for card in plan["cards"]:
+            shown.setdefault(card["id"], plan["id"].partition(":")[0])
     index = tree.index_of(tasks)
     company = Company(index, store.terms, machine)
     for card in cards:
-        front = planned.get(card["id"])
-        if not front and (front := names.get(index[card["id"]].get(FIELD))) \
-                and (card.get("confidencial") == "bloqueado" or company.card(card["id"])):
-            front = None
+        front = planned.get(card["id"]) or names.get(index[card["id"]].get(FIELD))
+        if front and front != shown.get(card["id"]) and (card.get("confidencial") == "bloqueado" or company.card(card["id"])):
+            front = shown.get(card["id"])
         if front:
             card["dono"] = front
 
@@ -104,7 +112,7 @@ def _front_then(data, items, moment):
 def fill(store, apply=False):
     """Dona dos cards antigos: a do plano; sem plano, a da conversa que criou; na dúvida, nenhuma. Sem `apply`, só conta."""
     items, creators = fronts.listing(store), _creators(store)
-    names, planned = _names(items), _planned(store, items)
+    names, planned = _names(store, items), _planned(store, items)
     titles = {item["id"]: item["nome"] for item in items}
     chats = {(chat.get("provedor"), chat.get("conversa")): data for data in agents.all_agents(store)
              if data.get("estado") != "mesclado" for chat in data.get("chats", [])}
@@ -136,8 +144,9 @@ def fill(store, apply=False):
             with store.lock():  # uma trava por card: os hooks não esperam o lote inteiro
                 task = store.get(identifier)
                 if not task["data"].get(FIELD):
-                    store.save(dict(task["data"], **{FIELD: front}), task["body"], task["revision"], touch=False)
+                    # Sem o `save`, que recalcula estimativa e datas de espera: aqui só entra a dona.
+                    atomic_write(store.path(identifier), store.render(dict(task["data"], **{FIELD: front}), task["body"]))
                     saved += 1
-        except (KeyError, ValueError):  # inclui Conflict: card antigo que a validação de hoje recusa fica como está
+        except (KeyError, ValueError):  # card removido ou ilegível
             failed.append(identifier)
     return dict(result, gravados=saved, recusados=failed)

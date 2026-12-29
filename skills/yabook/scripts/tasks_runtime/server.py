@@ -234,7 +234,7 @@ class Board:
         cfg = self.store.config()
         planned = fronts.board_plans(self.store, tasks) if fronts else []
         if front_owner:
-            front_owner.sign(self.store, items, tasks, self.cfg.get("machine"))
+            front_owner.sign(self.store, items, tasks, self.cfg.get("machine"), planned)
         return dict(
             maquina=self.cfg.get("machine"), hoje=today().isoformat(), revisao=self.fingerprint(),
             base_confidencial=self.base() is not None, colunas=self.store.columns(),
@@ -620,6 +620,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(HTTPStatus.NOT_FOUND, "Parte Docs não instalada")
                 return self._send(HTTPStatus.OK, docs_screen.answer(self.board.store, self.board.cfg, url.path, query))
             if url.path == "/api/estado":
+                self.board.fresh_terms()
                 return self._send(HTTPStatus.OK, self.board.shared(
                     "estado", self.board.state, lambda: self.board.marked(STATE_SOURCES, self.board.outside_state())))
             if url.path == "/api/materiais":

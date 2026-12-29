@@ -5,7 +5,9 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,7 +16,7 @@ import yabook_tasks as cli
 from tasks_runtime import agents, front_owner, fronts, issueflow, sync_data, team
 from tasks_runtime.batch import Capture
 from tasks_runtime.commands import Tasks
-from tasks_runtime.server import Board
+from tasks_runtime.server import Board, make_server
 from tasks_runtime.store import TaskStore, scaffold
 
 
@@ -172,6 +174,13 @@ class FrenteDonaTest(unittest.TestCase):
         fronts.rename(self.store, "+Estoque", "+Vendas")  # a que ficou assume o nome da apagada
         self.assertEqual(self.dono_na_tela(card), "estoque")
 
+    def test_frente_renomeada_apagada_e_recriada_com_o_nome_atual(self):
+        card = self.criar("Card de Vendas", "c-dono")
+        fronts.rename(self.store, "+Vendas", "+Comercial")
+        fronts.delete(self.store, "+Comercial")
+        fronts.define(self.store, "+Comercial")
+        self.assertEqual(self.dono_na_tela(card), "comercial")
+
     # Estado do quadro -----------------------------------------------------------
     def test_estado_traz_todas_as_frentes(self):
         card = self.antigo("Card do plano")
@@ -188,6 +197,32 @@ class FrenteDonaTest(unittest.TestCase):
         fronts.include(self.store, "+Vendas", card)
         self.assertEqual(self.dono_na_tela(card, maquina="casa"), "vendas")
 
+    def test_card_oculto_que_o_plano_nao_mostra_fica_sem_dona(self):
+        numero = fronts.create_plan(self.store, "+Vendas", "Segundo plano")["numero"]
+        for campos in (dict(demanda="ABC1234"), dict(refs=["confidencial:nota"])):
+            for plano in (1, numero):
+                with self.subTest(campos=campos, plano=plano):
+                    card = self.criar("Card %s no plano %d" % (next(iter(campos)), plano), "c-dono", **campos)
+                    fronts.include(self.store, "+Vendas", card) if plano == 1 else fronts.link(self.store, "+Vendas", plano, card)
+                    self.assertEqual(self.dono_na_tela(card, maquina="casa"), "vendas")
+                    self.tasks.forget(card)
+                    self.assertIsNone(self.dono_na_tela(card, maquina="casa"))
+
+    def test_termo_novo_vale_no_estado_sem_abrir_outra_tela(self):
+        termos = self.home / "termos.txt"
+        termos.write_text("Outro\n", encoding="utf-8")
+        card = self.criar("Card do Projeto Lua", "c-dono")
+        server = make_server(self.store, dict(self.cfg, terms=str(termos)), 0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
+
+        def dono():
+            with urllib.request.urlopen("http://127.0.0.1:%d/api/estado" % server.server_address[1]) as resposta:
+                return next(item for item in json.load(resposta)["tarefas"] if item["id"] == card).get("dono")
+        self.assertEqual(dono(), "vendas")
+        termos.write_text("Outro\nLua\n", encoding="utf-8")
+        self.assertIsNone(dono())
+
     def test_card_com_confidencial_bloqueado_nao_diz_a_dona(self):
         card = self.criar("Card com referência", "c-dono", refs=["confidencial:nota"])
         self.assertIsNone(self.dono_na_tela(card))
@@ -195,6 +230,11 @@ class FrenteDonaTest(unittest.TestCase):
     def test_card_aberto_nao_traz_o_campo_cru(self):
         card = self.criar("Card de Vendas", "c-dono")
         self.assertNotIn("frente_dona", Board(self.store, self.cfg).task(card)["data"])
+
+    def test_busca_pelo_nome_da_frente_nao_traz_os_cards_dela(self):
+        self.criar("Card qualquer", "c-dono")
+        citado = self.criar("Revisar vendas de abril", "c-solto")
+        self.assertEqual([item["id"] for item in self.tasks.search("vendas")["tarefas"]], [citado])
 
     # Dados ------------------------------------------------------------------------
     def test_campo_invalido_e_recusado(self):
@@ -244,6 +284,14 @@ class FrenteDonaTest(unittest.TestCase):
         self.rodar("--apply")
         self.assertEqual(self.store.get(card)["data"]["atualizada"], "2026-12-01T10:00:00-03:00")
         self.assertEqual(self.gravada(card), "vendas")
+
+    def test_gravar_a_dona_nao_recalcula_nada(self):
+        card = self.antigo("Card do chat", "c-dono")
+        task = self.store.get(card)
+        velho = dict(task["data"], size=3, aguardando="Você", fatores_estimativa=["qa"], tipo_trabalho="feature")
+        self.store.path(card).write_text(self.store.render(velho, task["body"]), encoding="utf-8")  # sem estimativa nem data de espera
+        self.rodar("--apply")
+        self.assertEqual(self.store.get(card)["data"], dict(velho, frente_dona="vendas"))
 
     def test_card_antigo_fica_com_a_frente_que_o_chat_tinha(self):
         card = self.antigo("Card do chat", "c-solto")
