@@ -178,6 +178,18 @@ class RemoteUpdateTest(unittest.TestCase):
             self.assertEqual(update.published_revision()[1], 'a' * 40)
         self.assertTrue(calls[0].endswith('/commits/plugins'))
 
+    def test_goes_back_to_a_published_version(self):
+        calls = []
+
+        def gh(*args, **kwargs):
+            calls.append(args)
+            return subprocess.CompletedProcess([], 0, b'b' * 40 + b'\n' if '"Publicar a vers\u00e3o 0.82.5"' in args[-1] else b'')
+        with patch.object(update, 'gh', side_effect=gh):
+            self.assertEqual(update.published_revision('0.82.5')[1], 'b' * 40)
+            with self.assertRaisesRegex(ValueError, 'n\u00e3o foi publicada'):
+                update.published_revision('0.1.0')
+        self.assertIn('sha=plugins', calls[0][1])
+
     def test_rejects_traversal_and_symlinks(self):
         for entry in [('repo/plugins/yabook/skills/yabook/../../escape', b'bad', None),
                       ('repo/plugins/yabook/skills/yabook/link', b'', '../../outside')]:

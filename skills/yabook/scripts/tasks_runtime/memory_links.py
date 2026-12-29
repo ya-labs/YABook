@@ -4,7 +4,8 @@ from .commands import Tasks
 
 
 def entries(root):
-    return {item["id"]: item for item in Vault(root).entries()}
+    """Sem os registros que ficam só neste PC: o card é enviado, e o id repete o título da memória."""
+    return {item["id"]: item for item in Vault(root).entries() if not item.get("so_neste_pc")}
 
 
 def related(task, records):

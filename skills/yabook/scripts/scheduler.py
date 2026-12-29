@@ -1,4 +1,4 @@
-"""Liga e desliga um comando a cada 5 minutos no agendador do sistema: Windows, systemd do usuário ou cron.
+"""Liga e desliga um comando que se repete no agendador do sistema: Windows, systemd do usuário ou cron.
 
 Sem administrador e sem senha: roda só com a pessoa conectada. Os programas ficam em constantes para os testes trocarem.
 """
@@ -36,8 +36,9 @@ TASK = """<?xml version="1.0" encoding="UTF-16"?>
 </Task>
 """
 SERVICE = "[Unit]\nDescription=YABook: PCs iguais\n\n[Service]\nType=oneshot\nTimeoutStartSec=20min\nExecStart=%s\n"
-TIMER = ("[Unit]\nDescription=YABook: PCs iguais\n\n[Timer]\nOnCalendar=*:0/%d\nPersistent=true\n\n"
-         "[Install]\nWantedBy=timers.target\n") % MINUTES
+TIMER = ("[Unit]\nDescription=YABook: PCs iguais\n\n[Timer]\nOnCalendar=%s\nPersistent=true\n%s\n"
+         "[Install]\nWantedBy=timers.target\n")
+BOOT = 2  # minutos depois de a pessoa entrar, para a rede já estar de pé
 
 
 def _run(command, text=None, check=True):
@@ -57,9 +58,9 @@ def kind():
     raise ValueError("Este PC não tem systemd de usuário nem cron")
 
 
-def task_xml(command):
+def task_xml(command, minutes=MINUTES):
     user = "\\".join(filter(None, (os.environ.get("USERDOMAIN"), os.environ.get("USERNAME"))))
-    return TASK % (MINUTES, "<UserId>%s</UserId>" % escape(user) if user else "", escape(command[0]),
+    return TASK % (minutes, "<UserId>%s</UserId>" % escape(user) if user else "", escape(command[0]),
                    escape(subprocess.list2cmdline(command[1:])))
 
 
@@ -77,30 +78,33 @@ def _cron():
     return [line for line in lines if not line.endswith("# " + NAME)]
 
 
-def on(command):
-    """Registra ou troca o agendamento. No Windows, `command` precisa ser do `pythonw`, que não abre janela."""
-    command, system = [str(part) for part in command], kind()
+def on(command, minutes=MINUTES):
+    """Registra ou troca o agendamento; de hora em hora ou mais, roda também quando a pessoa entra no Linux. No Windows, `command` precisa ser do `pythonw`, que não abre janela."""
+    command, system, hours = [str(part) for part in command], kind(), minutes // 60
+    if minutes % 60 if hours else 60 % minutes:
+        raise ValueError("O intervalo precisa dividir a hora ou ser de horas cheias")
     if system == "windows":
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "tarefa.xml"
-            path.write_bytes(task_xml(command).encode("utf-16"))
+            path.write_bytes(task_xml(command, minutes).encode("utf-16"))
             _run([*SCHTASKS, "/Create", "/TN", NAME, "/XML", str(path), "/F"])
     elif system == "systemd":
         service, timer = _units()
         quoted = ('"%s"' % part.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") for part in command)
         atomic_write(service, SERVICE % " ".join(quoted))
-        atomic_write(timer, TIMER)
+        atomic_write(timer, TIMER % (("0/%d:00" % hours, "OnStartupSec=%dmin\n" % BOOT) if hours else ("*:0/%d" % minutes, "")))
         _run([*SYSTEMCTL, "daemon-reload"])
         _run([*SYSTEMCTL, "enable", "--now", timer.name])
     else:
-        line = "*/%d * * * * %s # %s" % (MINUTES, shlex.join(command).replace("%", "\\%"), NAME)
-        _run([*CRONTAB, "-"], "\n".join([*_cron(), line]) + "\n")
+        ask = shlex.join(command).replace("%", "\\%")
+        times = ["0 */%d * * * " % hours, "@reboot sleep %d; " % (BOOT * 60)] if hours else ["*/%d * * * * " % minutes]
+        _run([*CRONTAB, "-"], "\n".join([*_cron(), *("%s%s # %s" % (time, ask, NAME) for time in times)]) + "\n")
     return system
 
 
-def off():
-    """Retira o agendamento; sem nenhum, não faz nada."""
-    system = kind()
+def off(system=None):
+    """Retira o agendamento; sem nenhum, não faz nada. `system` é onde ele foi feito, se quem chama guardou."""
+    system = system or kind()
     if system == "windows":
         if not _run([*SCHTASKS, "/Query", "/TN", NAME], check=False).returncode:
             _run([*SCHTASKS, "/Delete", "/TN", NAME, "/F"])

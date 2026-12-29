@@ -7,10 +7,17 @@ chama a cada 5 minutos, sem modelo. Vem desligado.
 | --- | --- |
 | ver a situação | `situacao`: "Casa em dia às 10h39 · Trabalho em dia às 18h02 de ontem" |
 | ver o que faria | `rodar --olhar`: não altera nada |
+| sincronizar agora, a pedido | `rodar --agora [docs tasks memoria]`: vale com o agendador desligado, sem ligá-lo; o Docs só é enviado com a lista de termos |
+| abrir a janela | `python3 scripts/yabook_launcher.py janela`: situação, sincronizar agora e mudanças da versão nova; sem o Tk (`python3-tk`), diz a situação em texto |
+| instalar a janela no Linux | `python3 scripts/yabook_launcher.py instalar`: atalho no menu, sem administrador; diz o que muda e pergunta. `desinstalar` desfaz |
+| sincronizar sozinho a cada 2 horas | opção da janela e do `instalar`: só Memória e Tasks, também ao ligar o PC; `yabook_automatic.py ligar` ou `desligar` |
+| voltar a uma versão do plugin | `python3 scripts/yabook_remote_update.py --versao <X.Y.Z> --apply`; a próxima atualização traz a mais nova |
 | ligar neste PC | `ligar [--olhar] [--so docs tasks memoria]` |
 | liberar um commit do Docs retido por engano | `liberar <commit>` |
 | desligar | `desligar` |
 
+- `instalar`, `desinstalar` e a automática de 2 horas também: rode sem `--sim` para ver o que muda e só use `--sim` depois
+  do sim da pessoa. A automática recusa um PC que já tem outra rodada ligada e não publica a situação dele.
 - `ligar` e `desligar` mudam o agendador do sistema: só a pedido da pessoa. `ligar` recusa uma worktree.
 - **Docs:** envia só o que já tem commit, para repositório privado do GitHub, depois de conferir senha, chave e termo
   restrito em cada commit, também dentro de Word, Excel, PowerPoint e PDF. Imagem não é lida e passa; `.zip`, `.doc` e

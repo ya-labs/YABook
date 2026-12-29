@@ -23,7 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import yabook_worktree as worktree  # noqa: E402
 from repo_identity import ADDRESSES, identity  # noqa: E402
-from stdio_utf8 import utf8_stdio  # noqa: E402
+from stdio_utf8 import PYTHON, utf8_stdio  # noqa: E402
 from tasks_runtime.merge_check import check_failed, checks, latest  # noqa: E402
 
 DONE, FAILED, DECISION, RUNNING = 0, 1, 3, 4
@@ -34,6 +34,9 @@ RELEASE = "release-plugin.yml"
 FIELDS = ("number,title,url,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,"
           "mergeStateStatus,reviewDecision,statusCheckRollup,mergeCommit")
 TYPED = re.compile(r"(feat|fix|docs|chore|refactor|ci|test|perf|style|build)(\([^)]*\))?!?:", re.I)
+
+TRUNK = re.compile(r"(main|master|dev|develop|release/.+)$")  # onde uma entrega costuma ser integrada
+SAMPLE = 20  # PRs integrados que mostram o padrão de título do projeto
 
 
 class Stop(Exception):
@@ -90,13 +93,47 @@ class Delivery:
             return detail
         if delivered is None:
             raise ValueError(detail)
-        base = self.args.base or state["padrao"]
+        base = self.target(branch, commit, state)
         if branch == base:
             raise ValueError("%s é a própria base; rode na branch da entrega" % branch)
         if not self.args.publicar:
-            raise Stop(DECISION, "a branch %s não tem PR: enviar e abrir" % branch,
-                       "--publicar --titulo <título> --corpo <arquivo.md>")
+            raise Stop(DECISION, "a branch %s não tem PR: enviar e abrir em %s" % (branch, base),
+                       "--publicar --titulo <título> --corpo <arquivo.md> --base " + base)
         return self.create(item, base)
+
+    def target(self, branch, commit, state):
+        """Base do PR novo: a pedida, a gravada pelo `gh issue develop --base` ou a branch de integração de onde esta saiu."""
+        kept = worktree.run("git", "-C", self.main, "config", "branch.%s.gh-merge-base" % branch).stdout.strip()
+        if self.args.base or kept in state["branches"]:
+            return self.args.base or kept
+        if branch == state["padrao"]:
+            return branch
+        if TRUNK.match(branch):  # release ou dev vai para a principal, não para a branch de onde saiu
+            return next((name for name in ("main", "master") if name in state["branches"]), state["padrao"])
+        tips = {name: tip for name, tip in state["branches"].items()
+                if name != branch and (name == state["padrao"] or TRUNK.match(name))}
+        if not tips:
+            raise ValueError("o remoto não tem branch para receber o PR; envie antes a principal")
+        if len(tips) < 2:
+            return next(iter(tips))
+        missing = ["refs/heads/" + name for name, tip in tips.items()
+                   if worktree.run("git", "-C", self.main, "cat-file", "-e", tip + "^{commit}").returncode]
+        if missing:
+            worktree.git(self.main, "fetch", "-q", "origin", *missing)
+        # Só a linha da própria entrega: um merge da outra base traria os commits dela para a conta.
+        ahead = {name: int(worktree.git(self.main, "rev-list", "--first-parent", "--count", commit, "^" + tip))
+                 for name, tip in tips.items()}
+        near = sorted(name for name in ahead if ahead[name] == min(ahead.values()))
+        if len(near) > 1:
+            raise Stop(DECISION, "a branch %s pode ir para %s: escolher a base do PR" % (branch, " ou ".join(near)),
+                       "--publicar --titulo <título> --corpo <arquivo.md> --base <%s>" % "|".join(near))
+        return near[0]
+
+    def typed_titles(self, base):
+        """A maioria dos últimos PRs integrados na base leva tipo no título: é o padrão do projeto."""
+        titles = [pr["title"] for pr in json.loads(self.gh("pr", "list", "--state", "merged", "--base", base,
+                                                           "--limit", str(SAMPLE), "--json", "title"))]
+        return sum(bool(TYPED.match(title)) for title in titles) * 2 > len(titles)
 
     def current(self):
         top = worktree.git(self.args.repo_dir, "rev-parse", "--show-toplevel").strip()
@@ -107,12 +144,12 @@ class Delivery:
         body = Path(self.args.corpo).read_text(encoding="utf-8-sig") if self.args.corpo else ""
         if not title or not body.strip():
             raise ValueError("para abrir o PR, informe --titulo e --corpo com um arquivo preenchido")
-        if TYPED.match(title):
-            raise ValueError("o título do PR não leva prefixo de tipo: " + title)
+        if TYPED.match(title) and not self.typed_titles(base):
+            raise ValueError("o título do PR não leva prefixo de tipo, que não é o padrão dos PRs de %s: %s" % (base, title))
         self.push(item)
         url = self.gh("pr", "create", "--base", base, "--head", item["branch"], "--title", title,
                       "--body-file", os.path.abspath(self.args.corpo)).split()[-1]
-        print("PR aberto: " + url)
+        print("PR aberto em %s: %s" % (base, url))
         self.card(lambda store, cfg, flow: self.card_opened(store, cfg, flow, item, url))
         return int(url.rstrip("/").rsplit("/", 1)[-1])
 
@@ -349,7 +386,7 @@ class Delivery:
         for stop in stops:
             print("%s: %s." % ({FAILED: "FALHOU", RUNNING: "RODANDO"}.get(stop.code, "FALTA DECIDIR"), stop))
         options = [stop.options for stop in stops if stop.options]
-        again = 'python "%s" --repo-dir "%s"' % (Path(__file__).resolve().as_posix(), Path(self.main).as_posix())
+        again = '%s "%s" --repo-dir "%s"' % (PYTHON, Path(__file__).resolve().as_posix(), Path(self.main).as_posix())
         again += " --pr %d" % self.number if self.number else " " + self.branch
         if options:
             print("Só com o ok da pessoa: %s %s" % (again, " ".join(options)))
@@ -382,7 +419,7 @@ def main(argv=None):
     parser.add_argument("--publicar", action="store_true", help="autoriza o push da branch e a abertura do PR")
     parser.add_argument("--titulo", help="título do PR novo")
     parser.add_argument("--corpo", metavar="ARQUIVO", help="Markdown com o corpo do PR novo")
-    parser.add_argument("--base", help="base do PR novo; padrão: a branch principal")
+    parser.add_argument("--base", help="base do PR novo; padrão: a branch de integração de onde a entrega saiu")
     parser.add_argument("--integrar", type=int, metavar="N", help="autoriza o merge do PR N; exige --metodo")
     parser.add_argument("--metodo", choices=["squash", "merge"])
     parser.add_argument("--limpar", action="store_true", help="autoriza apagar a pasta e as branches entregues")

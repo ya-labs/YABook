@@ -520,8 +520,11 @@ def _keep(store, identifier):
 
 
 def _copied_names(copy):
-    front = (copy or {}).get("frente") or {}
-    return [_plain(name) for name in [front.get("nome"), *(front.get("nomes_antigos") or [])] if name]
+    front = (copy or {}).get("frente")
+    if not isinstance(front, dict):
+        return []
+    old = front.get("nomes_antigos")
+    return [_plain(name) for name in [front.get("nome"), *(old if isinstance(old, list) else [])] if name and isinstance(name, str)]
 
 
 def _has_content(frente, plans):

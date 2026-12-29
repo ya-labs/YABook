@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from stdio_utf8 import PYTHON
+
 SCRIPT = Path(__file__).resolve().with_name("yabook_entregar.py").as_posix()
 LONG = 20  # segundos: sleep sozinho a partir disto, vizinho de um comando de CI, é espera do CI
 # Texto entre aspas e corpo de heredoc são argumentos (mensagem de commit, corpo do PR), não comandos.
@@ -35,9 +37,9 @@ STEPS = (("push", re.compile(GIT + r"push\b")), ("create", re.compile(GH + r"pr\
          ("merge", re.compile(GH + r"pr\s+merge\b")))
 ASIDE = re.compile(r"(?:^|\s)(?:--draft|-d|-R|--repo)\b")  # rascunho ou PR de outro repositório: não é a entrega
 WAIT_NOTICE = ("YABook: espere o CI sem `sleep`, num comando em segundo plano que avisa ao terminar: "
-               "`gh pr checks <n> --watch --fail-fast` ou `python \"%s\" --pr <n>`." % SCRIPT)
-DELIVERY_NOTICE = ("YABook: se for acompanhar ou integrar o PR, use `python \"%s\" --pr <n>`, que retoma de onde parou e "
-                   "diz a decisão que falta; na próxima entrega, `--publicar` já abre o PR." % SCRIPT)
+               "`gh pr checks <n> --watch --fail-fast` ou `%s \"%s\" --pr <n>`." % (PYTHON, SCRIPT))
+DELIVERY_NOTICE = ("YABook: se for acompanhar ou integrar o PR, use `%s \"%s\" --pr <n>`, que retoma de onde parou e "
+                   "diz a decisão que falta; na próxima entrega, `--publicar` já abre o PR." % (PYTHON, SCRIPT))
 
 
 def enabled(cfg):

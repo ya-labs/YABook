@@ -12,7 +12,7 @@ limites ficam em `tasks.retro` (`entregas`, `dias`, `repo`). Rodar antes continu
 Para preparar um rascunho local com as fontes disponíveis, execute:
 
 ```text
-python <skill>/scripts/yabook_plan_retro.py [--gravar-rascunho]
+python3 <skill>/scripts/yabook_plan_retro.py [--gravar-rascunho]
 ```
 
 Na raiz do YABook, sem opções, é a prévia. Com autorização de escrita,
