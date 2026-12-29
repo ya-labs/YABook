@@ -58,8 +58,8 @@ frame.focus();
 </script></body></html>`;
 }
 
-/** `start` liga o quadro, se preciso, e devolve `{ port, started }`; sem ele no ar, nada. `patience`: quanto espera a página responder. */
-function createTasksPanel(vscode, context, start, patience = 4000) {
+/** `start` liga o quadro, se preciso, e devolve `{ port, started }`; sem ele no ar, nada. `own` abre um link desta extensão. `patience`: quanto espera a página responder. */
+function createTasksPanel(vscode, context, start, own, patience = 4000) {
   let panel;
   let framed = false;  // a aba mostra o quadro, e não um aviso
   let alive = false;  // a página avisou que tem a ponte
@@ -95,7 +95,9 @@ function createTasksPanel(vscode, context, start, patience = 4000) {
     } else if (message.tipo === 'pendente') {
       waiting.set(message.id, message.sim !== false);
     } else if (message.tipo === 'link') {
-      if (allowedLink(message.url)) await vscode.env.openExternal(vscode.Uri.parse(message.url));
+      // A conversa é aberta por esta extensão: pela saída comum, o VS Code pediria permissão antes.
+      if (/^vscode(?:-insiders)?:\/\/yalabs\.yabook\/conversa\?/i.test(message.url)) await own(vscode.Uri.parse(message.url));
+      else if (allowedLink(message.url)) await vscode.env.openExternal(vscode.Uri.parse(message.url));
       else vscode.window.showWarningMessage('YABook: este endereço não abre a partir do Tasks.');
     } else if (message.tipo === 'copiar') {
       const target = panel;

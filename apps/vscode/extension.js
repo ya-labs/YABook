@@ -703,7 +703,8 @@ function activate(context) {
   const memoryTree = new MemoryTree(vscode, memory);
   const taskService = createTasksService({ python: settings().get('python') || 'python3',
     scriptsDir: syncScripts, configFile: configFile() });
-  tasksPanel = createTasksPanel(vscode, context, startTasks);
+  let uriHandler;
+  tasksPanel = createTasksPanel(vscode, context, startTasks, (uri) => uriHandler.handleUri(uri));
   const renderMemory = createMemoryPanel(vscode, context, (id) => openTasks('?tarefa=' + encodeURIComponent(id)));
   const showMemory = async (title, action, includeOrigins = false) => {
     try {
@@ -1083,7 +1084,7 @@ function activate(context) {
     vscode.commands.registerCommand('yabook.diff.atualizar', refresh),
     vscode.commands.registerCommand('yabook.diff.abrirSessao', (node) => node && openSession(node.session, 'sessao')),
     vscode.commands.registerCommand('yabook.diff.abrirArquivo', openFile),
-    vscode.window.registerUriHandler({
+    vscode.window.registerUriHandler(uriHandler = {
       async handleUri(uri) {
         const params = new URLSearchParams(uri.query);
         if (uri.path === '/diff' && params.get('manifest')) {

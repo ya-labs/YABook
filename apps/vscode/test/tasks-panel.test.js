@@ -69,7 +69,7 @@ test('abre uma aba só, volta à última tela e leva o card pedido sem recarrega
 });
 
 test('quadro de versão anterior não é recarregado por um pedido de card', async () => {
-  const at = host(), tasks = createTasksPanel(at.vscode, at.context, async () => ({ port: 8765, started: false }), 60);
+  const at = host(), tasks = createTasksPanel(at.vscode, at.context, async () => ({ port: 8765, started: false }), undefined, 60);
   await tasks.open();
   const before = at.made[0].webview.html;
   await tasks.open();
@@ -81,10 +81,13 @@ test('quadro de versão anterior não é recarregado por um pedido de card', asy
 
 test('copia, abre link e avisa pela extensão', async () => {
   const at = host();
-  await createTasksPanel(at.vscode, at.context, async () => ({ port: 1 })).open();
+  const own = [];
+  await createTasksPanel(at.vscode, at.context, async () => ({ port: 1 }), async (uri) => own.push(uri)).open();
   const { message } = at.made[0];
   await message({ yabook: 1, tipo: 'copiar', id: 3, texto: 'olá' });
   await message({ yabook: 1, tipo: 'link', url: 'https://github.com/x' });
+  await message({ yabook: 1, tipo: 'link', url: 'vscode://yalabs.yabook/conversa?id=1' });
+  assert.deepEqual(own, ['vscode://yalabs.yabook/conversa?id=1']);  // sem passar pela pergunta do VS Code
   await message({ yabook: 1, tipo: 'link', url: 'command:apagar' });
   await message({ yabook: 1, tipo: 'aviso', texto: 'Descartar?' });
   await message({ tipo: 'link', url: 'https://sem-marca' });
