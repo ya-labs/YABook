@@ -186,6 +186,11 @@ class FrontsTest(unittest.TestCase):
                          {"$1@casa": ("branco-quadrado", "coordenador"), "$2@casa": ("branco-quadrado", "desenvolvedor")})
         self.assertEqual((cards[self.ids[0]]["numero"], cards[self.ids[0]]["nome"], self.ids[3] in cards), (1, "+Tasks", False))
 
+    def test_limao_is_only_given_when_asked(self):
+        automatic = [fronts.define(self.store, "+F%d" % number)["cor"] for number in range(len(fronts.COLORS))]
+        self.assertEqual([color for color in automatic if color.startswith("limao")], [])
+        self.assertEqual(fronts.define(self.store, "+F0", color="limao")["cor"], "limao")
+
     def test_front_saved_before_the_color_gets_a_free_one(self):
         path = self.root / "frentes" / "tasks.json"
         path.write_text(json.dumps(dict(nome="+Tasks", cards=[])), encoding="utf-8")
