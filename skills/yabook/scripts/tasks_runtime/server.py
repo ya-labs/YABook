@@ -44,7 +44,7 @@ MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
 # Quadro dentro da página: só do Tasks (`blob:` é o PDF do visualizador) e deste PC. Página de agente não leva o dela para a rede.
 FRAMES = "frame-src 'self' blob: http://127.0.0.1:* http://localhost:*"
-PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js")
+PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js", "painel-mapa.css", "painel-mapa.js")
 SHELL = ("index.html", "app.css", "app.js", *PANELS, "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
