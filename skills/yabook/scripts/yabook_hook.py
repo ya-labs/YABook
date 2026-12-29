@@ -1949,6 +1949,8 @@ TASKS_WAIT = 3.0  # espera pela trava dos cards
 CATCH_UP_WAIT = 1.0  # a mesma espera depois de cada ferramenta, só quando há pedido adiado
 PROMPT_LIMIT = 9_800  # o Claude entrega até 10.000 caracteres por hook
 LATE_PROMPT = "YABook: computador ocupado; parte das pistas deste pedido não ficou pronta a tempo. Se precisar, use retrieve."
+LATE_ROLE = "YABook assume: a confirmação do cargo não chegou a tempo. Diga isso à pessoa e peça para repetir o mesmo comando; repetir é seguro."
+ROLE_COMMAND = re.compile(r"\$?yabook assum[ae](?: |$)")
 OPENING_PARTS = ("regras", "papel", "direto", "inicio", "tarefas", "avisos", "memoria")
 OPENING_THREAD = "yabook-abertura"
 
@@ -2223,6 +2225,12 @@ def open_conversation(event, deadline):
     return output, [lambda: write_mark(path, source, delivered, clean and not found.get("limpo"))] if own else []
 
 
+def asks_role(prompt):
+    """O mesmo começo de `team.command`, copiado: com o prazo estourado, importar o Tasks poderia travar a saída."""
+    first = unicodedata.normalize("NFKD", str(prompt or "").strip().split("\n", 1)[0])
+    return bool(ROLE_COMMAND.match(" ".join("".join(c for c in first if not unicodedata.combining(c)).casefold().split())))
+
+
 def answer_prompt(event, deadline):
     """UserPromptSubmit com prazo, com o que faltou da abertura; devolve a saída e o que fazer depois de entregá-la.
 
@@ -2248,7 +2256,9 @@ def answer_prompt(event, deadline):
         found, details = dict(ready), dict(error=type(error).__name__ + ": " + str(error)[:160])
     output = found.get("resposta")
     if output is None:
-        output = context("UserPromptSubmit", "\n".join(filter(None, (found.get("pedido"), LATE_PROMPT))), result="prazo")
+        # Sem `registrado`, a resposta do cargo não chegou; o cargo em si pode já ter sido gravado.
+        role = cfg.get("tasks") and not by_subagent(event) and "registrado" not in found and asks_role(own_prompt(event.get("prompt")))
+        output = context("UserPromptSubmit", "\n".join(filter(None, (role and LATE_ROLE, found.get("pedido"), LATE_PROMPT))), result="prazo")
     after = []
     if held:
         output = with_text(output, held)
