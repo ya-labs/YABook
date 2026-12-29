@@ -2,6 +2,7 @@
    O conteúdo segue a largura do painel, nunca a da janela. */
 .pn { --chao: light-dark(var(--tema-pagina), var(--tema-nav)); --fundo: var(--chao);
   container: painel / inline-size; position: fixed; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chao); color: var(--texto); font-size: 13.5px; line-height: 1.5; }
+.pn:focus { outline: none; }
 .pn[hidden], .pn [hidden], .pn-zona[hidden], .pn-previa[hidden] { display: none !important; }
 .pn[data-onde="livre"] { border: 1px solid var(--tema-linha-forte); border-radius: 14px; box-shadow: var(--sombra-elevada); }
 .pn:is([data-onde="fixo"], [data-onde="cima"]) { border: 0 solid var(--tema-linha-forte); }
@@ -63,6 +64,8 @@
 .pn[data-pilha="meio"] .pn-borda[data-b="s"] { display: block; right: 0; left: 0; }
 
 /* Arrastando: as faixas onde dá para fixar e a coluna que o painel vai ocupar. */
+/* Uma camada para todos: acima das colunas do Quadro e abaixo de tudo o que abre sobre elas. */
+.pn-andar { position: fixed; z-index: 3; top: 0; left: 0; width: 0; height: 0; }
 .pn-zona { position: fixed; z-index: 28; top: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; width: 56px; border: 1px dashed var(--tema-acento); background: color-mix(in oklab, var(--tema-acento) 10%, var(--tema-pagina)); color: var(--texto); font-size: 12px; pointer-events: none; }
 .pn-zona span { rotate: 180deg; white-space: nowrap; writing-mode: vertical-rl; }
 .pn-zona.sobre { border-style: solid; background: color-mix(in oklab, var(--tema-acento) 34%, var(--tema-pagina)); }
@@ -70,6 +73,12 @@
 .pn-recado { position: fixed; z-index: 40; bottom: 20px; left: 50%; max-width: calc(100% - 32px); padding: 9px 14px; border: 1px solid var(--tema-linha-forte); border-radius: 9px; background: var(--tema-superficie); color: var(--texto); box-shadow: var(--sombra-elevada); font-size: 12.5px; translate: -50% 0; opacity: 0; visibility: hidden; transition: opacity .18s, visibility .18s; pointer-events: none; }
 .pn-recado.visivel { opacity: 1; visibility: visible; }
 .pn-atalho { gap: 8px; }
+@media (max-width: 480px) {  /* sem largura para o nome: fica o ícone, e o nome continua para o leitor de tela */
+  .pn-atalho { width: 34px; padding: 0; justify-content: center; }
+  .projeto-acoes:has(.pn-atalho) { gap: 4px; }
+  .projeto:has(.pn-atalho) > .projeto-titulo { min-width: 0; }  /* senão as ações descem uma linha */
+  .pn-atalho > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 .pn-atalho[aria-pressed="true"] { border-color: var(--tema-linha-forte); background: var(--tema-hover); }
 @container painel (max-width: 370px) { .pn-cab { gap: 1px; padding: 0 4px; } .pn-onde { margin: 0 2px 0 0; } .pn-onde button { width: 23px; } .pn-bt { width: 26px; } .pn-alca { width: 16px; } }
 
@@ -110,6 +119,7 @@
 .ap .ap-cab button { cursor: inherit; }
 .ap .ap-sec { display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 0 8px; color: var(--tema-texto-2); font-size: 13px; font-weight: 500 !important; line-height: 1.4; }
 .ap .ap-sec > button { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; min-height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: 9px; }
+.ap .ap-sec small { font-size: 13px; line-height: inherit; }
 .ap-sec .ap-seta { margin-left: auto; }
 .ap .ap-puxa { position: absolute; z-index: 1; top: 50%; left: -10px; display: inline-flex; align-items: center; width: 24px; height: 30px; padding-left: 1px; border-radius: 6px; color: var(--tema-texto-2); opacity: 0; transform: translateY(-50%); }
 .ap-puxa svg { width: 14px; height: 14px; }

@@ -39,6 +39,10 @@ AGENTES = """(() => {
         frente(98, "+Pintura", "laranja", pessoa(98, true, 1), [pessoa(11, true, 7, { area: "desenhista" })]),
         frente(56, "+Jardim", "verde", pessoa(56, false, 25)), frente(59, "+Telhado", "roxo", pessoa(59, false, 12)), frente(60, "+Garagem", "cinza", pessoa(60, false, 4320))] } };
 })()"""
+# O trilho de colunas do Quadro, embaixo, com 34 px de altura. Como o de verdade, volta a cada desenho do Quadro.
+TRILHO = """(() => { const no = document.createElement('nav'), casa = document.querySelector('.conteudo'); no.className = 'borda-aviso';
+  no.style.cssText = 'position: fixed; left: 248px; right: 0; bottom: 8px; height: 34px';
+  const por = () => { if (!no.isConnected) casa.append(no); }; new MutationObserver(por).observe(casa, { childList: true }); por(); })()"""
 CAIXA = "(() => { const r = document.getElementById('pn-%s').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })()"
 
 
@@ -58,8 +62,7 @@ class PaineisTest(unittest.TestCase):
         self.web.tamanho(1440)
         self.web.abrir(self.base.url)
         self.web.ver("Trocar a vitrine")
-        if self._testMethodName != "test_desligado_a_pagina_fica_como_era":
-            self.web.js("setPref('paineis', 'sim')")
+        if self._testMethodName not in ("test_desligado_a_pagina_fica_como_era", "test_aparece_por_padrao_com_o_painel_fechado"):
             self.recarregar()
             self.web.clicar(".pn-atalho")
             self.web.ver("Obra", "#pn-agentes")
@@ -72,10 +75,12 @@ class PaineisTest(unittest.TestCase):
         else:
             self.assertEqual(self.web.erros, [], "o navegador registrou erros")
 
-    def recarregar(self):
+    def recarregar(self, agentes=True):
         self.web.abrir("about:blank")
         self.web.abrir(self.base.url)
         self.web.ver("Trocar a vitrine")
+        if not agentes:
+            return
         self.web.js(AGENTES)
         self.web.js("Paineis.mesa.lista().forEach(({ id, visivel }) => { if (visivel) { Paineis.mesa.fechar(id); Paineis.mesa.abrir(id); } })")
 
@@ -102,7 +107,15 @@ class PaineisTest(unittest.TestCase):
         self.web.js("""Paineis.mesa.painel({ id: "outro", nome: "Outro", montar(no) { no.append(no.ownerDocument.createElement("textarea")); } })""")
 
     # Moldura
+    def test_aparece_por_padrao_com_o_painel_fechado(self):
+        self.assertEqual(self.web.js("[localStorage['yabook.paineis'] ?? null, document.querySelectorAll('.pn-atalho').length, Paineis.mesa.lista().filter((item) => item.visivel).length]"), [None, 1, 0])
+        self.assertEqual(self.web.js("performance.getEntriesByType('resource').filter((item) => item.name.includes('tela-agentes')).length"), 0)
+        self.web.clicar(".pn-atalho")
+        self.assertEqual(self.web.js("document.getElementById('pn-agentes').dataset.onde"), "livre")
+
     def test_desligado_a_pagina_fica_como_era(self):
+        self.web.js("setPref('paineis', 'nao')")
+        self.recarregar(agentes=False)
         self.assertEqual(self.web.js("[document.querySelectorAll('[class^=\"pn\"], [class*=\" pn-\"]').length, localStorage['yabook.mesa'] ?? null, document.documentElement.style.length]"), [0, None, 0])
         self.web.tecla("\\")
         self.assertEqual(self.web.js("performance.getEntriesByType('resource').filter((item) => item.name.includes('tela-agentes')).length"), 0)
@@ -111,6 +124,169 @@ class PaineisTest(unittest.TestCase):
         for escolha, botoes in (("nao", 0), ("sim", 1)):
             self.web.chamar("Page.navigate", url=self.base.url + "?paineis=" + escolha + "#quadro")
             self.web.esperar("document.readyState === 'complete' && !location.search && window.Paineis && document.querySelector('.card') && document.querySelectorAll('.pn-atalho').length === %d" % botoes, "os painéis em " + escolha)
+
+    def test_nasce_livre_sem_cobrir_botao_nenhum_das_barras(self):
+        for largura, altura in ((1920, 1080), (1366, 630)):
+            with self.subTest(largura=largura):
+                self.web.tamanho(largura, altura)
+                self.web.js("localStorage.removeItem('yabook.mesa')")
+                self.recarregar()
+                self.web.js("document.getElementById('limpar-filtros').hidden = false")
+                self.web.clicar(".pn-atalho")
+                x, y, l, a = self.caixa()
+                self.assertEqual((self.guardado()["modo"], l), ("livre", 400))
+                self.assertLessEqual(y + a, altura)
+                cobertos = self.web.js("""[...document.querySelectorAll('.projeto button, .barra-filtro :is(button, input, select)')].filter((no) => { const r = no.getBoundingClientRect(); return r.width && r.bottom > %d && r.right > %d; }).map((no) => no.id || no.innerText)""" % (y, x))
+                self.assertEqual(cobertos, [])
+                self.assertTrue(self.web.js("document.getElementById('edicao').getBoundingClientRect().width > 0"))
+
+    def test_lugar_e_altura_iniciais_param_acima_do_trilho_de_colunas(self):
+        fundo = "document.getElementById('pn-agentes').getBoundingClientRect().bottom"
+        trilho = "document.querySelectorAll('.borda-aviso').forEach((n) => { n.hidden = %s; n.style.display = %s; })"
+        self.web.tamanho(1366, 630)
+        self.web.js("localStorage.removeItem('yabook.mesa')")
+        self.recarregar()
+        self.web.clicar(".pn-atalho")
+        self.web.esperar("Math.abs(%s - 580) <= 1" % fundo, "a altura acima do trilho do Quadro")
+        self.web.js(trilho % ("true", "'none'"))
+        self.web.esperar("Math.abs(%s - 622) <= 1" % fundo, "a altura sem o trilho")
+        self.web.js(trilho % ("false", "''"))
+        self.web.esperar("Math.abs(%s - 580) <= 1" % fundo, "a altura com o trilho de volta")
+
+    def test_painel_levado_para_cima_do_trilho_fica_onde_a_pessoa_deixou(self):
+        self.web.tamanho(1366, 630)
+        self.web.js("localStorage.removeItem('yabook.mesa')")
+        self.recarregar()
+        self.web.js(TRILHO)
+        self.web.clicar(".pn-atalho")
+        self.web.esperar("Math.abs(document.getElementById('pn-agentes').getBoundingClientRect().bottom - 580) <= 1", "acima do trilho")
+        x, y, l, a = self.caixa()
+        self.puxar((x + 160, y + 20), (x + 160, y + 60))
+        depois = self.caixa()
+        self.assertGreater(depois[1] + depois[3], 588)
+        self.web.js("Paineis.mesa.aplicar(false)")
+        self.assertEqual(self.caixa(), depois)
+
+    def test_abrir_com_o_mouse_poe_o_foco_no_painel_e_esc_fecha(self):
+        self.web.clicar("#pn-agentes [data-fechar]")
+        self.web.clicar(".pn-atalho")
+        self.assertTrue(self.web.js("document.getElementById('pn-agentes').contains(document.activeElement)"))
+        x, y, *_ = self.caixa()
+        self.web.clicar_em(x + 60, y + 20)  # o clique no que não é botão também deixa o foco no painel
+        self.assertTrue(self.web.js("document.getElementById('pn-agentes').contains(document.activeElement)"))
+        self.web.tecla("Escape")
+        self.assertEqual(self.web.js("[document.getElementById('pn-agentes').hidden, document.activeElement.classList.contains('pn-atalho')]"), [True, True])
+
+    def test_atalhos_mostram_as_teclas_dos_paineis(self):
+        self.web.js("showShortcuts()")
+        self.web.ver("Fechar os painéis abertos ou trazê-los de volta", "#painel .atalhos")
+        self.web.ver("F6", "#painel .atalhos")
+
+    def test_barra_invertida_nao_age_com_algo_aberto_por_cima(self):
+        visivel = "!document.getElementById('pn-agentes').hidden"
+        self.web.js("showShortcuts()")
+        self.web.tecla("\\")
+        self.assertTrue(self.web.js(visivel))
+        self.web.js("closePanel()")
+        self.web.esperar("document.getElementById('painel').hidden", "o painel lateral sair")
+        self.web.js("document.body.append(Object.assign(document.createElement('dialog'), { id: 'teste-dialogo' })); document.getElementById('teste-dialogo').showModal()")
+        self.web.tecla("\\")
+        self.assertTrue(self.web.js(visivel))
+        self.web.js("document.getElementById('teste-dialogo').remove()")
+        self.web.tecla("\\")
+        self.assertFalse(self.web.js(visivel))
+
+    def test_menus_e_avisos_do_quadro_ficam_acima_do_painel(self):
+        self.web.tamanho(1366, 630)
+        self.web.js("(() => { const mesa = JSON.parse(localStorage['yabook.mesa']); Object.assign(mesa.p.agentes, { x: 250, y: 130, l: 1100, a: 490 }); localStorage['yabook.mesa'] = JSON.stringify(mesa); })()")
+        self.recarregar()
+        # De cada controle à vista em `sel`, quem está de fato por cima no meio dele: o painel não pode ser.
+        tapados = """((sel) => { const nos = [...document.querySelectorAll(sel + ' :is(button, select, input, summary)')].filter((no) => no.checkVisibility() && no.getBoundingClientRect().width);
+          const meio = (no) => { const r = no.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); };
+          return [nos.length > 0, nos.filter((no) => meio(no)?.closest('.pn')).length]; })('%s')"""
+        self.web.clicar("#alternar-filtros")
+        self.assertEqual(self.web.js(tapados % "#opcoes"), [True, 0])
+        self.web.js("document.querySelector('.quadro-ocultas').open = true")
+        self.assertEqual(self.web.js(tapados % ".quadro-ocultas-opcoes"), [True, 0])
+        self.web.js("document.querySelector('.quadro-ocultas').open = false")
+        self.web.tecla("Escape")
+        # Sobre as colunas quem manda é o painel, inclusive sobre os atalhos de coluna.
+        self.assertTrue(self.web.js("Boolean(document.elementFromPoint(400, 400).closest('#pn-agentes'))"))
+        camada = "Number(getComputedStyle(document.querySelector('%s')).zIndex)"
+        self.assertTrue(self.web.js("(() => { const r = document.querySelector('.borda-aviso').getBoundingClientRect();"
+                                    " return Boolean(document.elementFromPoint(400, r.top + 4).closest('#pn-agentes')); })()"), "o painel cobre o trilho")
+        self.assertTrue(self.web.js("%s > %s" % (camada % "#painel", camada % ".pn-andar")))
+
+    def test_f6_nao_age_ao_digitar_nem_com_algo_por_cima(self):
+        foco = "document.activeElement.id"
+        self.web.js("document.getElementById('filtro').focus()")
+        self.web.tecla("F6")
+        self.assertEqual(self.web.js(foco), "filtro")
+        self.web.js("showShortcuts()")
+        self.web.esperar("document.getElementById('painel').contains(document.activeElement)", "o foco no painel lateral")
+        self.web.tecla("F6")
+        self.assertTrue(self.web.js("document.getElementById('painel').contains(document.activeElement)"))
+        self.web.js("closePanel()")
+        self.web.esperar("document.getElementById('painel').hidden", "o painel lateral sair")
+        self.web.js("document.activeElement.blur()")
+        self.web.tecla("F6")
+        self.assertTrue(self.web.js("document.getElementById('pn-agentes').contains(document.activeElement)"))
+
+    def test_menu_do_card_aberto_segura_a_barra_invertida(self):
+        self.web.tamanho(1366, 630)
+        self.recarregar()
+        visivel = "!document.getElementById('pn-agentes').hidden"
+        # O código fica no canto do card, onde o painel aberto pode estar por cima: o clique direito vai direto nele.
+        self.web.js("document.querySelector('.card button.card-codigo').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 300 }))")
+        self.web.esperar("document.querySelector('#menu-codigo-tarefa:popover-open')", "o menu do card")
+        self.web.tecla("\\")
+        self.assertTrue(self.web.js(visivel))
+        self.web.tecla("Escape")
+        self.web.esperar("!document.querySelector(':popover-open')", "o menu fechar")
+        self.assertTrue(self.web.js(visivel))
+        self.web.js("document.activeElement.blur()")
+        self.web.tecla("\\")
+        self.assertFalse(self.web.js(visivel))
+
+    def test_reabrir_depois_de_falhas_recomeca_a_espera(self):
+        self.web.js("""(() => {
+          window.pedidos = 0;
+          retries["/api/tela-agentes"] = { wait: 1000 };
+          window.screenRead = async () => { window.pedidos++; };  // continua faltando: a espera dobra a cada volta
+          document.dispatchEvent(new Event("visibilitychange"));
+        })()""")
+        self.web.esperar("window.pedidos === 2", "a segunda volta, com a próxima em 8 s", 9)
+        self.web.clicar("#pn-agentes [data-fechar]")
+        self.web.clicar(".pn-atalho")
+        self.web.esperar("window.pedidos === 3", "o pedido 2 s depois de reabrir", 4)
+
+    def test_em_tela_estreita_o_botao_vira_icone_e_nao_empurra_o_sino(self):
+        self.web.tamanho(375, 700)
+        self.web.js("document.getElementById('sino').hidden = false")
+        alto = "document.getElementById('sino').getBoundingClientRect().top"
+        com = self.web.js(alto)
+        botao, nome = self.web.js("['.pn-atalho', '.pn-atalho > span'].map((sel) => document.querySelector(sel).getBoundingClientRect().width)")
+        self.assertLessEqual(botao, 40)
+        self.assertLessEqual(nome, 1)  # some da vista, não do leitor de tela
+        arvore = self.web.chamar("Accessibility.getFullAXTree")["nodes"]
+        self.assertIn(("button", "Agentes"), [(no.get("role", {}).get("value"), no.get("name", {}).get("value")) for no in arvore])
+        self.web.js("document.querySelector('.pn-atalho').style.display = 'none'")
+        self.assertEqual(self.web.js(alto), com)
+        self.web.js("document.querySelector('.pn-atalho').style.display = ''")
+        self.web.tamanho(1366, 630)
+        self.assertGreater(self.web.js("document.querySelector('.pn-atalho').getBoundingClientRect().width"), 80)
+
+    def test_puxar_a_borda_alem_do_maximo_nao_empurra_o_painel(self):
+        self.web.tamanho(1920)
+        self.web.js("(() => { const mesa = JSON.parse(localStorage['yabook.mesa']); Object.assign(mesa.p.agentes, { l: 1100, x: 700, y: 80 }); localStorage['yabook.mesa'] = JSON.stringify(mesa); })()")
+        self.recarregar()
+        self.puxar((700, 400), (400, 400))
+        x, _, l, _ = self.caixa()
+        self.assertEqual((x, l), (600, 1200))
+        self.web.js("(() => { const mesa = JSON.parse(localStorage['yabook.mesa']); Object.assign(mesa.p.agentes, { l: 1100, x: 300 }); localStorage['yabook.mesa'] = JSON.stringify(mesa); })()")
+        self.recarregar()
+        self.puxar((1400, 400), (1700, 400))
+        self.assertEqual((self.caixa()[0], self.guardado()["l"]), (300, 1200))
 
     def test_abre_livre_e_fixo_o_quadro_cede_o_lugar(self):
         self.assertEqual(self.caixa()[2:], [400, 640])
@@ -262,6 +438,44 @@ class PaineisTest(unittest.TestCase):
         self.web.clicar(".pn-atalho")
         self.assertEqual(self.web.js("[document.querySelector('.ap-busca input').value, document.querySelector('.ap-busca').hidden, document.querySelectorAll('.ap-co').length]"), ["pint", False, 1])
 
+    def test_fila_sem_dono_aberta_continua_a_mesma_quando_a_ordem_muda(self):
+        self.web.clicar(".ap-co button", "Obra")
+        self.web.clicar(".ap-membro button", "Ideias")
+        self.web.js("app.equipe.dados.coordenadores[0].filas_livres.reverse(); document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.esperar("[...document.querySelectorAll('.ap-membro')].filter((item) => /Ideias|Depois/.test(item.innerText))[0].innerText.includes('Ideias')", "a ordem mudar")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-membro.aberto')].map((item) => item.innerText.split('\\n')[0].trim())"), ["Ideias"])
+
+    def test_leitura_velha_e_refeita_em_dois_segundos(self):
+        """O servidor manda o guardado com `atualizando`: só o que falta é pedido de novo, sem esperar os 45 segundos."""
+        self.web.js("""(() => {
+          const nova = [{ chave: "q9", frente: "+Garagem", agente: "$60@casa", texto: "Posso fechar?", pergunta: "Posso fechar?", em: new Date().toISOString(), mais: 0 }];
+          window.pedidos = [];
+          window.chatRequest = async (caminho) => { window.pedidos.push(caminho); return window.pedidos.length === 1 ? { esperas: [], atualizando: true } : { esperas: nova }; };
+          const nunca = new Promise(() => {});  // as conversas demoram: não podem segurar o resto
+          window.loadTeam = () => Object.assign(app.equipe, { primeira: screenRead("/api/tela-agentes/esperas", (lido) => { app.equipe.esperas = lido.esperas; }), tudo: nunca });
+          document.dispatchEvent(new Event("visibilitychange"));
+        })()""")
+        self.web.esperar("document.querySelector('#pn-agentes').innerText.includes('Posso fechar?')", "a pergunta nova", 4)
+        self.assertEqual(self.web.js("window.pedidos"), ["/api/tela-agentes/esperas"] * 2)
+
+    def test_fechado_nao_pede_nada(self):
+        """Fechar com a leitura no meio, ou com a próxima já marcada, para os pedidos; voltar para a aba também não pede."""
+        self.web.js("""(() => {
+          window.leituras = 0;
+          retries["/api/tela-agentes"] = { wait: 1000 };
+          window.screenRead = async () => { window.leituras++; };
+          window.loadTeam = () => { window.leituras++; return Object.assign(app.equipe, { primeira: new Promise((fim) => { window.chegou = fim; }) }); };
+          document.dispatchEvent(new Event("visibilitychange"));
+        })()""")
+        self.web.clicar("#pn-agentes [data-fechar]")
+        self.web.js("window.chegou(); document.dispatchEvent(new Event('visibilitychange'))")
+        parado = "new Promise((fim) => setTimeout(() => fim(window.leituras), 2600))"
+        self.assertEqual(self.web.js(parado), 1)
+        self.web.clicar(".pn-atalho")
+        self.web.js("window.chegou()")
+        self.web.clicar("#pn-agentes [data-fechar]")  # a próxima estava marcada para daqui a 2 s
+        self.assertEqual(self.web.js(parado), 2)
+
     def test_o_foco_fica_onde_estava_quando_os_dados_mudam(self):
         self.web.js("document.querySelector('[data-foco=af98]').focus(); app.equipe.dados.coordenadores[1].agente.turno = null; app.equipe.dados.coordenadores[1].desenvolvedores = []; document.dispatchEvent(new Event('visibilitychange'))")
         self.web.ver("Pintura", "#pn-agentes .ap-parados")  # parou: a linha mudou de seção
@@ -287,6 +501,21 @@ class PaineisTest(unittest.TestCase):
         self.web.ver("sem leitura", ".ap-uso")
         self.web.js("app.equipe.uso = { contas: [] }; document.dispatchEvent(new Event('visibilitychange'))")
         self.web.esperar("getComputedStyle(document.querySelector('.ap-uso')).display === 'none'", "o rodapé sumir")
+
+    def test_rodape_fechado_cabe_em_uma_linha_por_conta(self):
+        alturas = "[...document.querySelectorAll('.ap-dono')].map((item) => item.getClientRects().length && item.offsetHeight)"
+        self.web.js("app.equipe.uso.contas[0].leitura = null; app.equipe.uso.contas[0].curta = { usado: 10, renova: new Date(Date.now() + 3600000).toISOString(), lido: new Date().toISOString() }; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.esperar("[...document.querySelectorAll('.ap-janela')].some((item) => item.dataset.dica.includes('sem leitura nova'))", "a dica da leitura velha")
+        self.assertNotIn("sem leitura nova", self.web.texto(".ap-uso"))
+        self.assertLess(max(self.web.js(alturas)), 20)
+        self.web.clicar(".ap-contas")
+        self.web.ver("sem leitura nova", ".ap-uso")
+
+    def test_a_contagem_fica_na_linha_do_titulo(self):
+        self.assertEqual(self.web.js("""[...document.querySelectorAll('#pn-agentes .ap-sec small')].map((item) => {
+          const base = (no) => { const faixa = document.createRange(); faixa.selectNodeContents(no); return faixa.getBoundingClientRect().bottom; };
+          return Math.abs(base(item) - base(item.previousSibling)) < 0.3;
+        })"""), [True] * 5)
 
     def test_trocar_com_mouse_e_teclado(self):
         self.web.clicar(".ap-co button", "Obra")

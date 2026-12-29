@@ -293,6 +293,46 @@ class TelasTest(unittest.TestCase):
             self.assertGreater(vistos, 8, "o Tab anda pelos cards")
             self.assertEqual(fora, [], "largura %d" % largura)
 
+    def test_o_foco_devolvido_pelo_codigo_nao_rola_o_quadro_nem_a_coluna(self):
+        self.web.tamanho(900, 340)
+        posicao = """(() => { const q = document.querySelector('.quadro'), c = document.querySelector('.coluna[data-coluna="%s"] .itens');
+            return [q.scrollLeft, c.scrollTop]; })()"""
+        lista = "[...document.querySelectorAll('.coluna .itens')].find((n) => n.scrollHeight > n.clientHeight + 40 && n.querySelector('.card'))"
+        self.web.esperar(lista, "uma coluna rolável")
+        self.esperar_quadro_parado()
+        coluna = self.web.js(lista + ".closest('.coluna').dataset.coluna")
+        ficar_longe = """(() => { const q = document.querySelector('.quadro'), c = document.querySelector('.coluna[data-coluna="%s"] .itens');
+            c.scrollTop = 1e6; q.scrollLeft = 600; })()""" % coluna
+        self.web.js("document.querySelector('.coluna[data-coluna=\"%s\"] .card').click()" % coluna)
+        self.web.esperar("document.querySelector('#painel:not([hidden])')", "o card aberto")
+        self.web.tecla("Escape")
+        self.web.js(ficar_longe)
+        antes = self.web.js(posicao % coluna)
+        self.assertGreater(antes[0], 100)
+        self.web.js("document.querySelector('.coluna[data-coluna=\"%s\"] .card').focus({ preventScroll: true })" % coluna)
+        self.agente_grava()
+        self.assertEqual(self.web.js(posicao % coluna), antes, "a atualização")
+        self.web.js("document.activeElement.blur(); document.querySelector('.coluna[data-coluna=\"%s\"] .card').focus({ preventScroll: true })" % coluna)
+        self.web.tecla("Escape")
+        time.sleep(0.2)
+        self.assertEqual(self.web.js(posicao % coluna), antes, "o foco devolvido depois do Esc")
+
+    def test_shift_tab_tambem_tira_o_card_do_esmaecido(self):
+        self.web.tamanho(375, 700)
+        self.web.js("document.querySelector('.quadro').scrollLeft = 1e6; [...document.querySelectorAll('.quadro .card')].at(-1).focus({ preventScroll: true })")
+        vistos = 0
+        for _ in range(30):
+            self.web.tecla("Tab", shift=True)
+            time.sleep(0.05)
+            fora = self.web.js("""(() => { const q = document.querySelector('.quadro'), card = document.activeElement.closest('.card');
+                if (!card || !q.contains(card)) return null;
+                const c = card.getBoundingClientRect(), b = q.getBoundingClientRect();
+                return c.width + 112 <= b.width && (c.left < b.left + parseFloat(q.style.getPropertyValue('--esm-e')) - 1
+                  || c.right > b.right - parseFloat(q.style.getPropertyValue('--esm-d')) + 1); })()""")
+            vistos += fora is not None
+            self.assertNotEqual(fora, True)
+        self.assertGreater(vistos, 3)
+
     def test_a_coluna_rolada_ate_o_fim_nao_sobe_na_atualizacao(self):
         self.web.tamanho(900, 340)
         lista = "[...document.querySelectorAll('.coluna .itens')].find((n) => n.scrollHeight > n.clientHeight + 20)"
@@ -389,6 +429,7 @@ class TelasTest(unittest.TestCase):
 
     def test_card_sobre_coluna_longa_perto_da_beira_rola_o_quadro(self):
         self.web.tamanho(900, 480)
+        self.esperar_quadro_parado()  # uma releitura por trás troca o Quadro e o botão
         self.web.clicar("#edicao button", "Editar")
         self.web.esperar("document.querySelector('.card[draggable]')", "o modo Editar")
         x, y = self.web._ponto(".card .card-titulo", "Corrigir o caixa")
@@ -512,12 +553,15 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(*self.ROTINAS)
         self.web.ver(self.NOVA)
 
-    def test_dois_cliques_na_aba_enquanto_carrega_mostram_o_dado_novo(self):
-        self.atrasar("/api/rotinas", 1.5)
+    def test_dois_cliques_na_aba_durante_a_releitura_mostram_o_dado_novo(self):
         self.ir("Semana")
-        self.web.clicar(*self.ROTINAS)
-        self.web.esperar(self.CARREGANDO, "o Carregando")
+        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
+        self.esperar_leitura_por_tras()
+        self.atrasar("/api/rotinas", 1.5)
+        antes = self.web.js("app.estado.revisao")
         self.decidir_por_fora()
+        self.web.esperar("app.estado.revisao !== %r" % antes, "o estado novo chegar")
+        self.web.clicar(*self.ROTINAS)
         self.web.clicar(*self.ROTINAS)
         self.web.ver(self.NOVA)
 
