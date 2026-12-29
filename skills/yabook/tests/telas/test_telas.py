@@ -109,30 +109,6 @@ class TelasTest(unittest.TestCase):
         self.web.tecla("Escape")
         self.web.esperar(FECHADO, "o card fechar")
 
-    def test_prioridade_herdada_nao_tem_tracejado_e_alinha_com_a_normal(self):
-        """Cada prioridade nos dois cards, normal e herdada, com o desenho de verdade da página."""
-        medidas = self.web.js("""(() => { const base = app.estado.tarefas.find((t) => t.id === %r), vistos = {};
-            for (const enxuto of [true, false]) for (const n of [1, 2, 3, 4, 5]) vistos[(enxuto ? "enxuto" : "completo") + n] = [false, true].map((herdada) => {
-              const no = card({ ...base, prioridade: herdada ? null : n, prioridade_regra: herdada ? { valor: n, motivo: "herdada do épico" } : null }, { enxuto });
-              document.querySelector(".coluna .itens").append(no);
-              const selo = no.querySelector(".card-prioridade"), e = getComputedStyle(selo);
-              const visto = { alto: selo.offsetHeight, largo: selo.getBoundingClientRect().width, borda: e.borderTopWidth === "0px" ? "none" : e.borderTopStyle, contorno: e.outlineStyle, fundo: e.backgroundColor, sombra: e.boxShadow, cor: e.color, espaco: e.paddingLeft, dica: selo.title };
-              no.remove(); return visto; });
-            return vistos; })()""" % self.base.id["caixa"])
-        self.assertEqual(len(medidas), 10)
-        for caso, (normal, herdada) in medidas.items():
-            with self.subTest(caso):
-                self.assertIn("pela regra: herdada do épico", herdada.pop("dica"))
-                normal.pop("dica")
-                self.assertEqual((normal["alto"], normal["largo"]), (herdada["alto"], herdada["largo"]))
-                self.assertNotIn("dashed", (herdada["borda"], herdada["contorno"]))
-                if caso[-1] in "12":
-                    self.assertTrue(herdada["contorno"] == "solid" or herdada["sombra"].endswith("0px 0px 0px 1px inset"), herdada)
-                    self.assertEqual(herdada["fundo"], "rgba(0, 0, 0, 0)")
-                    self.assertNotEqual(normal["fundo"], herdada["fundo"])
-                else:
-                    self.assertEqual(normal, herdada)
-
     def test_teclado_abre_o_card_e_devolve_o_foco(self):
         foco = "document.activeElement.dataset.id"
         self.web.js("document.querySelector('.card[data-id=%s]').focus()" % self.base.id["caixa"])
@@ -419,6 +395,30 @@ class TelasTest(unittest.TestCase):
         self.assertTrue(self.web.js("""(() => { const c = document.querySelector('.card[data-id=%s]');
             const nome = c.querySelector('.frente-nome'), plano = c.querySelector('.plano-nome');
             return nome.scrollWidth <= nome.clientWidth && plano.scrollWidth > plano.clientWidth; })()""" % self.base.id["caixa"]))
+
+    def test_prioridade_herdada_nao_tem_tracejado_e_alinha_com_a_normal(self):
+        """Cada prioridade nos dois cards, normal e herdada, com o desenho de verdade da página."""
+        medidas = self.web.js("""(() => { const base = app.estado.tarefas.find((t) => t.id === %r), vistos = {};
+            for (const enxuto of [true, false]) for (const n of [1, 2, 3, 4, 5]) vistos[(enxuto ? "enxuto" : "completo") + n] = [false, true].map((herdada) => {
+              const no = card({ ...base, prioridade: herdada ? null : n, prioridade_regra: herdada ? { valor: n, motivo: "herdada do épico" } : null }, { enxuto });
+              document.querySelector(".coluna .itens").append(no);
+              const selo = no.querySelector(".card-prioridade"), e = getComputedStyle(selo);
+              const visto = { alto: selo.offsetHeight, largo: selo.getBoundingClientRect().width, borda: e.borderTopWidth === "0px" ? "none" : e.borderTopStyle, contorno: e.outlineStyle, fundo: e.backgroundColor, sombra: e.boxShadow, cor: e.color, espaco: e.paddingLeft, dica: selo.title };
+              no.remove(); return visto; });
+            return vistos; })()""" % self.base.id["caixa"])
+        self.assertEqual(len(medidas), 10)
+        for caso, (normal, herdada) in medidas.items():
+            with self.subTest(caso):
+                self.assertIn("pela regra: herdada do épico", herdada.pop("dica"))
+                normal.pop("dica")
+                self.assertEqual((normal["alto"], normal["largo"]), (herdada["alto"], herdada["largo"]))
+                self.assertNotIn("dashed", (herdada["borda"], herdada["contorno"]))
+                if caso[-1] in "12":
+                    self.assertTrue(herdada["contorno"] == "solid" or herdada["sombra"].endswith("0px 0px 0px 1px inset"), herdada)
+                    self.assertEqual(herdada["fundo"], "rgba(0, 0, 0, 0)")
+                    self.assertNotEqual(normal["fundo"], herdada["fundo"])
+                else:
+                    self.assertEqual(normal, herdada)
 
     def test_card_confidencial_bloqueado_nao_mostra_o_nome_do_plano(self):
         self.dar_dono_e_issue()
