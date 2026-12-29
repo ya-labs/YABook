@@ -458,9 +458,10 @@ class Tasks:
             dict(id=epic["id"], numero=epic.get("numero"), titulo=epic["titulo"], **status)
             for epic, status in epic_context.audit(index, roles, day, epic_context.days_limit(self.cfg))
         ]
+        story_parents = {d.get("pai") for d in index.values() if d.get("nivel") == "historia"}  # uma volta só, e não uma por história
         result["historias_candidatas_a_epico"] = [
-            self.brief(task, index) for task in tasks if task["data"].get("nivel") == "historia"
-            and any(d.get("pai") == task["data"]["id"] and d.get("nivel") == "historia" for d in index.values())
+            self.brief(task, index) for task in tasks
+            if task["data"].get("nivel") == "historia" and task["data"]["id"] in story_parents
         ]
         if duplicates:  # compara textos aos pares: caro para quem não usa
             result["possiveis_duplicatas"] = self.suspected_duplicates(tasks, roles)
@@ -524,6 +525,16 @@ class Tasks:
             revision = self.store.save(data, body)
         self._event("criar", tarefa=identifier, tipo=tipo, coluna=column)
         return dict(id=identifier, revision=revision, coluna=column)
+
+    def moved(self, old, column, **fields):
+        """Registra a troca de coluna do card já gravado; `old` são os dados de antes. False quando a coluna não mudou."""
+        before, roles = old.get("coluna"), self.roles()
+        if before == column:
+            return False
+        if roles.get(before) == "concluido" and roles.get(column) == "arquivado":
+            fields["motivo_conclusao"] = old.get("motivo_conclusao", "entregue")  # some do card arquivado; o histórico guarda
+        self._event("mover", tarefa=old["id"], de=before, para=column, **fields)
+        return True
 
     def _adjustment_column(self, task, data, roles):
         """Entrega com PR que o agente devolve da validação vai para Ajustes (#918); None quando nada muda.
@@ -621,9 +632,7 @@ class Tasks:
                 revision, choice = self.save_start(before, data, body, task["revision"])
             else:
                 revision, choice = self.store.save(data, body, task["revision"]), {}
-            if before != data["coluna"]:
-                self._event("mover", tarefa=identifier, de=before, para=data["coluna"], **choice)
-            elif data.get("ordem") != task["data"].get("ordem"):
+            if not self.moved(task["data"], data["coluna"], **choice) and data.get("ordem") != task["data"].get("ordem"):
                 self._event("reordenar", tarefa=identifier, coluna=data["coluna"], ordem=data.get("ordem"))
             changed = sorted(k for k in set(data) | set(task["data"])
                              if k not in ("coluna", "ordem", "atualizada", "criada") and data.get(k) != task["data"].get(k))

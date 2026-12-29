@@ -77,9 +77,9 @@ class LocalOnlyTest(unittest.TestCase):
         return subprocess.run(["git", "-C", str(root or self.base), *args], env=self.env, capture_output=True, text=True,
                               encoding="utf-8").stdout.strip()
 
-    def cli(self, *args, code=0, **env):
+    def cli(self, *args, code=0, folder=None, **env):
         done = subprocess.run([sys.executable, str(SCRIPTS / "yabook_memory.py"), "--root", str(self.base), *args],
-                              env=dict(self.env, **env), capture_output=True, text=True, encoding="utf-8", cwd=self.project)
+                              env=dict(self.env, **env), capture_output=True, text=True, encoding="utf-8", cwd=folder or self.project)
         self.assertEqual(done.returncode, code, done.stdout + done.stderr)
         return json.loads(done.stdout or done.stderr) if done.stdout or done.stderr else {}
 
