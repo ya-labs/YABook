@@ -271,7 +271,7 @@ class OcultarPaineisTest(unittest.TestCase):
 
     def test_tecla_devolve_o_foco_a_quem_estava(self):
         self.abrir(agentes="livre", decisoes="dir")
-        for alvo in ("#pn-agentes [data-fechar]", "#pn-agentes [data-foco]", ".dc-item .dc-alvo"):
+        for alvo in ("#pn-agentes [data-fechar]", "#pn-agentes .ap-recolher", ".dc-item .dc-alvo"):
             with self.subTest(alvo=alvo):
                 self.web.js("window.alvo = document.querySelector(%s); window.alvo.focus()" % json.dumps(alvo))
                 self.assertTrue(self.web.js("document.activeElement === window.alvo"))
