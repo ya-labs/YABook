@@ -171,9 +171,18 @@ r = roda(sys.executable, memoria, "lembrar", "--titulo", "Porta de ensaio do ser
          "--quando", "ao subir o servidor de ensaio", "--frase", "qual a porta do servidor de ensaio", "--frase", "porta do ensaio",
          "--frase", "subir servidor de ensaio", "--origem", "pessoa")
 confere("memória do YABook grava", r.returncode == 0, r.stderr or r.stdout)
+DUAS = ('Pedido para lembrar ("lembra disso", "anota") vai só para a memória do Claude. O que você aprende no trabalho vai só para a do YABook. '
+        'Não repita o que já está na outra. Se elas se contradisserem, avise a pessoa e não apague nada.')
+# O comando da folha, ao pé da letra, rodado pelo terminal.
+r = roda("bash", "-c", """python3 "%s" lembrar --titulo "Duas memórias: a do Claude e a do YABook" --texto '%s' --quando "Ao gravar ou consultar qualquer memória" --tipo preferencia --sempre --origem pessoa --frase "onde você guarda o que eu peço para lembrar" --frase "qual memória usar" --frase "lembra disso\"""" % (memoria, DUAS))
+print("regra das duas memórias:", (r.stdout + r.stderr).strip()[:400])
+confere("regra das duas memórias gravada", r.returncode == 0, r.stderr or r.stdout)
 antes_commits = commits()
 inicio, chegou, saida, chamadas = conversa()
 confere("regras do YABook chegam uma vez", chegou.count(YABOOK) == 1, chegou.count(YABOOK))
+inteira = json.dumps(DUAS, ensure_ascii=False)[1:-1]
+confere("a regra das duas memórias chega inteira na conversa nova", inteira in chegou or json.dumps(inteira, ensure_ascii=False)[1:-1] in chegou,
+        chegou[max(0, chegou.find("Duas memórias") - 50):][:500])
 confere("regra e memória do vizinho chegam uma vez", chegou.count(REGRA) == 1 and chegou.count(LEMBRANCA) == 1)
 confere("hooks do vizinho rodam igual a antes", chamadas == sozinho and "SessionStart" in chamadas and "git commit" in chamadas, chamadas)
 confere("commit feito com os dois ligados", commits() == antes_commits + 1)
