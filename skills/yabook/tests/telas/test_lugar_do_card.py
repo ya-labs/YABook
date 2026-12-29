@@ -387,6 +387,139 @@ class LugarDoCardTest(unittest.TestCase):
         self.web.js("window.perguntas = 0; window.resposta = false; window.confirm = () => { perguntas += 1; return resposta; }; "
                     "[...document.querySelectorAll('#painel .material-form')].find((no) => no.textContent.includes('Aplicar anotação')).id = 'nota'; document.querySelector('#nota').closest('details').open = true")
 
+    # O Quadro muda o card que está aberto em edição
+    def valor(self, nome):
+        return self.web.js("document.querySelector('#painel [name=%s]').value" % nome)
+
+    def rascunho(self):
+        return self.web.js("app.rascunho.tarefas[%s]?.campos || null" % json.dumps(self.card()))
+
+    def card(self):
+        return self.web.js("app.folha.slice(5)")
+
+    def no_quadro(self, nome, valor):
+        self.web.js("(() => { const campo = document.querySelector('.card[data-id=\"' + app.folha.slice(5) + '\"] .card-prioridade-editar'); campo.value = '%s';"
+                    " campo.dispatchEvent(new Event('change', { bubbles: true })); })()" % valor if nome == "prioridade" else "moveCard(app.folha.slice(5), '%s')" % valor)
+
+    def test_mudanca_no_quadro_aparece_no_formulario_e_digitar_nao_a_desfaz(self):
+        self.editar()
+        coluna = "backlog" if self.valor("coluna") != "backlog" else "pronto"
+        self.no_quadro("prioridade", 4)
+        self.no_quadro("coluna", coluna)
+        self.assertEqual([self.valor("prioridade"), self.valor("coluna")], ["4", coluna])
+        self.web.escrever("#painel [name=proximo_passo]", "Medir a parede ")
+        self.assertEqual(self.valor("proximo_passo"), "Medir a parede ", "o espaço do fim fica enquanto a pessoa digita")
+        self.assertEqual(self.rascunho(), {"prioridade": 4, "coluna": coluna, "proximo_passo": "Medir a parede"})
+        self.no_quadro("prioridade", 2)
+        self.web.escolher("#painel [name=size]", "3")
+        self.assertEqual(self.rascunho(), {"prioridade": 2, "coluna": coluna, "proximo_passo": "Medir a parede", "size": 3})
+        self.web.escolher("#painel [name=prioridade]", "P5 · menos urgente")
+        self.assertEqual(self.web.js("document.querySelector('#painel [name=proximo_passo]').value + app.rascunho.tarefas[app.folha.slice(5)].campos.prioridade"), "Medir a parede 5")
+
+    def test_aplicar_sem_tocar_em_nada_nao_mexe_no_rascunho(self):
+        self.editar()
+        self.no_quadro("prioridade", 4)
+        self.web.clicar("#painel button[type=submit]", "Aplicar ao rascunho")
+        self.assertEqual(self.web.js("Object.values(app.rascunho.tarefas).map((item) => item.campos)"), [{"prioridade": 4}])
+
+    def test_valor_gravado_por_outra_ponta_aparece_so_no_campo_nao_tocado(self):
+        self.editar()
+        id = self.card()
+        self.web.escrever("#painel [name=proximo_passo]", "Texto da pessoa")
+        self.base.tarefas().edit(id, dict(titulo="Título de outra ponta", proximo_passo="Texto de outra ponta", prioridade=5))
+        self.web.esperar("document.querySelector('#painel [name=titulo]').value === 'Título de outra ponta'", "o título novo")
+        self.assertEqual([self.valor("prioridade"), self.valor("proximo_passo")], ["5", "Texto da pessoa"])
+        self.assertEqual(self.rascunho(), {"proximo_passo": "Texto da pessoa"})
+
+    def test_sem_rascunho_o_que_chegou_de_outra_ponta_e_a_base_do_que_se_digita(self):
+        self.editar()
+        id = self.card()
+        self.base.tarefas().edit(id, dict(prioridade=5))
+        self.web.esperar("document.querySelector('#painel [name=prioridade]').value === '5'", "a prioridade nova")
+        self.web.escrever("#painel [name=proximo_passo]", "Medir a parede")
+        self.web.js("document.querySelector('#salvar').click()")
+        self.web.ver("Salvo", "#painel-titulo")
+        gravado = self.base.tarefas().store.get(id)["data"]
+        self.assertEqual((gravado["prioridade"], gravado["proximo_passo"]), (5, "Medir a parede"))
+
+    def test_link_de_outra_ponta_nao_e_apagado_por_um_card_ja_aberto(self):
+        self.editar()
+        self.web.js("app.formulario.detail.base = 'antiga'; draftTask(app.folha.slice(5), { prioridade: 4 }); draftTask(app.folha.slice(5), { links: [] }, {}, 'antiga')")
+        self.assertEqual(self.web.js("app.rascunho.tarefas[app.folha.slice(5)].revision"), "antiga", "salvar tem de acusar o conflito")
+
+    # Salvar
+    def segurar_gravacao(self, resposta):
+        """A gravação só termina quando o teste chama `responder()`."""
+        self.web.js("sendWrite = () => new Promise((certo, errado) => { window.responder = () => { %s; }; })" % resposta)
+        self.web.escrever("#painel [name=proximo_passo]", "Medir a parede")
+        self.web.js("document.querySelector('#salvar').click()")
+        self.web.esperar("window.responder", "a gravação começar")
+
+    def test_campos_ficam_bloqueados_enquanto_salva_e_voltam_com_o_texto_se_falhar(self):
+        falhas = [("errado(new Error('sem rede'))", "Servidor indisponível"),
+                  ("certo({ ok: false, status: 500, json: async () => ({ error: 'Disco cheio' }) })", "Disco cheio"),
+                  ("certo({ ok: false, status: 422, json: async () => ({ error: 'Termo', termos: [] }) })", "Termo confidencial")]
+        for resposta, aviso in falhas:
+            with self.subTest(aviso):
+                self.editar()
+                self.segurar_gravacao(resposta)
+                self.web.js("document.querySelector('#painel [name=titulo]').focus()")
+                self.assertEqual(self.web.js("[document.querySelector('#salvar').textContent.trim(), document.querySelector('#salvar').disabled, document.activeElement.name || '']"), ["Salvando…", True, ""])
+                self.web.chamar("Input.insertText", text="perdido")
+                self.web.js("responder(); delete window.responder")
+                self.web.ver(aviso, "#painel .card-falha")
+                self.assertEqual([self.valor("proximo_passo"), self.valor("titulo")], ["Medir a parede", "Trocar a vitrine"])
+                self.web.escrever("#painel [name=proximo_passo]", "Medir de novo")
+                self.assertEqual(self.rascunho(), {"proximo_passo": "Medir de novo"})
+
+    def test_card_aberto_durante_a_gravacao_tambem_fica_bloqueado(self):
+        self.editar()
+        self.segurar_gravacao("errado(new Error('sem rede'))")
+        self.web.js("reloadCard()")
+        self.web.esperar("document.querySelector('#painel .painel-colunas')?.inert", "o card bloqueado")
+        self.web.js("responder()")
+        self.web.ver("Servidor indisponível", "#painel .card-falha")
+        self.assertFalse(self.web.js("document.querySelector('#painel .painel-colunas').inert"))
+
+    # O que fecha a folha
+    def test_nome_do_filtro_ativo_nao_fecha_a_folha(self):
+        self.carregar()
+        self.web.js("searchBoard('vitrine')")
+        self.da_lista()
+        self.web.js("document.querySelector('.filtro-ativo-rotulo').click()")
+        self.assertEqual(self.web.js("[app.busca || '', %s]" % self.ABERTA), ["", True])
+
+    def test_clique_duplo_no_que_ja_esta_aberto_so_fecha(self):
+        self.carregar()
+        for seletor, abrir in ((".ap-tarefa", self.da_lista), (".ap-titulo", self.detalhes)):
+            with self.subTest(seletor):
+                abrir()
+                x, y = self.web.js("(() => { const r = document.querySelector('#pn-agentes %s').getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; })()" % seletor)
+                for vez in (1, 2):
+                    for tipo in ("mousePressed", "mouseReleased"):
+                        self.web.chamar("Input.dispatchMouseEvent", type=tipo, x=x, y=y, button="left", clickCount=vez)
+                self.fechada("o clique duplo")
+                self.assertFalse(self.web.js(self.ABERTA))
+
+    def test_barra_so_fecha_a_folha_que_cobre_a_busca(self):
+        self.carregar()
+        foco = "document.activeElement.id"
+        cobre = "sheetCovers(document.getElementById('filtro'))"
+        self.da_lista()
+        self.web.js("window.sheetCoversReal = sheetCovers; sheetCovers = () => false")
+        self.web.tecla("/")
+        self.assertEqual(self.web.js("[%s, %s]" % (foco, self.ABERTA)), ["filtro", True])
+        self.editar((900, 800))
+        self.assertTrue(self.web.js(cobre))
+        self.anotar()
+        self.web.js("document.activeElement.blur()")
+        self.web.tecla("/")
+        self.ficou(1, "a pergunta de antes")
+        self.web.js("resposta = true")
+        self.web.tecla("/")
+        self.fechada("fechar para mostrar a busca")
+        self.assertEqual(self.web.js(foco), "filtro")
+
     def anotar(self, texto="Texto pela metade"):
         self.web.escrever("#nota textarea", texto)
 
