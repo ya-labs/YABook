@@ -2355,6 +2355,10 @@ def tasks_record(event, prompt):
 def respond(event, age):
     """Saída do evento e o que fazer depois de entregá-la."""
     name = event.get("hook_event_name")
+    if name == "Stop" and not by_subagent(event):  # o que a resposta mostrou: ler o Git não atrasa nem perde a saída
+        return run(event), [lambda: tasks_capture("shown", state_path(event).stem, host(event), event.get("session_id", ""),
+                                                  event.get("transcript_path", ""), event.get("last_assistant_message", ""),
+                                                  event.get("cwd", ""), event.get("session_title") or "", lock_wait())]
     if name not in ("SessionStart", "UserPromptSubmit"):
         return run(event), []
     left = -age() if age else 0

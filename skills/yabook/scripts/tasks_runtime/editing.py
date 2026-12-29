@@ -90,6 +90,9 @@ def handle(board, path, body):
         answer = decisions.handle(board.store, body)
         board.screens.drop("decisoes")  # a próxima leitura é nova: o guardado ainda mostraria o que ela marcou
         return HTTPStatus.OK, answer
+    if path == "/api/mostras":
+        from . import shown_screen
+        return HTTPStatus.OK, shown_screen.handle(board.store, board.cfg, body)
     if path == "/api/fila":
         from . import work_queue
         return HTTPStatus.OK, work_queue.request(work_queue.folder(board.cfg), body)

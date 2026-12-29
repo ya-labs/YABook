@@ -33,7 +33,7 @@ MAX_NOTE = 280
 INDEX = "docs/indice-da-tela.json"  # opcional: {"paginas": [{"caminho", mais os campos de FIELDS, todos opcionais}]}
 FIELDS = dict(grupo="grupo", resumo="resumo", nome="titulo", tipo="tipo", situacao="situacao", nota="nota", substituido_por="substituido_por")
 AREAS = dict(aprender="Para aprender", desenvolvimento="Projetos", organizacao="Organização")  # pasta com outro nome na tela
-PAST = "passado"  # na busca, vem depois do que vale
+PAST = "passado"  # na busca, vem depois de tudo o que vale
 RECORDS = "registros"  # registro com data guarda o que valia no dia; o ponto em aberto de lá já não conta
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", re.M)
 OPEN = re.compile(r"(?:\d+(?:\.\d+)*[.)]?\s+)?(?:em aberto|falta decidir)\b")
@@ -426,8 +426,7 @@ def search(store, root, query, restricted):
             continue
         score = 10000 if title == phrase else 5000 if title.startswith(phrase) else 3000 if phrase in title else 0
         score += 100 * sum(hits) + 80 * all(close) + 60 * (phrase in text) - 50 * (RECORDS in name.split("/")[:-1]) - len(title) / 10
-        score -= 60 * (_simple(data["situacao"]) == PAST)
-        found.append((-score, -dates[name][1], name, all(hits), close))
+        found.append((_simple(data["situacao"]) == PAST, -score, -dates[name][1], name, all(hits), close))
     found.sort()
 
     def item(name, close):
@@ -435,7 +434,7 @@ def search(store, root, query, restricted):
         return dict(caminho=name, trecho=_excerpt(pages[name]["texto"], away or rules, restricted), perto=not away)
 
     def part(in_title):
-        shown = [(name, close) for _, _, name, hit, close in found if hit == in_title]
+        shown = [(name, close) for _, _, _, name, hit, close in found if hit == in_title]
         return dict(total=len(shown), itens=[item(name, close) for name, close in shown[:SHOWN]])
     return dict(palavras=words, titulo=part(True), texto=part(False))
 
