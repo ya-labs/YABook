@@ -324,6 +324,7 @@ class WindowTest(Base):
             window.switch()
             self.wait(window, lambda: not window.turning)
         self.assertEqual(asked, [True, False])
+        window.alone = dict(ligada=False, pode=True, texto="Só sincroniza quando você pedir.")
         with patch.object(launcher, "switch", side_effect=ValueError("sem agendador")):
             window.switch()
             self.wait(window, lambda: window.refused)
