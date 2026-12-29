@@ -32,3 +32,4 @@ mkdir -p estados; /usr/bin/python3 "$(dirname "$PICO")/estados.py" "$S" estados
 montage estados/*.png -tile 5x -geometry +8+8 -background "#3a3d46" fotos/estados.png
 
 bash "$(dirname "$PICO")/uso.sh"
+HOME=/home/runner bash "$(dirname "$PICO")/instalador.sh"
