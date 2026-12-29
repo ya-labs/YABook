@@ -2480,6 +2480,17 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 @keyframes agt-gira { from { transform: rotate(40deg); } to { transform: rotate(400deg); } }
 :root.dormindo .agt-icone i, .agt-icone[data-fora] i { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .agt-icone :is(.halo, .volta) i { animation: none; transform: rotate(60deg); } }
+/* A cor do ícone, uma regra só para todas as telas: a pastilha tem a mesma claridade em todas as frentes, e a cor dá o tom; o traço
+   fica claro no escuro e escuro no claro. Vale por cima dos fundos de cada lugar (`:root:root` dá o peso). A luz, a volta acesa e o
+   `.aqui` seguem com `--tom`, `--base` e `--tinta`. Navegador sem estas contas fica com as cores de cima. */
+@supports (color: light-dark(red, red)) and (color: oklch(from red l c h)) {
+  .agt-icone[data-cor] { --traco: light-dark(oklch(from var(--cor) min(l, .46) c h), oklch(from var(--cor) clamp(.82, l, .9) c h));
+    --pastilha: light-dark(oklch(from var(--cor) .93 min(calc(c * .4), .05) h), oklch(from var(--cor) .345 min(calc(c * .55), .08) h)); }
+  .agt-icone[data-cor="preto"] { --traco: light-dark(#f2f2f2, #c9c9ce); --pastilha: light-dark(#2a2a2e, #0b0b0d); }  /* com a mesma claridade, viraria a cinza */
+  .agt-icone.neutro { --traco: color-mix(in oklab, var(--tema-texto) 76%, var(--tema-pagina)); --pastilha: color-mix(in oklab, var(--tema-texto) 14%, var(--tema-card)); }
+  :root:root .agt-icone:is([data-cor], .neutro):not(.aqui) { color: var(--traco); background: var(--pastilha); }
+  :root:root .agt-icone.gira:is([data-cor], .neutro):not(.aqui) { --placa: var(--pastilha); background: none; }
+}
 
 /* Topo, sem caixa: Orquestradores e as duas janelas de uso de cada conta. */
 .agt-barra { position: relative; height: 5px; border-radius: 4px; background: var(--tema-linha); overflow: hidden; }
