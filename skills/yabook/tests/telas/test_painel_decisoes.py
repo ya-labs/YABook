@@ -36,7 +36,8 @@ DECISOES = """(() => {
   window.abertos = []; window.pedidos = []; window.copiado = null; window.chega = {}; window.falha = {};
   window.reler = (itens) => { if (itens) window.lidas = itens; app.decisoes = { itens: window.lidas, ...window.queda }; };
   window.loadDecisions = async () => { window.reler(); };
-  window.chatRequest = (caminho, corpo) => new Promise((sim, nao) => { window.pedidos.push([caminho, corpo ?? null]); const chave = decodeURIComponent(caminho.split("/").pop()); window.chega[chave] = (texto, espera_desde) => sim({ chave, texto, espera_desde }); window.falha[chave] = (erro) => nao(new Error(erro)); });
+  const deVerdade = window.chatRequest;  // a chave do aviso (#1230) não é pedido de decisão
+  window.chatRequest = (caminho, corpo) => caminho.startsWith("/api/avisos/") ? deVerdade(caminho, corpo) : new Promise((sim, nao) => { window.pedidos.push([caminho, corpo ?? null]); const chave = decodeURIComponent(caminho.split("/").pop()); window.chega[chave] = (texto, espera_desde) => sim({ chave, texto, espera_desde }); window.falha[chave] = (erro) => nao(new Error(erro)); });
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (texto) => { if (window.semCopia) throw new Error("negado"); window.copiado = texto; } } });
   document.addEventListener("click", (e) => { const link = e.target.closest?.("a[href^='claude:']"); if (link) { e.preventDefault(); window.abertos.push(link.getAttribute("href")); } }, true);
   window.reler();
@@ -266,7 +267,7 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.esperar("document.querySelector('.dc-item[data-chave=\"%s\"]')" % chave, "o cartão")
         return dela, chave, vigia, guardadas
 
-    # O aviso do sistema (#1230). `DECISOES` troca o `chatRequest`; aqui vale o de verdade.
+    # O aviso do sistema (#1230).
     SINOS = "[...document.querySelectorAll('.aviso-decisoes')].map((sino) => sino.getAttribute('aria-pressed') + ' ' + sino.title.split(': ')[1] + ' ' + sino.getAttribute('aria-busy'))"
     LIGADO, DESLIGADO = "true ligado false", "false desligado false"
 
@@ -297,6 +298,13 @@ class PainelDecisoesTest(unittest.TestCase):
         self.sinos(self.LIGADO, self.LIGADO)
         self.assertIs(self.na_config(), True)
         self.assertEqual(self.web.js("document.querySelector('#edicao .aviso-decisoes').getAttribute('aria-label')"), "Notificar decisões novas neste PC")
+
+    def test_sino_ja_comeca_desligado_para_quem_tem_isso_gravado(self):
+        texto = json.dumps(dict(tasks=dict(machine="casa", avisar_decisoes=False)))
+        self.base.config.write_text(texto, encoding="utf-8")
+        self.com_servidor()
+        self.sinos(self.DESLIGADO, self.DESLIGADO)
+        self.assertEqual(self.base.config.read_text(encoding="utf-8"), texto)  # abrir a tela não grava nada
 
     def test_sino_volta_e_diz_o_motivo_se_nao_gravar(self):
         self.com_servidor()
