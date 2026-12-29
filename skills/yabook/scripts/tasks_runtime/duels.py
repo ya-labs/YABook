@@ -129,32 +129,52 @@ def _sentence(score, names):
 
 
 def _gain(score, names):
-    """Quem ganhou e por quanto, para o cartão. Sem vencedor no placar do programa, nunca é vitória."""
+    """Quem ganhou e por quanto. Sem vencedor no placar do programa, nunca é vitória. `medida` é o campo dos lados que deu o
+    destaque: custo, tempo ou aprovadas."""
     if not score or not score.get("lados"):
         return None
     base, other = score["base"], score["des"]
     if score["veredito"] not in ("venceu", "perdeu"):
         same = score["lados"][base]["aprovadas"] == score["lados"][other]["aprovadas"]
         cost = (score["medidas"].get("equivalente_usd") or {}).get("dif")
-        return dict(vencedor=None, contra=names[base], destaque="Empate" if same and not round((cost or 0) * 100) else "Sem diferença clara", tambem=None)
+        return dict(vencedor=None, contra=names[base], destaque="Empate" if same and not round((cost or 0) * 100) else "Sem diferença clara", tambem=None,
+                    medida="aprovadas" if cost is None else "custo")
     won = score["veredito"] == "venceu"
     said, cheaper = [], False
-    for key, less, more in (("equivalente_usd", "mais barato", "mais caro"), ("api_seg", "mais rápido", "mais lento")):
+    for key, field, less, more in (("equivalente_usd", "custo", "mais barato", "mais caro"), ("api_seg", "tempo", "mais rápido", "mais lento")):
         dif = (score["medidas"].get(key) or {}).get("dif")
         if dif is None or not round(dif * 100) or (not won and dif <= -1):
             continue  # com o desafiante a custo zero não há razão a mostrar
         # quanto o vencedor gasta a menos que o outro; a conta do programa é do desafiante sobre a base
         value = dif if won else 1 / (1 + dif) - 1
-        said.append("%s %s" % (_percent(value), less if value < 0 else more))
+        said.append(("%s %s" % (_percent(value), less if value < 0 else more), field, value > 0))
         cheaper = cheaper or (key == "equivalente_usd" and value < 0)
     winner, loser = score["lados"][other if won else base], score["lados"][base if won else other]
     if not cheaper and winner["aprovadas"] > loser["aprovadas"]:  # o destaque é o motivo da vitória, nunca o que ela custou a mais
         headline = "Aprovou mais (%d de %d contra %d de %d)" % (winner["aprovadas"], winner["julgadas"], loser["aprovadas"], loser["julgadas"])
-        rest = said
+        measure, rest = "aprovadas", said
     else:
-        headline, rest = said[0] if said else "aprovou mais", said[1:]
+        said.sort(key=lambda item: item[2])  # o que ele ganhou vem antes do que ele gastou a mais
+        (headline, measure, _), rest = said[0] if said else ("aprovou mais", "aprovadas", False), said[1:]
     return dict(vencedor=names[other if won else base], contra=names[base if won else other],
-                destaque=headline, tambem="e " + " e ".join(rest) if rest else None)
+                destaque=headline, tambem="e " + " e ".join(item[0] for item in rest) if rest else None, medida=measure)
+
+
+def _task_name(root, ref):
+    """O título da tarefa, na primeira linha do pedido dela; sem ele, None: o código não diz nada à pessoa."""
+    project, _, task = ref.partition("/")
+    home = root / "projetos" / project
+    try:
+        with open(home / _json(home / "projeto.json")["tarefas"][task]["issue"], encoding="utf-8") as handle:
+            return re.sub(r"\s*\(#\d+\)$", "", handle.readline().lstrip("\ufeff").lstrip("#").strip()) or None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _effect(data):
+    """O que mudou no YABook com o teste, na frase de quem o fez. O programa grava; aqui só se lê."""
+    text = data.get("efeito")
+    return " ".join(text.split()) or None if isinstance(text, str) else None
 
 
 def _state(data, path, running, reasons, done):
@@ -214,7 +234,8 @@ def _duel(root, path, labels, running, reasons, scored=None):
                 pergunta=data.get("pergunta") or "%s entrega o mesmo que %s, gastando menos?" % (other, base),
                 situacao=state, motivo=reason, criado=data.get("criado"), concluido=data.get("concluido"),
                 tarefas=len(data.get("tarefas") or []), rodadas=data.get("rodadas") or 1, pares=len(pairs), prontos=done,
-                atual=dict(tarefa=current["tarefa"], rodada=current["rodada"]) if state == "rodando" and current else None,
+                atual=dict(tarefa=current["tarefa"], rodada=current["rodada"], nome=_task_name(root, current["tarefa"])) if state == "rodando" and current else None,
+                efeito=_effect(data),
                 lados=[dict(sides[way], custo=(measures.get("equivalente_usd") or {}).get(key), tempo=(measures.get("api_seg") or {}).get(key))
                        for way, key in zip(ways, ("de", "para"))],
                 gasto=round(sum(side["gasto"] for side in sides.values()), 2),
@@ -330,7 +351,7 @@ def overview(cfg=None, wait=True):
             item = _duel(root, path, labels, running, reasons, scored)
             _full[path] = mark, item, missing
         waiting.extend(missing)
-        return dict(item)
+        return dict(item, mudou=_changed(path) // 1_000_000_000)
 
     for root in roots:
         paths = _duels(root)
