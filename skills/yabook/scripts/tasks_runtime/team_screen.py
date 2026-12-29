@@ -6,7 +6,7 @@ de um cargo só existe neste PC, é lido a cada pedido e passa pela mesma confer
 import re
 import unicodedata
 
-from . import agents, agents_screen, participations
+from . import agents, participations
 try:
     from . import fronts, role_sheet, team
 except ImportError:  # plugins separados: sem a parte de Agentes
@@ -100,6 +100,7 @@ def _name(role, names):
 
 def reading(store, cfg):
     """{catalogo: "lido", "ausente" ou "falhou", cargos, pessoas: {agente: {cargo, frente}}}."""
+    from . import agents_screen  # pesada: o servidor só a carrega quando alguém pede uma tela dela
     company = agents_screen.company_of(store, cfg)
     clean = lambda value: agents_screen.clean(company, value)[0]
     try:

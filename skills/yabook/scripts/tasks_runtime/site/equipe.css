@@ -69,7 +69,7 @@
 
 /* Documento do cargo */
 .eq-doc { max-width: 700px; }
-.eq-doc-barra { position: sticky; top: 0; z-index: 2; padding: 0 0 12px; background: linear-gradient(var(--bg-pagina) 80%, transparent); }
+.eq-doc-barra { position: sticky; top: 0; z-index: 2; padding: 0 0 12px; background: var(--bg-pagina); }
 .eq .eq-volta { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px 0 8px; border-radius: 9px; background: var(--tema-sutil); font-size: 14px; }
 .eq .eq-volta:hover { background: var(--tema-hover); }
 .eq-seta { display: inline-grid; flex: none; }
