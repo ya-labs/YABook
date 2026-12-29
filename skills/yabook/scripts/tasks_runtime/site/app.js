@@ -517,7 +517,7 @@ async function loadActivity(redraw = true) {
   }
   const changed = activityKey(conversas) !== activityKey(app.conversas);
   app.conversas = conversas;
-  if (changed && redraw && app.estado && !app.editando) await render();
+  if (changed && redraw && app.estado && !app.editando) await render(true);
 }
 
 async function copyResume(id, button) {
@@ -2215,7 +2215,8 @@ async function loadReminders() {
   const turn = app.lembretesPedido = (app.lembretesPedido || 0) + 1;
   try {
     const data = await api("/api/lembretes");
-    if (turn !== app.lembretesPedido) return;  // a leitura antiga, chegando depois, apagaria a nova
+    if (turn < (app.lembretesLidos || 0)) return;  // a leitura antiga, chegando depois, apagaria a nova
+    app.lembretesLidos = turn;  // só a que deu certo conta: a falha da nova não descarta a antiga
     app.lembretes = data.lembretes || [];
     waitReminder(data.proximo);
   } catch (error) {
@@ -4776,6 +4777,14 @@ function boardSelect(name, label, options) {
 }
 
 let boardEdgeHandle;
+const SCROLL_HOLD = 2000;
+
+// A atualização segurada pelo arrasto do trilho ou pela rolagem do Quadro entra quando os dois terminam.
+function releaseRender() {
+  if (!app.renderHeld || app.draggingTrack || app.boardScrolling) return;
+  app.renderHeld = false;
+  render(true);
+}
 
 // Borda do Quadro: esmaece só o lado em que há mais e, no lugar da barra de rolagem, um trilho mostra todas as
 // colunas, com as visíveis acesas. O que flutuar sobre a borda informa a largura em --cobre-esq e --cobre-dir.
@@ -4789,9 +4798,28 @@ function boardEdge(board) {
     const target = board.getBoundingClientRect().left + covers("esq") + GAP;
     column.node.tabIndex = -1;
     column.node.focus({ preventScroll: true });
-    board.scrollBy({ left: column.node.getBoundingClientRect().left - target,
+    const left = column.node.getBoundingClientRect().left - target;
+    const end = Math.min(board.scrollWidth - board.clientWidth, Math.max(0, board.scrollLeft + left));
+    if (Math.abs(end - board.scrollLeft) >= 1) scrolling();  // já: a atualização pode chegar antes do primeiro passo
+    board.scrollBy({ left,
       behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   };
+  // Trocar o Quadro no meio da rolagem a pararia ali. Vale a do trilho, a do teclado e a da roda do mouse.
+  let settling = 0, limit = 0;
+  const stopped = () => {
+    clearTimeout(settling); clearTimeout(limit);
+    app.boardScrolling = false;
+    releaseRender();
+  };
+  const scrolling = () => {
+    clearTimeout(settling);  // uma rolagem interrompida por outra também avisa que terminou
+    if (app.boardScrolling) return;
+    app.boardScrolling = true;
+    limit = setTimeout(stopped, SCROLL_HOLD);
+  };
+  const ended = () => { clearTimeout(settling); settling = setTimeout(stopped, 50); };
+  board.addEventListener("scroll", scrolling, { passive: true });
+  board.addEventListener("scrollend", ended);
   const columns = [...board.children].map((node) => {
     const name = node.querySelector("header .nome").textContent;
     const count = node.querySelector("header .contador")?.textContent || "";
@@ -4815,7 +4843,7 @@ function boardEdge(board) {
   const release = () => {  // a atualização que chegou durante o arrasto entra agora
     if (!app.draggingTrack) return;
     app.draggingTrack = false;
-    if (app.renderHeld) { app.renderHeld = false; render(true); }
+    releaseRender();
   };
   track.addEventListener("pointerdown", (e) => { if (e.button === 0) { from = e.clientX; dragged = false; } });
   track.addEventListener("pointermove", (e) => {
@@ -4909,6 +4937,10 @@ function boardEdge(board) {
     document.removeEventListener("keydown", tab, true);
     board.removeEventListener("focusin", reveal);
     release();
+    board.removeEventListener("scroll", scrolling);
+    board.removeEventListener("scrollend", ended);
+    if (app.boardScrolling) app.renderHeld = false;  // quem trocou o Quadro já trouxe o que estava segurado
+    stopped();
     nav.remove();
     content.classList.remove("borda");
   } };
@@ -5945,7 +5977,7 @@ async function loadQueue(redraw = true) {
   state.mark = mark;
   if (!redraw || !app.estado) return;
   if (currentView() === "fila") drawQueue();
-  else if (currentView() === "quadro" && changed && !app.editando) await render();
+  else if (currentView() === "quadro" && changed && !app.editando) await render(true);
 }
 
 async function sendQueue(action, extra = {}) {
@@ -6918,8 +6950,9 @@ function detailKey(node) {
   return node.getAttribute?.("data-plano") || [node.querySelector("summary")?.textContent.replace(/\d+/g, ""), (node.closest("li") || node.closest("tr")?.cells[0])?.textContent].join("|");
 }
 
-// `updating`: os dados mudaram com a pessoa na tela; o que ela lê ou abriu continua no lugar.
+// `updating`: os dados mudaram com a pessoa na tela; o que ela lê ou abriu continua no lugar. O que a pessoa pede não espera a rolagem.
 async function render(updating) {
+  if (updating === true && app.boardScrolling && app.view === currentView()) { app.renderHeld = true; return; }
   if (app.draggingTrack) { app.renderHeld = true; return; }  // trocar o Quadro agora soltaria o trilho da mão
   // Tela com dados próprios desenha sem esperar o estado do quadro; o que depende dele entra depois.
   if (!app.estado && !(VIEWS[currentView()].semEstado && !SNAPSHOT)) return;
