@@ -156,6 +156,37 @@ class PaineisTest(unittest.TestCase):
                 self.web.js("document.querySelector('.borda-aviso').hidden = true; document.querySelector('.borda-aviso').style.display = 'none'")
                 self.web.esperar("Math.abs(%s - %s) <= 1" % (fundo, antes), "a altura sem o trilho")
 
+    def test_em_janela_baixa_o_painel_cobre_o_trilho_e_nao_os_filtros(self):
+        self.web.tamanho(911, 420)
+        for com in (False, True):
+            with self.subTest(trilho=com):
+                self.web.js("localStorage.removeItem('yabook.mesa')")
+                self.recarregar()
+                if com:
+                    self.web.js(TRILHO)
+                self.web.clicar(".pn-atalho")
+                filtros = "document.querySelector('.barra-filtro').getBoundingClientRect().bottom"
+                _, y, _, a = self.caixa()
+                self.assertGreaterEqual(y, self.web.js(filtros))
+                self.assertLessEqual(y + a, 420)
+                self.assertGreater(a, 160)
+                sem = a if not com else sem
+                self.assertEqual(a, sem)  # espremido acima do trilho, ele perderia altura
+
+    def test_dois_livres_nao_nascem_no_mesmo_lugar(self):
+        self.web.tamanho(1366, 630)
+        self.web.js("localStorage.removeItem('yabook.mesa')")
+        self.recarregar()
+        self.web.clicar(".pn-atalho", "Agentes")
+        agentes = self.caixa()
+        self.web.clicar("#pn-agentes [data-fechar]")
+        self.web.clicar(".pn-atalho", "Decisões")
+        self.assertNotEqual(self.caixa("decisoes")[:2], agentes[:2])
+        self.web.clicar(".pn-atalho", "Agentes")
+        x, y, l, a = self.caixa()
+        outro = self.caixa("decisoes")
+        self.assertTrue(outro[0] + outro[2] <= x or x + l <= outro[0], "um cobre o outro")
+
     def test_painel_levado_para_cima_do_trilho_fica_onde_a_pessoa_deixou(self):
         self.web.tamanho(1366, 630)
         self.web.js("localStorage.removeItem('yabook.mesa')")

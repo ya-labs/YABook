@@ -64,9 +64,10 @@
 .pn[data-lado="dir"] .pn-borda[data-b="o"], .pn[data-lado="esq"] .pn-borda[data-b="l"] { display: block; top: 0; bottom: 0; }
 .pn[data-pilha="meio"] .pn-borda[data-b="s"] { display: block; right: 0; left: 0; }
 
-/* Arrastando: as faixas onde dá para fixar e a coluna que o painel vai ocupar. */
 /* Uma camada para todos: acima das colunas do Quadro e abaixo de tudo o que abre sobre elas. */
 .pn-andar { position: fixed; z-index: 3; top: 0; left: 0; width: 0; height: 0; }
+
+/* Arrastando: as faixas onde dá para fixar e a coluna que o painel vai ocupar. */
 .pn-zona { position: fixed; z-index: 28; top: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; width: 56px; border: 1px dashed var(--tema-acento); background: color-mix(in oklab, var(--tema-acento) 10%, var(--tema-pagina)); color: var(--texto); font-size: 12px; pointer-events: none; }
 .pn-zona span { rotate: 180deg; white-space: nowrap; writing-mode: vertical-rl; }
 .pn-zona.sobre { border-style: solid; background: color-mix(in oklab, var(--tema-acento) 34%, var(--tema-pagina)); }

@@ -307,6 +307,21 @@ class DecisionsTest(unittest.TestCase):
         again.tick(), again.tick()
         self.assertEqual(len(shown), 1)
 
+    def test_the_same_question_asked_again_makes_the_screen_read_again(self):
+        self.app(1)
+        self.chat(1, "P: arrume", "Texto velho.\n\nPosso publicar?", days=1)
+        watch, shown = self.watch()
+        reads = []
+        watch.changed = lambda: reads.append(1)
+        watch.tick(), watch.tick()
+        key = self.found()[0]["chave"]
+        self.assertEqual(reads, [])
+        self.chat(1, "P: ainda não", "Texto novo.\n\nPosso publicar?")
+        watch.tick(), watch.tick()
+        self.assertEqual(self.found()[0]["chave"], key)  # a chave se repete: só a hora mostra que é outra
+        self.assertEqual(reads, [1])
+        self.assertEqual(shown, [])
+
     def test_alert_joins_decisions_and_skips_the_answered_one(self):
         watch, shown = self.watch()
         watch.tick()

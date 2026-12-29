@@ -11,7 +11,7 @@
   // Moldura -------------------------------------------------------------------------------------------------------------
   // `modo` é onde a pessoa pôs o painel: "esq" e "dir" (fixo, o Quadro se ajusta) ou "livre". Janela menor, pilha e
   // encolhimento mudam só o que se vê: o guardado só muda quando a pessoa arrasta, redimensiona ou escolhe.
-  const MIN_L = 340, MIN_A = 300, MIN_PILHA = 220, QUADRO_MIN = 520, LARGURA = 400, ALTURA = 640, MAX_L = 1200, ZONA = 56;
+  const MIN_L = 340, MIN_A = 300, MIN_BAIXA = 160, MIN_PILHA = 220, QUADRO_MIN = 520, LARGURA = 400, ALTURA = 640, MAX_L = 1200, ZONA = 56;
   const CAIXA = '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/>';
   const GLIFOS = {
     esq: CAIXA + '<rect class="cheio" x="3.5" y="4.5" width="3.5" height="7" rx=".6"/>',
@@ -83,15 +83,16 @@
     // No celular a navegação fica em cima, na largura toda: não tira espaço dos lados.
     const larguraNav = () => (nav.offsetWidth < win.innerWidth / 2 ? nav.offsetWidth : 0);
     // Até onde vão as barras da página: o painel livre nasce abaixo delas, sem cobrir botão nenhum.
-    const barras = () => lim(alto(), 0, Math.max(0, chao() - MIN_A - 10));
+    const barras = () => lim(alto(), 0, Math.max(0, win.innerHeight - MIN_BAIXA - 10));
     const alturaPadrao = () => Math.min(ALTURA, chao() - barras() - 10);
-    // Onde a altura inicial acaba: no trilho de colunas, se ele estiver na tela, ou no fim da janela.
+    // Onde a altura inicial acaba: no trilho de colunas, se ele estiver na tela, ou no fim da janela. Em janela baixa, em que
+    // o painel não cabe entre os filtros e o trilho, é o trilho que ele cobre.
     // Pela posição no layout: a animação de entrada do Quadro desloca o que getBoundingClientRect vê.
     const chao = () => {
       let no = trilho(), y = 0;
       if (!no?.offsetHeight) return win.innerHeight;
       for (; no; no = no.offsetParent) y += no.offsetTop;
-      return Math.min(y, win.innerHeight);
+      return y - barras() - 10 < MIN_A ? win.innerHeight : Math.min(y, win.innerHeight);
     };
     const cabeFixar = () => win.innerWidth - larguraNav() - QUADRO_MIN >= MIN_L;
     // Janela estreita: um por vez, o da frente. Os outros continuam guardados como abertos.
@@ -100,16 +101,17 @@
     // Geometria
     function caixaLivre(p) {
       const l = lim(p.l, Math.min(MIN_L, win.innerWidth), Math.min(MAX_L, win.innerWidth));
-      const a = lim(p.a ?? alturaPadrao(), Math.min(MIN_A, win.innerHeight), win.innerHeight);
+      const a = p.a == null ? alturaPadrao() : lim(p.a, Math.min(MIN_A, win.innerHeight), win.innerHeight);
       return { x: lim(p.x, 0, win.innerWidth - l), y: lim(p.y, 0, win.innerHeight - a), l, a };
     }
 
-    // Primeira vez: livre, à direita, logo abaixo das barras da página, à esquerda do que já está aberto.
+    // Primeira vez: livre, à direita, logo abaixo das barras da página, à esquerda dos outros livres. Os fechados também
+    // contam: senão, ao voltar, um cobriria o outro por inteiro.
     function lugarNovo(id) {
       const p = P(id), cima = Math.ceil(barras()) + 2, a = alturaPadrao();
       const direita = win.innerWidth - colunas.filter((c) => c.lado === "dir").reduce((soma, c) => soma + c.l, 0) - 8;
       let x = direita - p.l, y = cima;
-      const outros = aVista().filter((outro) => outro !== id && P(outro).modo === "livre" && P(outro).x !== null).map((outro) => caixaLivre(P(outro))).sort((a, b) => b.x - a.x);
+      const outros = [...pecas.keys()].filter((outro) => outro !== id && P(outro).modo === "livre" && P(outro).x !== null).map((outro) => caixaLivre(P(outro))).sort((a, b) => b.x - a.x);
       for (const outro of outros) if (sobrepoe({ x, y, l: p.l, a }, outro)) x = outro.x - p.l - 8;
       if (x < larguraNav() + 8) { x = Math.max(larguraNav() + 8, direita - p.l - 56); y = cima + 56; }
       if (chao() < win.innerHeight) y = Math.max(cima, Math.min(y, chao() - 8 - a));
@@ -522,6 +524,7 @@
 
     function trocar(botao, itens, aoEscolher, { foco = false, prender = false } = {}) {
       clearTimeout(fechando);
+      clearTimeout(abrindo);  // o clique chega antes do tempo de espera do mouse: ele não pode remontar o menu
       dono?.setAttribute("aria-expanded", "false");
       [dono, preso, escolhe] = [botao, prender, aoEscolher];
       caixa.classList.toggle("com-detalhe", itens.some((item) => item.detalhe));

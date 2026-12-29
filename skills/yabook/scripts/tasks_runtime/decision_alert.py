@@ -18,7 +18,8 @@ class Watch:
         """Uma volta: devolve os itens avisados agora. A decisão espera uma volta para que as que chegam juntas virem um aviso só."""
         from . import accounts, decisions, waiting  # só na volta: o quadro abre sem carregar o que lê os chats e o Git
         items = [item for item in decisions.overview(self.store, self.cfg)["decisoes"] if item["origem"] != "fila"]
-        mark = " ".join(sorted(item["chave"] + (item["marca"] or "") + str(item["chat"] and item["chat"]["conversa"]) for item in items))
+        # A mesma pergunta feita de novo no mesmo chat repete a chave: a hora diz que é outra.
+        mark = " ".join(sorted(item["chave"] + (item["marca"] or "") + str(item.get("espera_desde") or "") + str(item["chat"] and item["chat"]["conversa"]) for item in items))
         if self.changed and self.mark is not None and mark != self.mark:
             self.changed()  # antes de publicar a marca: quem for avisado já lê de novo
         self.mark = mark
