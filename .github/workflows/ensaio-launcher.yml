@@ -9,7 +9,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: /usr/bin/python3 skills/yabook/scripts/yabook_launcher.py janela || echo "sem Tk, saiu com $?"
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-tk xvfb imagemagick >/dev/null
-      - run: git config --global user.name e && git config --global user.email e@example.invalid && cd skills/yabook/tests && for i in 1 2 3 4 5; do xvfb-run -a /usr/bin/python3 -m unittest test_launcher; done
+      - run: git config --global user.name e && git config --global user.email e@example.invalid && cd skills/yabook/tests && for i in 1 2 3 4 5; do YABOOK_TESTE_JANELA=1 xvfb-run -a /usr/bin/python3 -m unittest test_launcher; done
       - run: bash ensaio/rodar.sh
       - uses: actions/upload-artifact@v4
         if: always()
