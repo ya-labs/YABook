@@ -437,7 +437,8 @@ def _turn_of(path):
             continue
         content = message.get("content")
         blocks = content if isinstance(content, list) else [dict(type="text", text=content or "")]
-        ended = item["type"] == "assistant" and (message.get("stop_reason") == "end_turn" or kind == "resposta")
+        ended = item["type"] == "assistant" and (
+            message.get("stop_reason") == "end_turn" or kind == "resposta" or bool(item.get("isApiErrorMessage")))  # o erro do serviço encerra o turno
         if last is None:
             said = " ".join(str(block.get("text") or "") for block in blocks if isinstance(block, dict))
             last = "fim" if ended or said.startswith("[Request interrupted") else "aberto"
