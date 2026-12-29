@@ -145,9 +145,10 @@ function restartTasks() {
     const configured = settings().get('scriptsDir');
     const scripts = configured ? scriptsDir() : yabook.findSyncScripts() || scriptsDir();
     if (!scripts) return;
+    if (tasksPanel && !(await tasksPanel.mayReplace())) return;  // antes de parar: a página perde a permissão de salvar
     await boardServer.stopBoard(port);
     if (!(await startServer('YABook Tasks', port, boardArgs(port), scripts))) return;
-    if (tasksPanel?.isOpen()) setImmediate(() => tasksPanel.reload());  // depois de liberar `restartingBoard`, que ela espera
+    if (tasksPanel?.isOpen()) setImmediate(() => tasksPanel.load());  // depois de liberar `restartingBoard`, que ela espera
     else await vscode.env.openExternal(vscode.Uri.parse(`http://127.0.0.1:${port}/`));
   })().catch((error) => {
     vscode.window.showErrorMessage(`YABook: não foi possível reiniciar o quadro. ${error.message}`);

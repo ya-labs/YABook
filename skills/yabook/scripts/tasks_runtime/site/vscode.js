@@ -26,11 +26,18 @@
 
   // Sem a caixa de confirmação, o sim é clicar de novo no mesmo lugar, depois de dar tempo de ler: nunca o clique duplo, o Esc nem outro botão.
   let gesto = {};
-  const lugar = (no) => no instanceof Element ? [no.tagName, no.id, no.getAttribute("class"), no.getAttribute("aria-label"), no.textContent.slice(0, 80)].join("|") : "";
-  for (const nome of ["click", "keydown", "change", "submit"]) window.addEventListener(nome, (ev) => { gesto = { nome, onde: lugar(ev.target) }; }, true);
+  const lugar = (alvo) => {
+    if (!(alvo instanceof Element)) return "";
+    const no = alvo.closest("button, a, summary, label, [role=button]") || alvo, { left, top } = no.getBoundingClientRect();
+    return [no.tagName, no.id, no.getAttribute("class"), no.getAttribute("aria-label"), no.textContent.slice(0, 80), Math.round(left), Math.round(top)].join("|");
+  };
+  for (const nome of ["click", "keydown", "change", "submit"]) window.addEventListener(nome, (ev) => {
+    gesto = { nome, onde: lugar(ev.target) };
+    if (nome === "click" && gesto.onde !== confirmando.onde) confirmando = {};  // foi fazer outra coisa: o sim recomeça
+  }, true);
   window.addEventListener("input", () => { confirmando = {}; }, true);
   window.confirm = (texto) => {
-    const agora = Date.now(), passou = agora - confirmando.quando, clique = gesto.nome === "click";
+    const agora = Date.now(), passou = agora - confirmando.quando, clique = ["click", "pedido"].includes(gesto.nome);
     const sim = clique && confirmando.texto === texto && confirmando.onde === gesto.onde && passou >= 700 && passou < 10000;
     confirmando = sim ? {} : { texto, onde: clique ? gesto.onde : null, quando: agora };
     if (!sim) enviar({ tipo: "aviso", texto: `${texto} ${clique ? "Para confirmar, clique de novo no mesmo lugar." : "Nada mudou. Para confirmar, use o botão, com o mouse."}` });
@@ -70,6 +77,7 @@
     if (ev.data.tipo === "abrir") {
       const caminho = String(ev.data.caminho), id = new URLSearchParams(caminho.split("#")[0]).get("tarefa");
       if (id) {
+        gesto = { nome: "pedido", onde: id };  // clique num card da extensão: só o mesmo card confirma
         if (!cardOpen(id)) openTask(id);  // pedir de novo o card aberto o fecharia
       } else if (pendente()) enviar({ tipo: "aviso", texto: "Há texto não salvo. Salve antes de trocar de tela." });
       else if (/^[?#]/.test(caminho)) location.href = location.origin + "/" + caminho;

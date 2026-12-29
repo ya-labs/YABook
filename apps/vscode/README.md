@@ -119,7 +119,8 @@ paralelo, com tema e preferências próprios.
 - Com a aba aberta, os atalhos de card da extensão abrem nela.
 - O VS Code não mostra as caixas de confirmação da página: um aviso aparece, e
   clicar de novo no mesmo lugar confirma.
-- Antes de recarregar com texto não salvo, a extensão pergunta.
+- Antes de recarregar com texto não salvo, a extensão pergunta. O X da aba não
+  pergunta: salve antes de fechar.
 - **YABook: Recarregar o Tasks** (ícone no topo da aba) faz o papel do F5.
 
 ## Conversas no painel Agora

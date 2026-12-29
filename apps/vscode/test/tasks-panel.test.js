@@ -79,6 +79,15 @@ test('quadro de versão anterior não é recarregado por um pedido de card', asy
   assert.deepEqual([at.sent, at.warned.length], [[], 2]);
 });
 
+test('aba fechada durante a pergunta não gera erro', async () => {
+  let tasks;
+  const at = host({}, () => { at.made[0].close(); return 'Recarregar'; });
+  tasks = createTasksPanel(at.vscode, at.context, async () => ({ port: 8765 }), undefined, 60);
+  await tasks.open();
+  await tasks.reload();
+  assert.equal(tasks.isOpen(), false);
+});
+
 test('copia, abre link e avisa pela extensão', async () => {
   const at = host();
   const own = [];
@@ -107,7 +116,7 @@ function page(owner) {
   const code = fs.readFileSync(path.join(__dirname, '../../../skills/yabook/scripts/tasks_runtime/site/vscode.js'), 'utf8');
   const sent = [], on = {}, opened = [], state = { now: 1000, dirty: false, card: '' };
   const parent = { postMessage: (data, to) => sent.push([data, to]) };
-  class Element { constructor(id) { Object.assign(this, { id, tagName: 'BUTTON', textContent: id }); } getAttribute() { return ''; } closest() { return null; } }
+  class Element { constructor(id) { Object.assign(this, { id, tagName: 'BUTTON', textContent: id }); } getAttribute() { return ''; } closest() { return null; } getBoundingClientRect() { return { left: 1, top: 1 }; } }
   class Event { constructor(type) { this.type = type; } }
   const fire = (name, event) => (on[name] || []).forEach((fn) => fn(event));
   const window = { parent, addEventListener: (name, fn) => { (on[name] ||= []).push(fn); }, dispatchEvent: (event) => fire(event.type, event), confirm: 'do navegador' };
@@ -132,6 +141,9 @@ test('só confirma quem clica de novo no mesmo lugar, com tempo de ler', () => {
   assert.equal(ask(1000, 'click', 'b'), true);
   assert.equal(ask(1000, 'click', 'b'), false);  // cada pedido tem o seu sim
   assert.deepEqual([ask(1000, 'keydown', 'c'), ask(1000, 'keydown', 'c')], [false, false]);  // Esc nunca descarta
+  ask(1000, 'click', 'e');
+  at.fire('click', { target: new at.Element('outra anotação') });  // foi a outro lugar e voltou a um botão igual
+  assert.equal(ask(1000, 'click', 'e'), false);
   ask(1000, 'click', 'd');
   at.fire('input', {});  // voltou a digitar
   assert.equal(ask(1000, 'click', 'd'), false);
@@ -153,4 +165,13 @@ test('só a extensão manda abrir, e o texto não salvo fica', () => {
   at.state.dirty = false;
   order('?calibracao=1#ficha');
   assert.equal(at.location.href, 'http://127.0.0.1:8765/?calibracao=1#ficha');
+});
+
+test('pedido de outro card pela extensão não vale como confirmação', () => {
+  const owner = 'vscode-webview://abc', at = page(owner), answers = [];
+  const order = (id) => { at.state.now += 1000; at.fire('message', { source: at.parent, origin: owner, data: { yabook: 1, tipo: 'abrir', caminho: '?tarefa=' + id } }); };
+  at.opened.push = () => answers.push(at.window.confirm('Descartar?'));
+  at.fire('click', { target: new at.Element('a') });
+  order('b'); order('c'); order('c');
+  assert.deepEqual(answers, [false, false, true]);
 });
