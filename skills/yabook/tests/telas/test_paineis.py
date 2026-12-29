@@ -39,6 +39,10 @@ AGENTES = """(() => {
         frente(98, "+Pintura", "laranja", pessoa(98, true, 1), [pessoa(11, true, 7, { area: "desenhista" })]),
         frente(56, "+Jardim", "verde", pessoa(56, false, 25)), frente(59, "+Telhado", "roxo", pessoa(59, false, 12)), frente(60, "+Garagem", "cinza", pessoa(60, false, 4320))] } };
 })()"""
+# O trilho de colunas do Quadro, embaixo, com 34 px de altura. Como o de verdade, volta a cada desenho do Quadro.
+TRILHO = """(() => { const no = document.createElement('nav'), casa = document.querySelector('.conteudo'); no.className = 'borda-aviso';
+  no.style.cssText = 'position: fixed; left: 248px; right: 0; bottom: 8px; height: 34px';
+  const por = () => { if (!no.isConnected) casa.append(no); }; new MutationObserver(por).observe(casa, { childList: true }); por(); })()"""
 CAIXA = "(() => { const r = document.getElementById('pn-%s').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })()"
 
 
@@ -136,6 +140,36 @@ class PaineisTest(unittest.TestCase):
                 self.assertEqual(cobertos, [])
                 self.assertTrue(self.web.js("document.getElementById('edicao').getBoundingClientRect().width > 0"))
 
+    def test_lugar_e_altura_iniciais_param_acima_do_trilho_de_colunas(self):
+        fundo = "document.getElementById('pn-agentes').getBoundingClientRect().bottom"
+        for largura, altura, sem, com in ((1366, 630, 622, 580), (1920, 1080, None, None)):
+            with self.subTest(largura=largura):
+                self.web.tamanho(largura, altura)
+                self.web.js("localStorage.removeItem('yabook.mesa')")
+                self.recarregar()
+                self.web.clicar(".pn-atalho")
+                antes = self.web.js(fundo)
+                if sem:
+                    self.assertAlmostEqual(antes, sem, delta=1)
+                self.web.js(TRILHO)  # chega com o painel já aberto, como ao recarregar a página
+                self.web.esperar("Math.abs(%s - %s) <= 1" % (fundo, com or antes), "a altura com o trilho")
+                self.web.js("document.querySelector('.borda-aviso').hidden = true; document.querySelector('.borda-aviso').style.display = 'none'")
+                self.web.esperar("Math.abs(%s - %s) <= 1" % (fundo, antes), "a altura sem o trilho")
+
+    def test_painel_levado_para_cima_do_trilho_fica_onde_a_pessoa_deixou(self):
+        self.web.tamanho(1366, 630)
+        self.web.js("localStorage.removeItem('yabook.mesa')")
+        self.recarregar()
+        self.web.js(TRILHO)
+        self.web.clicar(".pn-atalho")
+        self.web.esperar("Math.abs(document.getElementById('pn-agentes').getBoundingClientRect().bottom - 580) <= 1", "acima do trilho")
+        x, y, l, a = self.caixa()
+        self.puxar((x + 160, y + 20), (x + 160, y + 60))
+        depois = self.caixa()
+        self.assertGreater(depois[1] + depois[3], 588)
+        self.web.js("Paineis.mesa.aplicar(false)")
+        self.assertEqual(self.caixa(), depois)
+
     def test_abrir_com_o_mouse_poe_o_foco_no_painel_e_esc_fecha(self):
         self.web.clicar("#pn-agentes [data-fechar]")
         self.web.clicar(".pn-atalho")
@@ -164,6 +198,83 @@ class PaineisTest(unittest.TestCase):
         self.web.js("document.getElementById('teste-dialogo').remove()")
         self.web.tecla("\\")
         self.assertFalse(self.web.js(visivel))
+
+    def test_menus_e_avisos_do_quadro_ficam_acima_do_painel(self):
+        self.web.tamanho(1366, 630)
+        self.web.js("(() => { const mesa = JSON.parse(localStorage['yabook.mesa']); Object.assign(mesa.p.agentes, { x: 250, y: 130, l: 1100, a: 490 }); localStorage['yabook.mesa'] = JSON.stringify(mesa); })()")
+        self.recarregar()
+        # De cada controle à vista em `sel`, quem está de fato por cima no meio dele: o painel não pode ser.
+        tapados = """((sel) => { const nos = [...document.querySelectorAll(sel + ' :is(button, select, input, summary)')].filter((no) => no.checkVisibility() && no.getBoundingClientRect().width);
+          const meio = (no) => { const r = no.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); };
+          return [nos.length > 0, nos.filter((no) => meio(no)?.closest('.pn')).length]; })('%s')"""
+        self.web.clicar("#alternar-filtros")
+        self.assertEqual(self.web.js(tapados % "#opcoes"), [True, 0])
+        self.web.js("document.querySelector('.quadro-ocultas').open = true")
+        self.assertEqual(self.web.js(tapados % ".quadro-ocultas-opcoes"), [True, 0])
+        self.web.js("document.querySelector('.quadro-ocultas').open = false")
+        self.web.tecla("Escape")
+        # Sobre as colunas quem manda é o painel, inclusive sobre os atalhos de coluna.
+        self.assertTrue(self.web.js("Boolean(document.elementFromPoint(400, 400).closest('#pn-agentes'))"))
+        camada = "Number(getComputedStyle(document.querySelector('%s')).zIndex)"
+        self.assertTrue(self.web.js("%s > %s && %s > %s" % (camada % ".pn-andar", camada % ".quadro-atalhos", camada % "#painel", camada % ".pn-andar")))
+
+    def test_f6_nao_age_ao_digitar_nem_com_algo_por_cima(self):
+        foco = "document.activeElement.id"
+        self.web.js("document.getElementById('filtro').focus()")
+        self.web.tecla("F6")
+        self.assertEqual(self.web.js(foco), "filtro")
+        self.web.js("showShortcuts()")
+        self.web.esperar("document.getElementById('painel').contains(document.activeElement)", "o foco no painel lateral")
+        self.web.tecla("F6")
+        self.assertTrue(self.web.js("document.getElementById('painel').contains(document.activeElement)"))
+        self.web.js("closePanel()")
+        self.web.esperar("document.getElementById('painel').hidden", "o painel lateral sair")
+        self.web.js("document.activeElement.blur()")
+        self.web.tecla("F6")
+        self.assertTrue(self.web.js("document.getElementById('pn-agentes').contains(document.activeElement)"))
+
+    def test_menu_do_card_aberto_segura_a_barra_invertida(self):
+        self.web.tamanho(1366, 630)
+        self.recarregar()
+        visivel = "!document.getElementById('pn-agentes').hidden"
+        self.web.clicar(".card button.card-codigo", botao="right")
+        self.web.esperar("document.querySelector('#menu-codigo-tarefa:popover-open')", "o menu do card")
+        self.web.tecla("\\")
+        self.assertTrue(self.web.js(visivel))
+        self.web.tecla("Escape")
+        self.web.esperar("!document.querySelector(':popover-open')", "o menu fechar")
+        self.assertTrue(self.web.js(visivel))
+        self.web.js("document.activeElement.blur()")
+        self.web.tecla("\\")
+        self.assertFalse(self.web.js(visivel))
+
+    def test_reabrir_depois_de_falhas_recomeca_a_espera(self):
+        self.web.js("""(() => {
+          window.pedidos = 0;
+          retries["/api/tela-agentes"] = { wait: 1000 };
+          window.screenRead = async () => { window.pedidos++; };  // continua faltando: a espera dobra a cada volta
+          document.dispatchEvent(new Event("visibilitychange"));
+        })()""")
+        self.web.esperar("window.pedidos === 2", "a segunda volta, com a próxima em 8 s", 9)
+        self.web.clicar("#pn-agentes [data-fechar]")
+        self.web.clicar(".pn-atalho")
+        self.web.esperar("window.pedidos === 3", "o pedido 2 s depois de reabrir", 4)
+
+    def test_em_tela_estreita_o_botao_vira_icone_e_nao_empurra_o_sino(self):
+        self.web.tamanho(375, 700)
+        self.web.js("document.getElementById('sino').hidden = false")
+        alto = "document.getElementById('sino').getBoundingClientRect().top"
+        com = self.web.js(alto)
+        botao, nome = self.web.js("['.pn-atalho', '.pn-atalho > span'].map((sel) => document.querySelector(sel).getBoundingClientRect().width)")
+        self.assertLessEqual(botao, 40)
+        self.assertLessEqual(nome, 1)  # some da vista, não do leitor de tela
+        arvore = self.web.chamar("Accessibility.getFullAXTree")["nodes"]
+        self.assertIn(("button", "Agentes"), [(no.get("role", {}).get("value"), no.get("name", {}).get("value")) for no in arvore])
+        self.web.js("document.querySelector('.pn-atalho').style.display = 'none'")
+        self.assertEqual(self.web.js(alto), com)
+        self.web.js("document.querySelector('.pn-atalho').style.display = ''")
+        self.web.tamanho(1366, 630)
+        self.assertGreater(self.web.js("document.querySelector('.pn-atalho').getBoundingClientRect().width"), 80)
 
     def test_puxar_a_borda_alem_do_maximo_nao_empurra_o_painel(self):
         self.web.tamanho(1920)
