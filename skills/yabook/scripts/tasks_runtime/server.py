@@ -25,9 +25,9 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from . import agents, events, freed_memory, materials, notes, rounds, saved_filters, screen_cache, sheet, subjects, tree
 from .commands import Tasks, today
 try:
-    from . import fronts
+    from . import front_owner, fronts
 except ImportError:  # plugins separados: sem a parte de Agentes
-    fronts = None
+    front_owner = fronts = None
 
 SITE = Path(__file__).resolve().parent / "site"
 DEFAULT_PORT = 8765
@@ -233,6 +233,8 @@ class Board:
         summary = self.tasks.summary(active)
         cfg = self.store.config()
         planned = fronts.board_plans(self.store, tasks) if fronts else []
+        if front_owner:
+            front_owner.sign(self.store, items, tasks, self.cfg.get("machine"), planned)
         return dict(
             maquina=self.cfg.get("machine"), hoje=today().isoformat(), revisao=self.fingerprint(),
             base_confidencial=self.base() is not None, colunas=self.store.columns(),
@@ -241,7 +243,7 @@ class Board:
             eventos_pendentes=len(events.pending(self.store.root, months=2)),
             filtros_salvos=saved_filters.listing(self.store),
             assuntos=[dict(id=item["id"], nome=item["nome"]) for item in subjects.listing(self.store)],
-            frentes=planned,
+            frentes=front_owner.every(self.store, planned) if front_owner else planned,
             mapa_ocultos=self.map_hidden(tasks, planned),
             mapa=fronts.cover(self.store, self.docs()) if fronts else [],
         )
@@ -318,6 +320,7 @@ class Board:
 
     def task(self, identifier):
         task = self.store.get(identifier)
+        task["data"].pop("frente_dona", None)  # a dona que vale é a do estado, que conhece o plano e o que fica oculto
         index = tree.index_of(self.store.view())
         result = dict(task, resumo=self.tasks.brief(task, index), confidencial=self.confidential_state(task["data"]))
         from .materials import available

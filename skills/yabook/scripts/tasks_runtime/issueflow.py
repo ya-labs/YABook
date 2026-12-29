@@ -333,7 +333,7 @@ def _similar_titles(entries, title, limit=3):
     return [f"@{entry['data'].get('numero')}" for _, entry in sorted(found, key=lambda item: -item[0])[:limit]]
 
 
-def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False, session_context=None):
+def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False, session_context=None, author=True):
     """Cria a tarefa no Backlog, abaixo da tarefa do épico para uma subissue.
 
     A ordem é: marcador de origem; tarefa ativa equivalente ou, com `single` (o comando criou uma issue só),
@@ -342,7 +342,8 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
     mesmo título ou descrição. Com várias, cria o card e deixa as candidatas em cache["duplicadas"]; sem
     nenhuma, avisa as de título parecido em cache["parecidas"], sem vincular sozinho. A tarefa ativa que não
     recebeu a issue fica em cache["ativa"]. O pai explícito ou do GitHub prevalece.
-    Para um card novo sem pai explícito, vale o vínculo da conversa; ver `_session_parent`."""
+    Para um card novo sem pai explícito, vale o vínculo da conversa; ver `_session_parent`.
+    `author` falso: a conversa só encontrou a issue, e o card fica sem frente dona."""
     if cache is None:
         cache = {}
     forge = gitea.parse_issue(ref)
@@ -359,6 +360,8 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
     reuse = re.search(r"^YABook-Tasks-Origem:[ \t]*(@[1-9][0-9]*)[ \t]*\r?$", body, re.M)
     parent = None if reuse or forge else issue_parent(store, owner, name, number)
     fields = dict(issue=[canonical], descricao=issue_description(body, info["title"]))
+    if not author:
+        fields["frente_dona"] = None
     kind = work_type(info)
     if kind:
         fields["tipo_trabalho"] = kind
@@ -425,7 +428,7 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
 def register_issue(store, cfg, ref, *, active=None, source="cli_issue_create", terminal=False):
     """Garante o card e tenta complementar metadados que chegam depois da criação."""
     cache = {}
-    created = create_from_issue(store, cfg, ref, cache=cache, active=active)
+    created = create_from_issue(store, cfg, ref, cache=cache, active=active, author=source != "conciliacao")
     canonical = _canonical_ref(cache.get(ref.lower()) or {}) or ref
     task = find(store, canonical, cache=cache)
     if task is None:
