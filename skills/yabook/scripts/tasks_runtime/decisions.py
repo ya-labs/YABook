@@ -660,4 +660,4 @@ def answer(store, cfg, items, key):
     text, company = "\n\n".join(texts), Company(tree.index_of(store.view()), store.terms, cfg.get("machine"))
     if company.card(item["tarefa"]) or company.text(text, item["texto"], item.get("nome"), item.get("tarefa_titulo"), *(item.get("campos") or {}).values()):
         raise KeyError("Conteúdo da empresa: abra no computador do trabalho")
-    return dict(chave=key, texto=text)
+    return dict(chave=key, texto=text, espera_desde=item["espera_desde"])  # a mesma chave volta em pergunta repetida: a tela compara a hora

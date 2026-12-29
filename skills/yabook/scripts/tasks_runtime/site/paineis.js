@@ -11,7 +11,7 @@
   // Moldura -------------------------------------------------------------------------------------------------------------
   // `modo` é onde a pessoa pôs o painel: "esq" e "dir" (fixo, o Quadro se ajusta) ou "livre". Janela menor, pilha e
   // encolhimento mudam só o que se vê: o guardado só muda quando a pessoa arrasta, redimensiona ou escolhe.
-  const MIN_L = 340, MIN_A = 300, MIN_PILHA = 220, QUADRO_MIN = 520, LARGURA = 400, ALTURA = 640, MAX_L = 1200, ZONA = 56;
+  const MIN_L = 340, MIN_A = 300, MIN_BAIXA = 160, MIN_PILHA = 220, QUADRO_MIN = 520, LARGURA = 400, ALTURA = 640, MAX_L = 1200, ZONA = 56;
   const CAIXA = '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/>';
   const GLIFOS = {
     esq: CAIXA + '<rect class="cheio" x="3.5" y="4.5" width="3.5" height="7" rx=".6"/>',
@@ -83,15 +83,16 @@
     // No celular a navegação fica em cima, na largura toda: não tira espaço dos lados.
     const larguraNav = () => (nav.offsetWidth < win.innerWidth / 2 ? nav.offsetWidth : 0);
     // Até onde vão as barras da página: o painel livre nasce abaixo delas, sem cobrir botão nenhum.
-    const barras = () => lim(alto(), 0, Math.max(0, chao() - MIN_A - 10));
+    const barras = () => lim(alto(), 0, Math.max(0, win.innerHeight - MIN_BAIXA - 10));
     const alturaPadrao = () => Math.min(ALTURA, chao() - barras() - 10);
-    // Onde a altura inicial acaba: no trilho de colunas, se ele estiver na tela, ou no fim da janela.
+    // Onde a altura inicial acaba: no trilho de colunas, se ele estiver na tela, ou no fim da janela. Em janela baixa, em que
+    // o painel não cabe entre os filtros e o trilho, é o trilho que ele cobre.
     // Pela posição no layout: a animação de entrada do Quadro desloca o que getBoundingClientRect vê.
     const chao = () => {
       let no = trilho(), y = 0;
       if (!no?.offsetHeight) return win.innerHeight;
       for (; no; no = no.offsetParent) y += no.offsetTop;
-      return Math.min(y, win.innerHeight);
+      return y - barras() - 10 < MIN_A ? win.innerHeight : Math.min(y, win.innerHeight);
     };
     const cabeFixar = () => win.innerWidth - larguraNav() - QUADRO_MIN >= MIN_L;
     // Janela estreita: um por vez, o da frente. Os outros continuam guardados como abertos.
@@ -100,16 +101,17 @@
     // Geometria
     function caixaLivre(p) {
       const l = lim(p.l, Math.min(MIN_L, win.innerWidth), Math.min(MAX_L, win.innerWidth));
-      const a = lim(p.a ?? alturaPadrao(), Math.min(MIN_A, win.innerHeight), win.innerHeight);
+      const a = p.a == null ? alturaPadrao() : lim(p.a, Math.min(MIN_A, win.innerHeight), win.innerHeight);
       return { x: lim(p.x, 0, win.innerWidth - l), y: lim(p.y, 0, win.innerHeight - a), l, a };
     }
 
-    // Primeira vez: livre, à direita, logo abaixo das barras da página, à esquerda do que já está aberto.
+    // Primeira vez: livre, à direita, logo abaixo das barras da página, à esquerda dos outros livres. Os fechados também
+    // contam: senão, ao voltar, um cobriria o outro por inteiro.
     function lugarNovo(id) {
       const p = P(id), cima = Math.ceil(barras()) + 2, a = alturaPadrao();
       const direita = win.innerWidth - colunas.filter((c) => c.lado === "dir").reduce((soma, c) => soma + c.l, 0) - 8;
       let x = direita - p.l, y = cima;
-      const outros = aVista().filter((outro) => outro !== id && P(outro).modo === "livre" && P(outro).x !== null).map((outro) => caixaLivre(P(outro))).sort((a, b) => b.x - a.x);
+      const outros = [...pecas.keys()].filter((outro) => outro !== id && P(outro).modo === "livre" && P(outro).x !== null).map((outro) => caixaLivre(P(outro))).sort((a, b) => b.x - a.x);
       for (const outro of outros) if (sobrepoe({ x, y, l: p.l, a }, outro)) x = outro.x - p.l - 8;
       if (x < larguraNav() + 8) { x = Math.max(larguraNav() + 8, direita - p.l - 56); y = cima + 56; }
       if (chao() < win.innerHeight) y = Math.max(cima, Math.min(y, chao() - 8 - a));
@@ -289,7 +291,8 @@
       const pn = el("section", { class: "pn", id: "pn-" + id, tabindex: "-1", "aria-labelledby": `pn-${id}-t`, hidden: "" }), cab = el("header", { class: "pn-cab" });
       const alca = el("button", { type: "button", class: "pn-bt pn-alca", "aria-label": `Mover ${nome}: setas movem, Enter abre as opções`, title: "Arraste o cabeçalho; no teclado, setas" }, svg(PONTOS));
       const titulo = el("h2", { class: "pn-nome", id: `pn-${id}-t` });
-      titulo.textContent = nome;
+      const conta = el("small", { class: "pn-conta" });
+      titulo.append(nome, conta);
       const grupo = el("div", { class: "pn-onde", role: "group", "aria-label": `Onde fica ${nome}` });
       const modos = Object.keys(GLIFOS).map((modo) => {
         const botao = el("button", { type: "button", "data-modo": modo, "aria-label": NOMES[modo] }, svg(GLIFOS[modo]));
@@ -310,7 +313,7 @@
       const fecharMenu = () => { menu.hidden = true; mais.setAttribute("aria-expanded", "false"); };
       const peca = { id, nome, largura, pn, corpo, alca, modos, bordas, fecharMenu };
       pecas.set(id, peca);
-      peca.conteudo = montar(corpo, { dizer }) || {};
+      peca.conteudo = montar(corpo, { dizer, contar: (total) => { conta.textContent = total ? " " + total : ""; } }) || {};
       cab.append(alca, titulo, ...(peca.conteudo.acoes || []), grupo, mais, x);
 
       function item(texto, acao, marcado) {
@@ -521,6 +524,7 @@
 
     function trocar(botao, itens, aoEscolher, { foco = false, prender = false } = {}) {
       clearTimeout(fechando);
+      clearTimeout(abrindo);  // o clique chega antes do tempo de espera do mouse: ele não pode remontar o menu
       dono?.setAttribute("aria-expanded", "false");
       [dono, preso, escolhe] = [botao, prender, aoEscolher];
       caixa.classList.toggle("com-detalhe", itens.some((item) => item.detalhe));
@@ -595,6 +599,23 @@
     const texto = semAcento(nome), desenho = (CARGOS.find(([chave]) => texto.includes(chave)) || CARGOS.at(-1))[1];
     const marca = h("span", { class: "ap-cargo" + (vivo ? " vivo" : ""), "aria-hidden": "true", ...frontColor({ cor }) });
     marca.innerHTML = `<svg viewBox="0 0 24 24">${desenho}</svg>`;
+    return marca;
+  }
+  // Só o desenho da frente, em 24 por 24, para pôr dentro do balão ou da folha.
+  const desenhoDe = (face) => { const nome = docSlug(shortFront(face.nome || "")); return FRENTES[nome] ? `<path d="${FRENTES[nome]}"/>` : agentIcon(face, 24).querySelector("svg").innerHTML; };
+
+  // Balão (Decisões) e folha (Mapa) com o desenho da frente dentro: contorno, ponta e dobra num SVG só. Alguns desenhos não
+  // têm o peso no meio da grade: CENTRO diz [x, y, escala] deles.
+  const CENTRO = { orquestrador: [12, 11.5, 1], metricas: [12.3, 12, 1.03], tasks: [12, 12, 1.05], design: [12, 12, 1.06], rotinas: [12, 12, 1.04], ia: [12, 12, 0.95], "fluxo-git": [12, 12, 0.98] };
+  const MOLDE = {
+    balao: { caixa: "0 0 40 40", x: 20, y: 16.5, s: 0.9, d: "M12 2H28A10 10 0 0 1 38 12V21A10 10 0 0 1 28 31H17.8C16.4 31 15.1 31.5 14 32.4L8.7 36.9C7.4 38 5.5 37.1 5.5 35.4V31.6C5.5 30.5 5.2 29.7 4.5 28.8C2.9 26.7 2 24 2 21V12A10 10 0 0 1 12 2Z" },
+    folha: { caixa: "0 0 40 32", x: 18.2, y: 16.6, s: 0.86, d: "M6.5 1.5H28.5L38.5 11.5V26A4.5 4.5 0 0 1 34 30.5H6.5A4.5 4.5 0 0 1 2 26V6A4.5 4.5 0 0 1 6.5 1.5Z", dobra: "M28.5 1.5V8.5A3 3 0 0 0 31.5 11.5H38.5Z" },
+  };
+  function forma(tipo, face, largura = 40) {
+    const m = MOLDE[tipo], [cx, cy, k] = CENTRO[face.papel === "orquestrador" ? "orquestrador" : docSlug(shortFront(face.nome || ""))] || [12, 12, 1], s = m.s * k, px = 40 / largura;
+    const contorno = Math.max(1.75, 1.4 * px).toFixed(2), traco = (Math.max(1.7, 1.35 * px) / s).toFixed(2);  // abaixo de 32 px o traço não afina
+    const marca = h("span", { class: "pn-forma " + tipo, "aria-hidden": "true", style: `--l:${largura}px`, ...(face.papel === "coordenador" && face.cor ? frontColor(face) : {}) });
+    marca.innerHTML = `<svg viewBox="${m.caixa}"><g class="corpo" stroke-width="${contorno}"><path d="${m.d}"/>${m.dobra ? `<path class="dobra" d="${m.dobra}"/>` : ""}</g><g class="desenho" stroke-width="${traco}" transform="translate(${m.x} ${m.y}) scale(${s.toFixed(4)}) translate(${-cx} ${-cy})">${desenhoDe(face)}</g></svg>`;
     return marca;
   }
   function icone(entrada, lado, { luz = true } = {}) {
@@ -1103,23 +1124,31 @@
   }
 
   // Ligar ---------------------------------------------------------------------------------------------------------------
+  // Cada arquivo de painel põe o seu em `conteudos`; o botão dele só existe se o arquivo existir.
+  const conteudos = [{ id: "agentes", nome: "Agentes", montar: painelAgentes, desenho: '<circle cx="8" cy="5" r="2.5"/><path d="M3 14v-1a5 5 0 0 1 10 0v1"/>' }];
+
   function ligar() {
-    const topo = document.querySelector(".projeto"), botao = h("button", { type: "button", class: "botao pn-atalho", "aria-pressed": "false", "aria-controls": "pn-agentes", title: "Painel Agentes" });
-    botao.innerHTML = svg('<circle cx="8" cy="5" r="2.5"/><path d="M3 14v-1a5 5 0 0 1 10 0v1"/>');
-    botao.append(h("span", {}, "Agentes"));
+    const topo = document.querySelector(".projeto"), botoes = new Map(conteudos.map(({ id, nome, desenho }) => {
+      const botao = h("button", { type: "button", class: "botao pn-atalho", "aria-pressed": "false", "aria-controls": "pn-" + id, title: "Painel " + nome });
+      botao.innerHTML = svg(desenho);
+      botao.append(h("span", {}, nome));
+      return [id, botao];
+    }));
     const mesa = Mesa({ camada: document.body, nav: document.querySelector(".navegacao"), area: document.querySelector(".area-trabalho"), rolagem: () => document.querySelector(".quadro"),
       alto: () => Math.max(...[topo, document.querySelector(".barra-filtro")].map((barra) => barra.getBoundingClientRect().bottom)),
       trilho: () => document.querySelector(".borda-aviso:not([hidden])"),
       porCima: () => !document.getElementById("painel").hidden || Boolean(app.visualizador || document.querySelector("dialog[open], :popover-open")),
-      aoMudar: ([agentes]) => { if (agentes) botao.setAttribute("aria-pressed", String(agentes.visivel)); } });
-    mesa.painel({ id: "agentes", nome: "Agentes", montar: painelAgentes });
-    botao.addEventListener("click", () => mesa.alternar("agentes", botao));
-    topo.querySelector(".projeto-acoes").prepend(botao);
+      aoMudar: (paineis) => paineis.forEach(({ id, visivel }) => botoes.get(id)?.setAttribute("aria-pressed", String(visivel))) });
+    for (const { id, nome, montar } of conteudos) {
+      mesa.painel({ id, nome, montar });
+      botoes.get(id).addEventListener("click", () => mesa.alternar(id, botoes.get(id)));
+    }
+    topo.querySelector(".projeto-acoes").prepend(...botoes.values());
     mesa.aplicar(false);
     return mesa;
   }
 
-  window.Paineis = { Mesa, criarTroca, painelAgentes, colunasPara, grau, tempo, ligar };
+  window.Paineis = { Mesa, criarTroca, painelAgentes, conteudos, forma, svg, colunasPara, grau, tempo, ligar };
   if (SNAPSHOT) return;  // a cópia estática não lê agentes
   document.addEventListener("DOMContentLoaded", () => {
     const pedido = new URL(location.href), escolha = pedido.searchParams.get("paineis");

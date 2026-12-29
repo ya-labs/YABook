@@ -15,7 +15,8 @@ class PaineisFilesTest(unittest.TestCase):
     def test_the_page_asks_only_for_files_the_server_delivers(self):
         page = (server.SITE / "index.html").read_text(encoding="utf-8")
         asked = re.findall(r'<(?:script src|link rel="(?:stylesheet|icon)" href)="([^"]+)"', page)
-        self.assertLess(asked.index("app.js"), asked.index("paineis.js"))
+        scripts = [name for name in asked if name.endswith(".js")]
+        self.assertEqual(scripts[:3], ["app.js", "paineis.js", "painel-decisoes.js"])
         self.assertLessEqual(set(asked), set(server.SHELL))
 
     def test_the_single_page_carries_the_panels_inside(self):
@@ -24,15 +25,16 @@ class PaineisFilesTest(unittest.TestCase):
             scaffold(root)
             server.Board(TaskStore(root), dict(machine="casa")).export(Path(folder) / "quadro.html")
             page = (Path(folder) / "quadro.html").read_text(encoding="utf-8")
-        self.assertNotRegex(page, r'(?:src|href)="paineis\.')
-        for name in ("paineis.js", "paineis.css"):
+        self.assertNotRegex(page, r'(?:src|href)="(?:paineis|painel-)')
+        for name in server.PANELS:
             self.assertIn((server.SITE / name).read_text(encoding="utf-8"), page)
 
     def test_the_colors_come_from_the_theme(self):
-        css = re.sub(r"/\*.*?\*/", "", (server.SITE / "paineis.css").read_text(encoding="utf-8"), flags=re.S)
+        read = lambda suffix: "\n".join((server.SITE / name).read_text(encoding="utf-8") for name in server.PANELS if name.endswith(suffix))
+        css = re.sub(r"/\*.*?\*/", "", read(".css"), flags=re.S)
         self.assertEqual(re.findall(r"#[0-9a-fA-F]{3,8}\b|(?:rgba?|hsla?)\(\s*[\d.][^)]*\)|:\s*(?:white|black)\b", css), [])
         defined = set(re.findall(r"(--[\w-]+)\s*:", css + (server.SITE / "app.css").read_text(encoding="utf-8")))
-        script = (server.SITE / "paineis.js").read_text(encoding="utf-8")
+        script = read(".js")
         self.assertEqual({name for name in re.findall(r"var\((--[\w-]+)\)", css) if name not in defined and name not in script}, set())
 
 

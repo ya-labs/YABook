@@ -108,7 +108,7 @@ class PaineisTest(unittest.TestCase):
 
     # Moldura
     def test_aparece_por_padrao_com_o_painel_fechado(self):
-        self.assertEqual(self.web.js("[localStorage['yabook.paineis'] ?? null, document.querySelectorAll('.pn-atalho').length, Paineis.mesa.lista().filter((item) => item.visivel).length]"), [None, 1, 0])
+        self.assertEqual(self.web.js("[localStorage['yabook.paineis'] ?? null, document.querySelectorAll('.pn-atalho').length, Paineis.mesa.lista().filter((item) => item.visivel).length]"), [None, 2, 0])
         self.assertEqual(self.web.js("performance.getEntriesByType('resource').filter((item) => item.name.includes('tela-agentes')).length"), 0)
         self.web.clicar(".pn-atalho")
         self.assertEqual(self.web.js("document.getElementById('pn-agentes').dataset.onde"), "livre")
@@ -121,7 +121,7 @@ class PaineisTest(unittest.TestCase):
         self.assertEqual(self.web.js("performance.getEntriesByType('resource').filter((item) => item.name.includes('tela-agentes')).length"), 0)
 
     def test_o_endereco_liga_e_desliga_neste_navegador(self):
-        for escolha, botoes in (("nao", 0), ("sim", 1)):
+        for escolha, botoes in (("nao", 0), ("sim", 2)):
             self.web.chamar("Page.navigate", url=self.base.url + "?paineis=" + escolha + "#quadro")
             self.web.esperar("document.readyState === 'complete' && !location.search && window.Paineis && document.querySelector('.card') && document.querySelectorAll('.pn-atalho').length === %d" % botoes, "os painéis em " + escolha)
 
@@ -152,6 +152,38 @@ class PaineisTest(unittest.TestCase):
         self.web.esperar("Math.abs(%s - 622) <= 1" % fundo, "a altura sem o trilho")
         self.web.js(trilho % ("false", "''"))
         self.web.esperar("Math.abs(%s - 580) <= 1" % fundo, "a altura com o trilho de volta")
+
+    def test_em_janela_baixa_o_painel_cobre_o_trilho_e_nao_os_filtros(self):
+        self.web.tamanho(911, 420)
+        for com in (False, True):
+            with self.subTest(trilho=com):
+                self.web.js("localStorage.removeItem('yabook.mesa')")
+                self.recarregar()
+                if not com:  # por folha de estilo: o Quadro recoloca o trilho a cada desenho
+                    self.web.js("document.head.insertAdjacentHTML('beforeend', '<style>.borda-aviso { display: none !important }</style>')")
+                self.assertEqual(self.web.js("[...document.querySelectorAll('.borda-aviso')].some((n) => n.offsetHeight > 0)"), com)
+                self.web.clicar(".pn-atalho")
+                filtros = "document.querySelector('.barra-filtro').getBoundingClientRect().bottom"
+                _, y, _, a = self.caixa()
+                self.assertGreaterEqual(y, self.web.js(filtros))
+                self.assertLessEqual(y + a, 420)
+                self.assertGreater(a, 160)
+                sem = a if not com else sem
+                self.assertEqual(a, sem)  # espremido acima do trilho, ele perderia altura
+
+    def test_dois_livres_nao_nascem_no_mesmo_lugar(self):
+        self.web.tamanho(1366, 630)
+        self.web.js("localStorage.removeItem('yabook.mesa')")
+        self.recarregar()
+        self.web.clicar(".pn-atalho", "Agentes")
+        agentes = self.caixa()
+        self.web.clicar("#pn-agentes [data-fechar]")
+        self.web.clicar(".pn-atalho", "Decisões")
+        self.assertNotEqual(self.caixa("decisoes")[:2], agentes[:2])
+        self.web.clicar(".pn-atalho", "Agentes")
+        x, y, l, a = self.caixa()
+        outro = self.caixa("decisoes")
+        self.assertTrue(outro[0] + outro[2] <= x or x + l <= outro[0], "um cobre o outro")
 
     def test_sem_trilho_em_tela_larga_a_altura_do_painel_nao_muda(self):
         fundo = "document.getElementById('pn-agentes').getBoundingClientRect().bottom"
