@@ -117,6 +117,115 @@ class PainelMapaTest(unittest.TestCase):
         self.web.js("new Promise((fim) => setTimeout(fim, 500))")  # a marca sai depois de desenhar
         self.assertEqual(self.mostras.pedidos, [("visto", "pr")])
 
+    # Texto
+    TEXTO = """---
+origem: exemplo
+---
+# Plano da vitrine
+
+Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
+
+| Passo | Quem |
+| --- | --- |
+| Medir | Horta |
+
+- um
+- dois
+
+<script>window.invadiu = 1</script><img src=x onerror="window.invadiu = 1">
+
+![Foto de fora](https://exemplo.com/espia.png) [mau](javascript:window.invadiu=1) [quadro](%s/#x)
+
+```
+<b>nada</b>
+```
+"""
+
+    def test_texto_abre_formatado_sem_executar_nem_baixar(self):
+        self.mostras.por("t", "docs", 1, "texto", None, conteudo=self.TEXTO % self.base.url, fonte="C:/exemplo/plano da vitrine.md")
+        self.mostras.por("puro", "tasks", 2, "texto", "Uma lista", conteudo="# não é título\n<b>nem</b> negrito", fonte="C:/exemplo/lista.txt")
+        self.abrir()
+        self.assertEqual(self.titulo(), "plano da vitrine.md")
+        self.assertFalse(self.existe(".mp-foco .mp-espera"))
+        lida = self.web.js("""(() => { const p = document.querySelector(".mp-foco .mp-pagina"), um = (s) => p.querySelectorAll(s).length;
+          return { titulo: p.querySelector("h3").textContent, partes: [um("table"), um("li"), um("strong"), um("pre")], fora: um("img, script, iframe, b"), links: [...p.querySelectorAll("a")].map((a) => a.href), texto: p.textContent }; })()""")
+        self.assertEqual((lida["titulo"], lida["partes"], lida["fora"]), ("Plano da vitrine", [1, 2, 1, 1], 0))
+        self.assertEqual(lida["links"], ["https://exemplo.com/a", "https://exemplo.com/espia.png"])
+        self.assertIn("<script>window.invadiu = 1</script>", lida["texto"])
+        self.assertNotIn("!Foto", lida["texto"])
+        self.assertFalse(self.web.js("Boolean(window.invadiu) || performance.getEntriesByType('resource').some((r) => r.name.includes('exemplo.com'))"))
+        self.web.clicar(".mp-ampliar")
+        self.web.esperar("document.querySelector('.mp-grande .mp-pagina h3') && document.activeElement.matches('.mp-grande .mp-texto')", "ampliar com o foco no texto")
+        self.assertGreaterEqual(self.web.js("parseFloat(getComputedStyle(document.querySelector('.mp-grande .mp-pagina')).fontSize)"), 16)
+        self.web.tecla("Escape")
+        self.web.esperar("!document.querySelector('.mp-grande')", "voltar")
+        self.web.clicar(".mp-linha[data-k=puro]")
+        self.web.ver("# não é título", ".mp-foco")
+        self.assertIn("<b>nem</b> negrito", self.web.texto(".mp-foco .mp-pagina"))
+
+    def test_texto_grande_entra_aos_pedacos(self):
+        linhas = "\n".join("| %d | Uma linha da tabela |" % n for n in range(9000))
+        casos = dict(paragrafos="\n\n".join("Parágrafo %d com algum texto para ocupar a linha." % n for n in range(9000)),
+                     tabela="| N | Texto |\n| --- | --- |\n" + linhas, colchetes="[" * 400000, codigo="```\n" + "linha\n" * 60000 + "```\n\nfim")
+        for nome, texto in casos.items():
+            with self.subTest(nome):
+                self.mostras.entregas.clear()
+                self.mostras.por("g", "docs", 1, "texto", "Um texto grande", conteudo=texto)
+                self.mostras.cortados.add("g")
+                self.abrir()
+                self.web.js("window.longa = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) longa = Math.max(longa, e.duration); }).observe({ type: 'longtask', buffered: true })")
+                antes = self.web.js("document.querySelector('.mp-pagina').textContent.length")
+                if nome != "codigo":
+                    self.assertLess(antes, 80000)
+                self.web.js("""(async () => { const t = document.querySelector(".mp-texto");
+                  for (let n = 0; n < 400 && !document.querySelector(".mp-fim-texto"); n++) { t.scrollTop = t.scrollHeight; await new Promise((fim) => setTimeout(fim, 20)); } })()""")
+                self.web.ver("aqui vai só o começo dele", ".mp-fim-texto")
+                if nome == "tabela":
+                    self.assertEqual(self.web.js("document.querySelectorAll('.mp-pagina tbody tr').length"), 9000)
+                self.assertLess(self.web.js("longa"), 1500)
+
+    def test_texto_que_sumiu_ou_nao_abre_diz(self):
+        self.mostras.por("t", "docs", 1, "texto", "Um texto")
+        self.mostras.sumidos.add("t")
+        self.abrir(espera="document.querySelector('.mp-falha')")
+        self.web.ver("O arquivo não está mais aqui", ".mp-figura")
+        self.web.erros.clear()
+        self.mostras.sumidos.clear()
+        self.mostras.por("vazio", "docs", 0, "texto", "Outro", conteudo="")
+        self.abrir()
+        self.web.ver("O arquivo está vazio", ".mp-figura")
+
+    def test_o_mesmo_arquivo_de_novo_atualiza_no_lugar(self):
+        texto = "\n\n".join("Parágrafo %d." % n for n in range(200))
+        self.mostras.por("t1", "docs", 5, "texto", "Um texto", conteudo="# Primeira\n\n" + texto, alvo="x")
+        self.abrir()
+        self.web.js("document.querySelector('.mp-texto').scrollTop = 500")
+        self.mostras.entregas.clear()
+        self.mostras.por("t2", "docs", 0, "texto", "Um texto", conteudo="# Segunda\n\n" + texto, alvo="x")
+        self.reler()
+        self.web.ver("Segunda", ".mp-foco")
+        self.assertEqual((self.linhas(), self.existe(".mp-chegou"), self.web.js("document.querySelector('.mp-texto').scrollTop")), ([], False, 500))
+        self.assertIn(("visto", "t2"), self.mostras.pedidos)
+
+    def test_filtro_por_tipo(self):
+        self.mostras.comum()
+        self.abrir()
+        self.assertFalse(self.existe(".mp-filtros"), "sem texto, não há o que separar")
+        self.mostras.por("t1", "memoria", 30, "texto", "Texto um", visto=True)
+        self.mostras.por("t2", "memoria", 40, "texto", "Texto dois", visto=True)
+        self.abrir()
+        self.web.clicar(".mp-filtros button", "Textos")
+        self.assertEqual((self.titulo(), self.linhas()), ("Texto um", ["t2"]))
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.mp-filtros button')].map((n) => n.getAttribute('aria-pressed'))"), ["false", "true", "false"])
+        self.web.clicar(".mp-filtros button", "Visuais")
+        self.assertEqual((self.titulo(), self.linhas()), ("Como uma regra chega ao agente", ["card", "duelos", "empe", "antiga"]))
+        self.mostras.por("t3", "tasks", 0, "texto", "Texto que chegou")  # o filtro não esconde a novidade
+        self.reler()
+        self.assertNotIn("t3", self.linhas())
+        self.web.clicar(".mp-chegou button", "Ver")
+        self.web.ver("Texto que chegou", ".mp-quem")
+        self.assertEqual(self.web.js("document.querySelector('.mp-filtros [aria-pressed=true]').textContent"), "Tudo")
+
     # Conteúdo não confiável
     def test_svg_do_agente_entra_como_imagem_e_nao_executa(self):
         mau = ('<svg xmlns="http://www.w3.org/2000/svg" width="840" height="680" onload="parent.invadiu=1"><script>window.top.invadiu = 1; document.title = "INVADIDA"</script>'
@@ -229,6 +338,33 @@ class PainelMapaTest(unittest.TestCase):
         self.assertNotIn("lado", self.mostras.abertos)
         self.reler()
         self.assertEqual(self.mostras.abertos.count("peso"), 1)
+
+    def test_desenho_com_html_dentro_usa_o_proprio_arquivo(self):
+        mermaid = ('<svg xmlns="http://www.w3.org/2000/svg" width="1900" height="1600" viewBox="0 0 1900 1600"><foreignObject width="900" height="400">'
+                   '<div xmlns="http://www.w3.org/1999/xhtml">Passo</div></foreignObject></svg>')
+        self.mostras.por("a", "memoria", 1, conteudo=mermaid, largura=1900, altura=1600, menorLetra=14)
+        self.mostras.por("b", "docs", 5, conteudo=mermaid, visto=True)
+        self.abrir()
+        self.web.esperar("document.querySelector('.mp-linha[data-k=b] .mp-mini img')?.naturalWidth", "a miniatura")
+        self.web.esperar("document.querySelector('.mp-mapa img')?.naturalWidth", "o minimapa")
+        self.assertEqual(self.web.js("[document.querySelector('.mp-linha[data-k=b] .mp-mini img').src.includes('id=b'), document.querySelector('.mp-mapa img').src.includes('id=a')]"), [True, True])
+
+    def test_imagem_gigante_em_destaque_nao_e_copiada(self):
+        self.mostras.por("a", "memoria", 1, "imagem", conteudo=esquema(840, 680, 18).replace('width="840" height="680"', 'width="9000" height="9000"', 1), largura=None, altura=None)
+        self.abrir()
+        self.assertEqual(self.web.js("[document.querySelector('.mp-foco .mp-obra img').naturalWidth, document.querySelectorAll('.mp-mapa').length, document.querySelectorAll('.mp-mapa img').length]"), [9000, 1, 0])
+
+    def test_arquivo_que_nao_responde_nao_segura_as_outras_e_fechar_cancela(self):
+        self.mostras.por("a", "memoria", 1)
+        self.mostras.por("presa", "docs", 5, visto=True)
+        self.mostras.por("livre", "design", 6, visto=True)
+        self.mostras.segurar("presa")
+        self.abrir()
+        self.web.esperar("document.querySelector('.mp-linha[data-k=livre] .mp-mini img')", "a seguinte passar", 6)
+        self.assertFalse(self.existe(".mp-linha[data-k=presa] .mp-mini img"))
+        self.web.js("""(() => { window.cortados = 0; const antes = AbortController.prototype.abort; AbortController.prototype.abort = function (...a) { if (!this.signal.aborted) cortados++; return antes.apply(this, a); }; })()""")
+        self.web.js("Paineis.mesa.fechar('mapa')")
+        self.assertGreaterEqual(self.web.js("cortados"), 1)
 
     def test_a_lista_vai_para_o_lado_em_960_com_a_borda(self):
         self.mostras.por("a", "memoria")
@@ -385,6 +521,7 @@ class PainelMapaTest(unittest.TestCase):
         self.abrir()
         self.web.ver("Nada novo", ".mp-foco")
         antes = self.lugar()
+        self.web.js("document.querySelector('.mp-foco .mp-palco').dispatchEvent(new WheelEvent('wheel', { bubbles: true }))")  # a pessoa mexe nela: está vendo
         self.mostras.por("b", "design", 0)
         self.reler()
         self.assertNotIn("Nada novo", self.web.texto(".mp-foco"))
@@ -444,6 +581,24 @@ class PainelMapaTest(unittest.TestCase):
         self.web.clicar(".mp-chegou button", "Ver")
         self.web.esperar("document.querySelector('.mp-quem h3').textContent === 'Desenho que chegou'", "a que chegou abrir")
         self.assertFalse(self.existe(".mp-chegou"))
+
+    def test_sem_nada_sendo_lido_a_que_chega_abre(self):
+        for largura in (400, 1100):
+            with self.subTest(largura):
+                self.mostras.entregas.clear()
+                self.mostras.por("a", "memoria", 9, visto=True)
+                self.abrir(largura)
+                self.mostras.por("b", "design", 0, titulo="Desenho que chegou")
+                self.reler()
+                self.assertEqual((self.titulo(), self.linhas(), self.existe(".mp-chegou"), self.existe(".mp-faixa")), ("Desenho que chegou", ["a"], False, False))
+                self.assertIn(("visto", "b"), self.mostras.pedidos)
+                self.mostras.por("c", "docs", 0, titulo="Outro que chegou")  # `b` acabou de abrir: agora só avisa
+                self.reler()
+                self.assertEqual(self.titulo(), "Desenho que chegou")
+                self.web.js("(() => { const agora = Date.now; Date.now = () => agora() + 181000; })()")  # ninguém mexe na página há 3 minutos
+                self.mostras.por("d", "fluxo", 0, titulo="O último que chegou")
+                self.reler()
+                self.assertEqual(self.titulo(), "O último que chegou")
 
     def test_com_a_lista_ao_lado_a_que_chegou_fica_destacada_sem_aviso(self):
         fundos = "[...document.querySelectorAll('.mp-linha')].map((n) => [n.dataset.k, n.classList.contains('chegada'), getComputedStyle(n).backgroundColor])"
