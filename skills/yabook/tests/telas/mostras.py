@@ -33,6 +33,7 @@ class Mostras:
         self.rota = exemplo.servidor.RequestHandlerClass
         self.entregas, self.arquivos, self.pedidos, self.fora, self.recusa = [], {}, [], False, False
         self.leituras, self.sinal, self.vencido, self.abertos = 0, 1, 0, []  # `vencido = 1`: a próxima lista sai com o endereço já vencido
+        self.sempre_vencido = False
         self.presa, self.livre = "", threading.Event()
 
     def por(self, id, agente, minutos=1, tipo="desenho", titulo="Como uma regra chega ao agente", conteudo=None, **campos):
@@ -82,7 +83,7 @@ class Mostras:
                 for entrega in resposta:  # endereço assinado: sem o sinal de agora, 403
                     if isinstance(entrega, dict) and isinstance(entrega.get("id"), str) and entrega["id"] in mostras.arquivos and not entrega.get("falha") and "arquivo" in entrega:
                         entrega["arquivo"] = entrega["arquivo"] or "/api/mostras/arquivo?id=%s&sinal=%d" % (entrega["id"], mostras.sinal - mostras.vencido)
-                mostras.vencido = 0
+                mostras.vencido = mostras.vencido if mostras.sempre_vencido else 0
                 return rota._send(200, dict(entregas=resposta))
             if url.path == "/api/mostras/arquivo":
                 pedido = parse_qs(url.query)

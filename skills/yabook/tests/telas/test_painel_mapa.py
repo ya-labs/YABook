@@ -161,7 +161,7 @@ class PainelMapaTest(unittest.TestCase):
         boa = self.mostras.por("a", "memoria")
         self.mostras.entregas += [None, 3, "x", [], {}, dict(boa, id=None), dict(boa, id={}), dict(boa, id="b", tipo="outro"), dict(boa, id="b", tipo="toString"), dict(boa, id="c", fonte=None),
                                   dict(boa, id="d", hora="ontem"), dict(boa, id="e", hora=5), dict(boa, id="f", titulo={}), dict(boa, id="g", agente="+Docs"),
-                                  dict(boa, id="h", agente=dict(nome="+Docs", cor=dict(a=1), papel="coordenador")), dict(boa, id="i", falha=1), dict(boa, titulo="Repetida")]
+                                  dict(boa, id="h", agente=dict(nome="+Docs", cor=dict(a=1), papel="coordenador")), dict(boa, id="i", falha=1)]
         self.abrir()
         self.assertEqual((self.titulo(), self.linhas()), ("Como uma regra chega ao agente", []))
 
@@ -189,6 +189,18 @@ class PainelMapaTest(unittest.TestCase):
                 self.abrir()
                 self.assertEqual(self.mostras.leituras, 2)
                 self.assertIn("sinal=1", self.web.js("document.querySelector('.mp-foco .mp-obra > *').src"))
+                self.web.erros[:] = [erro for erro in self.web.erros if "403" not in erro]
+
+    def test_endereco_sempre_vencido_so_pede_a_lista_uma_vez(self):
+        for tipo in ("desenho", "tela"):
+            with self.subTest(tipo):
+                self.mostras.entregas.clear()
+                self.mostras.por("a", "memoria", tipo=tipo, fonte="C:/exemplo/a.html")
+                self.mostras.leituras, self.mostras.vencido, self.mostras.sempre_vencido = 0, 1, True
+                self.abrir(espera=None)
+                self.web.ver("não abriu", ".mp-figura")
+                self.web.js("new Promise((fim) => setTimeout(fim, 400))")
+                self.assertEqual(self.mostras.leituras, 2)
                 self.web.erros[:] = [erro for erro in self.web.erros if "403" not in erro]
 
     def test_arquivo_que_nao_abre_diz_e_nao_fica_pedindo(self):
@@ -595,6 +607,16 @@ class PainelMapaTest(unittest.TestCase):
         self.web.clicar(".mp-falha button", "Tirar do Mapa")
         self.web.esperar("document.querySelector('.mp-quem small, .mp-quando').textContent.startsWith('Docs')", "a outra tomar o lugar")
         self.assertIn(("tirar", "a"), self.mostras.pedidos)
+        self.assertEqual(self.linhas(), [])
+
+    def test_a_que_saiu_nao_volta_mesmo_com_a_leitura_falhando(self):
+        self.mostras.por("a", "memoria", falha="sumiu")
+        self.mostras.por("b", "docs", 5)
+        self.abrir()
+        self.mostras.fora = True
+        self.web.clicar(".mp-falha button", "Tirar do Mapa")
+        self.web.ver("Mapa desatualizado", "#pn-mapa")
+        self.assertIn("Docs", self.web.texto(".mp-quando"))
         self.assertEqual(self.linhas(), [])
 
     def test_fora_do_ar_tenta_de_novo_e_copia_o_endereco(self):

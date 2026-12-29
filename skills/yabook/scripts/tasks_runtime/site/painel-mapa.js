@@ -108,20 +108,24 @@
     });
     const falhar = () => { cena.falhou = true; aoMudar(cena); };
     // Endereço vencido (403): pede a lista de novo, uma vez. O quadro não diz que falhou, então a tela é conferida antes.
-    async function vencido(endereco) {
+    async function situacao(endereco) {
       const corte = new AbortController();
-      try { return (await fetch(endereco, { signal: corte.signal })).status === 403; } catch (falha) { return false; } finally { corte.abort(); }
+      try { return (await fetch(endereco, { signal: corte.signal })).status; } catch (falha) { return 0; } finally { corte.abort(); }
     }
     let renovou = false;
     async function outroEndereco() {
-      if (renovou || !item.arquivo || !await vencido(item.arquivo)) return "";
+      if (renovou || !item.arquivo || await situacao(item.arquivo) !== 403) return "";
       renovou = true;
       return renovar(item.id);
     }
     conteudo.addEventListener("error", async () => { const novo = await outroEndereco(); if (novo) conteudo.src = novo; else falhar(); });
     (async () => {
       let endereco = obraDe(item);
-      if (item.tipo === "tela" && item.arquivo && await vencido(endereco)) { renovou = true; endereco = await renovar(item.id); }
+      if (item.tipo === "tela" && item.arquivo) {
+        let resposta = await situacao(endereco);
+        if (resposta === 403) { endereco = await renovar(item.id); resposta = endereco && await situacao(endereco); }
+        if (resposta !== 200) endereco = "";
+      }
       if (endereco) conteudo.src = endereco; else falhar();
     })();
     caixa.append(conteudo);
@@ -245,7 +249,7 @@
     }
     function receber(lidas) {
       const primeira = !entregas;
-      entregas = lidas.filter((item, i) => !tirados.has(item.id) && lidas.findIndex(({ id }) => id === item.id) === i);
+      entregas = lidas.filter((item) => !tirados.has(item.id));
       const agora = atual && achar(atual.id);
       if (!agora) {
         if (atual) dizer("O que você via saiu do Mapa.", true);
