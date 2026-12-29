@@ -321,22 +321,6 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; border: 1px solid 
 .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .conteudo { flex: 1; min-height: 0; overflow: auto; padding: 0 32px 32px; scrollbar-gutter: stable; }
 .conteudo.quadro-ativo { position: relative; overflow: hidden; padding-bottom: 16px; }
-/* Atalhos para colunas fora da área visível: pílulas com status, nome e contagem. */
-.quadro-atalhos { position: absolute; z-index: 2; top: 50%; transform: translateY(-50%); max-height: 70%; max-width: min(12rem, 34%);
-  overflow: auto; display: grid; gap: 6px; padding: 2px; }
-.quadro-atalhos-esquerda { left: 6px; justify-items: start; }
-.quadro-atalhos-direita { right: 6px; justify-items: end; }
-.quadro-atalho { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 32px; padding: 0 12px;
-  border: 1px solid var(--borda-suave); border-radius: 999px; background: color-mix(in srgb, var(--bg-card) 92%, transparent);
-  color: var(--texto); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
-  box-shadow: 0 4px 14px #0000002e; backdrop-filter: blur(6px); transition: background-color .15s, border-color .15s; }
-.quadro-atalho:hover { background: var(--bg-hover); border-color: var(--borda); }
-.quadro-atalho:focus-visible { outline: 2px solid var(--tema-marca); outline-offset: 2px; }
-.quadro-atalho[hidden] { display: none; }
-.quadro-atalho .atalho-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.quadro-atalho .atalho-contador { color: var(--texto-2); font-weight: 500; font-variant-numeric: tabular-nums; }
-.quadro-atalho .atalho-seta { flex: none; width: 13px; height: 13px; color: var(--texto-2); }
-.quadro-atalhos-esquerda .atalho-seta { transform: scaleX(-1); }
 .quadro-ocultas { position: relative; min-width: 0; }
 .quadro-ocultas summary { cursor: pointer; list-style: none; }
 .quadro-ocultas summary::-webkit-details-marker { display: none; }
@@ -1672,7 +1656,7 @@ details.recolhivel[open] > :not(summary) { margin-top: 8px; }
   --tema-plano: light-dark(color-mix(in oklab, var(--tema-acento) 13%, var(--tema-card)), oklch(from var(--paleta-escura, #9ba1ff) .287 min(calc(c * .55), .066) h));
   --tema-plano-fio: light-dark(color-mix(in oklab, var(--tema-acento) 34%, var(--tema-card)), oklch(from var(--paleta-escura, #9ba1ff) .43 min(calc(c * .62), .08) h));
   --tema-plano-acao: light-dark(var(--tema-acento), oklch(from var(--paleta-escura, #9ba1ff) .556 min(c, .155) h));
-  --tema-plano-acao-hover: light-dark(color-mix(in oklab, var(--tema-plano-acao) 86%, #000), oklch(from var(--tema-plano-acao) calc(l + .049) c h));
+  --tema-plano-acao-hover: light-dark(color-mix(in oklab, var(--tema-plano-acao) 86%, #000), oklch(from var(--tema-plano-acao) calc(l - .045) c h));
   --tema-plano-acao-texto: #fff;
   --tema-plano-acao-fio: light-dark(color-mix(in oklab, var(--tema-plano-acao) 82%, #000), oklch(from var(--tema-plano-acao) calc(l + .124) min(c, .13) h));
   /* Atenção: prazo perto, P2 e aviso. O laranja (--c-orange) fica para o que espera a pessoa. */
@@ -1752,7 +1736,7 @@ details.recolhivel[open] > :not(summary) { margin-top: 8px; }
   --tema-acao-texto: oklch(0.2 0.05 267);
   --tema-acao-fio: light-dark(oklch(0.555 0.14 50), transparent);
   --tema-marca: light-dark(oklch(0.49 0.13 46), oklch(0.795 0.145 58));
-  --acento-suave: var(--tema-faixa); --tema-contagem: var(--tema-marca);
+  --acento-suave: light-dark(oklch(0.912 0.03 266), oklch(0.315 0.05 267));  /* no escuro, abaixo da faixa: o selo P1 do card editado precisa de 4,5 */
   --tema-plano-acao: var(--tema-acao); --tema-plano-acao-hover: var(--tema-acao-hover); --tema-plano-acao-texto: var(--tema-acao-texto); --tema-plano-acao-fio: var(--tema-acao-fio);
   --palco: var(--tema-plano); --palco-texto: var(--tema-texto-2); --palco-icone: light-dark(var(--tema-card), var(--tema-pagina));
   --scrollbar-thumb: var(--tema-linha-forte);
@@ -1884,8 +1868,6 @@ tbody tr:hover td { background: var(--tema-sutil); }
 .progresso .barra i { background: var(--tema-acento); }
 
 /* Atalhos de colunas acompanham as superfícies novas. */
-.quadro-atalho { border-color: var(--tema-linha); background: color-mix(in oklab, var(--tema-superficie) 88%, transparent); box-shadow: var(--sombra-elevada); }
-.quadro-atalho:hover { background: var(--tema-hover); border-color: var(--tema-linha-forte); }
 
 /* Painel lateral do card. */
 .painel { background: var(--tema-superficie); border-left: 1px solid var(--tema-linha); box-shadow: var(--sombra-painel); }
@@ -1956,11 +1938,13 @@ button.metrica-nome { text-align: left; }
 .filtro-salvo button { border: 0; background: transparent; color: var(--tema-texto-2, var(--texto-2)); font: inherit; font-size: 12px; cursor: pointer; }
 .filtro-salvo-aplicar { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 4px 0 11px; }
 .filtro-salvo-aplicar .icone svg { width: 12px; height: 12px; }
-.filtro-salvo-excluir { min-height: 28px; padding: 0 10px 0 6px; font-size: 14px !important; opacity: .55; }
-.filtro-salvo-excluir:hover { opacity: 1; }
+.filtro-salvo-excluir { min-height: 28px; padding: 0 10px 0 6px; font-size: 14px !important; }
+.filtro-salvo-excluir:hover { color: var(--tema-texto); }
 .filtro-salvo:hover .filtro-salvo-aplicar { color: var(--tema-texto, var(--texto)); }
 .filtro-salvo.ativo { background: color-mix(in oklab, var(--tema-acento, var(--link)) 18%, transparent); }
 .filtro-salvo.ativo button { color: var(--tema-acento, var(--link)); }
+.filtro-salvo.ativo .filtro-salvo-excluir { color: color-mix(in oklab, var(--tema-texto-2) 75%, var(--tema-texto)); }
+.filtro-salvo.ativo .filtro-salvo-excluir:hover { color: var(--tema-texto); }
 .salvar-filtro { display: flex; gap: 8px; grid-column: 1 / -1; padding-top: 6px; border-top: 1px solid var(--tema-linha, var(--borda-suave)); }
 .salvar-filtro input { flex: 1; min-width: 0; min-height: 34px; padding: 0 10px; border: 1px solid var(--tema-linha-forte, var(--borda));
   border-radius: 8px; background: var(--tema-superficie, var(--bg)); color: inherit; font: inherit; font-size: 12.5px; }
@@ -2028,6 +2012,7 @@ button.metrica-nome { text-align: left; }
   background: var(--bg); color: var(--texto); box-shadow: var(--sombra-painel); font-size: 13px; }
 body:has(.mapa-aviso) .aviso-lembrete { bottom: 72px; }
 @media (max-width: 1100px) { .aviso-lembrete { right: 16px; bottom: 76px; } }  /* acima da mensagem curta do rodapé */
+body:has(.borda-aviso:not([hidden])) .aviso-lembrete { bottom: 76px; }  /* acima do trilho de colunas */
 .aviso-lembrete > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .aviso-lembrete > svg, .aviso-lembrete > .icone { flex: none; width: 16px; height: 16px; }
 .lembretes-lista { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; }
@@ -2313,6 +2298,7 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 [data-cor="rosa"] { --frente: light-dark(#ca358b, #f86ab5); }
 [data-cor="ciano"] { --frente: light-dark(#2a92bb, #70ccee); }
 [data-cor="cinza"] { --frente: light-dark(#74747a, #97979e); }
+[data-cor="limao"] { --frente: light-dark(#7a9612, #b4d83a); }
 :root [data-frente-linha][data-cor] { border-top: 2px solid var(--frente, var(--tema-texto-2)); }
 :root [data-frente-linha]:is([data-cor="preto"], [data-cor="branco"]) { border-top-color: var(--texto-2); }
 .frente-tag[data-papel="desenvolvedor"] { color: var(--texto-2); font-weight: 400; }
@@ -2471,6 +2457,7 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .agt-icone[data-cor="rosa"] { --cor: #f86ab5; }
 .agt-icone[data-cor="ciano"] { --cor: #70ccee; }
 .agt-icone[data-cor="cinza"] { --cor: #97979e; }
+.agt-icone[data-cor="limao"] { --cor: #b4d83a; }
 .agt-icone svg { width: 56%; height: 56%; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
 .agt-icone svg .cheio { fill: currentColor; stroke: none; }
 .agt-icone.neutro { --cor: var(--tema-texto-2); --tom: var(--tema-texto-2); background: var(--tema-sutil); }
@@ -2853,3 +2840,123 @@ div.agt-membro { padding: 10px 14px !important; }
 @media (max-width: 1500px) { .doc-leitor { grid-template-columns: 200px minmax(0, 760px) 190px; gap: 24px; } }
 @media (max-width: 1300px) { .doc-leitor { grid-template-columns: 190px minmax(0, 760px); } .doc-secoes { display: none; } }
 @media (max-width: 860px) { .doc-leitor { grid-template-columns: minmax(0, 1fr); } .doc-lado { position: static; max-height: 40vh; } .doc-lista { grid-template-columns: minmax(0, 1fr); } .doc-filtro { width: 100%; } .doc-barra { flex-wrap: wrap; } }
+
+/* Borda do Quadro: vai até a borda, esmaece só onde há mais e troca a barra de rolagem por um trilho de colunas.
+   A folga lateral passa a ser dele, por dentro da rolagem, sem a calha de uma barra vertical que ele nunca tem. */
+/* Sem herança: mudar o esmaecido não pode recalcular o estilo de cada card. */
+@property --esm-e { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --esm-d { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.conteudo.quadro-ativo.borda { display: flex; flex-direction: column; padding: 0 0 8px; scrollbar-gutter: auto; }
+.conteudo.borda > .quadro { flex: 1 1 0; min-height: 0; height: auto; scrollbar-width: none; scroll-padding-inline: 56px;
+  padding: 0 calc(28px + var(--cobre-dir, 0px)) 8px calc(28px + var(--cobre-esq, 0px));
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--esm-e, 0px), #000 calc(100% - var(--esm-d, 0px)), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 var(--esm-e, 0px), #000 calc(100% - var(--esm-d, 0px)), transparent); }
+.conteudo.borda > .quadro::-webkit-scrollbar { display: none; }
+.borda-aviso { position: relative; flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; height: 34px;
+  padding: 4px calc(8px + var(--cobre-dir, 0px)) 0 calc(8px + var(--cobre-esq, 0px)); }
+.borda-aviso[hidden] { display: none; }
+.borda-aviso button { font-family: inherit; cursor: pointer; }
+.borda-aviso button:focus-visible { outline: 2px solid var(--tema-marca); outline-offset: -2px; }
+.borda-ponto { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.borda-nome { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.borda-conta { flex: none; color: var(--tema-texto-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.borda-conta:empty { display: none; }
+.borda-ponta { flex: none; display: flex; align-items: center; gap: 4px; width: 46px; height: 30px; padding: 0 4px; border: 0;
+  border-radius: 8px; background: none; color: var(--tema-texto); font-size: 12px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.borda-ponta.antes { justify-content: flex-end; }
+.borda-ponta:not(:disabled):hover { background: var(--tema-hover); }
+.borda-ponta:disabled { cursor: default; }
+.borda-seta { flex: none; color: var(--tema-marca); font-size: 19px; line-height: 1; font-weight: 700; padding: 0 3px 3px; }
+.borda-faixa { flex: 1; min-width: 0; display: flex; gap: 2px; padding: 3px; border: 1px solid var(--tema-linha); border-radius: 10px;
+  background: var(--tema-superficie); touch-action: none; }
+.borda-faixa.arrastando, .borda-faixa.arrastando .borda-seg { cursor: grabbing; }
+.borda-seg { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; height: 24px;
+  padding: 0 6px; border: 0; border-radius: 7px; background: transparent; color: var(--tema-texto-2); font-size: 11.5px; font-weight: 650; user-select: none; }
+.borda-seg .borda-ponto { opacity: .55; }
+.borda-seg:hover { background: var(--tema-hover); color: var(--tema-texto); }
+.borda-seg.vista { background: var(--tema-faixa); color: var(--tema-texto); box-shadow: inset 0 -2px 0 var(--tema-acento); }
+.borda-seg.vista .borda-ponto { opacity: 1; }
+.borda-aviso.curto .borda-ponta { width: 128px; }
+.borda-aviso.curto .borda-seg { flex: 1 1 0; padding: 0; }
+.borda-aviso.curto .borda-seg .borda-nome, .borda-aviso.curto .borda-seg .borda-conta { display: none; }
+
+/* Lugar fixo: coordenador no alto à esquerda, número no alto à direita, prioridade embaixo à esquerda, tamanho embaixo à direita. */
+.coluna .itens { gap: 10px; }
+.card.card-enxuto { gap: 9px; padding: 13px 14px; }
+.card-enxuto .card-titulo { font-size: 14.5px; line-height: 1.45; letter-spacing: -.1px; overflow-wrap: anywhere; }
+
+/* Alto: de quem é (coordenador e plano) à esquerda, número à direita. */
+.card.card-enxuto > .card-topo { display: flex; align-items: center; gap: 8px; height: 20px; margin: 0; }
+.card-enxuto .card-topo > .card-chave { display: flex; flex: none; align-items: center; gap: 6px; margin-left: auto; color: var(--tema-texto-2); }
+/* Sem coordenador: o número flutua no canto do título, na altura em que fica nos outros cards. */
+.card-enxuto .card-titulo > .card-chave { display: flex; float: right; align-items: center; gap: 6px; height: 21px; margin-left: 10px; color: var(--tema-texto-2); }
+.card-enxuto .card-chave .card-numero, .card-enxuto .card-chave .card-codigo { margin: 0; font-size: 12px; color: var(--tema-texto-2); font-variant-numeric: tabular-nums; }
+.card-enxuto .card-frente { display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; margin: 0; color: var(--tema-texto); font-size: 12px; line-height: 20px; white-space: nowrap; }
+.card-enxuto .card-frente .frente-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.card-enxuto .card-frente .agt-icone svg { width: 14px; height: 14px; stroke-width: 2; }
+.card-enxuto .card-frente[data-forma="quadrado"] .agt-icone { outline: 1px dashed currentColor; outline-offset: -1px; }
+/* Plano: na linha do coordenador, logo depois do nome. Mesmo corpo e mesma altura de linha, para assentar na mesma base. */
+.card-enxuto .card-topo > .card-plano-nome { display: flex; flex: 1 1 0; align-items: center; gap: 4px; min-width: 40px; max-width: max-content; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--tema-texto); font: inherit; font-size: 12px; line-height: 20px; cursor: pointer; }
+.card-enxuto .card-plano-nome .plano-icone { display: flex; flex: none; }
+.card-enxuto .card-plano-nome .plano-icone svg { width: 14px; height: 14px; }
+.card-enxuto .card-plano-nome .plano-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-enxuto .card-plano-nome:hover { background: var(--tema-hover); }
+
+/* Nível: 13 px, na cor do texto de apoio; em verde disputava com o visto de concluído. */
+.card-enxuto .card-chave .icone { color: var(--tema-texto-2); }
+.card-enxuto .card-chave .icone svg { width: 13px; height: 13px; }
+
+/* Situação: a issue e quem está trabalhando, em texto, sem fundo. */
+.card-enxuto .card-situacao { display: grid; justify-items: start; gap: 4px; min-width: 0; color: var(--tema-texto-2); font-size: 12px; line-height: 18px; }
+.card-enxuto .card-situacao > * { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; min-height: 18px; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; }
+.card-enxuto .card-pe .card-demanda .card-pai-numero { color: inherit; font-weight: 400 !important; }
+.card-enxuto .card-pe .card-demanda .icone { color: inherit; }
+.card-enxuto .card-situacao.com-tamanho { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.card-enxuto .card-situacao .icone { color: inherit; }
+.card-enxuto .card-situacao .card-issue-linha { text-decoration: none; }
+.card-enxuto .card-situacao a.card-issue-linha:hover { color: var(--tema-texto); text-decoration: underline; }
+.card-enxuto .card-situacao .card-issue-linha .icone svg { width: 13px; height: 13px; }
+.card-enxuto .card-situacao .agente-numero { display: none; }
+.card-enxuto .card-situacao .card-agente-texto { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.card-enxuto .card-situacao .agente-ponto { margin: 0 3px; }
+.card-enxuto .card-situacao .estado-precisa-de-voce { color: color-mix(in oklab, rgb(var(--c-orange)) 82%, var(--tema-texto)); }
+
+/* Pé: prioridade, prazo e tamanho. */
+.card-enxuto .card-pe { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 7px; min-width: 0; min-height: 22px; font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
+.card-enxuto .card-pe > * { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 22px; margin: 0; padding: 0 7px; border: 0; border-radius: 6px; white-space: nowrap; }
+
+/* Demanda: texto e sinal, sem fundo. */
+.card-enxuto .card-pe .card-demanda { padding: 0 2px; background: none; color: var(--tema-texto-2); font: inherit; font-size: 12px; cursor: pointer; }
+.card-enxuto .card-pe .card-demanda .icone svg { width: 12px; height: 12px; }
+.card-enxuto .card-pe .card-demanda > span { font-weight: 400 !important; }
+
+/* Prioridade: P1 cheia, P2 com borda e tinta, 3 a 5 só texto. Herdada: tracejada, sem fundo. */
+.card-enxuto .card-pe .card-prioridade { color: var(--tema-texto-2); font-size: 12.5px; }
+.card-enxuto .card-pe .card-prioridade .icone svg { width: 13px; height: 13px; }
+.card-enxuto .card-pe .card-prioridade:is(.prioridade-3, .prioridade-4, .prioridade-5):not(.pela-regra, select) { padding-left: 0; }
+.card-enxuto .card-pe .prioridade-1 { color: var(--tema-card); background: rgb(var(--c-red)); font-weight: 500 !important; }
+.card-enxuto .card-pe .prioridade-2 { color: color-mix(in oklab, rgb(var(--c-atencao)) 72%, var(--tema-texto)); background: color-mix(in oklab, rgb(var(--c-atencao)) 20%, var(--tema-card)); box-shadow: inset 0 0 0 1px rgb(var(--c-atencao)); font-weight: 500 !important; }
+.card-enxuto .card-pe .card-prioridade.pela-regra { background: none; box-shadow: none; border: 1px dashed currentColor; }
+.card-enxuto .card-pe .prioridade-1.pela-regra { color: rgb(var(--c-red)); }
+.card-enxuto .card-pe > .card-prioridade-editar { field-sizing: content; width: auto; min-width: 0; min-height: 0; padding: 0 4px 0 7px; cursor: pointer; }
+.card-enxuto .card-pe > .card-prioridade-editar:not(.prioridade-1, .prioridade-2) { border: 1px solid var(--tema-linha); background: var(--tema-card); }
+.card-enxuto .card-pe > .card-prioridade-editar option { color: var(--tema-texto); background: var(--tema-card); }
+
+/* Prazo: só quando pesa. */
+.card-enxuto .card-pe .card-prazo { padding: 0 2px; color: var(--tema-texto-2); font-size: 12px; }
+.card-enxuto .card-pe .card-prazo .icone svg { width: 12px; height: 12px; }
+.card-enxuto .card-pe .card-prazo.proxima { color: color-mix(in oklab, rgb(var(--c-atencao)) 82%, var(--tema-texto)); }
+/* Vencido: contorno vermelho sem fundo, na família da prioridade; o P1 cheio continua mais forte. */
+.card-enxuto .card-pe .card-prazo.vencida { padding: 0 7px; color: color-mix(in oklab, rgb(var(--c-red)) 82%, var(--tema-texto)); background: none; box-shadow: inset 0 0 0 1px rgb(var(--c-red)); }
+
+/* P1 ou P2 herdado é tracejado e sem fundo: o vencido ao lado perde o contorno e fica só em texto, para não passar na frente. */
+.card-enxuto .card-pe.alta-herdada > .card-prazo.vencida { padding: 0 2px; box-shadow: none; }
+
+.escada { display: block; width: 18px; height: 12px; fill: currentColor; }
+.escada .vazio { opacity: .28; }
+
+/* Tamanho: escada sem cor própria. 4 com borda; 5 com borda mais forte e fundo leve. */
+.card-enxuto .card-situacao > .size-numero { display: inline-flex; justify-self: end; gap: 5px; height: 22px; padding: 0 7px; border-radius: 6px; line-height: 1; font-variant-numeric: tabular-nums; }
+.card-enxuto :is(.card-pe, .card-situacao) .size-numero { min-width: 0; margin-left: auto; color: var(--tema-texto-2); background: none; font-size: 12.5px; }
+.card-enxuto :is(.card-pe, .card-situacao) .size-4 { color: var(--tema-texto); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tema-texto) 30%, var(--tema-card)); }
+.card-enxuto :is(.card-pe, .card-situacao) .size-5 { color: var(--tema-texto); background: color-mix(in oklab, var(--tema-texto) 30%, var(--tema-card)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tema-texto) 66%, var(--tema-card)); }
