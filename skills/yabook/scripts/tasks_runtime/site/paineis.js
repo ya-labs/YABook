@@ -643,7 +643,7 @@
 
   function painelAgentes(no, { dizer }) {
     const doc = no.ownerDocument, win = doc.defaultView;
-    const ui = { abertas: [], auto: true, membros: new Set(), fechadas: new Set(), conversas: false, todas: false, outros: false, orqs: false, parados: false, uso: false, longe: false, ordem: lerOrdem() };
+    const ui = { abertas: [], auto: true, membros: new Set(), fechadas: new Set(), faixas: new Set(), soltos: new Set(), conversas: false, todas: false, outros: false, orqs: false, parados: false, uso: false, longe: false, ordem: lerOrdem() };
     const campo = h("input", { type: "search", placeholder: "Buscar em agentes…", "aria-label": "Buscar em agentes", autocomplete: "off" });
     const busca = h("div", { class: "ap-busca", hidden: true }, campo), rola = h("div", { class: "ap-rola", tabindex: "-1" }), uso = h("div", { class: "ap-uso" }), paradas = h("div", { class: "ap-paradas" });
     const dica = h("div", { class: "ap-dica", role: "tooltip", hidden: true }), raiz = h("div", { class: "ap" }, busca, rola, paradas, uso, dica);
@@ -651,7 +651,7 @@
     lupa.innerHTML = svg('<circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/>');
     no.append(raiz);
     const troca = criarTroca(raiz);
-    let visivel = false, relogio = 0, espera = 1000, modelo = null, colunas = 1, largo = false, arraste = null, espiando = 0;
+    let visivel = false, relogio = 0, espera = 1000, modelo = null, colunas = 1, desenhada = 0, arraste = null, espiando = 0;
 
     // Leitura: a mesma da tela Agentes, só com o painel à vista e a aba na frente.
     async function ler() {
@@ -700,47 +700,96 @@
       const vistos = (lista) => lista.filter((entrada) => entrada.shown), coordenadores = m.everyone.filter((entrada) => entrada.item);
       const parou = (entrada) => leitura.esperas.some((item) => item.parou && (item.agente ? item.agente === entrada.person?.referencia : entrada.item && item.frente === entrada.face.nome));
       for (const entrada of m.everyone) entrada.interrompido = !entrada.working && !entrada.person?.turno && parou(entrada);
-      return { texto: m.text, chefes, falas: m.talks, total: m.total, todos: new Map([...chefes, ...coordenadores].map((entrada) => [entrada.key, entrada])), avulsos: m.everyone,
+      return { texto: m.text, esperas: leitura.esperas, chefes, falas: m.talks, total: m.total, todos: new Map([...chefes, ...coordenadores].map((entrada) => [entrada.key, entrada])), avulsos: m.everyone,
         trab: vistos([...chefes.filter((chefe) => chefe.working), ...m.trabalhando]),
         pre: vistos([...chefes.filter((chefe) => chefe.waits.length), ...m.precisa]).sort((a, b) => Date.parse(a.waits[0].em) - Date.parse(b.waits[0].em)),
         par: vistos(m.parado), outros: vistos(m.outro), orq: vistos(chefes.filter((chefe) => !chefe.working && !chefe.waits.length)) };
     }
 
     // Peças
-    const equipeDe = ({ item }) => item.desenvolvedores.filter((pessoa) => pessoa.turno || pessoa.fila?.length);
+    const pede = (pessoa) => modelo.esperas.some((espera) => !espera.parou && espera.agente === pessoa.referencia);
+    const equipeDe = ({ item }) => item.desenvolvedores.filter((pessoa) => pessoa.turno || pessoa.fila?.length || pede(pessoa));
     function resumo(item) {
       const { total, etapas } = teamTotal(item);
       return total ? `${total} ${total === 1 ? "tarefa" : "tarefas"}: ${etapas.map(([, texto]) => texto).join(", ")}` : "";
     }
-    const filaDe = (cards) => (cards.length ? h("div", { class: "ap-fila" }, queueGroups(cards).map(([nome, lista]) => h("section", { class: "ap-etapa", "data-chave": "e" + nome, "data-etapa": situacao(nome) },
-      h("h4", {}, ponto(situacao(nome)), nome, h("small", {}, lista.length)),
-      h("ol", {}, lista.map((card) => h("li", { "data-chave": card.id }, h("button", { type: "button", class: "ap-tarefa", "data-a": "card", "data-k": card.id, "data-foco": "card" + card.id },
-        h("span", { class: "ref" }, card.numero ? "@" + card.numero : ""), h("span", {}, card.titulo)))))))) : h("p", { class: "ap-nota" }, "Sem cards na fila."));
+    const tarefa = (card, dono) => h("button", { type: "button", class: "ap-tarefa", "data-a": "card", "data-k": card.id, "data-foco": "card" + card.id },
+      h("span", { class: "ref" }, card.numero ? "@" + card.numero : ""), h("span", {}, card.titulo), dono ? h("span", { class: "sr-only" }, ", de " + dono) : null);
+    const itens = (cards, dono) => cards.map((card) => h("li", { "data-chave": card.id }, tarefa(card, dono)));
+    const filaDe = (cards) => h("div", { class: "ap-fila" }, queueGroups(cards).map(([nome, lista]) => h("section", { class: "ap-etapa", "data-chave": "e" + nome, "data-etapa": situacao(nome) },
+      h("h4", {}, ponto(situacao(nome)), nome, h("small", {}, lista.length)), h("ol", {}, itens(lista)))));
+    const BALAO = '<path d="M2.5 3.5h11v7h-6L4 13.5v-3H2.5z"/>';
+    function chatDe(link, quem) {
+      if (!link) return null;
+      const a = h("a", { class: "ap-chat", href: link, title: "Abrir o chat", "aria-label": "Abrir o chat de " + quem });
+      a.innerHTML = svg(BALAO);
+      a.append(h("span", {}, "Abrir o chat"));
+      return a;
+    }
     const chat = (link, nome, classe = "botao pequeno") => (link ? h("a", { class: classe, href: link }, "Abrir o chat", h("span", { class: "sr-only" }, " de " + nome)) : null);
 
-    // Alguém da equipe, ou uma fila que não é de ninguém: a linha abre a fila.
-    function membro(entrada, chave, { nome, numero, desenho, pessoa, cards, nota }) {
-      const k = entrada.key + ":" + chave, aberto = largo || ui.membros.has(k), turno = Boolean(pessoa?.turno), feito = turno && personWork(pessoa).texto;
-      const estado = turno ? "Trabalhando " + ha(pessoa.desde) : pessoa?.ultimo ? "Parado " + ha(pessoa.ultimo) : nota || "";
-      const cab = [cargo(desenho || nome, entrada.face.cor, turno), h("span", { class: "ap-quem" }, nome, numero ? h("small", {}, " $" + numero) : null, nota ? h("small", { class: "ap-linha" }, nota) : null, h("span", { class: "sr-only" }, turno ? ", trabalhando" : "")),
-        turno ? h("small", {}, tempo(pessoa.desde)) : null, h("span", { class: "ap-n" }, cards.length || "", h("span", { class: "sr-only" }, " na fila"))];
-      return h("div", { class: "ap-membro" + (aberto ? " aberto" : ""), "data-chave": chave },
-        largo ? h("div", { class: "ap-mcab" }, cab)
-          : h("button", { type: "button", class: "ap-mcab", "data-a": "membro", "data-k": k, "data-foco": "m" + k, "aria-expanded": String(aberto), "data-dica": aberto ? null : estado + (feito ? ": " + feito : "") }, cab, seta()),
-        aberto ? h("div", { class: "ap-dentro" }, h("div", { class: "ap-rolo" }, feito && !cards.some((card) => card.titulo === feito) ? h("p", { class: "ap-nota" }, feito) : null, !turno && pessoa?.ultimo ? h("p", { class: "ap-nota" }, estado) : null,
-          (pessoa?.ajudantes || []).map((ajuda, i) => ajudante(entrada, ajuda, "aj" + i)), filaDe(cards)), chat(pessoa?.link, "$" + numero)) : null);
+    // Uma pessoa da equipe, ou a fila do próprio coordenador: quem é, a situação e o que fica no apontar.
+    function alguem(entrada, pessoa) {
+      const [nome, ...area] = teamRole(pessoa).split(" · "), turno = Boolean(pessoa.turno), feito = turno && personWork(pessoa).texto;
+      const situacaoDele = pede(pessoa) ? "precisa de você" : turno ? ha(pessoa.desde) : pessoa.ultimo ? "parado " + ha(pessoa.ultimo) : "";
+      return { chave: "p" + pessoa.referencia, nome, numero: pessoa.numero, desenho: teamRole(pessoa), turno, pede: pede(pessoa), cards: pessoa.fila || [], link: pessoa.link,
+        sub: [area.join(" · "), situacaoDele].filter(Boolean).join(" · "), quem: nome + " $" + pessoa.numero,
+        dica: [feito, ...(pessoa.ajudantes || []).map((ajuda) => helperRole(ajuda.tipo || "") + ": " + (ajuda.descricao || "sem descrição do trabalho"))].filter(Boolean).join("\n") };
     }
-    const ajudante = (entrada, ajuda, chave) => h("div", { class: "ap-membro", "data-chave": chave }, h("div", { class: "ap-ajudante" }, cargo(ajuda.tipo || "", entrada.face.cor, true),
-      h("span", { class: "ap-quem" }, helperRole(ajuda.tipo || ""), h("small", { class: "ap-linha" }, ajuda.descricao || "Sem descrição do trabalho"))));
+    const marcaDele = (entrada, gente) => h("span", { class: "ap-marca" }, cargo(gente.desenho, entrada.face.cor, gente.turno), gente.pede ? h("i", { class: "ap-pausa" }) : null);
+    const quemE = (gente) => h("span", { class: "ap-quem" }, gente.nome, gente.numero ? h("small", {}, " $" + gente.numero) : null, gente.sub ? h("small", { class: "ap-linha" + (gente.pede ? " pede" : "") }, gente.sub) : null,
+      h("span", { class: "sr-only" }, gente.turno ? ", trabalhando" : ""));
+    const tamanho = (gente) => h("span", { class: "ap-n" }, gente.cards.length, h("span", { class: "sr-only" }, " na fila"));
+
+    // Colunas com um título só por etapa: quem não tem card naquela faixa fica com o espaço vazio.
+    function quadro(entrada, colunas) {
+      const so = colunas.length === 1, etapas = queueGroups([...new Map(colunas.flatMap((gente) => gente.cards).map((card) => [card.id, card])).values()]);
+      const cabs = h("div", { class: "ap-cabs", "data-chave": "cabs" }, colunas.map((gente) => h("div", { class: "ap-pessoa", "data-chave": gente.chave, "data-dica": gente.dica || null },
+        marcaDele(entrada, gente), quemE(gente), tamanho(gente), chatDe(gente.link, gente.quem))));
+      const faixas = etapas.map(([etapa, todos]) => {
+        const k = entrada.key + ":" + etapa, aberta = so || ui.faixas.has(k), daEtapa = (gente) => gente.cards.filter((card) => (card.fazendo ? "Fazendo" : card.etapa || "Sem etapa") === etapa);
+        return h("section", { class: "ap-faixa", "data-chave": "f" + etapa, "data-etapa": situacao(etapa) },
+          h("h4", {}, ponto(situacao(etapa)), etapa, h("small", {}, todos.length),
+            !so && ui.faixas.has(k) && colunas.some((gente) => daEtapa(gente).length > 3) ? h("button", { type: "button", class: "ap-menos", "data-a": "menos", "data-k": k, "data-foco": "f" + k }, "Mostrar menos") : null),
+          h("div", { class: "ap-cels" }, colunas.map((gente) => {
+            const lista = daEtapa(gente), vistos = aberta ? lista : lista.slice(0, 3);
+            return h("div", { class: "ap-cel", "data-chave": gente.chave }, lista.length ? h("ol", {}, itens(vistos, gente.quem)) : null,
+              lista.length > vistos.length ? h("button", { type: "button", class: "ap-alem", "data-a": "mais", "data-k": k, "data-foco": "g" + k, "aria-label": `Mais ${lista.length - vistos.length}: abrir a faixa ${etapa} para todos` }, "Mais " + (lista.length - vistos.length)) : null);
+          })));
+      });
+      return h("div", { class: "ap-quadro" + (so ? " so" : ""), "data-chave": "quadro", style: `--n: ${colunas.length}` }, cabs, faixas);
+    }
+
+    // Coluna com menos de 220 px não cabe: cada pessoa é uma linha que abre a fila no lugar.
+    function membro(entrada, gente) {
+      const k = entrada.key + ":" + gente.chave, aberto = ui.membros.has(k);
+      return h("div", { class: "ap-membro" + (aberto ? " aberto" : ""), "data-chave": gente.chave },
+        h("div", { class: "ap-mlinha" }, h("button", { type: "button", class: "ap-mcab", "data-a": "membro", "data-k": k, "data-foco": "m" + k, "aria-expanded": String(aberto), "data-dica": gente.dica || null },
+          marcaDele(entrada, gente), quemE(gente), tamanho(gente), seta()), chatDe(gente.link, gente.quem)),
+        aberto ? filaDe(gente.cards) : null);
+    }
+
+    // A equipe de quem está aberto. No alto, quem não tem fila e o que ninguém pegou.
+    function equipeAberta(entrada) {
+      const { item, face } = entrada, gente = equipeDe(entrada).map((pessoa) => alguem(entrada, pessoa));
+      const planos = looseQueues(item), soltos = planos.filter((plano) => !plano.dono), quantos = new Set(soltos.flatMap((plano) => plano.fila.map((card) => card.id))).size;
+      const proprias = planos.filter((plano) => plano.dono).map((plano, i) => ({ chave: "dono" + i, nome: plano.titulo, desenho: "coordenador", sub: "Do próprio coordenador", quem: plano.titulo, cards: plano.fila }));
+      const colunas = [...gente.filter((alguem) => alguem.cards.length), ...proprias];
+      const semFila = [...gente.filter((alguem) => !alguem.cards.length),
+        ...(item.agente?.ajudantes || []).map((ajuda, i) => ({ chave: "aj" + i, nome: helperRole(ajuda.tipo || ""), desenho: ajuda.tipo || "", turno: true, sub: "", quem: "", dica: ajuda.descricao || "Sem descrição do trabalho" }))];
+      const abertos = ui.soltos.has(entrada.key);
+      const alto = semFila.length || soltos.length ? h("div", { class: "ap-topo", "data-chave": "topo" },
+        semFila.map((alguem) => h("span", { class: "ap-sf", "data-chave": alguem.chave, "data-dica": alguem.dica || null, tabindex: alguem.dica ? "0" : null }, marcaDele(entrada, alguem), quemE(alguem), chatDe(alguem.link, alguem.quem))),
+        quantos ? h("button", { type: "button", class: "ap-semdono", "data-chave": "semdono", "data-a": "soltos", "data-k": entrada.key, "data-foco": "s" + entrada.key, "aria-expanded": String(abertos) }, "Sem dono", h("small", {}, quantos), seta()) : null) : null;
+      const semDono = abertos && quantos ? h("div", { class: "ap-soltos", "data-chave": "soltos" }, soltos.map((plano, i) => h("section", { "data-chave": i + plano.titulo }, h("h4", {}, plano.titulo, h("small", {}, plano.fila.length)), h("ol", {}, itens(plano.fila))))) : null;
+      const linhas = colunas.length > 1 && (desenhada - 40) / colunas.length < 220;
+      const corpo = !colunas.length ? null : linhas ? h("div", { class: "ap-linhas", "data-chave": "linhas" }, colunas.map((alguem) => membro(entrada, alguem))) : quadro(entrada, colunas);
+      return [alto, semDono, corpo, alto || corpo || face.papel === "orquestrador" ? null : h("p", { class: "ap-nota", "data-chave": "vazia" }, "Sem equipe nem fila.")];
+    }
 
     function aberto(entrada) {
-      const { item, face, person } = entrada, nome = shortFront(face.nome), { etapas } = teamTotal(item);
+      const { face, person } = entrada, nome = shortFront(face.nome);
       const quando = entrada.working ? tempo(entrada.workingSince) : person?.ultimo ? "parado " + ha(person.ultimo) : "sem chat neste PC";
-      const equipe = [
-        ...equipeDe(entrada).map((pessoa) => membro(entrada, "p" + pessoa.referencia, { nome: teamRole(pessoa), numero: pessoa.numero, pessoa, cards: pessoa.fila || [] })),
-        ...(item.agente?.ajudantes || []).map((ajuda, i) => ajudante(entrada, ajuda, "aj" + i)),
-        ...looseQueues(item).map((plano, i, todas) => membro(entrada, "livre" + plano.titulo + "·" + todas.slice(0, i).filter((outro) => outro.titulo === plano.titulo).length, { nome: plano.titulo, desenho: plano.dono ? "coordenador" : "", nota: plano.dono ? "Do próprio coordenador" : "Fila sem dono", cards: plano.fila })),
-      ];
       return h("article", { class: "ap-aberto", "data-frente": entrada.key, "data-troca-largura": true },
         h("header", {}, h("button", { type: "button", class: "ap-titulo", "data-a": "detalhe", "data-k": entrada.key, "data-foco": "d" + entrada.key, title: "Ver detalhes" }, icone(entrada, 40),
           h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome), h("small", {}, quando))),
@@ -749,8 +798,7 @@
           h("button", { type: "button", class: "ap-recolher", "data-a": "abrir", "data-k": entrada.key, "data-foco": "r" + entrada.key, "aria-expanded": "true", "aria-label": "Recolher " + nome, title: "Recolher" }, seta())),
         entrada.interrompido ? h("p", { class: "ap-parou" }, "O chat foi interrompido", chat(person?.link, nome)) : null,
         entrada.working && entrada.work.texto ? h("p", { class: "ap-faz" }, entrada.work.texto) : null,
-        etapas.length ? h("p", { class: "ap-etapas" }, etapas.map(([etapa, texto]) => h("span", {}, h("i", { "data-s": situacao(etapa) }), texto))) : null,
-        h("div", { class: "ap-equipe" }, equipe.length ? equipe : face.papel === "orquestrador" ? null : h("p", { class: "ap-nota" }, "Sem equipe nem fila.")));
+        h("div", { class: "ap-equipe" }, equipeAberta(entrada)));
     }
 
     function linha(entrada) {
@@ -890,7 +938,7 @@
       const leitura = app.equipe;
       if (!visivel || !leitura || arraste?.ficha && foco !== arraste) return;
       const alto = rola.scrollTop, tinha = [rola, paradas, uso].some((parte) => parte.contains(doc.activeElement)) ? doc.activeElement.dataset.foco : null;
-      largo = raiz.offsetWidth >= 600;
+      desenhada = raiz.offsetWidth;
       colunas = colunasPara(raiz.offsetWidth);
       raiz.dataset.col = colunas;
       patchChildren(rola, h("div", {}, conteudo(leitura)));
@@ -906,15 +954,16 @@
       const alvo = typeof foco === "string" ? foco : tinha;
       if (alvo && doc.activeElement?.dataset?.foco !== alvo) raiz.querySelector(`[data-foco="${CSS.escape(alvo)}"]`)?.focus({ preventScroll: true });
     }
-    // As colunas da equipe ocupam o que o painel tem abaixo do coordenador.
+    // O quadro da equipe ocupa o que o painel tem abaixo do primeiro coordenador; os títulos das faixas param abaixo dos nomes.
     function medirPainel() {
+      for (const cabs of rola.querySelectorAll(".ap-cabs")) cabs.parentElement.style.setProperty("--nomes", cabs.offsetHeight + "px");
       const primeiro = rola.querySelector(".ap-aberto, .ap-co");
       if (!primeiro) return;
       const base = primeiro.getBoundingClientRect().top - rola.getBoundingClientRect().top + rola.scrollTop;
       for (const bloco of rola.querySelectorAll(".ap-aberto")) {
-        const equipe = bloco.querySelector(".ap-equipe");
-        if (!equipe) continue;
-        const acima = equipe.getBoundingClientRect().top - bloco.getBoundingClientRect().top;
+        const quadro = bloco.querySelector(".ap-quadro:not(.so)");
+        if (!quadro) continue;
+        const acima = quadro.getBoundingClientRect().top - bloco.getBoundingClientRect().top;
         bloco.style.setProperty("--alto", Math.max(320, Math.floor(rola.clientHeight - base - acima - 10)) + "px");
       }
     }
@@ -962,6 +1011,9 @@
         ui.membros[ui.membros.has(k) ? "delete" : "add"](k);
         desenhar("m" + k);
       },
+      soltos(k) { ui.auto = false; ui.soltos[ui.soltos.has(k) ? "delete" : "add"](k); desenhar("s" + k); },
+      mais(k) { ui.auto = false; ui.faixas.add(k); desenhar("f" + k); },
+      menos(k) { ui.faixas.delete(k); desenhar("g" + k); },
       trocar(k, botao) {
         if (!troca.aberta() || troca.dono() !== botao) return abrirTroca(botao, { foco: true, prender: true });
         if (troca.presa()) return troca.fechar(true);
@@ -1123,7 +1175,7 @@
     rola.addEventListener("scroll", olharPre);
     new win.ResizeObserver(() => {
       if (!visivel || !raiz.offsetWidth) return;
-      if (colunasPara(raiz.offsetWidth) !== colunas || (raiz.offsetWidth >= 600) !== largo) return desenhar();
+      if (raiz.offsetWidth !== desenhada) return desenhar();  // quantas pessoas cabem lado a lado depende da largura
       encaixar();
     }).observe(raiz);
     new win.ResizeObserver(() => { medirPainel(); olharPre(); }).observe(rola);
