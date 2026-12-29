@@ -32,10 +32,15 @@ chega b; systemctl --user start $T.service & python3 "$S/yabook_pcs.py" --config
 git -C "$R/casa/tasks" status --short | head -3; git -C "$R/casa/memoria" status --short | head -3
 gio launch "$HOME/.local/share/applications/yabook.desktop" & sleep 9; import -window root "$R/fotos/inst-1-ligada.png"
 W=$(xdotool search --name '^YABook$' | tail -1); [ -n "$W" ]; diz $? "o atalho abriu a janela"
-xdotool windowfocus "$W"; sleep 1; xdotool key shift+Tab; sleep 1; xdotool key Return; sleep 7; import -window root "$R/fotos/inst-2-desligada.png"
+xdotool windowfocus "$W"; sleep 1; xdotool key Tab Return; sleep 1; xdotool key Tab Tab Tab Return; sleep 1; import -window root "$R/fotos/inst-1b-sincronizacao.png"
+xdotool key Tab Tab Tab Tab; sleep 1; xdotool key Return; sleep 7; import -window root "$R/fotos/inst-2-desligada.png"
 systemctl --user is-enabled $T.timer 2>&1; [ ! -e "$HOME/.config/systemd/user/$T.timer" ]; diz $? "desligada pela janela"
 cmp "$C" <(python3 -c "import json;print(json.dumps(json.load(open('$C')),ensure_ascii=False,indent=2))"); grep -q pcs_iguais "$C"; diz $((! $?)) "configuração como antes"
-xdotool windowfocus "$W"; sleep 1; xdotool key Return; sleep 7; import -window root "$R/fotos/inst-3-religada.png"; systemctl --user is-enabled $T.timer; diz $? "religada pela janela"
+xdotool windowfocus "$W"; sleep 1; xdotool key shift+Tab; sleep 1; xdotool key Return; sleep 7; import -window root "$R/fotos/inst-3-religada.png"; systemctl --user is-enabled $T.timer; diz $? "religada pela janela"
+xdotool key Escape; sleep 1; xdotool key Tab Return; sleep 1; xdotool key Tab Tab Tab Tab Tab Tab Tab; sleep 1; xdotool key Return; sleep 6; import -window root "$R/fotos/inst-4-tasks-fora.png"
+grep -A4 repositorios "$C"; python3 -c "import json;m=json.load(open('$C'))['pcs_iguais'];assert 'tasks' not in m['repositorios'] and 'memoria' in m['repositorios'], m"; diz $? "Tasks fora pela janela"
+chega e; systemctl --user start $T.service; tem memoria e && ! tem tasks e; diz $? "a rodada sozinha respeita a parte desligada"
+xdotool key Return; sleep 6; ! grep -q repositorios "$C"; diz $? "Tasks de volta pela janela"
 pkill -f yabook_launcher; pkill -f abrir.py; sleep 1
 chega c; systemctl --user start $T.service; for n in tasks memoria docs; do git -C "$R/casa/$n" rev-parse HEAD; done > "$R/dados.txt"
 $L desinstalar --sim; diz $? "desinstalar"; for n in tasks memoria docs; do git -C "$R/casa/$n" rev-parse HEAD; done | diff - "$R/dados.txt"; diz $? "dados iguais depois de desinstalar"

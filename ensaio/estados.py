@@ -25,7 +25,7 @@ runs = [(n, 1, "escuro", (560, 464)) for n in C] + [("nova", 1, "claro", (560, 4
 for i, (name, scale, theme, size) in enumerate(runs):
     w = j.Window(cfg, check=False, scale=scale, theme=theme)
     w.root.after_cancel(w.timer); w.timer = w.root.after(10**6, lambda: None)
-    w.items, w.ready, w.last, w.automatic, w.version = C[name], True, old, name == "esperando", "0.82.0"
+    w.items, w.ready, w.last, w.version = C[name], True, old, "0.82.0"
     w.plugin.update(estado="em_dia", texto="Versão 0.82.3, a mais nova")
     if name in ("nova", "mudancas", "github"):
         w.found = NEWS; w.plugin.update(estado="novidade", texto="Versão 0.82.3 disponível. A sua é a 0.82.0.")
