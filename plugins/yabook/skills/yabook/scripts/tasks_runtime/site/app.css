@@ -2532,6 +2532,8 @@ button.agt-orq:hover, .agt-tela .agt-usos:hover { background: var(--tema-coluna)
 .agt-pe { display: flex; gap: 6px; }
 .agt-ficha .agt-pe { margin-top: 24px; }
 .agt-ficha .botao { min-height: 40px; font-size: 14px; }
+:is(.agt-tela, .agt-corpo) .botao.primario { background: var(--tema-plano-acao); border-color: var(--tema-plano-acao-fio, transparent); color: var(--tema-plano-acao-texto); }
+:is(.agt-tela, .agt-corpo) .botao.primario:hover { background: var(--tema-plano-acao-hover); }
 .agt-ficha .botao.grande { padding: 8px 20px; border-radius: 10px; }
 .agt-ficha .botao.discreto { padding-inline: 16px; }
 :is(.agt-ficha, .agt-parte.pede) .botao.discreto { color: var(--palco-texto); }
@@ -2665,16 +2667,15 @@ div.agt-membro { padding: 10px 14px !important; }
   .agt-solto { padding-bottom: 28px; }
   .agt-parados { margin-top: 26px; }
 }
-/* Menu lateral aberto em 1440: as duas contas cabem na linha com barras menores. */
-@container agentes (max-width: 1300px) {
-  .agt-estado { gap: 12px; }
+/* Menu lateral aberto: as duas contas cabem na linha com barras menores; se nem assim, descem inteiras para a linha de baixo. */
+@container agentes (max-width: 1400px) {
+  .agt-estado { flex-wrap: wrap; gap: 12px; }
   .agt-orqs { gap: 0; }
   .agt-tela .agt-usos { gap: 22px; }
   .agt-uso { grid-template-columns: auto auto 44px 66px; column-gap: 9px; }
 }
 @container agentes (max-width: 1116px) {
   .agt-balao { display: none; }
-  .agt-estado { flex-wrap: wrap; }
   .agt-quatro, .agt-vagas { grid-template-columns: 1fr 1fr; }
   .agt-membros { grid-template-columns: 1fr 1fr; }
   .agt-mesa:not(.uma) { grid-template-columns: minmax(0, 1fr) 300px; }
