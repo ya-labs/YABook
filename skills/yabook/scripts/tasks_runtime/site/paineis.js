@@ -703,7 +703,7 @@
   // Só a lista, com os dados da tela Agentes (`loadTeam`, `teamModel`, `teamAccounts`): nada novo no servidor.
   const SECOES = { trab: "Trabalhando", pre: "Precisam de você", par: "Parados", con: "Conversas entre agentes", orq: "Orquestradores" };
   const ORDEM = Object.keys(SECOES);
-  const RELER = 45000, CURTAS = { dados: "/api/tela-agentes", esperas: "/api/tela-agentes/esperas" };
+  const BAIXA = 320, RELER = 45000, CURTAS = { dados: "/api/tela-agentes", esperas: "/api/tela-agentes/esperas" };
   // Desenhos dos cargos, em 24 por 24. O primeiro nome que aparece no cargo escolhe; sem nenhum, Desenvolvedor.
   const CARGOS = [
     ["analista", '<path d="M3 3.5h18v13.5h-9l-5 4v-4H3zM8 13.5v-3M12 13.5V7M16 13.5V9"/>'],
@@ -1006,7 +1006,10 @@
       olhados = new WeakSet();
       olho = new win.IntersectionObserver(([visto]) => { ui.longe = !visto.isIntersecting && visto.boundingClientRect.top > 0; rola.querySelector(".ap-pre")?.classList.toggle("longe", ui.longe); }, { root: rola });
       cabecas = new win.ResizeObserver((vistos) => vistos.forEach(({ target }) => medirCabeca(target)));
-      largura = new win.ResizeObserver(() => { if (visivel && raiz.offsetWidth && colunasPara(raiz.offsetWidth) !== colunas) desenhar(); });
+      largura = new win.ResizeObserver(() => {
+        raiz.classList.toggle("baixa", raiz.closest(".pn")?.offsetHeight < BAIXA);  // em painel baixo, a lista vale mais que o uso das contas
+        if (visivel && raiz.offsetWidth && colunasPara(raiz.offsetWidth) !== colunas) desenhar();
+      });
       largura.observe(raiz);
     };
     const medirCabeca = (cabeca) => cabeca.parentElement?.style.setProperty("--cab", cabeca.offsetHeight + "px");

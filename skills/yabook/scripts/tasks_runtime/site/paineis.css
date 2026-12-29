@@ -99,6 +99,8 @@
 .ap :is(button, [tabindex]):focus-visible { outline: 2px solid var(--tema-marca); outline-offset: -2px; }
 .ap .botao:focus-visible { outline-color: var(--texto); outline-offset: 1px; }
 .ap-rola:focus { outline: none; }
+.ap.baixa .ap-uso { display: none; }
+.ap.baixa[data-col] .ap-pre { position: static; }  /* o aviso preso embaixo tomaria o lugar de um agente */
 .ap :is(b, span, p) { overflow-wrap: anywhere; }
 .ap small { color: var(--tema-texto-2); font-size: 12px; font-weight: 400 !important; font-variant-numeric: tabular-nums; }
 .pn .botao { border-radius: 9px; text-decoration: none; }

@@ -642,6 +642,18 @@ class PaineisTest(unittest.TestCase):
         })()"""), [True, 1, 0])
         self.web.js("document.querySelector('iframe').remove()")
 
+    def test_em_painel_baixo_saem_as_contas_e_cabem_dois_agentes(self):
+        cabem = """(() => { const r = document.querySelector('#pn-agentes .ap-rola').getBoundingClientRect(), aviso = document.querySelector('#pn-agentes .ap-pre').getBoundingClientRect();
+          return [...document.querySelectorAll('#pn-agentes .ap-co')].filter((item) => { const c = item.getBoundingClientRect(); return c.bottom <= r.bottom && (c.bottom <= aviso.top || c.top >= aviso.bottom); }).length; })()"""
+        contas = "getComputedStyle(document.querySelector('#pn-agentes .ap-uso')).display"
+        self.assertNotEqual(self.web.js(contas), "none")
+        for altura, esperado in ((300, "none"), (640, "block")):
+            self.web.js("(() => { document.getElementById('pn-agentes').style.height = '%dpx'; })()" % altura)
+            self.web.esperar("%s === '%s'" % (contas, esperado), "as contas em %d px" % altura)
+        self.web.js("(() => { document.getElementById('pn-agentes').style.height = '223px'; })()")
+        self.web.esperar("%s === 'none'" % contas, "as contas saírem")
+        self.assertGreaterEqual(self.web.js(cabem), 2)
+
     # A janela própria
     def soltar(self, painel="agentes"):
         self.addCleanup(self.web.js, "documentPictureInPicture?.window?.close()")
