@@ -6,7 +6,7 @@ lista, a tela Decisões continua lendo a pergunta no fim do chat.
 Grave cada decisão que espera pela pessoa, junto de outro comando da mesma rodada:
 
 ```bash
-python scripts/yabook_tasks.py decisao gravar --pergunta "Publico o guia novo hoje?" \
+python3 scripts/yabook_tasks.py decisao gravar --pergunta "Publico o guia novo hoje?" \
   --sobre "O guia de instalação, já revisado." --recomendacao "Publicar hoje." \
   --se-sim "O guia entra no site em uma hora."
 ```

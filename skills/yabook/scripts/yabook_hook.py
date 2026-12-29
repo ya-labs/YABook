@@ -225,8 +225,11 @@ def link_used_memories(found, items, session):
                 continue
             with store.lock(lock_wait()):
                 current = store.get(task)
-                memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"],
-                                    deliberate=False)
+                try:
+                    memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"],
+                                        deliberate=False)
+                except ValueError:  # registro que fica só neste PC não entra em card, que é enviado
+                    continue
             linked += 1
         return linked
     except Exception as error:
@@ -282,7 +285,10 @@ def harvest_case(event, state, command):
         result = json.loads(output[output.find("{"):]) if "{" in output else None
         cfg = config()
         if result and cfg.get("memory_root"):
-            from memory_runtime import cases
+            from memory_runtime import cases, so_neste_pc
+            from memory_runtime.core import Vault
+            if so_neste_pc.is_open(Vault(cfg["memory_root"]), cfg, event.get("cwd") or os.getcwd()):
+                return  # caso aprovado vai para o repositório da memória
             injected = [item["id"] for item in state.get("memory_injected") or []]
             if cases.from_retrieve(Path(cfg["memory_root"]).expanduser(), question, result, injected):
                 record_stats("CasoCandidato", 0, origem="retrieve")
@@ -1280,8 +1286,8 @@ def waiting_event(event):
 
 
 DECISION_NOTICE = ("YABook: \"Você decide\" sem decisão gravada. Grave uma por pergunta e confirme em uma linha, sem repetir a resposta: "
-                   "python \"%s\" decisao gravar --pergunta \"…?\" --sobre \"…\" --recomendacao \"…\" --se-sim \"…\""
-                   % Path(__file__).resolve().with_name("yabook_tasks.py").as_posix())
+                   "%s \"%s\" decisao gravar --pergunta \"…?\" --sobre \"…\" --recomendacao \"…\" --se-sim \"…\""
+                   % (aviso_entrega.PYTHON, Path(__file__).resolve().with_name("yabook_tasks.py").as_posix()))
 
 
 def decision_notice(event, state, message):
@@ -1943,6 +1949,8 @@ TASKS_WAIT = 3.0  # espera pela trava dos cards
 CATCH_UP_WAIT = 1.0  # a mesma espera depois de cada ferramenta, só quando há pedido adiado
 PROMPT_LIMIT = 9_800  # o Claude entrega até 10.000 caracteres por hook
 LATE_PROMPT = "YABook: computador ocupado; parte das pistas deste pedido não ficou pronta a tempo. Se precisar, use retrieve."
+LATE_ROLE = "YABook assume: a confirmação do cargo não chegou a tempo. Diga isso à pessoa e peça para repetir o mesmo comando; repetir é seguro."
+ROLE_COMMAND = re.compile(r"\$?yabook assum[ae](?: |$)")
 OPENING_PARTS = ("regras", "papel", "direto", "inicio", "tarefas", "avisos", "memoria")
 OPENING_THREAD = "yabook-abertura"
 
@@ -2217,6 +2225,12 @@ def open_conversation(event, deadline):
     return output, [lambda: write_mark(path, source, delivered, clean and not found.get("limpo"))] if own else []
 
 
+def asks_role(prompt):
+    """O mesmo começo de `team.command`, copiado: com o prazo estourado, importar o Tasks poderia travar a saída."""
+    first = unicodedata.normalize("NFKD", str(prompt or "").strip().split("\n", 1)[0])
+    return bool(ROLE_COMMAND.match(" ".join("".join(c for c in first if not unicodedata.combining(c)).casefold().split())))
+
+
 def answer_prompt(event, deadline):
     """UserPromptSubmit com prazo, com o que faltou da abertura; devolve a saída e o que fazer depois de entregá-la.
 
@@ -2242,7 +2256,9 @@ def answer_prompt(event, deadline):
         found, details = dict(ready), dict(error=type(error).__name__ + ": " + str(error)[:160])
     output = found.get("resposta")
     if output is None:
-        output = context("UserPromptSubmit", "\n".join(filter(None, (found.get("pedido"), LATE_PROMPT))), result="prazo")
+        # Sem `registrado`, a resposta do cargo não chegou; o cargo em si pode já ter sido gravado.
+        role = cfg.get("tasks") and not by_subagent(event) and "registrado" not in found and asks_role(own_prompt(event.get("prompt")))
+        output = context("UserPromptSubmit", "\n".join(filter(None, (role and LATE_ROLE, found.get("pedido"), LATE_PROMPT))), result="prazo")
     after = []
     if held:
         output = with_text(output, held)

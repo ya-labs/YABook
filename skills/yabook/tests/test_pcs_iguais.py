@@ -170,7 +170,7 @@ class PcsTest(unittest.TestCase):
         self.assertEqual(self.head(self.home, "docs"), head)
         self.round(self.work, minutes=5)
         line = "Casa em dia às {0} · Trabalho em dia às {0}".format(self.now.strftime("%Hh%M"))
-        self.assertEqual(self.situation(self.work, 5), [line])
+        self.assertEqual(self.situation(self.work), [line])  # sem avançar o relógio: perto da meia-noite viraria "de ontem"
         self.assertEqual(self.round(self.home, minutes=10), [])  # sem novidade, nada é feito nem gravado
 
     def test_both_machines_write_memory_and_situation_without_conflict(self):
@@ -519,6 +519,62 @@ class PcsTest(unittest.TestCase):
             self.assertEqual(self.round(self.home), ["Docs: enviou 1 commit(s)"])
         sync.assert_not_called()
 
+    def test_round_asked_by_the_person_works_with_the_schedule_off_or_only_looking(self):
+        self.use("docs", "memoria")
+        for options in (dict(ligado=False), dict(olhar=True)):
+            head = self.news("docs", text=json.dumps(options))
+            self.configure(self.home, **options)
+            self.assertEqual(self.round(self.home, asked=[]), ["Docs: baixou 1 commit(s)"])
+            self.assertEqual(self.head(self.home, "docs"), head)
+            saved = json.loads(self.config(self.home).read_text(encoding="utf-8"))["pcs_iguais"]
+            self.assertEqual({key: saved[key] for key in options}, options)  # o pedido não liga a rodada agendada
+
+    def test_part_that_leaves_without_syncing_is_recorded_as_skipped(self):
+        self.use("memoria", "tasks")
+        git(self.home / "memoria", "branch", "--unset-upstream")
+        config = self.config(self.home)
+        value = json.loads(config.read_text(encoding="utf-8"))
+        value["tasks"]["sync_automatico"] = False
+        config.write_text(json.dumps(value), encoding="utf-8")
+        parts = lambda: json.loads((self.home / "config/pcs-iguais/estado.json").read_text(encoding="utf-8"))["partes"]
+        self.assertEqual(self.round(self.home), [])
+        self.assertIn("primeiro envio", parts()["memoria"]["pulou"])
+        self.assertIn("desligado", parts()["tasks"]["pulou"])
+        Tasks(TaskStore(self.home / "tasks"), dict(machine="casa")).add("tarefa", "De casa", size=1)
+        self.assertEqual(self.round(self.home, asked=["tasks"]), ["Tasks: atualizado"])  # o pedido à mão vale
+        self.assertIsNone(parts()["tasks"]["pulou"])
+        with patch("yabook_pcs.commands.sync", side_effect=pcs.commands.SyncConflict("conflito de teste", "conflito")):
+            self.round(self.home, minutes=5, asked=["tasks"])
+        seen = parts()["tasks"]
+        self.assertEqual(self.round(self.home, minutes=10), [])  # a agendada pula o Tasks e mantém o que a pessoa viu
+        self.assertEqual((parts()["tasks"], seen["codigos"]), (seen, ["conflito"]))
+        state = json.loads((self.home / "config/pcs-iguais/estado.json").read_text(encoding="utf-8"))
+        self.assertIn("tasks:conflito", state["desde"])
+
+    def test_round_asked_with_the_schedule_off_does_not_announce_this_pc(self):
+        self.use("tasks")
+        for options in (dict(ligado=False), dict(olhar=True)):
+            self.configure(self.home, **options)
+            self.round(self.home, asked=[])
+            self.assertFalse((self.home / "tasks/situacao/casa.json").exists(), options)
+        self.configure(self.home)
+        self.round(self.home, asked=[])
+        self.assertTrue((self.home / "tasks/situacao/casa.json").exists())
+
+    def test_asking_for_one_part_keeps_the_warning_of_the_others(self):
+        self.use("docs", "memoria")
+        self.configure(self.home, repositorios=["docs"])
+        (self.home / "docs/.git/MERGE_HEAD").write_text(self.head(self.home, "docs") + "\n", encoding="utf-8")
+        self.round(self.home, asked=[])
+        state = lambda: json.loads((self.home / "config/pcs-iguais/estado.json").read_text(encoding="utf-8"))
+        self.assertEqual(state()["partes"]["docs"]["codigos"], ["interrompido"])
+        self.assertNotIn("memoria", state()["partes"])  # fora das escolhidas pela pessoa
+        self.configure(self.home)
+        self.round(self.home, minutes=5, asked=["memoria"])
+        self.assertEqual(state()["partes"]["memoria"]["codigos"], [])
+        self.assertIn("docs:interrompido", state()["desde"])
+        self.assertNotIn("em_dia", state())
+
     def test_second_round_at_the_same_time_gives_up(self):
         self.use("docs")
         head = self.commit(self.home / "docs")
@@ -739,6 +795,15 @@ class SchedulerTest(unittest.TestCase):
             scheduler.on(["x"])
         self.assertEqual([args for args, _ in self.calls()], [["-l"]])  # sem ler a tabela, não grava
 
+    def test_cron_every_two_hours_and_when_the_pc_starts(self):
+        self.use("cron")
+        self.answer(1, "", "no crontab for t")
+        scheduler.on(["/usr/bin/python3", "/casa/iniciar.py"], 120)
+        text = "%%s/usr/bin/python3 /casa/iniciar.py # %s\n" % scheduler.NAME
+        self.assertEqual(self.calls()[-1], [["-"], text % "0 */2 * * * " + text % "@reboot sleep 120; "])
+        with self.assertRaises(ValueError):
+            scheduler.on(["x"], 90)
+
     def test_refused_schedule_leaves_it_off(self):
         with patch.object(scheduler, "on", side_effect=ValueError("recusou")), self.assertRaises(ValueError):
             pcs.turn_on(self.config)
@@ -750,7 +815,7 @@ class SchedulerTest(unittest.TestCase):
             script.parent.mkdir(parents=True)
             script.write_text("print(%r)" % version, encoding="utf-8")
         launcher = self.root / "iniciar.py"
-        launcher.write_text(pcs.LAUNCHER % str(self.root / "plugin/1.9.0/skills/yabook/scripts/yabook_pcs.py"), encoding="utf-8")
+        launcher.write_text(pcs.LAUNCHER % ("", str(self.root / "plugin/1.9.0/skills/yabook/scripts/yabook_pcs.py")), encoding="utf-8")
         shown = subprocess.run([sys.executable, str(launcher)], capture_output=True, text=True, check=True)
         self.assertEqual(shown.stdout.strip(), "1.10.0")
 
