@@ -2,15 +2,28 @@
 import json
 import os
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from exemplo import Exemplo
-from mostras import Mostras
+from mostras import Mostras, esquema
 from navegador import Navegador
 
 OBRA = """(() => { const o = document.querySelector(".mp-foco .mp-obra"), p = document.querySelector(".mp-foco .mp-palco"), m = new DOMMatrix(getComputedStyle(o).transform);
   return { escala: o.offsetWidth / %d, x: Math.round(m.e), y: Math.round(m.f), largura: o.offsetWidth, W: p.clientWidth, H: p.clientHeight }; })()"""
+
+
+class Pagina(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<h1>Previa</h1>")
+
+    def log_message(self, *args):
+        pass
 
 
 class PainelMapaTest(unittest.TestCase):
@@ -137,9 +150,76 @@ class PainelMapaTest(unittest.TestCase):
     def test_miniatura_de_fora_nao_e_pedida(self):
         self.mostras.por("a", "memoria")
         self.mostras.por("b", "docs", 5, "link", "Outro", fonte="https://exemplo.com/a", miniatura="https://exemplo.com/espia.png")
-        self.mostras.por("c", "design", 6, "link", "Mais um", fonte="https://exemplo.com/b", miniatura="//exemplo.com/espia.png")
+        for n, endereco in enumerate(("//exemplo.com/espia.png", "/\\exemplo.com/espia.png", "/\t/exemplo.com/espia.png", "blob:https://exemplo.com/a", "javascript:1")):
+            self.mostras.por("c%d" % n, None, 6, "link", "Mais um", fonte="https://exemplo.com/b", miniatura=endereco, conversa="c%d" % n)
+        self.mostras.por("boa", "design", 7, "link", "Com miniatura", fonte="https://exemplo.com/c", miniatura="/icon.svg")
         self.abrir()
-        self.assertEqual(self.web.js("document.querySelectorAll('.mp-mini img').length"), 0)
+        self.assertEqual(len(self.linhas()), 7)
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.mp-mini img')].map((n) => n.src)"), [self.base.url.rstrip("/") + "/icon.svg"])
+
+    def test_entrega_malformada_e_ignorada(self):
+        boa = self.mostras.por("a", "memoria")
+        self.mostras.entregas += [None, 3, "x", [], {}, dict(boa, id=None), dict(boa, id={}), dict(boa, id="b", tipo="outro"), dict(boa, id="b", tipo="toString"), dict(boa, id="c", fonte=None),
+                                  dict(boa, id="d", hora="ontem"), dict(boa, id="e", hora=5), dict(boa, id="f", titulo={}), dict(boa, id="g", agente="+Docs"),
+                                  dict(boa, id="h", agente=dict(nome="+Docs", cor=dict(a=1), papel="coordenador")), dict(boa, id="i", falha=1), dict(boa, titulo="Repetida")]
+        self.abrir()
+        self.assertEqual((self.titulo(), self.linhas()), ("Como uma regra chega ao agente", []))
+
+    def test_pagina_deste_pc_abre_pelo_endereco_dela_e_a_de_fora_nao(self):
+        servidor = ThreadingHTTPServer(("127.0.0.1", 0), Pagina)
+        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        self.addCleanup(servidor.server_close)
+        self.addCleanup(servidor.shutdown)
+        fonte = "http://127.0.0.1:%d/previa" % servidor.server_address[1]
+        self.mostras.por("a", "memoria", 1, "tela", "Prévia", fonte=fonte)
+        self.abrir()
+        self.assertEqual(self.web.js("(() => { const q = document.querySelector('.mp-obra iframe'); return [q.src, q.getAttribute('sandbox'), q.srcdoc]; })()"), [fonte, "allow-scripts", ""])
+        self.assertEqual(self.web.js("document.querySelector('.mp-acoes a').href"), fonte)
+        self.mostras.entregas[0].update(fonte="https://exemplo.com/a", id="b")
+        self.abrir()
+        self.assertFalse(self.existe(".mp-foco iframe"))
+        self.web.ver("exemplo.com", ".mp-ligacao")
+
+    def test_endereco_vencido_pede_a_lista_uma_vez_e_abre(self):
+        for tipo in ("desenho", "tela"):
+            with self.subTest(tipo):
+                self.mostras.entregas.clear()
+                self.mostras.por("a", "memoria", tipo=tipo, fonte="C:/exemplo/a.html")
+                self.mostras.leituras, self.mostras.vencido = 0, 1
+                self.abrir()
+                self.assertEqual(self.mostras.leituras, 2)
+                self.assertIn("sinal=1", self.web.js("document.querySelector('.mp-foco .mp-obra > *').src"))
+                self.web.erros[:] = [erro for erro in self.web.erros if "403" not in erro]
+
+    def test_arquivo_que_nao_abre_diz_e_nao_fica_pedindo(self):
+        self.mostras.por("a", "memoria", conteudo="isto não é um desenho")
+        self.abrir(espera=None)
+        self.web.ver("O desenho não abriu", ".mp-figura")
+        self.assertEqual(self.mostras.leituras, 1)
+        self.mostras.arquivos["a"] = ("image/svg+xml", esquema(840, 680, 18))
+        self.web.clicar(".mp-falha button", "Tentar de novo")
+        self.web.esperar("document.querySelector('.mp-foco .mp-espera')?.hidden", "o desenho abrir")
+
+    def test_resposta_atrasada_nao_desfaz_a_mais_nova(self):
+        self.mostras.por("a", "memoria", 9)
+        self.abrir()
+        self.mostras.segurar("uma")
+        self.reler()
+        self.mostras.por("b", "design", 0)
+        self.reler()
+        self.assertEqual(self.linhas(), ["b"])
+        self.mostras.soltar()
+        self.web.js("new Promise((fim) => setTimeout(fim, 300))")
+        self.assertEqual(self.linhas(), ["b"])
+
+    def test_leitura_presa_tem_prazo(self):
+        self.mostras.por("a", "memoria")
+        self.mostras.segurar("uma")
+        self.abrir(espera=None)
+        self.web.ver("Abrindo o Mapa…", "#pn-mapa")
+        self.web.esperar("document.querySelector('.mp-vazio')?.innerText.includes('O Mapa não foi lido')", "o prazo acabar", 14)
+        self.web.clicar(".mp-vazio button", "Tentar de novo")
+        self.web.ver("Como uma regra chega", ".mp-quem")
 
     # Destaque, lista e visto
     def test_destaque_e_a_nova_mais_recente_e_cada_agente_tem_um_cartao(self):
@@ -171,15 +251,90 @@ class PainelMapaTest(unittest.TestCase):
         self.web.js("new Promise((fim) => setTimeout(fim, 150))")
         self.assertEqual(self.mostras.pedidos, [("visto", "regra"), ("visto", "pr")])
 
-    def test_cor_da_folha_vem_da_frente_ou_do_agente(self):
-        self.mostras.por("a", "memoria")
-        self.mostras.entregas[0]["agente"] = dict(nome="+Memória", cor="verde", papel="coordenador")
-        self.mostras.por("b", "docs", 9)
+    def test_com_frente_a_folha_tem_a_cor_em_todas_as_larguras(self):
+        for largura in (400, 760, 1100):
+            with self.subTest(largura):
+                self.mostras.entregas.clear()
+                self.mostras.por("a", "memoria")
+                self.mostras.por("b", "docs", 9)
+                self.abrir(largura)
+                self.assertEqual(self.web.js("[...document.querySelectorAll('.mp-quem [data-cor], .mp-linha [data-cor]')].map((n) => n.dataset.cor)"), ["verde", "roxo"])
+
+    def test_sem_frente_mostra_o_chat_e_separa_por_conversa(self):
+        self.mostras.por("a", None, 1, conversa="c1", chat="Conversa um")
+        self.mostras.por("b", None, 2, conversa="c2", chat="Conversa dois", visto=True)
+        self.mostras.por("c", None, 3, conversa="c2", chat="Conversa dois", visto=True)
+        self.mostras.por("d", None, 4, conversa="c3", chat=None)
         self.abrir()
-        self.assertEqual(self.web.js("document.querySelector('.mp-quem [data-cor]')?.dataset.cor"), "verde")
-        self.web.js("app.estado.frentes = [{ id: 'f', numero: 7, nome: '+Docs', cor: 'roxo', papel: 'coordenador', cards: [] }]")
+        self.assertIn("Conversa um mostrou", self.web.texto(".mp-quando"))
+        self.assertEqual(self.linhas(), ["d", "b"])
+        self.assertIn("mais 1", self.web.texto(".mp-linha[data-k=b]"))
+        self.assertIn("Chat sem nome", self.web.texto(".mp-linha[data-k=d]"))
+
+    def test_duas_novas_do_mesmo_agente_sao_alcancaveis(self):
+        for n, titulo in enumerate(("Terceira", "Segunda", "Primeira")):
+            self.mostras.por("m%d" % n, "memoria", n + 1, titulo=titulo)
+        self.mostras.por("d", "docs", 0, visto=True)
+        self.abrir()
+        self.assertEqual((self.titulo(), self.linhas()), ("Terceira", ["m1", "d"]))
+        self.assertIn("mais 1", self.web.texto(".mp-linha[data-k=m1]"))
+        self.web.clicar(".mp-linha[data-k=m1]")
+        self.web.esperar("document.querySelector('.mp-quem h3').textContent === 'Segunda'", "a segunda abrir")
+        self.assertEqual(self.linhas(), ["m2", "d"])
+        self.web.clicar(".mp-quem .dc-trocar")
+        self.web.esperar("document.querySelectorAll('.pn-troca [role^=menuitem]').length === 3", "a aberta, a outra dela e o outro agente")
+        self.web.tecla("Escape")
+        self.abrir()
+        self.assertEqual(self.titulo(), "Primeira")
+        self.assertFalse(self.existe(".mp-faixa"))
+
+    def test_nada_novo_some_quando_chega_outra(self):
+        self.mostras.por("a", "memoria", 9, visto=True)
+        self.abrir()
+        self.web.ver("Nada novo", ".mp-foco")
+        antes = self.lugar()
+        self.mostras.por("b", "design", 0)
         self.reler()
-        self.assertEqual(self.web.js("document.querySelector('.mp-linha [data-cor]')?.dataset.cor"), "roxo")
+        self.assertNotIn("Nada novo", self.web.texto(".mp-foco"))
+        self.assertEqual(self.lugar(), antes)
+
+    def lugar(self):
+        """Onde a pessoa vê a obra: a caixa dela e o ponto em que está."""
+        return self.web.js("(() => { const r = document.querySelector('.mp-foco .mp-cena').getBoundingClientRect(), o = document.querySelector('.mp-foco .mp-obra'); return [r.left, r.top, r.width, r.height, o.style.transform, o.style.width]; })()")
+
+    def test_nada_anda_quando_chega_outra_ou_a_leitura_falha(self):
+        for largura in (400, 760, 1100):
+            for caso in ("chega a segunda", "chega", "falha"):
+                with self.subTest(largura=largura, caso=caso):
+                    self.mostras.entregas.clear()
+                    self.mostras.fora = False
+                    self.mostras.por("a", "memoria", 9, titulo="Um título comprido o bastante para ocupar duas linhas no painel estreito", largura=1900, altura=1600, menorLetra=14)
+                    if caso != "chega a segunda":
+                        self.mostras.por("v", "docs", 10, visto=True)
+                        self.mostras.por("w", "tasks", 11, visto=True)
+                    self.abrir(largura)
+                    self.web.js("document.querySelector('.mp-foco .mp-palco').focus()")
+                    for tecla in ("ArrowRight", "ArrowDown", "ArrowDown"):
+                        self.web.tecla(tecla)
+                    self.assertEqual((self.obra(1900)["x"], self.obra(1900)["y"]), (-80, -160))
+                    self.web.js("document.activeElement.blur()")
+                    cartao = "document.querySelector('.mp-linha')?.getBoundingClientRect().toJSON()"
+                    if caso != "chega a segunda":
+                        self.web._mouse("mouseMoved", *self.web._ponto(".mp-linha", None))
+                    antes = self.lugar(), self.web.js(cartao)
+                    if caso == "falha":
+                        self.mostras.fora = True
+                    else:
+                        self.mostras.por("n1", "design", 0)
+                        self.mostras.por("n2", "fluxo", 0)
+                    self.reler()
+                    self.web.ver("Mapa desatualizado" if caso == "falha" else "mostrou agora", "#pn-mapa")
+                    self.assertEqual(self.lugar(), antes[0])
+                    if caso != "chega a segunda":
+                        self.assertEqual(self.web.js(cartao), antes[1])
+                    self.web._mouse("mouseMoved", 300, 500)
+                    self.web.js("new Promise((fim) => setTimeout(fim, 60))")
+                    self.assertEqual(self.lugar(), antes[0], "a lista se atualizou ao sair, e a obra continua no lugar")
 
     # Chegou outra
     def test_chegou_outra_avisa_e_nao_troca_a_obra(self):
@@ -450,6 +605,13 @@ class PainelMapaTest(unittest.TestCase):
         self.web.js("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.copiado = t; } } })")
         self.web.clicar(".mp-botoes button", "Copiar o endereço")
         self.web.esperar("window.copiado === 'http://localhost:4173/a'", "copiar")
+        self.mostras.fora = True
+        self.web.clicar(".mp-botoes button", "Tentar de novo")
+        self.web.ver("Não deu para conferir: a leitura do Mapa falhou.")
+        self.assertNotIn("Continua fora do ar", self.web.texto())
+        self.mostras.fora = False
+        self.web.clicar(".mp-botoes button", "Tentar de novo")
+        self.web.ver("Continua fora do ar.")
         self.mostras.entregas[0]["falha"] = None
         self.web.clicar(".mp-botoes button", "Tentar de novo")
         self.web.ver("Abrir a prévia", ".mp-figura")

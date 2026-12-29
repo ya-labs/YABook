@@ -4,7 +4,7 @@ import json
 import threading
 from urllib.parse import parse_qs, urlparse
 
-AGENTES = dict(memoria=("+Memória", "verde"), design=("+Design", "laranja"), fluxo=("+Fluxo Git", "vermelho"), metricas=("+Métricas", "marrom"), tasks=("+Tasks", "azul"), docs=("+Docs", "branco"))
+AGENTES = dict(memoria=("+Memória", "verde"), design=("+Design", "laranja"), fluxo=("+Fluxo Git", "vermelho"), metricas=("+Métricas", "marrom"), tasks=("+Tasks", "azul"), docs=("+Docs", "roxo"))
 
 
 def esquema(largura, altura, letra, caixas=12):
@@ -32,22 +32,23 @@ class Mostras:
     def __init__(self, exemplo):
         self.rota = exemplo.servidor.RequestHandlerClass
         self.entregas, self.arquivos, self.pedidos, self.fora, self.recusa = [], {}, [], False, False
-        self.leituras = 0
+        self.leituras, self.sinal, self.vencido, self.abertos = 0, 1, 0, []  # `vencido = 1`: a próxima lista sai com o endereço já vencido
         self.presa, self.livre = "", threading.Event()
 
     def por(self, id, agente, minutos=1, tipo="desenho", titulo="Como uma regra chega ao agente", conteudo=None, **campos):
         hora = (datetime.datetime.now().astimezone() - datetime.timedelta(minutes=minutos)).isoformat()
-        entrega = dict(id=id, agente=AGENTES[agente][0], hora=hora, tipo=tipo, titulo=titulo, fonte="C:/exemplo/%s.svg" % id, largura=840, altura=680, menorLetra=18, miniatura=None, falha=None, visto=False)
+        nome, cor = AGENTES[agente] if agente else (None, None)
+        entrega = dict(id=id, agente=dict(nome=nome, cor=cor, papel="coordenador") if nome else None, chat="Chat de exemplo", conversa="conversa-1", hora=hora, tipo=tipo, titulo=titulo, fonte="C:/exemplo/%s.svg" % id, largura=840, altura=680, menorLetra=18, miniatura=None, falha=None, visto=False, arquivo=None)
         entrega.update(campos)
         if tipo in ("desenho", "imagem"):
             self.arquivos[id] = ("image/svg+xml", conteudo or esquema(entrega["largura"] or 840, entrega["altura"] or 680, entrega["menorLetra"] or 18))
-        elif tipo == "tela":
+        elif tipo == "tela" and not entrega["fonte"].startswith("http"):
             self.arquivos[id] = ("text/html; charset=utf-8", conteudo or TELA)
         self.entregas.append(entrega)
         return entrega
 
     def segurar(self, id="lista"):
-        """A lista, ou o arquivo `id`, só responde depois de `soltar`."""
+        """A lista, ou o arquivo `id`, só responde depois de `soltar`. Com "uma", só a próxima leitura da lista espera."""
         self.presa = id
         self.livre.clear()
 
@@ -72,13 +73,23 @@ class Mostras:
             url = urlparse(rota.path)
             if url.path == "/api/mostras":
                 mostras.leituras += 1
-                if mostras.presa == "lista":
+                fora, resposta = mostras.fora, json.loads(json.dumps(mostras.entregas))  # como estava quando a página pediu
+                if mostras.presa in ("lista", "uma"):
+                    mostras.presa = "lista" if mostras.presa == "lista" else ""
                     mostras.livre.wait(20)
-                if mostras.fora:
+                if fora:
                     return rota._send(200, dict(entregas=None))  # leitura que não serve, sem sujar o registro do navegador
-                return rota._send(200, dict(entregas=mostras.entregas))
+                for entrega in resposta:  # endereço assinado: sem o sinal de agora, 403
+                    if isinstance(entrega, dict) and isinstance(entrega.get("id"), str) and entrega["id"] in mostras.arquivos and not entrega.get("falha") and "arquivo" in entrega:
+                        entrega["arquivo"] = entrega["arquivo"] or "/api/mostras/arquivo?id=%s&sinal=%d" % (entrega["id"], mostras.sinal - mostras.vencido)
+                mostras.vencido = 0
+                return rota._send(200, dict(entregas=resposta))
             if url.path == "/api/mostras/arquivo":
-                id = parse_qs(url.query)["id"][0]
+                pedido = parse_qs(url.query)
+                id = pedido["id"][0]
+                mostras.abertos.append(id)
+                if pedido.get("sinal") != [str(mostras.sinal)]:
+                    return rota._error(403, "Endereço vencido")
                 if mostras.presa == id:
                     mostras.livre.wait(20)
                 tipo, conteudo = mostras.arquivos[id]

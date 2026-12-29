@@ -52,7 +52,10 @@
 .mp-falha h4 { margin: 0; font-size: 16px; font-weight: 600 !important; line-height: 21px; } .mp-falha p { color: var(--t2); font-size: 13px; overflow-wrap: anywhere; } .mp-falha .mp-botoes { margin-top: 6px; }
 .mp-vazio { display: grid; flex: 1; place-content: center; justify-items: center; gap: 8px; margin: 0 10px 10px; padding: 32px; border: 1px solid var(--tema-plano-fio); border-radius: 14px; background: var(--tema-plano); text-align: center; }
 .mp-vazio .dc-i { color: var(--t2); } .mp-vazio .dc-i svg { width: 34px; height: 34px; } .mp-vazio h3 { font-size: 18px; font-weight: 600 !important; letter-spacing: -.012em; } .mp-vazio p { max-width: 30ch; color: var(--t2); text-wrap: balance; }
-.mp .dc-velha { margin: 0 10px 6px; }
+/* Por cima, e não no começo: a leitura que falha não empurra o desenho nem a lista. */
+.mp .dc-velha { position: absolute; z-index: 6; right: 10px; bottom: 10px; left: 10px; margin: 0; background: light-dark(var(--tema-card), color-mix(in oklab, var(--tema-texto) 10%, var(--tema-pagina))); box-shadow: 0 0 0 1px var(--fio-f), var(--sombra-elevada); }
+.mp.avisada .mp-outros { padding-bottom: 58px; } .mp.lado .dc-velha { left: auto; width: 320px; } .mp:has(.dc-velha:not([hidden])) .sem-figura ~ .mp-chegou { bottom: 56px; }
+.dc .mp-vaga, .mp-faixa.vaga { visibility: hidden; }
 
 /* As outras: um cartão por agente */
 .mp-outros { flex: 1; min-height: 0; padding: 0 10px 12px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
