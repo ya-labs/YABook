@@ -109,7 +109,9 @@
     // Todo estado ocupa a mesma altura: ao responder, o que está embaixo não se move. "Abrir o chat" fica sempre à vista,
     // menos quando o botão principal já é ele; decisão sem chat não reserva o lugar.
     function resolver(item, saiu) {
-      const { copia, chat, comandoCopiado } = estadoDe(item), onde = destino(item), feito = (dentro) => h("p", { class: "dc-feito", "data-chave": "feito" }, dentro);
+      const { copia, chat, comandoCopiado, velha: passou } = estadoDe(item);
+      if (passou && !saiu) return [h("div", { class: "dc-resolve" }, h("p", { class: "dc-feito", "data-chave": "feito" }, "A pergunta mudou. Lendo a nova."))];
+      const onde = destino(item), feito = (dentro) => h("p", { class: "dc-feito", "data-chave": "feito" }, dentro);
       const recomendado = item.recomendacao ? h("div", { class: "dc-bloco", "data-chave": "rec" }, h("small", {}, "Recomendado"), h("span", {}, item.recomendacao)) : null;
       const abrir = onde !== "chat" || !item.recomendacao ? null : item.link ? h("a", { class: "botao discreto", "data-chave": "ir", "data-foco": "ir", href: item.link }, "Abrir o chat")
         : h("button", { type: "button", class: "botao discreto", "data-chave": "ir", "data-foco": "ir", "data-a": "ir", "data-k": item.chave }, "Abrir o chat");
@@ -124,7 +126,7 @@
     }
 
     function decisao({ item, saiu }) {
-      const largo = faixa(), corpo = CORPO.find(([ate]) => pergunta(item).length <= ate)[largo ? 2 : 1], recusada = EMPRESA.test(estadoDe(item).erro), { se_sim: sim, se_nao: nao, sobre } = recusada ? {} : item.campos || {};
+      const largo = faixa(), corpo = CORPO.find(([ate]) => pergunta(item).length <= ate)[largo ? 2 : 1], { erro, velha: passou } = estadoDe(item), recusada = passou || EMPRESA.test(erro), { se_sim: sim, se_nao: nao, sobre } = recusada ? {} : item.campos || {};
       const seja = (nome, texto) => (texto ? h("p", { class: "dc-seja" }, h("b", {}, nome), h("span", {}, texto)) : null);
       const porque = sobre ? h("p", { class: "dc-sobre", "data-chave": "sobre" }, largo ? sobre : sobre.split(/(?<=[.!?])\s+/)[0]) : null, lado = [seja("Se sim", sim), seja("Se não", nao), largo ? porque : null].filter(Boolean);
       const outras = (grupoDe(item)?.itens || []).filter((outra) => outra.chave !== item.chave);
@@ -142,19 +144,35 @@
 
     // Resposta inteira: buscada ao abrir e guardada na própria decisão. A que chega tarde não tem como aparecer em outra.
     function resposta(item) {
-      const { busca, texto, erro, inteira } = estadoDe(item), empresa = EMPRESA.test(erro);
+      const { busca, texto, erro, inteira, velha: passou } = estadoDe(item), empresa = EMPRESA.test(erro);
       return h("div", { class: "dc-resposta" + (inteira ? " inteira" : ""), role: "region", tabindex: "-1", "data-chave": "r" + item.chave, "data-foco": "resposta", "aria-label": "Resposta inteira", "aria-busy": String(busca === "lendo") },
         h("h3", {}, "Resposta inteira", busca === "lendo" ? h("small", {}, "Buscando") : null),
         busca === "ok" ? [h("div", { class: "dc-texto" }, markdown(texto)), h("div", { class: "dc-ler" }, h("button", { type: "button", class: "botao discreto", "data-a": "inteira", "data-foco": "inteira", "aria-expanded": String(Boolean(inteira)) }, inteira ? "Mostrar menos" : "Ler inteira", desenho(DESCE)))]
-          : busca === "erro" ? h("div", { class: "dc-falha" }, h("p", {}, empresa ? "Conteúdo da empresa: abra no computador do trabalho." : "Não carregou. Você já pode responder com o que está acima."), empresa ? null : h("button", { type: "button", class: "botao", "data-a": "denovo", "data-foco": "denovo" }, "Tentar de novo"))
+          : busca === "erro" ? h("div", { class: "dc-falha" }, h("p", {}, empresa ? "Conteúdo da empresa: abra no computador do trabalho." : passou ? "A lista não foi lida de novo." : "Não carregou. Você já pode responder com o que está acima."), empresa ? null : h("button", { type: "button", class: "botao", "data-a": "denovo", "data-foco": "denovo" }, "Tentar de novo"))
             : h("div", { class: "dc-linhas", "aria-hidden": "true" }, h("i"), h("i"), h("i")));
     }
     async function buscar(item, estado) {
-      try { Object.assign(estado, { texto: (await chatRequest("/api/decisoes/" + encodeURIComponent(item.chave))).texto, busca: "ok", erro: "" }); } catch (falha) { Object.assign(estado, { busca: "erro", erro: String(falha.message) }); }
+      try {
+        const lido = await chatRequest("/api/decisoes/" + encodeURIComponent(item.chave));
+        if (lido.espera_desde && lido.espera_desde !== item.espera_desde) return trocada(item, estado);
+        Object.assign(estado, { texto: lido.texto, busca: "ok", erro: "", velha: false });
+      } catch (falha) { Object.assign(estado, { busca: "erro", erro: String(falha.message) }); }
       if (!visivel || !aberta || estadoDe(aberta.item) !== estado) return;
       desenhar();
       if (estado.busca === "ok" && !calmo.matches) uma.querySelector(".dc-texto")?.animate([{ opacity: 0 }, { opacity: 1 }], 280);
       dizer(estado.busca === "ok" ? "Resposta inteira na tela" : "A resposta não carregou");
+    }
+    // A resposta já é de outra pergunta, e a recomendação na tela é da anterior: nada se responde até a lista ser relida.
+    async function trocada(item, estado) {
+      estado.velha = true;
+      desenhar();
+      for (const espera of [0, 1000]) {
+        if (espera) await new Promise((fim) => setTimeout(fim, espera));  // a leitura que já estava no ar pode ser a antiga
+        await loadDecisions();
+        if (!viva(item)) return atualizar(item);
+      }
+      Object.assign(estado, { busca: "erro", erro: "" });
+      desenhar();
     }
     // Só linhas inteiras: o que não cabe no lugar reservado fica atrás de "Ler inteira".
     function medirResposta() {
@@ -191,21 +209,27 @@
       if (falhou) return h("div", { class: "dc-falha" }, h("p", {}, "As decisões não foram lidas."), h("button", { type: "button", class: "botao", "data-a": "reler", "data-foco": "reler" }, "Tentar de novo"));
       return h("div", { class: "dc-calma" }, h("h2", {}, "Nenhuma decisão esperando você"), h("p", {}, "Quando um coordenador perguntar, a decisão aparece aqui."));
     }
-    // Com o mouse ou o teclado na lista, cada cartão fica onde está: o que sumiu avisa no lugar e o novo entra depois.
+    // Com o mouse ou o teclado na lista, cada cartão fica onde está e com o texto que tinha: o que sumiu avisa no lugar e o resto entra depois.
     const segura = () => !aberta && grupos.length && (naLista || lista.querySelector(":focus-visible"));
     function arrumar(novos) {
       const antes = grupos;
       pendente = false;
       if (!app.decisoes || !app.estado || !segura()) return novos;
-      const ficam = antes.map(({ dono, itens: [frente] }) => {
-        const outros = novos.find((grupo) => grupo.dono === dono)?.itens || [], agora = outros.find((item) => item.chave === frente.chave);
-        if (agora) return { dono, itens: [agora, ...outros.filter((item) => item !== agora)] };
+      const ficam = antes.map(({ dono, itens: [frente, ...resto] }) => {
+        const vivos = novos.find((grupo) => grupo.dono === dono)?.itens || [], acha = (item) => vivos.find((outro) => outro.chave === item.chave), agora = acha(frente), outros = resto.map(acha).filter(Boolean);
+        if (agora) return { dono, itens: [marcaDe(agora) === marcaDe(frente) ? agora : frente, ...outros] };
         if (app.decisoes.itens.some((item) => item.chave === frente.chave)) return null;  // bloqueada ou marcada: sai já
         return { dono, itens: [frente, ...outros], saiu: true };
       }).filter(Boolean);
-      const ordem = (lista) => lista.map((grupo) => grupo.itens[0].chave + (grupo.saiu || "")).join();
+      const ordem = (lista) => lista.map((grupo) => grupo.itens.map(marcaDe) + (grupo.saiu || "")).join();
       pendente = ordem(ficam) !== ordem(novos);
       return ficam;
+    }
+    // A pessoa agiu num cartão que mudou: só ele troca já, mesmo com a lista parada.
+    function atualizar(item) {
+      const agora = agrupar().flatMap((grupo) => grupo.itens).find((outro) => outro.chave === item.chave);
+      if (agora) grupos = grupos.map((grupo) => (grupo.itens[0].chave === item.chave ? { ...grupo, itens: [agora, ...grupo.itens.slice(1)] } : grupo));
+      desenhar();
     }
     function desenhar(foco) {
       if (!visivel || !raiz.clientWidth) return;
@@ -221,7 +245,7 @@
         const estado = estadoDe(aberta.item);
         if (agora && temResposta(agora) && !estado.busca) { estado.busca = "lendo"; pede = estado; }
       }
-      contar(novos.reduce((soma, grupo) => soma + grupo.itens.length, 0));
+      contar(grupos.reduce((soma, grupo) => soma + grupo.itens.length - (grupo.saiu ? 1 : 0), 0));  // junto com a lista
       velha.hidden = !(app.decisoes?.erro || app.decisoes?.falhou) || !(grupos.length || aberta);
       patchChildren(velha, h("div", {}, velha.hidden ? null : [h("span", {}, "Lista desatualizada: a leitura falhou."), h("button", { type: "button", class: "botao discreto", "data-a": "reler", "data-foco": "reler" }, "Tentar de novo")]));
       ["est", "med", "amp"].forEach((nome, i) => raiz.classList.toggle(nome, i === largo));
@@ -312,18 +336,25 @@
     // Responder: copia e abre o chat, uma vez só. Sem cópia, o chat não abre sozinho: a pessoa ainda precisa do texto que está aqui.
     async function responder(item) {
       const estado = estadoDe(item);
+      const mudou = () => { tocada = ""; atualizar(item); dizer("Essa decisão mudou ou já não espera por você. Leia de novo antes de responder.", true); };
       if (estado.copiando || estado.abrindo) return;
+      if (estado.velha || !viva(item)) return mudou();
+      const naAberta = Boolean(aberta), aqui = () => visivel && (aberta ? marcaDe(aberta.item) === estado.marca : !naAberta);
       estado.copiando = true;
       estado.alto = aberta ? 0 : lista.querySelector(`[data-chave="${CSS.escape(item.chave)}"] .dc-q`)?.offsetHeight;
       let copiou = true;
       try { await win.navigator.clipboard.writeText(limpo(item.recomendacao)); } catch (falha) { copiou = false; }
       estado.copiando = false;
       tocada = "";
-      if (!viva(item)) { desenhar(); return dizer("Essa decisão mudou ou já não espera por você. Leia de novo antes de responder.", true); }
+      if (!viva(item)) return mudou();
       estado.copia = copiou ? "ok" : "falhou";
-      const indo = copiou && ir(item);
+      // A pessoa foi para outra enquanto copiava: o foco e o chat não vão atrás da que ficou.
+      const avisar = () => { desenhar(); dizer(`${copiou ? "Resposta copiada" : "Não copiou a resposta"}, de ${nomeDe(item)}: “${longa(item) ? assunto(item) : pergunta(item)}”`, true); };
+      if (!aqui()) return avisar();
+      const indo = copiou && ir(item, aqui);
       desenhar(aberta ? "ir" : "a" + item.chave);
       await indo;
+      if (!aqui()) return avisar();
       dizer(copiou ? "Copiada. " + colar(item, true) : "Não copiou. Copie o texto da decisão.");
     }
     const seguir = (endereco) => {
@@ -333,7 +364,7 @@
       link.remove();
     };
     // Nunca mexe na área de transferência, que pode estar com a resposta: o comando do terminal aparece na tela.
-    async function ir(item) {
+    async function ir(item, aqui = () => true) {
       const estado = estadoDe(item);
       if (item.link) return seguir(item.link);
       if (!item.chat) return item.tarefa ? openTask(item.tarefa) : null;
@@ -343,7 +374,7 @@
         const lido = await chatRequest("/api/conversas", { acao: "abrir", agente: item.chat.agente, conversa: item.chat.conversa });
         estado.chat = lido.modo === "comando" ? { modo: "comando", texto: lido.texto } : lido.modo !== "aviso" ? null
           : /não está nesta máquina/.test(lido.texto) ? { modo: "longe", texto: "Este chat está em outro computador. Responda por lá." } : { modo: "aviso", texto: lido.texto };
-        if (lido.modo === "link") seguir(lido.url);
+        if (lido.modo === "link" && aqui()) seguir(lido.url);
       } catch (falha) { estado.chat = { modo: "aviso", texto: "O chat não abriu: " + falha.message }; }
       estado.abrindo = false;
       desenhar();

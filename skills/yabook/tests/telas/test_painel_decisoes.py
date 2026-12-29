@@ -35,7 +35,7 @@ DECISOES = """(() => {
   window.abertos = []; window.pedidos = []; window.copiado = null; window.chega = {}; window.falha = {};
   window.reler = (itens) => { if (itens) window.lidas = itens; app.decisoes = { itens: window.lidas, ...window.queda }; };
   window.loadDecisions = async () => { window.reler(); };
-  window.chatRequest = (caminho, corpo) => new Promise((sim, nao) => { window.pedidos.push([caminho, corpo ?? null]); const chave = decodeURIComponent(caminho.split("/").pop()); window.chega[chave] = (texto) => sim({ chave, texto }); window.falha[chave] = (erro) => nao(new Error(erro)); });
+  window.chatRequest = (caminho, corpo) => new Promise((sim, nao) => { window.pedidos.push([caminho, corpo ?? null]); const chave = decodeURIComponent(caminho.split("/").pop()); window.chega[chave] = (texto, espera_desde) => sim({ chave, texto, espera_desde }); window.falha[chave] = (erro) => nao(new Error(erro)); });
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (texto) => { if (window.semCopia) throw new Error("negado"); window.copiado = texto; } } });
   document.addEventListener("click", (e) => { const link = e.target.closest?.("a[href^='claude:']"); if (link) { e.preventDefault(); window.abertos.push(link.getAttribute("href")); } }, true);
   window.reler();
@@ -84,6 +84,14 @@ class PainelDecisoesTest(unittest.TestCase):
     def abrir(self, chave):
         self.web.clicar(".dc-item[data-chave=%s] .dc-alvo" % chave)
         self.assentar()
+
+    def sair(self):
+        """Tira o mouse e o foco da lista, que para enquanto a pessoa está nela."""
+        self.web._mouse("mouseMoved", 300, 500)
+        self.web.js("document.activeElement.blur()")
+
+    def copia_lenta(self):
+        self.web.js("""Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: (texto) => new Promise((fim) => { window.terminar = () => { window.copiado = texto; fim(); }; }) } })""")
 
     def assentar(self):
         self.web.esperar(FIM, "o movimento terminar")
@@ -196,19 +204,48 @@ class PainelDecisoesTest(unittest.TestCase):
 
     def test_mesma_pergunta_de_novo_no_mesmo_chat_e_outra_decisao(self):
         """Com o servidor de verdade: ele repete a chave quando o chat faz a mesma pergunta depois da resposta da pessoa."""
-        historico = self.base.casa / ".claude/projects/exemplo" / (CHATS["duvida"] + ".jsonl")
+        dela, chave, vigia, _ = self.perguntar("A versão velha está pronta.\n\nPosso publicar?")
+        self.web.js("document.querySelector('.dc-item[data-chave=\"%s\"] .dc-alvo').click()" % chave)
+        self.web.ver("A versão velha está pronta.", ".dc-resposta")
+        antes = self.web.js(dela + ".espera_desde")
+        self.falar(("user", "Ainda não, corrija o texto"), ("assistant", "O texto novo está corrigido.\n\nPosso publicar?"))
+        vigia.tick()  # a página não pede nada: é o aviso dele que traz a leitura nova
+        self.web.esperar("%s && %s.espera_desde !== '%s'" % (dela, dela, antes), "a pergunta repetida", 20)
+        self.assertEqual(self.web.js(dela + ".chave"), chave)
+        self.web.ver("O texto novo está corrigido.", ".dc-resposta")
+        self.assertNotIn("velha", self.web.texto(".dc-uma"))
 
-        def falar(*falas):
-            agora = datetime.datetime.now().astimezone()
-            with historico.open("a", encoding="utf-8") as saida:
-                for n, (quem, texto) in enumerate(falas):
-                    mensagem = dict(role="user", content=texto) if quem == "user" else dict(role="assistant", stop_reason="end_turn", content=[dict(type="text", text=texto)])
-                    saida.write(json.dumps(dict(type=quem, timestamp=(agora + datetime.timedelta(milliseconds=n)).isoformat(), entrypoint="cli", message=mensagem,
-                                                **(dict(origin=dict(kind="human")) if quem == "user" else {})), ensure_ascii=False, separators=(",", ":")) + "\n")
+    def test_abrir_antes_do_vigia_nao_junta_recomendacao_velha_e_resposta_nova(self):
+        """Com o servidor de verdade: a leitura guardada venceu, a pergunta se repetiu e a pessoa abriu antes da volta do vigia."""
+        dela, chave, _, guardadas = self.perguntar("A versão velha está pronta.\n\nRecomendo publicar a velha.\n\nPosso publicar?")
+        self.web.js("""Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (texto) => { window.copiado = texto; } } })""")
+        self.assertEqual(self.web.js(dela + ".recomendacao"), "Recomendo publicar a velha.")
+        antes = self.web.js(dela + ".espera_desde")
+        self.falar(("user", "Ainda não, corrija o texto"), ("assistant", "O texto novo está corrigido.\n\nRecomendo publicar a nova.\n\nPosso publicar?"))
+        guardadas._memory["decisoes"]["time"] -= 60  # mais de 30 segundos guardada
+        guardadas.wait = 20
+        self.assertEqual(self.web.js(dela + ".espera_desde"), antes)  # a tela ainda não sabe
+        self.web.js("document.querySelector('.dc-item[data-chave=\"%s\"] .dc-alvo').click()" % chave)
+        self.web.ver("O texto novo está corrigido.", ".dc-resposta")
+        self.assertIn("Recomendo publicar a nova.", self.web.texto(".dc-resolve"))
+        self.assertNotIn("velha", self.web.texto(".dc-uma"))
+        self.web.clicar(".dc-resolve button", "Responder com o recomendado")
+        self.web.esperar("window.copiado", "a cópia")
+        self.assertEqual(self.web.js("window.copiado"), "Recomendo publicar a nova.")
 
+    def falar(self, *falas):
+        agora = datetime.datetime.now().astimezone()
+        with (self.base.casa / ".claude/projects/exemplo" / (CHATS["duvida"] + ".jsonl")).open("a", encoding="utf-8") as saida:
+            for n, (quem, texto) in enumerate(falas):
+                mensagem = dict(role="user", content=texto) if quem == "user" else dict(role="assistant", stop_reason="end_turn", content=[dict(type="text", text=texto)])
+                saida.write(json.dumps(dict(type=quem, timestamp=(agora + datetime.timedelta(milliseconds=n)).isoformat(), entrypoint="cli", message=mensagem,
+                                            **(dict(origin=dict(kind="human")) if quem == "user" else {})), ensure_ascii=False, separators=(",", ":")) + "\n")
+
+    def perguntar(self, texto):
+        """O chat faz a pergunta e o painel, sem nada inventado, mostra o cartão dela."""
         dela = "app.decisoes.itens.find((item) => item.chat?.conversa === '%s')" % CHATS["duvida"]
         self.web.abrir("about:blank")
-        falar(("user", "Prepare a versão"), ("assistant", "A versão velha está pronta.\n\nPosso publicar?"))
+        self.falar(("user", "Prepare a versão"), ("assistant", texto))
         guardadas = self.base.servidor.RequestHandlerClass.board.screens
         vigia = self.base.servidor.decisions = Watch(self.base.base, dict(self.base.cfg, avisar_decisoes=False), self.base.url, changed=lambda: guardadas.drop("decisoes"))
         vigia.tick()  # no quadro de verdade, de 30 em 30 segundos
@@ -216,18 +253,33 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.abrir(self.base.url)
         self.web.ver("Trocar a vitrine")
         self.web.esperar("(loadDecisions(), app.decisoes && %s)" % dela, "a pergunta chegar", 20)
+        self.web.esperar("!app.decisoesCarregando", "a leitura acabar", 20)
         chave = self.web.js(dela + ".chave")
         self.web.js("Paineis.mesa.abrir('decisoes')")
         self.web.esperar("document.querySelector('.dc-item[data-chave=\"%s\"]')" % chave, "o cartão")
-        self.web.js("document.querySelector('.dc-item[data-chave=\"%s\"] .dc-alvo').click()" % chave)
-        self.web.ver("A versão velha está pronta.", ".dc-resposta")
-        antes = self.web.js(dela + ".espera_desde")
-        falar(("user", "Ainda não, corrija o texto"), ("assistant", "O texto novo está corrigido.\n\nPosso publicar?"))
-        vigia.tick()  # a página não pede nada: é o aviso dele que traz a leitura nova
-        self.web.esperar("%s && %s.espera_desde !== '%s'" % (dela, dela, antes), "a pergunta repetida", 20)
-        self.assertEqual(self.web.js(dela + ".chave"), chave)
-        self.web.ver("O texto novo está corrigido.", ".dc-resposta")
-        self.assertNotIn("velha", self.web.texto(".dc-uma"))
+        return dela, chave, vigia, guardadas
+
+    def test_resposta_de_outra_pergunta_trava_ate_reler_a_lista(self):
+        self.web.js("window.loadDecisions = () => new Promise((fim) => { window.leu = () => { window.reler(window.lidas.map((item) => item.chave === 'muda' ? { ...item, espera_desde: 'depois', recomendacao: 'Nos fundos.' } : item)); fim(); }; })")
+        self.abrir("muda")
+        self.web.js("window.chega.muda('Texto novo.', 'depois')")
+        self.web.ver("A pergunta mudou. Lendo a nova.", ".dc-resolve")
+        self.assertEqual(self.web.js("document.querySelectorAll('.dc-resolve button').length"), 0)
+        self.assertNotIn("Texto novo.", self.web.texto(".dc-uma"))
+        self.assertNotIn("Na frente, que pega sol.", self.web.texto(".dc-uma"))
+        self.web.js("window.leu()")
+        self.web.ver("Nos fundos.", ".dc-resolve")
+        self.web.js("window.chega.muda('Texto novo.', 'depois')")
+        self.web.ver("Texto novo.", ".dc-resposta")
+        self.assertEqual(self.web.texto(".dc-resolve button"), "Responder com o recomendado")
+
+    def test_lista_que_nao_muda_nao_deixa_responder(self):
+        self.abrir("muda")
+        self.web.js("window.chega.muda('Texto novo.', 'depois')")
+        self.web.ver("A lista não foi lida de novo.", ".dc-resposta")
+        self.assertEqual(self.web.js("document.querySelectorAll('.dc-resolve button').length"), 0)
+        self.web.clicar(".dc-resposta button", "Tentar de novo")
+        self.web.ver("Buscando", ".dc-resposta")
 
     def test_resposta_no_ar_da_pergunta_antiga_nao_entra_na_nova(self):
         self.abrir("muda")
@@ -245,6 +297,7 @@ class PainelDecisoesTest(unittest.TestCase):
         troca = ".map((item) => item.chave === 'muda' ? { ...item, recomendacao: '%s' } : item)"
         self.web.clicar(".dc-item[data-chave=muda] .dc-bt")
         self.web.ver("Copiada", ".dc-item[data-chave=muda]")
+        self.sair()
         self.reler(troca % "Nos fundos.")
         self.web.ver("Responder", ".dc-item[data-chave=muda]")
         self.assertNotIn("Copiada", self.web.texto(".dc-lista"))
@@ -388,6 +441,29 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web._mouse("mouseReleased", x, y, button="left", clickCount=2)
         self.assertEqual(self.web.js("[window.abertos.length, document.querySelector('.dc-uma').hidden]"), [1, True])
 
+    def test_copia_que_termina_com_outra_decisao_aberta_so_avisa(self):
+        self.copia_lenta()
+        for origem in ("aberta", "lista"):
+            with self.subTest(origem=origem):
+                if origem == "aberta":
+                    self.abrir("piso")
+                    self.web.clicar(".dc-resolve button")
+                    self.web.clicar(".dc-recolhe")
+                    self.web.esperar("document.querySelector('.dc-uma').hidden", "a lista")
+                else:
+                    self.web.clicar(".dc-item[data-chave=piso] .dc-bt")
+                self.abrir("cor")
+                self.web.js("document.querySelector('.dc-trocar').focus()")
+                self.web.js("window.terminar()")
+                self.web.ver("Resposta copiada, de Tasks: “Troco o piso antes da pintura?”", ".pn-recado")
+                self.assertEqual(self.web.js("[window.copiado, window.abertos.length, document.activeElement.dataset.foco]"), ["Sim, o piso vem antes.", 0, "trocar"])
+                self.web.ver("Pinto a sala de azul?", ".dc-uma h2")
+                self.web.clicar(".dc-recolhe")
+                self.web.esperar("document.querySelector('.dc-uma').hidden", "a lista")
+                self.web.js("window.reler(window.lidas.map((item) => item.chave === 'piso' ? { ...item, espera_desde: '%s' } : item))" % origem)  # volta a ter o botão
+                self.sair()
+                self.web.esperar("document.querySelector('.dc-item[data-chave=piso] .dc-bt')", "o botão de volta")
+
     def test_decisao_que_muda_durante_a_copia_nao_abre_o_chat(self):
         self.web.js("""Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => new Promise((fim) => { window.terminar = fim; }) } })""")
         self.web.clicar(".dc-item[data-chave=muda] .dc-bt")
@@ -412,6 +488,7 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.js("window.primeiras = window.lidas; window.reler(%s)" % nova)
         self.web.ver("Já não espera por você.", ".dc-item[data-chave=cor]")
         self.assertEqual(self.web.js(chaves), antes)
+        self.assertEqual(self.web.js("document.querySelector('#pn-decisoes .pn-nome').textContent"), "Decisões 5")  # o número anda com a lista
         self.web._mouse("mouseMoved", 300, 500)
         self.web.esperar(chaves + ".startsWith('nova,')", "o novo entrar quando o mouse sai")
         self.web.js("window.reler(window.primeiras)")
@@ -426,6 +503,26 @@ class PainelDecisoesTest(unittest.TestCase):
         self.assertEqual(self.web.js(chaves), antes)
         self.web.js("document.activeElement.blur()")
         self.web.esperar(chaves + ".startsWith('nova,')", "o novo entrar quando o foco sai")
+
+    def test_cartao_nao_troca_de_texto_sob_o_mouse_e_o_clique_velho_nao_copia(self):
+        cartao = ".dc-item[data-chave=muda]"
+        x, y = self.web._ponto(cartao + " .dc-bt", None)
+        self.web._mouse("mouseMoved", x, y)
+        self.web.js("window.reler([...window.lidas.map((item) => item.chave === 'muda' ? { ...item, recomendacao: 'Nos fundos.' } : item), { ...window.lidas[3], chave: 'jardim2' }])")
+        self.web.js("new Promise((fim) => setTimeout(fim, 1300))")
+        self.assertIn("Na frente, que pega sol.", self.web.js("document.querySelector('%s').textContent" % cartao))
+        self.assertNotIn("+1", self.web.texto(cartao))
+        self.assertEqual(self.web.js("document.querySelector('#pn-decisoes .pn-nome').textContent"), "Decisões 6")
+        for tipo in ("mousePressed", "mouseReleased"):
+            self.web._mouse(tipo, x, y, button="left", clickCount=1)
+        self.web.ver("Essa decisão mudou ou já não espera por você.", ".pn-recado")
+        self.assertEqual(self.web.js("[window.copiado, window.abertos.length]"), [None, 0])
+        self.assertIn("Nos fundos.", self.web.js("document.querySelector('%s').textContent" % cartao))
+        for tipo in ("mousePressed", "mouseReleased"):
+            self.web._mouse(tipo, x, y, button="left", clickCount=1)
+        self.web.esperar("window.copiado === 'Nos fundos.'", "a recomendação nova ser copiada")
+        self.sair()
+        self.web.esperar("document.querySelector('#pn-decisoes .pn-nome').textContent === 'Decisões 7'", "o número acompanhar a lista")
 
     def test_clique_vale_para_o_cartao_em_que_apertou(self):
         x, y = self.web._ponto(".dc-item[data-chave=muda] .dc-alvo", None)
