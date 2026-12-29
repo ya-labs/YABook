@@ -336,6 +336,9 @@ class DocsScreenTest(unittest.TestCase):
         faces = self.ask()["frentes"]
         self.assertEqual((faces["loja"]["id"], faces["loja"]["frase"], faces["loja"]["cor"]), ("loja", "Vende e atende.", "verde"))
         self.assertNotIn("frase", faces["entregas"])
+        self.assertEqual(list(faces), ["loja", "entregas"])  # a do arquivo primeiro; as outras, pelo nome
+        self.fronts_file(dict(frente="Entregas", serve="Leva."), dict(frente="+Loja", serve="Vende e **atende**."))
+        self.assertEqual(list(self.ask()["frentes"]), ["entregas", "loja"])
         self.store.terms = ["atende"]  # como no Mapa: o termo que barra gravação também tira a frase
         self.assertNotIn("frase", self.ask()["frentes"]["loja"])
 

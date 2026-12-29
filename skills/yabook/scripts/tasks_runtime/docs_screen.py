@@ -339,15 +339,18 @@ def listing(store, root, restricted):
 
 
 def _fronts(store, root, restricted):
-    """[(frente, rosto com a chave e, quando há, a frase dela)] do que aparece neste PC. A frase é a de `docs/frentes.json`, como no Mapa."""
+    """[(frente, rosto com a chave e, quando há, a frase dela)] do que aparece neste PC. A frase é a de `docs/frentes.json`, como no Mapa.
+
+    A ordem também é a do arquivo; frente que não está nele vem depois, pelo nome."""
     if not fronts:
         return []
     try:
         said = {name: _text(text) for name, text in fronts.purposes(root).items()}
     except RecursionError:  # arquivo torto demais para o leitor de JSON
         said = {}
-    found = []
-    for item in fronts.listing(store):
+    places, found = {name: place for place, name in enumerate(said)}, []
+    place = lambda item: (min((places[name] for name in fronts.names(item) if name in places), default=len(places)), _simple(item["nome"]))
+    for item in sorted(fronts.listing(store), key=place):
         if restricted.match(item["id"], item["nome"]):
             continue
         text = next((said[name] for name in fronts.names(item) if said.get(name)), "")
