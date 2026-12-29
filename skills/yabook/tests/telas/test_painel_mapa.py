@@ -695,6 +695,35 @@ class PainelMapaTest(unittest.TestCase):
         self.web.ver("Mapa desatualizado", "#pn-mapa")
         self.assertEqual(self.titulo(), "Como uma regra chega ao agente")
 
+    def test_registro_preso_uma_vez_mantem_a_tela_e_tenta_de_novo_calado(self):
+        self.mostras.por("a", "memoria")
+        self.mostras.ocupado["lista"] = 1
+        self.abrir(espera=None)
+        self.web.js("window.avisos = 0; new MutationObserver(() => { avisos += !!document.querySelector('.mp .dc-velha:not([hidden]), .mp-vazio:not([hidden])'); }).observe(document.getElementById('pn-mapa'), { subtree: true, childList: true, attributes: true }); 0")
+        self.web.ver("Como uma regra chega", ".mp-quem")
+        self.mostras.ocupado["lista"] = 1
+        self.mostras.por("b", "design", 0, titulo="Desenho que chegou")
+        self.reler()
+        self.assertEqual(self.titulo(), "Como uma regra chega ao agente")
+        self.web.ver("Desenho que chegou", "#pn-mapa")  # sem esperar os 15 segundos da próxima leitura
+        self.assertEqual(self.web.js("avisos"), 0)
+        self.mostras.ocupado["lista"] = 2
+        self.reler()
+        self.web.ver("Mapa desatualizado", "#pn-mapa")
+        self.web.esperar("!document.querySelector('.mp .dc-velha:not([hidden])')", "voltar sozinha", 20)
+        self.web.erros.clear()  # o navegador registra cada 503
+
+    def test_arquivo_preso_abre_sozinho_quando_solta(self):
+        for tipo in ("desenho", "tela"):
+            with self.subTest(tipo=tipo):
+                self.mostras.entregas.clear()
+                self.mostras.por("a", "memoria", tipo=tipo, fonte="C:/exemplo/a.html")
+                self.mostras.ocupado["a"] = 2
+                self.abrir()
+                self.assertFalse(self.existe(".mp-falha"))
+                self.assertTrue(self.existe(".mp-foco .mp-obra"))
+        self.web.erros.clear()
+
     def test_releitura_igual_nao_mexe_na_obra(self):
         self.mostras.comum()
         self.abrir()

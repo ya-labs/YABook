@@ -34,6 +34,7 @@ class Mostras:
         self.entregas, self.arquivos, self.pedidos, self.fora, self.recusa = [], {}, [], False, False
         self.leituras, self.sinal, self.vencido, self.abertos = 0, 1, 0, []  # `vencido = 1`: a próxima lista sai com o endereço já vencido
         self.sempre_vencido = False
+        self.ocupado = {}  # {"lista" ou id do arquivo: quantos pedidos ainda respondem 503, como com o registro preso}
         self.presa, self.livre = "", threading.Event()
 
     def por(self, id, agente, minutos=1, tipo="desenho", titulo="Como uma regra chega ao agente", conteudo=None, **campos):
@@ -66,6 +67,13 @@ class Mostras:
         self.por("empe", "docs", 1500, "desenho", "Quem pede o quê a quem", largura=480, altura=640, menorLetra=16, visto=True)
         self.por("antiga", "memoria", 1600, "desenho", "Onde a regra se perde hoje", visto=True)
 
+    def preso(self, rota, nome):
+        if not self.ocupado.get(nome):
+            return False
+        self.ocupado[nome] -= 1
+        rota._error(503, "O registro do Mapa está em uso; tente de novo")
+        return True
+
     def __enter__(self):
         mostras, get, post = self, self.rota.do_GET, self.rota.do_POST
         self.antes = get, post
@@ -74,6 +82,8 @@ class Mostras:
             url = urlparse(rota.path)
             if url.path == "/api/mostras":
                 mostras.leituras += 1
+                if mostras.preso(rota, "lista"):
+                    return None
                 fora, resposta = mostras.fora, json.loads(json.dumps(mostras.entregas))  # como estava quando a página pediu
                 if mostras.presa in ("lista", "uma"):
                     mostras.presa = "lista" if mostras.presa == "lista" else ""
@@ -91,6 +101,8 @@ class Mostras:
                 mostras.abertos.append(id)
                 if pedido.get("sinal") != [str(mostras.sinal)]:
                     return rota._error(403, "Endereço vencido")
+                if mostras.preso(rota, id):
+                    return None
                 if mostras.presa == id:
                     mostras.livre.wait(20)
                 tipo, conteudo = mostras.arquivos[id]

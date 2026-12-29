@@ -8,7 +8,7 @@
   // Até os dados entrarem no servidor, o painel só existe neste navegador com `?mapa=sim`. Depois, vale `true` e a trava sai.
   const LIBERADO = false;
   const { criarTroca, forma, svg, tempo } = window.Paineis;
-  const RELER = 15000, PRAZO = 10000, LEGIVEL = 12, CRESCE = 1.25, PASSO = 80, TIPOS = { desenho: "Desenho", imagem: "Imagem", tela: "Tela", link: "Link" };
+  const RELER = 15000, DENOVO = 2000, PRAZO = 10000, LEGIVEL = 12, CRESCE = 1.25, PASSO = 80, TIPOS = { desenho: "Desenho", imagem: "Imagem", tela: "Tela", link: "Link" };
   const ICONES = {
     ampliar: '<path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/>',
     perto: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14M5 7h4M7 5v4"/>',
@@ -24,6 +24,7 @@
   };
   const lim = (valor, minimo, maximo) => Math.max(minimo, Math.min(maximo, valor));
   const desenho = (nome) => { const marca = h("span", { class: "dc-i", "aria-hidden": "true" }); marca.innerHTML = svg(ICONES[nome]); return marca; };
+  const esperar = (tempo) => new Promise((fim) => setTimeout(fim, tempo));
   const ponto = () => h("i", { class: "mp-ponto", "aria-hidden": "true" });
   const escondido = (texto) => h("span", { class: "sr-only" }, texto);
   const ha = (hora) => { const texto = tempo(hora); return !texto || texto === "agora" ? texto : "há " + texto; };
@@ -107,24 +108,24 @@
       aoMudar(cena);
     });
     const falhar = () => { cena.falhou = true; aoMudar(cena); };
-    // Endereço vencido (403): pede a lista de novo, uma vez. O quadro não diz que falhou, então a tela é conferida antes.
+    // Endereço vencido (403): pede a lista de novo, uma vez. Registro preso (503): espera e repete, até três vezes.
+    // O quadro não diz que falhou, então a tela é conferida antes.
     async function situacao(endereco) {
       const corte = new AbortController();
       try { return (await fetch(endereco, { signal: corte.signal })).status; } catch (falha) { return 0; } finally { corte.abort(); }
     }
-    let renovou = false;
-    async function outroEndereco() {
-      if (renovou || !item.arquivo || await situacao(item.arquivo) !== 403) return "";
+    let renovou = false, presos = 0;
+    async function outroEndereco(endereco, resposta) {
+      if (resposta === 503 && presos++ < 3) { await esperar(DENOVO); return endereco; }
+      if (resposta !== 403 || renovou) return "";
       renovou = true;
       return renovar(item.id);
     }
-    conteudo.addEventListener("error", async () => { const novo = await outroEndereco(); if (novo) conteudo.src = novo; else falhar(); });
+    conteudo.addEventListener("error", async () => { const antes = conteudo.src, novo = item.arquivo && await outroEndereco(antes, await situacao(antes)); if (novo) conteudo.src = novo; else falhar(); });
     (async () => {
       let endereco = obraDe(item);
       if (item.tipo === "tela" && item.arquivo) {
-        let resposta = await situacao(endereco);
-        if (resposta === 403) { endereco = await renovar(item.id); resposta = endereco && await situacao(endereco); }
-        if (resposta !== 200) endereco = "";
+        for (let resposta; endereco && (resposta = await situacao(endereco)) !== 200;) endereco = await outroEndereco(endereco, resposta);
       }
       if (endereco) conteudo.src = endereco; else falhar();
     })();
@@ -216,7 +217,7 @@
     no.append(raiz);
     const troca = criarTroca(raiz);
 
-    let entregas = null, erro = false, atual = null, modo = "", nadaNovo = false, aviso = null, mostradas = [], cena = null, figuraDe = "", tentativa = 0, grande = null, pedida = null, alturaFixa = {};
+    let entregas = null, erro = false, recusada = false, atual = null, modo = "", nadaNovo = false, aviso = null, mostradas = [], cena = null, figuraDe = "", tentativa = 0, grande = null, pedida = null, alturaFixa = {};
     let visivel = false, relogio = 0, pedido = 0, naLista = false, apertou = false;
     const chegadas = new Map(), conhecidas = new Set(), vistas = new Set(), enviando = new Set(), tirados = new Set();
 
@@ -234,18 +235,22 @@
     const folha = (item, lado) => h("span", { class: "dc-ag" }, forma("folha", item.rosto, lado));
 
     // Leitura: só com o painel à vista. O destaque é escolhido ao abrir e não troca sozinho depois.
+    // `false` quando a leitura falhou. A primeira recusa do servidor (registro preso) não vira aviso: repete logo.
     async function ler() {
       const vez = ++pedido;
       clearTimeout(relogio);
-      let lidas = null;
+      let lidas = null, recusou = false;
       // O número no endereço separa os pedidos: o navegador faria o segundo esperar o primeiro, preso, terminar.
       const prazo = new Promise((fim, desistir) => setTimeout(desistir, PRAZO));
-      try { lidas = (await Promise.race([chatRequest("/api/mostras?vez=" + vez), prazo])).entregas; } catch (falha) { /* o aviso sai abaixo */ }
+      try { lidas = (await Promise.race([chatRequest("/api/mostras?vez=" + vez), prazo])).entregas; } catch (falha) { recusou = Boolean(falha); }
       if (vez !== pedido || !visivel) return;
-      erro = !Array.isArray(lidas);
-      if (!erro) receber(lidas.filter(serve).map(lerEntrega).sort((a, b) => b.quando - a.quando));
+      const leu = Array.isArray(lidas), calada = recusou && !recusada;
+      recusada = recusou;
+      if (!calada) erro = !leu;
+      if (leu) receber(lidas.filter(serve).map(lerEntrega).sort((a, b) => b.quando - a.quando));
       desenhar();
-      relogio = setTimeout(ler, RELER);
+      relogio = setTimeout(ler, calada ? DENOVO : RELER);
+      return leu;
     }
     function receber(lidas) {
       const primeira = !entregas;
@@ -339,7 +344,7 @@
       const s = modo === "inteiro" || inteira >= escalaLegivel(obra) ? inteira : escalaLegivel(obra);
       return Math.max(160, Math.min(espaco, Math.round(obra.h * s)));
     }
-    async function renovar(id) { await ler(); return achar(id)?.arquivo || ""; }
+    async function renovar(id) { if (await ler() === false) { await esperar(DENOVO); await ler(); } return achar(id)?.arquivo || ""; }
     function desenharFigura() {
       const pede = JSON.stringify([atual.id, atual.tipo, atual.fonte, atual.largura, atual.altura, atual.letra, atual.falha, Boolean(obraDe(atual)), tentativa]);
       if (pede !== figuraDe) {
@@ -497,12 +502,12 @@
       async tentar(k, botao) {
         const { id, falha } = atual;
         [botao.disabled, botao.textContent] = [true, "Tentando…"];
-        await ler();
+        const leu = await ler();
         if (atual?.id !== id) return;
         tentativa++;
         desenhar();
         focarObra();
-        if (erro) dizer("Não deu para conferir: a leitura do Mapa falhou.", true);
+        if (erro || leu === false) dizer("Não deu para conferir: a leitura do Mapa falhou.", true);
         else if (falha && atual.falha === falha) dizer("Continua fora do ar.", true);
       },
       async tirar(k, botao) {
