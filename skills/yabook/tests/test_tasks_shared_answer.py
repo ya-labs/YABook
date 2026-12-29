@@ -34,7 +34,7 @@ class SharedAnswerTest(unittest.TestCase):
         return dict(conta=self.builds)
 
     def ask(self, **options):
-        return json.loads(self.board.shared("tela", lambda: (self.mark, 0), self.build, **options))["conta"]
+        return json.loads(self.board.shared("tela", self.build, lambda: (self.mark, 0)))["conta"]
 
     def test_requests_at_the_same_time_wait_for_one_build(self):
         answers = []
@@ -53,7 +53,8 @@ class SharedAnswerTest(unittest.TestCase):
         self.assertEqual(self.ask(), 2)
         self.board.forget_shared()
         self.assertEqual(self.ask(), 3)
-        self.assertEqual(self.ask(age=0), 4)
+        with patch.object(server, "STATE_AGE", 0):
+            self.assertEqual(self.ask(), 4)
 
     def test_a_save_during_a_build_is_not_hidden_by_it(self):
         self.release.clear()
@@ -78,22 +79,30 @@ class SharedAnswerTest(unittest.TestCase):
         Tasks(self.board.store, dict(machine="casa")).add("tarefa", "Pintar a placa", coluna="andamento")
         self.assertEqual(titles(), ["Pintar a placa"])
 
-    def test_only_a_few_answers_are_kept_and_a_lock_in_use_stays(self):
+    def test_without_a_mark_only_who_arrived_before_the_build_shares_it(self):
+        def ask():
+            return json.loads(self.board.shared("tela", self.build))["conta"]
+        self.assertEqual([ask(), ask()], [1, 2])
         self.release.clear()
-        thread = threading.Thread(target=self.ask)
-        thread.start()
+        answers = []
+        threads = [threading.Thread(target=lambda: answers.append(ask())) for _ in range(5)]
+        threads[0].start()
         while "tela" not in self.board._slots:
             time.sleep(0.01)
-        for number in range(3 * server.KEPT_ANSWERS):
-            self.board.shared("metricas %d" % number, lambda: ("a", 0), dict)
-        self.assertIn("tela", self.board._slots)
-        self.assertLessEqual(len(self.board._slots), server.KEPT_ANSWERS + 1)
+        time.sleep(0.2)  # a primeira conta já começou: quem chega agora espera a seguinte
+        for thread in threads[1:]:
+            thread.start()
+        while self.board._slots["tela"]["users"] < 5:
+            time.sleep(0.01)
         self.release.set()
-        thread.join(10)
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(sorted(answers), [3, 4, 4, 4, 4])
+        self.assertEqual(self.board._slots, {})
 
 
 class RouteMarkTest(unittest.TestCase):
-    """Cada rota guardada conta de novo, no pedido seguinte, quando muda o que ela lê."""
+    """O estado guardado conta de novo quando muda o que ele lê; as outras rotas contam em todo pedido."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -171,12 +180,6 @@ class RouteMarkTest(unittest.TestCase):
         os.utime(path, (stamp, stamp))
         self.assertEqual(self.ask("estado")["tarefas"][0]["titulo"], "Pintar a porta")
 
-    def test_metrics_are_counted_again_when_the_flow_summary_changes(self):
-        self.counted("metrics")
-        self.assertEqual([self.ask("metricas")["conta"], self.ask("metricas")["conta"]], [1, 1])
-        self.write("metricas/fluxo.json")
-        self.assertEqual(self.ask("metricas")["conta"], 2)
-
     def test_a_file_dated_in_the_future_does_not_turn_off_the_reuse(self):
         identifier = self.card()
         path = self.board.store.root / "tarefas" / (identifier + ".md")
@@ -188,35 +191,12 @@ class RouteMarkTest(unittest.TestCase):
         self.write("anotacoes/nova.md", "x")  # o recém-gravado continua protegido
         self.assertEqual([self.ask("estado")["conta"], self.ask("estado")["conta"]], [2, 3])
 
-    def test_the_queue_is_counted_again_when_a_turn_or_a_card_changes(self):
-        self.counted("working")
-        first = self.ask("fila")["agora"]["conta"]
-        self.assertEqual(self.ask("fila")["agora"]["conta"], first)
-        self.write("local/turnos/x.json")
-        self.assertEqual(self.ask("fila")["agora"]["conta"], first + 1)
-        self.card()
-        self.assertEqual(self.ask("fila")["agora"]["conta"], first + 2)
-
-    def test_conversations_are_counted_again_when_a_round_or_a_card_changes(self):
-        self.counted("activity")
-        self.assertEqual([self.ask("conversas")["conta"], self.ask("conversas")["conta"]], [1, 1])
-        self.card()
-        self.assertEqual(self.ask("conversas")["conta"], 2)
-        self.write("rodadas/x/casa.jsonl")
-        self.assertEqual(self.ask("conversas")["conta"], 3)
-
-    def test_metrics_are_counted_again_when_a_summary_a_round_or_the_day_changes(self):
-        self.counted("metrics")
-        self.assertEqual([self.ask("metricas")["conta"], self.ask("metricas")["conta"]], [1, 1])
-        self.write("metricas/resumo-casa.jsonl")
-        self.assertEqual(self.ask("metricas")["conta"], 2)
-        self.write("rodadas/x/casa.jsonl")
-        self.assertEqual(self.ask("metricas")["conta"], 3)
-        self.settle()
-        self.ask("metricas")
-        count = self.ask("metricas")["conta"]
-        with patch.object(server, "today", lambda: datetime.date(2099, 1, 1)):
-            self.assertEqual(self.ask("metricas")["conta"], count + 1)
+    def test_the_other_routes_never_answer_with_an_earlier_count(self):
+        for route, method, value in (("conversas", "activity", lambda data: data["conta"]),
+                                     ("fila", "working", lambda data: data["agora"]["conta"]),
+                                     ("metricas", "metrics", lambda data: data["conta"])):
+            self.counted(method)
+            self.assertEqual([value(self.ask(route)), value(self.ask(route))], [1, 2], route)
 
 
 class ScanTest(unittest.TestCase):

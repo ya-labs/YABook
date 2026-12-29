@@ -35,14 +35,10 @@ POLL_SECONDS = 2.0
 PING_SECONDS = 15.0
 WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes", "plano", "assuntos", "frentes", "rotinas", "revisoes")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
-SHARED_AGE = 5  # o que envelhece sozinho (há quanto tempo) e não muda a marca
-STATE_AGE = 10  # teto da resposta do estado, além das marcas
-KEPT_ANSWERS = 16  # respostas guardadas: o endereço pode pedir métricas de qualquer período e máquina
+STATE_AGE = 10  # teto da resposta guardada do estado, além da marca
 RECENT_NS = 2 * 10**9  # gravação mais nova que isto pode se repetir sem mudar data nem tamanho: a resposta não fica
-# O que cada resposta guardada lê dentro do repositório de dados.
+# O que o estado lê dentro do repositório de dados.
 STATE_SOURCES = (*(name + "/*" for name in WATCHED_DIRS), "frentes/planos/*", *WATCHED_FILES)
-TALK_SOURCES = ("tarefas/*", "agentes/*", "rodadas/*/*.jsonl", "local/turnos/*.json", *WATCHED_FILES)
-METRIC_SOURCES = (*STATE_SOURCES, "rodadas/*/*.jsonl", "metricas/*.jsonl", "metricas/fluxo.json", "tokens/**/*")
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
@@ -250,10 +246,10 @@ class Board:
             mapa=fronts.cover(self.store, self.docs()) if fronts else [],
         )
 
-    def marked(self, sources, outside=(), extra=None):
+    def marked(self, sources, outside=()):
         """(marca, data da gravação mais nova) dos arquivos que uma resposta lê. Usa `stat`: a listagem do Windows
         devolve data e tamanho antigos enquanto outro programa mantém o arquivo aberto."""
-        root, digest, newest = self.store.root, hashlib.sha256(repr(extra).encode()), 0
+        root, digest, newest = self.store.root, hashlib.sha256(), 0
         limit = time.time_ns() + RECENT_NS  # data no futuro não conta: seguraria a resposta fora do guardado até chegar
         for path in itertools.chain(*(root.glob(pattern) for pattern in sources), outside):
             try:
@@ -275,21 +271,20 @@ class Board:
             found.append(folder)  # arquivo criado, apagado ou renomeado muda a data da pasta
         return found
 
-    def shared(self, name, mark, build, age=SHARED_AGE):
-        """A resposta pronta para enviar. Quem chega junto espera a mesma conta, desde que ela comece depois dele; fora
-        isso, ela só se repete quando muda o que `mark` leu, o filtro, o dia, quando a pessoa grava ou depois de `age`
-        segundos."""
+    def shared(self, name, build, mark=None):
+        """A resposta pronta para enviar. Quem chega junto espera a mesma conta, desde que ela comece depois dele, e
+        por isso não recebe nada anterior ao pedido. Com `mark`, ela também é guardada: só se repete quando muda o que a
+        marca leu, o filtro, o dia, quando a pessoa grava ou depois de `STATE_AGE` segundos."""
         with self._guard:
             arrived = next(self._turns)
-            slot = self._slots.pop(name, None) or dict(lock=threading.Lock(), users=0, kept=None)
-            self._slots[name] = slot  # o usado agora vai para o fim
+            slot = self._slots.setdefault(name, dict(lock=threading.Lock(), users=0, kept=None))
             slot["users"] += 1
         try:
             with slot["lock"]:
-                value, newest = mark()
+                value, newest = mark() if mark else (None, 0)
                 key, kept = (self._writes, self.stamp(), today(), value), slot["kept"]
-                if kept and kept["key"] == key and (
-                        kept["started"] > arrived or kept["settled"] and time.monotonic() - kept["time"] < age):
+                if kept and kept["key"] == key and (kept["started"] > arrived or
+                        mark and kept["settled"] and time.monotonic() - kept["time"] < STATE_AGE):
                     return kept["data"]
                 started, settled = next(self._turns), time.time_ns() - newest > RECENT_NS
                 data = json.dumps(build(), ensure_ascii=False).encode("utf-8")
@@ -298,9 +293,8 @@ class Board:
         finally:
             with self._guard:
                 slot["users"] -= 1
-                idle = [old for old, item in self._slots.items() if not item["users"]]
-                for old in idle[:max(0, len(self._slots) - KEPT_ANSWERS)]:  # a trava em uso não sai
-                    del self._slots[old]
+                if not mark and not slot["users"]:  # sem marca, a resposta só vale para quem estava esperando
+                    self._slots.pop(name, None)
 
     def forget_shared(self):
         """A pessoa gravou: o próximo pedido conta de novo, mesmo que uma conta ainda esteja em andamento."""
@@ -624,7 +618,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, docs_screen.answer(self.board.store, self.board.cfg, url.path, query))
             if url.path == "/api/estado":
                 return self._send(HTTPStatus.OK, self.board.shared(
-                    "estado", lambda: self.board.marked(STATE_SOURCES, self.board.outside_state()), self.board.state, STATE_AGE))
+                    "estado", self.board.state, lambda: self.board.marked(STATE_SOURCES, self.board.outside_state())))
             if url.path == "/api/materiais":
                 return self._send(HTTPStatus.OK, materials.listing(self.board.store, self.board.cfg))
             if url.path == "/api/lembretes":
@@ -634,8 +628,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path.startswith("/api/anotacao/"):
                 return self._send(HTTPStatus.OK, notes.get(self.board.store, unquote(url.path[len("/api/anotacao/"):])))
             if url.path == "/api/conversas":
-                return self._send(HTTPStatus.OK, self.board.shared(
-                    "conversas", lambda: self.board.marked(TALK_SOURCES), self.board.activity))
+                return self._send(HTTPStatus.OK, self.board.shared("conversas", self.board.activity))
             if url.path in ("/api/conversas/lista", "/api/conversas/mensagens"):  # #859: trechos das transcrições locais
                 if not self._valid_token():
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -646,11 +639,10 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/fila":
                 if not self._valid_token():
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
-                from . import work_queue, working
-                folder, cfg = work_queue.folder(self.board.cfg), self.board.cfg
+                from . import work_queue
+                folder = work_queue.folder(self.board.cfg)
                 return self._send(HTTPStatus.OK, self.board.shared(
-                    "fila", lambda: self.board.marked(TALK_SOURCES, extra=(work_queue.signature(folder), working.marks(cfg))),
-                    lambda: dict(work_queue.overview(folder), agora=self.board.working())))
+                    "fila", lambda: dict(work_queue.overview(folder), agora=self.board.working())))
             if url.path == "/api/decisoes":
                 if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -725,8 +717,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/metricas":
                 days, machine = query.get("dias", 7), query.get("maquina")
                 return self._send(HTTPStatus.OK, self.board.shared(
-                    "metricas %s %s" % (days, machine), lambda: self.board.marked(METRIC_SOURCES),
-                    lambda: self.board.metrics(days, machine)))
+                    "metricas %s %s" % (days, machine), lambda: self.board.metrics(days, machine)))
             if url.path == "/api/historico":
                 return self._send(HTTPStatus.OK, self.board.history(int(query.get("limite", 200))))
             if url.path == "/api/stream":
