@@ -657,13 +657,36 @@ class PaineisTest(unittest.TestCase):
         self.assertRegex(self.web.texto(".ap-topo"), r"Desenvolvedor \$22.*precisa de você")
         self.assertEqual(self.web.js("[document.querySelectorAll('.ap-pessoa').length, document.querySelector('.ap-sf .ap-chat').getAttribute('href')]"), [1, "claude://exemplo/1"])
 
+    def test_a_roda_no_fim_do_bloco_continua_no_painel(self):
+        self.largura(1100, (1920, 1080))
+        self.equipe((20, 3), (1, 1))
+        self.web.js("document.querySelector('.ap-alem').click(); document.querySelector('.ap-quadro').scrollTop = 1e6")
+        x, y = self.web.js("(() => { const r = document.querySelector('.ap-quadro').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+        antes = self.web.js("document.querySelector('.ap-rola').scrollTop")
+        for _ in range(3):
+            self.web._mouse("mouseWheel", x, y, deltaX=0, deltaY=400)
+        self.web.esperar("document.querySelector('.ap-rola').scrollTop > %d" % antes, "o painel rolar")
+
+    def test_detalhes_da_pessoa_com_o_teclado(self):
+        self.largura(1100, (1920, 1080))
+        self.equipe((1, 1), (1, 1))
+        self.web.js("app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').desenvolvedores[0].ajudantes = [{ tipo: '', descricao: 'Conferir as medidas' }]; document.dispatchEvent(new Event('visibilitychange'))")
+        self.assertIn("Conferir as medidas", self.web.js("document.querySelector('button.ap-eu').dataset.dica"))
+        self.web.js("document.querySelector('button.ap-eu').focus()")
+        self.web.tecla("Enter")
+        self.web.ver("Conferir as medidas", "#painel")
+
     def test_o_quadro_ocupa_o_painel_abaixo_do_primeiro_coordenador(self):
         for largura, tela, modo in ((700, (1366, 630), "livre"), (1100, (1920, 1080), "livre"), (700, (1920, 1080), "dir")):
             with self.subTest(largura=largura, tela=tela, modo=modo):
                 self.largura(largura, tela, modo)
                 self.equipe((20, 3), (1, 1))
                 espaco, altura, por = self.web.js("(() => { const q = document.querySelector('.ap-quadro'), no = q.closest('.ap-aberto'), rola = document.querySelector('.ap-rola'); q.querySelector('.ap-alem').click(); const base = rola.querySelector('.ap-aberto, .ap-co').getBoundingClientRect().top - rola.getBoundingClientRect().top + rola.scrollTop; return [Math.floor(rola.clientHeight - base - (q.getBoundingClientRect().top - no.getBoundingClientRect().top) - 10), q.offsetHeight, getComputedStyle(q).overflowY]; })()")
-                self.assertEqual((altura, por), (max(320, espaco), "auto"))
+                baixo = self.web.js("document.querySelector('.ap-rola').clientHeight < 480")
+                if baixo:  # painel baixo: o bloco cresce e quem rola é o painel
+                    self.assertEqual((por, self.web.js("document.querySelector('.ap-quadro').classList.contains('baixo')")), ("visible", True))
+                else:
+                    self.assertEqual((altura, por), (max(320, espaco), "auto"))
 
     def test_sem_largura_cada_pessoa_e_uma_linha_e_quem_rola_e_o_painel(self):
         self.largura(400)

@@ -733,19 +733,25 @@
       const [nome, ...area] = teamRole(pessoa).split(" · "), turno = Boolean(pessoa.turno), feito = turno && personWork(pessoa).texto;
       const situacaoDele = pede(pessoa) ? "precisa de você" : turno ? ha(pessoa.desde) : pessoa.ultimo ? "parado " + ha(pessoa.ultimo) : "";
       return { chave: "p" + pessoa.referencia, nome, numero: pessoa.numero, desenho: teamRole(pessoa), turno, pede: pede(pessoa), cards: pessoa.fila || [], link: pessoa.link,
-        sub: [area.join(" · "), situacaoDele].filter(Boolean).join(" · "), quem: nome + " $" + pessoa.numero,
+        sub: [area.join(" · "), situacaoDele].filter(Boolean).join(" · "), quem: nome + " $" + pessoa.numero, ref: pessoa.referencia,
         dica: [feito, ...(pessoa.ajudantes || []).map((ajuda) => helperRole(ajuda.tipo || "") + ": " + (ajuda.descricao || "sem descrição do trabalho"))].filter(Boolean).join("\n") };
     }
     const marcaDele = (entrada, gente) => h("span", { class: "ap-marca" }, cargo(gente.desenho, entrada.face.cor, gente.turno), gente.pede ? h("i", { class: "ap-pausa" }) : null);
     const quemE = (gente) => h("span", { class: "ap-quem" }, gente.nome, gente.numero ? h("small", {}, " $" + gente.numero) : null, gente.sub ? h("small", { class: "ap-linha" + (gente.pede ? " pede" : "") }, gente.sub) : null,
       h("span", { class: "sr-only" }, gente.turno ? ", trabalhando" : ""));
-    const tamanho = (gente) => h("span", { class: "ap-n" }, gente.cards.length, h("span", { class: "sr-only" }, " na fila"));
+    const tamanho = (gente) => h("span", { class: "ap-n" }, gente.cards.length, h("span", { class: "ap-nf" }, " na fila"));
+    // Quem é: o clique abre os detalhes, e o que ele faz agora e os ajudantes aparecem também com o teclado.
+    function identidade(entrada, gente, classe) {
+      const dentro = [marcaDele(entrada, gente), quemE(gente)];
+      if (!gente.ref) return h("span", { class: classe, "data-dica": gente.dica || null, tabindex: gente.dica ? "0" : null }, dentro);
+      return h("button", { type: "button", class: classe, "data-a": "pessoa", "data-k": entrada.key + "|" + gente.ref, "data-foco": "u" + gente.ref, "data-dica": gente.dica || null, title: gente.dica ? null : "Ver detalhes" }, dentro);
+    }
 
     // Colunas com um título só por etapa: quem não tem card naquela faixa fica com o espaço vazio.
     function quadro(entrada, colunas) {
       const so = colunas.length === 1, etapas = queueGroups([...new Map(colunas.flatMap((gente) => gente.cards).map((card) => [card.id, card])).values()]);
-      const cabs = h("div", { class: "ap-cabs", "data-chave": "cabs" }, colunas.map((gente) => h("div", { class: "ap-pessoa", "data-chave": gente.chave, "data-dica": gente.dica || null },
-        marcaDele(entrada, gente), quemE(gente), tamanho(gente), chatDe(gente.link, gente.quem))));
+      const cabs = h("div", { class: "ap-cabs", "data-chave": "cabs" }, colunas.map((gente) => h("div", { class: "ap-pessoa", "data-chave": gente.chave },
+        identidade(entrada, gente, "ap-eu"), tamanho(gente), chatDe(gente.link, gente.quem))));
       const faixas = etapas.map(([etapa, todos]) => {
         const k = entrada.key + ":" + etapa, aberta = so || ui.faixas.has(k), daEtapa = (gente) => gente.cards.filter((card) => (card.fazendo ? "Fazendo" : card.etapa || "Sem etapa") === etapa);
         return h("section", { class: "ap-faixa", "data-chave": "f" + etapa, "data-etapa": situacao(etapa) },
@@ -766,6 +772,7 @@
       return h("div", { class: "ap-membro" + (aberto ? " aberto" : ""), "data-chave": gente.chave },
         h("div", { class: "ap-mlinha" }, h("button", { type: "button", class: "ap-mcab", "data-a": "membro", "data-k": k, "data-foco": "m" + k, "aria-expanded": String(aberto), "data-dica": gente.dica || null },
           marcaDele(entrada, gente), quemE(gente), tamanho(gente), seta()), chatDe(gente.link, gente.quem)),
+        aberto && gente.ref ? h("button", { type: "button", class: "botao pequeno ap-ver", "data-a": "pessoa", "data-k": entrada.key + "|" + gente.ref, "data-foco": "u" + gente.ref }, "Ver detalhes", h("span", { class: "sr-only" }, " de " + gente.quem)) : null,
         aberto ? filaDe(gente.cards) : null);
     }
 
@@ -779,7 +786,8 @@
         ...(item.agente?.ajudantes || []).map((ajuda, i) => ({ chave: "aj" + i, nome: helperRole(ajuda.tipo || ""), desenho: ajuda.tipo || "", turno: true, sub: "", quem: "", dica: ajuda.descricao || "Sem descrição do trabalho" }))];
       const abertos = ui.soltos.has(entrada.key);
       const alto = semFila.length || soltos.length ? h("div", { class: "ap-topo", "data-chave": "topo" },
-        semFila.map((alguem) => h("span", { class: "ap-sf", "data-chave": alguem.chave, "data-dica": alguem.dica || null, tabindex: alguem.dica ? "0" : null }, marcaDele(entrada, alguem), quemE(alguem), chatDe(alguem.link, alguem.quem))),
+        semFila.length ? h("span", { class: "ap-rotulo", "data-chave": "rotulo" }, "Sem fila") : null,
+        semFila.map((alguem) => h("span", { class: "ap-sf", "data-chave": alguem.chave }, identidade(entrada, alguem, "ap-eu"), chatDe(alguem.link, alguem.quem))),
         quantos ? h("button", { type: "button", class: "ap-semdono", "data-chave": "semdono", "data-a": "soltos", "data-k": entrada.key, "data-foco": "s" + entrada.key, "aria-expanded": String(abertos) }, "Sem dono", h("small", {}, quantos), seta()) : null) : null;
       const semDono = abertos && quantos ? h("div", { class: "ap-soltos", "data-chave": "soltos" }, soltos.map((plano, i) => h("section", { "data-chave": i + plano.titulo }, h("h4", {}, plano.titulo, h("small", {}, plano.fila.length)), h("ol", {}, plano.fila.map((card) => h("li", { "data-chave": card.id }, tarefa(card, "", card.fazendo ? "Fazendo" : card.etapa))))))) : null;
       const linhas = colunas.length > 1 && (desenhada - 40) / colunas.length < 220;
@@ -963,6 +971,8 @@
       for (const bloco of rola.querySelectorAll(".ap-aberto")) {
         const quadro = bloco.querySelector(".ap-quadro:not(.so)");
         if (!quadro) continue;
+        // Painel baixo: duas rolagens lado a lado tiravam o bloco da vista. Rola só o painel.
+        quadro.classList.toggle("baixo", rola.clientHeight < 480);
         const acima = quadro.getBoundingClientRect().top - bloco.getBoundingClientRect().top;
         bloco.style.setProperty("--alto", Math.max(320, Math.floor(rola.clientHeight - base - acima - 10)) + "px");
       }
@@ -997,8 +1007,14 @@
       const { face, person, waits, developers, item, work, working } = modelo.todos.get(chave) || modelo.avulsos.find((entrada) => entrada.key === chave);
       openTeamPanel(face, person, waits, developers, item?.fila, working || person?.turno ? work : null);
     }
+    function detalharPessoa(k) {
+      const [chave, referencia] = k.split("|"), { face, item } = modelo.todos.get(chave), pessoa = item.desenvolvedores.find((outra) => outra.referencia === referencia);
+      if (!pessoa) return;
+      openTeamPanel({ ...face, nome: teamRole(pessoa), numero: pessoa.numero, papel: "desenvolvedor" }, pessoa, modelo.esperas.filter((espera) => espera.agente === referencia), [], pessoa.fila || [], pessoa.turno ? personWork(pessoa) : null);
+    }
     const inverter = (campo_, foco) => { ui[campo_] = !ui[campo_]; desenhar(foco); };
     const ACOES = {
+      pessoa: detalharPessoa,
       abrir(k) {
         if (!ui.abertas.includes(k) || ui.fechadas.has(k)) return abrirFrente(k);
         ui.auto = false;

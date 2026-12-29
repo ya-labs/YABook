@@ -181,10 +181,17 @@
 .ap-equipe { margin-top: 10px; }
 .ap-equipe:empty { display: none; }
 .ap-quadro { --fundo: light-dark(var(--tema-sutil), var(--tema-pagina)); --colunas: repeat(var(--n), minmax(0, 1fr)); height: var(--alto, 420px); overflow: hidden auto; border: 1px solid var(--tema-linha-forte); border-radius: 10px; background: var(--fundo); scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
-.ap-quadro.so { height: auto; overflow: visible; }
+.ap-quadro:is(.so, .baixo) { height: auto; overflow: visible; }
 .ap-cabs { position: sticky; z-index: 2; top: 0; display: grid; grid-template-columns: var(--colunas); border-bottom: 1px solid var(--tema-linha-forte); background: var(--fundo); }
-.ap-quadro.so .ap-cabs { top: calc(var(--presa, 0px) + var(--cab, 56px)); }
+.ap-quadro:is(.so, .baixo) .ap-cabs { top: calc(var(--presa, 0px) + var(--cab, 56px)); }
 .ap-pessoa { container: pessoa / inline-size; display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 4px 8px; min-width: 0; min-height: 54px; padding: 6px 8px; }
+.ap .ap-eu { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 40px; border-radius: 8px; }
+.ap button.ap-eu:hover .ap-quem { text-decoration: underline; text-underline-offset: 3px; }
+.ap .ap-sf > .ap-eu { flex: none; }
+/* "na fila" só aparece quando o total desce para a linha de baixo, onde o número solto não diz o que é. */
+.ap-nf { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ap-rotulo { color: var(--tema-texto-2); font-size: 12px; }
+.ap-ver { justify-self: start; margin-top: 8px; }
 .ap-pessoa + .ap-pessoa, .ap-cel + .ap-cel { border-left: 1px solid var(--tema-linha); }
 .ap-quem { flex: 1; min-width: 0; line-height: 1.35; }
 .ap-marca { position: relative; display: inline-flex; flex: none; }
@@ -198,9 +205,9 @@
 .ap :is(.ap-quadro, .ap-soltos) .ap-tarefa { grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .ap-chat span { display: none; }
 @container pessoa (min-width: 310px) { .ap-chat span { display: inline; } }
-@container pessoa (max-width: 249px) { .ap-pessoa > .ap-quem { flex-basis: calc(100% - 40px); } .ap-pessoa > .ap-n { margin-left: 36px; margin-right: auto; } }
+@container pessoa (max-width: 249px) { .ap-pessoa > .ap-eu { flex-basis: 100%; } .ap-nf { position: static; width: auto; height: auto; clip-path: none; } .ap-pessoa > .ap-n { margin-left: 36px; margin-right: auto; } }
 .ap-faixa > h4 { position: sticky; z-index: 1; top: var(--nomes, 55px); display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 0 10px; background: color-mix(in oklab, var(--tema-texto) 7%, var(--fundo)); font-size: 13px; font-weight: 500 !important; }
-.ap-quadro.so .ap-faixa > h4 { top: calc(var(--presa, 0px) + var(--cab, 56px) + var(--nomes, 55px)); }
+.ap-quadro:is(.so, .baixo) .ap-faixa > h4 { top: calc(var(--presa, 0px) + var(--cab, 56px) + var(--nomes, 55px)); }
 .ap .ap-menos { margin-left: auto; min-height: 26px; padding: 0 8px; border-radius: 7px; color: var(--tema-texto-2); font-size: 12px; }
 .ap-cels { display: grid; grid-template-columns: var(--colunas); }
 .ap-cel { min-width: 0; padding: 6px 6px 2px; }
