@@ -10,6 +10,8 @@ Desligado por padrão. Opções em `pcs_iguais`, no config do YABook:
   repositorios  quais acompanhar: tasks, memoria e docs; sem a opção, os três
   exigir_termos true só envia o Docs com a lista de termos restritos (`tasks.terms`); sem a opção, avisa e envia.
                 No pedido à mão, a lista é sempre exigida
+  janela        o que a janela do YABook guarda ao ligar a rodada automática: `partes`, as únicas que ela percorre, e
+                `antes`, o que havia aqui. Essa rodada não publica a situação deste PC: só sincroniza
 """
 import argparse
 import contextlib
@@ -143,6 +145,8 @@ def memory(cfg, root, found, say):
         if "conflict" in (state, sent["status"]):
             found["conflito"] = 1
             return
+        if state == "refused":
+            raise ValueError("O destino da memória foi recusado. Confira o endereço e se o repositório é privado")
         if state in ("offline", "pending_commit") or sent["status"] not in publish_worker.DONE:
             raise ValueError(sent.get("error") or sent.get("motivo") or "sem acesso ao repositório da memória")
         if sent["status"] == "published" or _ask(git, "rev-parse", "HEAD") != before:
@@ -363,7 +367,10 @@ def round_once(config, only_look=False, now=None, asked=None):
     os.environ.update(QUIET_GIT)
     cfg, now, lines = task_init.read_config(config), now or datetime.now().astimezone(), []
     mine = cfg.get("pcs_iguais") or {}
-    shared = mine.get("ligado") is True and not mine.get("olhar")
+    window = mine.get("janela") or {}
+    shared = mine.get("ligado") is True and not mine.get("olhar") and not window
+    if window and asked is None:
+        cfg["pcs_iguais"] = mine = dict(mine, repositorios=window["partes"])
     if asked is not None:
         if cfg.get("tasks"):  # quem desligou o envio automático conta com o pedido à mão
             cfg["tasks"] = dict(cfg["tasks"], sync_automatico=True)
@@ -398,7 +405,7 @@ def round_once(config, only_look=False, now=None, asked=None):
         before = state.get("partes") or {}
         held = {name for name in skipped if asked is None and name in before and not before[name].get("pulou")}
         _record(state, {name: found for name, found in results.items() if name not in held}, skipped, lines, now)
-        keep = held | ((set(NAMES) - set(results)) if asked else set())
+        keep = held | ((set(NAMES) - set(results)) if asked or window else set())
         kept = {key: since for key, since in (state.get("desde") or {}).items() if key.partition(":")[0] in keep}
         notices = _notices(state, results, now)
         state["desde"].update(kept)
@@ -424,11 +431,14 @@ def round_once(config, only_look=False, now=None, asked=None):
 
 # Agendador -------------------------------------------------------------------
 LAUNCHER = '''"""Gerado por `yabook_pcs.py ligar`. Cada atualização do plugin muda a pasta: chama a versão mais nova que houver."""
+import os
 import re
 import runpy
 import sys
 from pathlib import Path
 
+if folders := %r:  # o agendador pode não conhecer as pastas do terminal, como a do gh
+    os.environ["PATH"] = os.pathsep.join(filter(None, (os.environ.get("PATH"), folders)))
 script = Path(%r)
 if re.fullmatch(r"\\d+(\\.\\d+)+", script.parents[3].name):
     found = [path for path in script.parents[4].glob("*/skills/yabook/scripts/" + script.name)
@@ -448,13 +458,23 @@ def scheduled(config):
     try:
         result = processes.run([str(python), str(Path(__file__).resolve()), "--config", str(config), "rodar"],
                                timeout=ROUND_LIMIT, creationflags=scheduler.NO_WINDOW)
-        text = result.stdout + result.stderr
+        text, broken = result.stdout + result.stderr, bool(result.returncode)
     except subprocess.TimeoutExpired:
-        text = "A rodada passou de %d minutos e foi encerrada" % (ROUND_LIMIT // 60)
+        text, broken = "A rodada passou de %d minutos e foi encerrada" % (ROUND_LIMIT // 60), True
     path, stamp = _folder(config) / "registro.log", datetime.now().strftime("%Y-%m-%d %H:%M ")
     if text.strip():
         old = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
         atomic_write(path, "\n".join([*old, *(stamp + line for line in text.splitlines())][-LOG_LINES:]) + "\n")
+    if (_read_config(config).get("pcs_iguais") or {}).get("janela"):
+        import yabook_automatic
+        yabook_automatic.warn(config, broken)
+
+
+def _read_config(config):
+    try:
+        return task_init.read_config(config)
+    except (OSError, ValueError):  # a rodada já disse o motivo no registro
+        return {}
 
 
 def _in_worktree():
@@ -462,7 +482,7 @@ def _in_worktree():
     return next((mark.is_file() for mark in (parent / ".git" for parent in SCRIPT.parents) if mark.exists()), False)
 
 
-def turn_on(config, only_look=False, chosen=None):
+def turn_on(config, only_look=False, chosen=None, minutes=scheduler.MINUTES, window=None):
     if _in_worktree():
         raise ValueError("Este YABook está numa worktree, que pode ser apagada; ligue pela instalação do plugin")
     config = Path(config).expanduser().resolve()
@@ -470,6 +490,9 @@ def turn_on(config, only_look=False, chosen=None):
     mine = dict(cfg.get("pcs_iguais") or {}, ligado=True, olhar=only_look)
     if chosen:
         mine["repositorios"] = chosen
+    mine.pop("janela", None)
+    if window:
+        mine["janela"] = window
     cfg["pcs_iguais"] = mine
     found = folders(cfg)
     if not found:
@@ -479,10 +502,10 @@ def turn_on(config, only_look=False, chosen=None):
         python = python.with_name("pythonw.exe")
         if not python.is_file():
             raise ValueError("Falta o pythonw.exe ao lado do Python; sem ele, uma janela piscaria a cada rodada")
-    atomic_write(launcher, LAUNCHER % str(SCRIPT))
-    system = scheduler.on([python, launcher, "--config", config, "agendado"])
+    atomic_write(launcher, LAUNCHER % ("" if os.name == "nt" else os.environ.get("PATH", ""), str(SCRIPT)))
+    system = scheduler.on([python, launcher, "--config", config, "agendado"], minutes)
     task_init.write_config(config, cfg)
-    said = "Ligado no %s, a cada %d minutos%s: %s" % (system, scheduler.MINUTES, ", só olhando" if only_look else "",
+    said = "Ligado no %s, a cada %d minutos%s: %s" % (system, minutes, ", só olhando" if only_look else "",
                                                      ", ".join(NAMES[name] for name in found))
     return said + (". " + SEM_TERMOS % "Docs" if "docs" in found and _without_terms(cfg) else "")
 

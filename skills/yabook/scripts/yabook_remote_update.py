@@ -144,12 +144,19 @@ def download_attempt(command, output):
             process.stdout.close()
 
 
-def published_revision():
-    """Endereço que responde e o commit publicado. O outro endereço só entra quando o primeiro não existe (404)."""
+def published_revision(version=None):
+    """Endereço que responde e o commit publicado, o último ou o da `version`. O outro endereço só entra quando o primeiro não existe (404)."""
     for address in ADDRESSES:
         try:
-            answer = gh(f'repos/{address}/commits/{BRANCH}', '--jq', '.sha', stdout=subprocess.PIPE)
-            return address, answer.stdout.decode('utf-8').strip()
+            if not version:
+                answer = gh(f'repos/{address}/commits/{BRANCH}', '--jq', '.sha', stdout=subprocess.PIPE)
+                return address, answer.stdout.decode('utf-8').strip()
+            answer = gh('--paginate', f'repos/{address}/commits?sha={BRANCH}&per_page=100', '--jq',
+                        f'.[] | select(.commit.message == "Publicar a versão {version}") | .sha', stdout=subprocess.PIPE)
+            found = answer.stdout.decode('utf-8').split()
+            if not found:
+                raise ValueError(f'A versão {version} não foi publicada')
+            return address, found[0]
         except subprocess.CalledProcessError as error:
             if address == ADDRESSES[-1] or b'HTTP 404' not in (error.stderr or b''):
                 raise
@@ -170,10 +177,10 @@ def download_archive(revision, output, address=ADDRESSES[0]):
             raise DownloadError(f'{retry_error} (2 tentativas)') from None
 
 
-def update(home=None, apply=False):
+def update(home=None, apply=False, version=None):
     home = Path(home or Path.home()).expanduser().resolve()
     with tempfile.TemporaryDirectory(prefix='yabook-remote-') as temp:
-        address, revision = published_revision()
+        address, revision = published_revision(version)
         if not re.fullmatch(r'[0-9a-f]{40}', revision):
             raise ValueError('Revisão remota inválida')
         listing = subprocess.run(
@@ -184,10 +191,10 @@ def update(home=None, apply=False):
         entry = next((item for item in entries if item.get('pluginId') == 'yabook@yabook-local'), None)
         if not entry or not entry.get('installed') or not entry.get('enabled'):
             raise ValueError('Plugin gerenciado do Codex ausente ou desativado')
-        version = entry.get('version', '')
-        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]*', version):
+        current = entry.get('version', '')
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]*', current):
             raise ValueError('Versão instalada inválida')
-        cache = Path(os.environ.get('CODEX_HOME', home / '.codex')) / 'plugins/cache/yabook-local/yabook' / version
+        cache = Path(os.environ.get('CODEX_HOME', home / '.codex')) / 'plugins/cache/yabook-local/yabook' / current
         claude = home / '.local/share/yabook/claude-marketplace/plugins/yabook'
         marker = home / '.local/share/yabook/plugin-sync-state.json'
         if apply and marker.is_file() and not claude.exists():
@@ -225,8 +232,11 @@ if __name__ == '__main__':
     utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--versao', metavar='X.Y.Z', help='Instala esta versão publicada, para voltar atrás; a próxima atualização traz a mais nova')
     args = parser.parse_args()
+    if args.versao and not re.fullmatch(r'\d+\.\d+\.\d+', args.versao):
+        parser.error('--versao espera o formato 0.82.5')
     try:
-        print(json.dumps(update(apply=args.apply), ensure_ascii=False))
+        print(json.dumps(update(apply=args.apply, version=args.versao), ensure_ascii=False))
     except DownloadError as error:
         parser.exit(1, f'{error}\n')

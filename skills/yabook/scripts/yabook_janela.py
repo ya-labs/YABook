@@ -108,6 +108,7 @@ class Window:
         self.config, self.done, self.found, self.busy, self.note = config, queue.Queue(), None, (), ""
         self.ending, self.used, self.chosen, self.faces, self.drift = False, set(), None, {}, 0
         self.items, self.last, self.ready, self.screen, self.automatic = [], None, False, "inicio", False
+        self.alone, self.turning = {}, False
         self.images, self.buttons, self.focus, self.at, self.span = {}, [], None, 0, (1, 1)
         self.steps, self.began, self.ticks, self.redraw = ({}, None), None, 0, None
         self.fixed, self.theme = bool(theme), theme or (system_theme() if os.name == "nt" else "escuro")
@@ -192,6 +193,13 @@ class Window:
         self.show()
         self.work("sincronizar", data.sync, self.config, chosen)
 
+    def switch(self):
+        """Liga ou desliga a rodada automática."""
+        if not self.turning and not self.busy:
+            self.turning, self.note = True, ""
+            self.show()
+            self.work("automatica", data.switch, self.config, not self.alone["ligada"])
+
     def listen(self):
         changed, self.ticks = False, self.ticks + 1
         if self.busy and not self.ending and self.ticks % 3 == 0:
@@ -214,6 +222,7 @@ class Window:
                     self.items = [dict(id="", nome="Dados deste PC", estado="erro", rotulo="Não deu para ler", texto=str(error))]
                 else:
                     self.items, self.last, self.automatic = result["partes"], result["ultima"], result.get("automatico", False)
+                    self.alone = result.get("sozinha") or {}
             elif kind == "versao":
                 self.found = result
                 if error:
@@ -224,6 +233,9 @@ class Window:
                     self.plugin.update(estado="novidade", texto="Versão %s disponível. A sua é a %s." % (result[0][0], self.version))
                 else:
                     self.plugin.update(estado="em_dia", texto="%s, a mais nova" % self.mine())
+            elif kind == "automatica":
+                self.turning, self.note = False, str(error) if error else ""
+                self.read()
             else:
                 self.ending = True
                 self.note = str(error) if error else "Já há uma sincronização em andamento. Tente daqui a pouco." if data.BUSY in result else ""
@@ -590,16 +602,22 @@ class Window:
             note = "Sincronizando: %d de %d" % (len(set(self.steps[0]) & set(self.busy)), len(self.busy))
         else:
             note = self.note or ("Última sincronização %s." % data.when(self.last) if self.last else "Ainda não houve sincronização." if self.ready else "")
-            if self.ready and self.last and not self.note and not self.automatic:
-                note += " Só quando você pedir."
         lines = self.lines(note, room, "apoio")
-        height = FOOT + 17 * max(0, len(lines) - 2)
+        alone = self.alone.get("texto") if self.ready and not self.busy else ""
+        if alone:
+            lines += self.lines("Um instante." if self.turning else alone, room, "apoio")
+        action = ("Desligar" if self.alone["ligada"] else "Ligar automática") if alone and self.alone.get("pode") else ""
+        tall = len(lines) * 17 + (24 if action else 0)
+        height = max(FOOT, tall + 24)
         top = self.tall - height
         self.rule(self.canvas, 0, self.wide, top)
         self.button(self.canvas, self.wide - 16, top + height / 2 - 16, "sincronizar", "Sincronizar agora", self.start, kind, self.colors["fundo"])
-        middle = top + height / 2 - (8 if self.busy else 0)
+        first = top + height / 2 - tall / 2 + 8 - (8 if self.busy else 0)
+        if action:
+            wide = self.button_width(action, "ligacao")
+            self.button(self.canvas, 24 + wide - 8, first + len(lines) * 17 - 8, "automatica", action, self.switch, "ligacao", self.colors["fundo"])
         for index, line in enumerate(lines):
-            self.text(self.canvas, 24, middle + (index - (len(lines) - 1) / 2) * 17, line, "apoio", "erro" if self.note else "texto2")
+            self.text(self.canvas, 24, first + index * 17, line, "apoio", "erro" if self.note else "texto2")
         if self.busy:
             long, part = min(280, room), len(set(self.steps[0]) & set(self.busy)) / len(self.busy)
             for size, color in ((long, "linha"), (long * part, "acento")):

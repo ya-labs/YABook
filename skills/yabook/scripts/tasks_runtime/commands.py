@@ -1064,10 +1064,10 @@ def _sync(store, root, message, *, repository=None, confidential=None):
     git = lambda *a, check=True: remote.git(root, *a, check=check)
     _check_idle(root, git)  # antes da branch: no meio de um rebase não há branch, e o aviso seria outro
     if repository:
-        expected = remote.url(repository)
+        accepted = remote.accepted_urls(repository)
         fetch_url = git("remote", "get-url", "origin", check=False).stdout.strip()
         push_urls = git("remote", "get-url", "--push", "--all", "origin", check=False).stdout.splitlines()
-        if fetch_url != expected or push_urls != [expected]:
+        if fetch_url not in accepted or len(push_urls) != 1 or push_urls[0] not in accepted:
             raise SyncConflict("Confira o remoto configurado do Tasks")
         if git("rev-parse", "--abbrev-ref", "@{upstream}", check=False).stdout.strip() != "origin/main":
             raise SyncConflict("Sincronização automática requer uma branch rastreando origin/main")
