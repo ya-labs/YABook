@@ -1,0 +1,103 @@
+/* Tela Testes. Só variáveis do tema; a cor dos ícones das frentes é a regra comum do `app.css`. */
+.ts { --bloco: light-dark(var(--tema-card), color-mix(in oklab, var(--tema-pagina) 62%, var(--tema-plano))); --trilho: color-mix(in oklab, var(--tema-texto) 16%, transparent);
+  --vivo: rgb(var(--c-blue)); --bom: light-dark(color-mix(in oklab, rgb(var(--c-green)) 90%, black), rgb(var(--c-green))); --aviso: light-dark(color-mix(in oklab, rgb(var(--c-atencao)) 82%, black), rgb(var(--c-atencao))); --apoio: light-dark(color-mix(in oklab, var(--tema-texto) 82%, var(--tema-pagina)), color-mix(in oklab, var(--tema-texto) 76%, var(--tema-pagina)));
+  display: grid; gap: 20px; color: var(--tema-texto); font-size: 14px; line-height: 1.5; overflow-wrap: break-word; }
+:root[data-visao="testes"] .barra-filtro:not(.editando) { display: none; }  /* nada a filtrar nem a editar aqui */
+.ts :is(h2, h3, p, ul, dl, dd) { margin: 0; padding: 0; } .ts ul { list-style: none; }
+.ts h2 { font-size: 15px; line-height: 1.4; }
+.ts :is(small, em) { font-size: 13px; font-style: normal; }
+.ts svg { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; } .ts svg .cheio { fill: currentColor; stroke: none; }
+.ts :focus-visible { outline: 2px solid var(--tema-marca); outline-offset: 2px; }
+.ts summary { list-style: none; cursor: pointer; } .ts summary::-webkit-details-marker { display: none; }
+.ts-seta { display: grid; color: var(--tema-texto-2); transition: transform .16s; } .ts-seta svg { width: 18px; height: 18px; } .ts details[open] > summary .ts-seta { transform: rotate(180deg); }
+
+.ts-lido { justify-self: end; margin-bottom: -8px !important; font-size: 13px; color: var(--aviso); } .ts-lido:empty { display: none; }
+
+/* Estado em palavra */
+.ts-estado { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; line-height: 1.4; color: var(--apoio); } .ts-estado svg { width: 14px; height: 14px; stroke-width: 2.4; flex: none; }
+.ts-estado.ts-vivo { color: var(--vivo); } .ts-estado.ts-parou { color: var(--aviso); }
+.ts-sinal { display: grid; flex: none; }
+.ts-estado i { width: 8px; height: 8px; margin: 0 1px; border-radius: 50%; background: currentColor; animation: ts-pulso 1.8s ease-in-out infinite; }
+@keyframes ts-pulso { 50% { opacity: .35; } }
+.ts-palavra { display: inline-flex; align-items: center; gap: 5px; color: var(--tema-acento); } .ts-palavra svg { width: 14px; height: 14px; stroke-width: 2.4; }
+.ts-palavra[data-v="venceu"] { color: var(--bom); } .ts-palavra[data-v="parou"] { color: var(--aviso); } .ts-palavra:is([data-v="invalido"], [data-v="semconta"]) { color: var(--apoio); }
+
+/* Blocos: um por tarefa */
+.ts-blocos { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 4px; } .ts-blocos i { height: 12px; border-radius: 3px; background: var(--trilho); }
+.ts-blocos .ts-feito { background: var(--apoio); } .ts-blocos[data-vivo="true"] .ts-feito { background: var(--vivo); } .ts-blocos .ts-agora-bloco { background: color-mix(in oklab, var(--vivo) 45%, var(--trilho)); animation: ts-pulso 1.8s ease-in-out infinite; }
+
+/* Agora */
+.ts-agora { display: grid; gap: 14px; align-items: start; }
+.ts-faixa { --fundo: var(--tema-card); border-radius: 16px; background: var(--tema-card); box-shadow: 0 0 0 1px var(--tema-linha), var(--sombra); }
+.ts-faixa > summary { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(280px, 34%) auto auto; align-items: center; gap: 6px 26px; padding: 22px 24px; border-radius: 16px; } .ts-faixa > summary:hover { background: var(--tema-card-hover); }
+.ts-fx-nome { display: grid; gap: 3px; min-width: 0; } .ts-fx-nome > small { color: var(--apoio); font-size: 14px; } .ts-agora:is([data-n="2"], [data-n="3"]) .ts-fx-nome > small { display: none; } .ts-fx-nome > b { font-size: 19px; line-height: 1.3; letter-spacing: -.01em; text-wrap: balance; }
+.ts-fx-anda { display: grid; gap: 9px; min-width: 0; } .ts-fx-anda small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--apoio); }
+.ts-fx-conta { font-size: 15px; color: var(--apoio); white-space: nowrap; } .ts-fx-conta b { margin-right: 3px; font-size: 38px; line-height: 1; letter-spacing: -.03em; color: var(--tema-texto); font-variant-numeric: tabular-nums; }
+.ts-faixa > summary:not(:has(.ts-fx-conta)) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.ts-fatos { display: flex; flex-wrap: wrap; gap: 10px 36px; margin: 0 24px !important; padding: 16px 0 20px 74px !important; border-top: 1px solid var(--tema-linha); } .ts-fatos dt { font-size: 13px; color: var(--apoio); } .ts-fatos dd { font-size: 15px; }
+.ts-agora[data-n="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ts-agora[data-n="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ts-agora:is([data-n="2"], [data-n="3"]) .ts-faixa > summary { grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px 18px; padding: 18px 20px; } .ts-agora:is([data-n="2"], [data-n="3"]) .ts-fx-anda { display: contents; } .ts-agora:is([data-n="2"], [data-n="3"]) .ts-blocos { grid-column: 1 / 3; grid-row: 2; } .ts-agora:is([data-n="2"], [data-n="3"]) .ts-fx-anda small { grid-column: 1 / -1; grid-row: 3; margin-top: -8px; } .ts-agora:is([data-n="2"], [data-n="3"]) .ts-fx-conta { grid-column: 3; grid-row: 2; font-size: 14px; } .ts-agora:is([data-n="2"], [data-n="3"]) .ts-fx-conta b { font-size: 28px; }
+.ts-agora:is([data-n="2"], [data-n="3"]) .ts-fx-nome > b { font-size: 17px; } .ts-agora:is([data-n="2"], [data-n="3"]) .ts-fx-nome { grid-column: 2 / 4; grid-row: 1; padding-right: 30px; } .ts-agora:is([data-n="2"], [data-n="3"]) .ts-seta { grid-column: 3; grid-row: 1; justify-self: end; } .ts-agora:is([data-n="2"], [data-n="3"]):not(:has(details[open])) { align-items: stretch; } .ts-agora:is([data-n="2"], [data-n="3"]) .ts-fatos { padding-left: 0 !important; margin: 0 20px !important; }
+.ts-faixa.ts-quieta { display: flex; align-items: center; gap: 16px; padding: 16px 24px; background: none; box-shadow: inset 0 0 0 1px var(--tema-linha-forte); } .ts-quieta .ts-fx-nome > b { font-size: 17px; } .ts-quieta small { font-size: 14px; color: var(--apoio); }
+
+/* Corpo */
+.ts-corpo { display: grid; grid-template-columns: minmax(0, 1fr) clamp(344px, 24vw, 420px); gap: 20px; align-items: start; }
+.ts-principal { display: grid; gap: 22px; } .ts-coluna { display: grid; gap: 14px; }
+
+/* Último resultado: o único plano de cor da tela */
+.ts-ultimo { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 18px 32px; padding: 22px 26px 26px; border-radius: 18px; background: var(--tema-plano); box-shadow: inset 0 0 0 1px var(--tema-plano-fio); } .ts-ultimo > .ts-confronto { grid-column: 2; grid-row: 1 / 3; } .ts-ultimo.ts-so { grid-template-columns: minmax(0, 1fr); }
+.ts-ultimo > header { align-self: start; display: flex; align-items: center; gap: 12px; } .ts-ultimo > header b { display: block; font-size: 15px; line-height: 1.3; } .ts-ultimo > header small { color: var(--apoio); }
+.ts-frase { align-self: center; padding: 6px 0 4px; } .ts .ts-frase h2 { font-size: 21px; line-height: 1.3; letter-spacing: -.01em; text-wrap: balance; }
+.ts-grande { margin-top: 4px !important; font-size: clamp(38px, 3.1vw, 56px); line-height: 1.08; letter-spacing: -.035em; text-wrap: balance; } .ts-grande[data-v="venceu"] { color: var(--bom); }
+.ts-tambem { margin-top: 10px !important; font-size: 16px; color: var(--apoio); }
+.ts-pe { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 24px; } .ts-pe.ts-efeito { padding: 14px 14px 14px 20px; border-radius: 14px; background: var(--bloco); } .ts-efeito > span { min-width: 0; overflow-wrap: anywhere; } .ts-efeito small { display: block; color: var(--apoio); } .ts-efeito b { font-size: 18px; line-height: 1.4; letter-spacing: -.01em; text-wrap: pretty; }
+.ts-acao { flex: none; min-height: 42px; padding: 0 22px; border: 0; border-radius: 10px; background: var(--tema-plano-acao); box-shadow: inset 0 0 0 1px var(--tema-plano-acao-fio); color: var(--tema-plano-acao-texto); font: inherit; font-size: 15px; cursor: pointer; } .ts-acao:hover { background: var(--tema-plano-acao-hover); }
+#ts-porque { grid-column: 1 / -1; padding-top: 18px; border-top: 1px solid var(--tema-plano-fio); } #ts-porque[hidden] { display: none; }
+.ts-porque { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px 32px; } .ts-porque h3 { margin-bottom: 4px; font-size: 13px; color: var(--apoio); } .ts-porque :is(p, li) { font-size: 15px; line-height: 1.55; text-wrap: pretty; } .ts-porque li + li { margin-top: 6px; }
+/* Sem resultado: quem testa ocupa o lugar dele, em duas colunas */
+.ts-principal .ts-lateral { padding: 20px; } .ts-principal .ts-lateral > ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .ts-principal .ts-lateral li { padding: 16px; gap: 14px; }
+
+/* Um contra o outro */
+.ts-confronto { display: grid; align-content: center; gap: 14px; padding: 18px 20px; border-radius: 14px; background: var(--bloco); } .ts-confronto > p:first-child { font-size: 13px; color: var(--apoio); }
+.ts-lado { display: grid; gap: 7px; } .ts-lado b { font-size: 15px; line-height: 1.3; }
+.ts-lado:not(.ts-ganhou) b { color: var(--apoio); } .ts-igual .ts-lado b { color: var(--tema-texto); }
+.ts-barra { height: 14px; } .ts-barra i { display: block; height: 100%; border-radius: 5px; background: color-mix(in oklab, var(--tema-texto) 46%, var(--tema-pagina)); } .ts-ganhou .ts-barra i { background: var(--bom); } .ts-igual .ts-barra i { background: var(--tema-acento); }
+.ts-confronto small { color: var(--apoio); }
+
+/* Antes desse */
+.ts-antes h2 { margin-bottom: 10px; } .ts-lista { display: grid; gap: 8px; }
+.ts-res { border-radius: 12px; background: var(--tema-card); box-shadow: 0 0 0 1px var(--tema-linha); } .ts-res > summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 9px 14px; border-radius: 12px; } .ts-res > summary:hover { background: var(--tema-hover); }
+.ts-res-txt > b { display: block; font-size: 15px; line-height: 1.4; } .ts-res-txt > span { display: block; color: var(--apoio); } .ts-res-txt .ts-palavra { vertical-align: bottom; } .ts-res small { color: var(--apoio); white-space: nowrap; }
+.ts-res-mais { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 20px 28px; padding: 8px 18px 20px 64px; } .ts-res-mais > :only-child { grid-column: 1 / -1; } .ts-res .ts-confronto { background: var(--tema-pagina); } .ts-efeito-l { margin-top: 14px !important; color: var(--apoio); }
+.ts-lista:not(.ts-tudo) .ts-res:nth-child(n+6) { display: none; } @media (max-height: 1000px) { .ts-lista:not(.ts-tudo) .ts-res:nth-child(n+4) { display: none; } }
+.ts-pe-lista { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 8px; } .ts-pe-lista:empty { display: none; } .ts-ilegivel { padding: 0 14px !important; font-size: 13px; line-height: 36px; color: var(--apoio); }
+.ts-todos { min-height: 36px; padding: 0 14px; border: 0; border-radius: 9px; background: none; color: var(--apoio); font: inherit; cursor: pointer; } .ts-todos:hover { background: var(--tema-hover); color: var(--tema-texto); }
+
+/* Lado: quem testa e o que vem depois */
+.ts-lateral { padding: 16px; border-radius: 16px; background: var(--tema-coluna); box-shadow: inset 0 0 0 1px var(--tema-linha); } .ts-lateral > h2 { margin-bottom: 10px; }
+.ts-lateral ul { display: grid; gap: 8px; } .ts-lateral li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 11px; padding: 10px 12px; border-radius: 12px; background: var(--tema-card); box-shadow: 0 0 0 1px var(--tema-linha); }
+.ts-qt-nome { display: flex; justify-content: space-between; align-items: center; gap: 10px; } .ts-lateral .ts-qt-nome b { font-size: 15px; line-height: 1.4; color: var(--tema-texto); } .ts-lateral li p { color: var(--apoio); font-size: 13.5px; line-height: 1.45; }
+.ts .ts-qt-datas { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 4px; } .ts-qt-datas b { color: var(--tema-texto); } .ts-qt-datas .ts-sr { color: var(--apoio); }
+.ts-lateral .ts-fila li { align-items: center; padding: 9px 12px; } .ts-fila b { display: block; line-height: 1.4; } .ts .ts-fila .ts-hora { color: var(--tema-texto); } .ts-nenhum { color: var(--apoio); }
+
+/* Lendo e falha */
+.ts-osso { border-radius: 16px; background: var(--tema-card); }
+.ts-aviso { max-width: 460px; margin: 96px auto; text-align: center; } .ts .ts-aviso h2 { font-size: 20px; } .ts-aviso p { margin: 8px 0 20px; font-size: 15px; color: var(--apoio); }
+
+@media (max-width: 1500px) { .ts-ultimo { gap: 16px 24px; padding: 20px 22px 22px; } .ts-agora[data-n="3"] .ts-faixa > summary { padding: 16px; } .ts .ts-qt-datas { gap: 0 10px; } .ts-lateral li p { font-size: 13px; } .ts-res-mais { grid-template-columns: minmax(0, 1fr); } }
+@media (max-height: 960px) { .ts-faixa > summary { padding-block: 16px; } .ts { gap: 16px; } .ts-lateral { padding: 13px 14px; } .ts-lateral .ts-fila li { padding-block: 7px; } .ts-lateral li { padding-block: 8px; } }
+@media (max-height: 720px) { .ts { gap: 14px; } .ts-faixa > summary { padding-block: 14px; } .ts-ultimo { padding-block: 16px 18px; gap: 12px 24px; } .ts-grande { font-size: 36px; } }
+@media (max-width: 1100px) { .ts-corpo, .ts-ultimo { grid-template-columns: minmax(0, 1fr); } }
+@media (min-height: 1001px) { .ts-todos[data-cabe] { display: none; } }
+/* Celular: uma coluna em tudo */
+@media (max-width: 760px) {
+  .ts-agora[data-n] { grid-template-columns: minmax(0, 1fr); }
+  .ts-agora .ts-faixa > summary, .ts-agora .ts-faixa > summary:not(:has(.ts-fx-conta)) { grid-template-columns: auto minmax(0, 1fr) auto; } .ts-agora .ts-fx-anda { grid-column: 1 / -1; grid-row: 2; } .ts-agora .ts-fx-conta { grid-column: 1 / -1; grid-row: 3; }
+  .ts-ultimo > .ts-confronto { grid-column: auto; grid-row: auto; } .ts-pe { flex-wrap: wrap; } .ts-fatos { padding-left: 0 !important; } .ts-res-mais { padding-left: 18px; }
+  .ts-principal .ts-lateral > ul { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .ts :is(.ts-estado i, .ts-blocos .ts-agora-bloco) { animation: none; } }
+
+/* O app.css fixa 400 no corpo e 500 em títulos com !important. */
+.ts :is(h2, h3, .ts-acao, .ts-grande, .ts-fx-conta b, .ts-fx-nome > b, .ts-ultimo b, .ts-res-txt > b, .ts-qt-nome b, .ts-fila b) { font-weight: 600 !important; }
+.ts :is(.ts-estado, .ts-palavra, .ts-qt-datas b, .ts-lado b) { font-weight: 500 !important; }
