@@ -157,12 +157,14 @@ class DocsScreenTest(unittest.TestCase):
         with self.assertRaises(KeyError):
             self.ask("/api/docs/pagina", caminho="cofre/plano-do-cofre.md")
 
-    def test_a_company_term_added_after_the_list_was_stored_takes_the_sentence_off(self):
-        self.write("loja/porta.md", "# Porta\n\nA porta abre para o galpão.\n")
-        self.assertIn("galpão", json.dumps(self.ask(), ensure_ascii=False))
+    def test_a_company_term_still_takes_the_front_sentence_off_after_a_restart(self):
+        fronts.define(self.store, "Loja", color="verde")
+        self.fronts_file(dict(frente="+Loja", serve="Vende e atende."))
+        self.assertEqual(self.ask()["frentes"]["loja"]["frase"], "Vende e atende.")
+        self.assertNotIn("Vende e atende", docs_screen._kept(self.store).read_text(encoding="utf-8"))
         self.restart()
-        self.store.terms = ["galpão"]
-        self.assertNotIn("galpão", json.dumps(self.ask(), ensure_ascii=False))
+        self.store.terms = ["atende"]
+        self.assertNotIn("frase", self.ask()["frentes"]["loja"])
 
     def test_a_broken_or_old_stored_list_is_read_again(self):
         first, kept = self.ask(), docs_screen._kept(self.store)
