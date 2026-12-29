@@ -402,6 +402,12 @@ class DocsScreenTest(unittest.TestCase):
         self.assertEqual(titles["loja/cores.md"], "Tons")
         self.assertEqual(([name for name in opened if name.endswith(".md")], calls), (["cores.md"], ["--no-optional-locks"]))
 
+    def test_the_past_comes_after_everything_else_in_the_search(self):
+        self.write("loja/toldo.md", "# Toldo\n")
+        self.write("loja/medidas.md", "# Medidas do toldo azul\n")
+        self.index(dict(caminho="loja/toldo.md", situacao="passado"))
+        self.assertEqual(self.found("toldo"), ["loja/medidas.md", "loja/toldo.md"])
+
     def test_hidden_terms_stay_off_the_screen(self):
         fronts.define(self.store, "Loja Alfa", color="verde")
         for name, text in {"loja-alfa/README.md": "# Entrada\n\nvitrine\n", "loja-alfa/plano.md": "# Plano\n\n## Em aberto\n\n- Vitrine nova\n",
