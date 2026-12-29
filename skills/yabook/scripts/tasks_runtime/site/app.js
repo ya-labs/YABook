@@ -2205,8 +2205,10 @@ async function postReminder(body) {
 
 async function loadReminders() {
   if (SNAPSHOT) return;
+  const turn = app.lembretesPedido = (app.lembretesPedido || 0) + 1;
   try {
     const data = await api("/api/lembretes");
+    if (turn !== app.lembretesPedido) return;  // a leitura antiga, chegando depois, apagaria a nova
     retryLater("lembretes", false);
     app.lembretes = data.lembretes || [];
     waitReminder(data.proximo);
@@ -2276,8 +2278,9 @@ function warnNewReminders() {
   }
   if (!fresh.length || document.getElementById("painel")?.hidden === false) return;
   app.lembretesSeguros = [];
-  markRemindersSeen(fresh);
   app.avisoNaTela = { node: showReminderToast(reminderMessage(fresh), fresh.length), ids: fresh.map((item) => item.id) };
+  placeReminderToast();
+  if (!app.lembretesSeguros.length) markRemindersSeen(fresh);  // sem espaço na tela, ninguém viu ainda
 }
 
 // Aviso que já estava na tela quando o painel abriu: sai e volta quando ele fechar.
@@ -2298,6 +2301,27 @@ function showReminderToast(message, count) {
   document.body.append(toast);
   return toast;
 }
+
+// Com um painel no canto do aviso, ele fica ao lado (#1202); sem espaço ao lado, espera o painel sair, como faz com o card.
+function placeReminderToast() {
+  const toast = app.avisoNaTela?.node;
+  if (!toast?.isConnected) return;
+  toast.style.right = "";
+  const nav = document.querySelector(".navegacao").getBoundingClientRect(), start = nav.width < innerWidth / 2 ? nav.right : 0;
+  const panels = [...document.querySelectorAll(".pn:not([hidden])")].map((panel) => panel.getBoundingClientRect());
+  for (;;) {
+    const box = toast.getBoundingClientRect();
+    const under = panels.filter((panel) => panel.left < box.right && panel.right > box.left && panel.top < box.bottom && panel.bottom > box.top);
+    if (!under.length) return;
+    const right = Math.min(...under.map((panel) => panel.left)) - 16;
+    if (right - box.width < start + 8) return holdReminderToast();
+    toast.style.right = document.documentElement.clientWidth - right + "px";
+  }
+}
+for (const name of ["mesa:mudou", "resize"]) window.addEventListener(name, () => {
+  placeReminderToast();
+  if (app.lembretesSeguros?.length) warnNewReminders();
+});
 
 function reminderTarget(item) {
   const target = item.destino || {};
