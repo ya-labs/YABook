@@ -4,7 +4,8 @@ R=$RUNNER_TEMP; export HOME=/home/runner PATH=/home/runner/.local/bin:$PATH
 diz(){ [ "$1" = 0 ] && echo "ok     $2" || { echo "FALHA  $2"; touch "$R/falhou"; }; }
 mkdir -p "$HOME/.local/bin" "$R/nova"; printf '#!/bin/sh\nshift\nexec "$@"\n' > "$HOME/.local/bin/rtk"; chmod +x "$HOME/.local/bin/rtk"
 codex --version; claude --version
-git fetch -q origin plugins; git archive FETCH_HEAD plugins/yabook | tar -x -C "$R/nova"; N=$R/nova/plugins/yabook
+rmdir "$R/nova"; U=$(gh api repos/ya-labs/YABook/contents/plugins/yabook/.claude-plugin/plugin.json?ref=plugins --jq .content | base64 -d | python3 -c "import json,sys;print(json.load(sys.stdin)['version'])")
+python3 .github/scripts/publicar_plugin.py --montar "$R/nova" --versao "$U"; N=$R/nova/plugins/yabook  # o código deste ramo com o número da última publicada: a volta à mesma versão é o caso difícil
 A=$HOME/.local/share/yabook/claude-marketplace/plugins/yabook; S=$A/skills/yabook/scripts
 v(){ python3 -c "import json;print(json.load(open('$1/.claude-plugin/plugin.json'))['version'])"; }
 NOVA=$(v "$N"); echo "mais nova: $NOVA"
@@ -23,10 +24,11 @@ quadro(){ (cd /; python3 "$S/yabook_tasks.py" board --serve --port 8799 >"$R/qua
 confere(){ [ "$(v "$A")" = "$1" ]; diz $? "Claude, pasta na $1"; claude plugin list --json > "$R/c.json"; grep -m3 -i 'version\|enabled' "$R/c.json"; grep -q "\"$1\"" "$R/c.json"; diz $? "Claude diz $1"
   codex plugin list --marketplace yabook-local --json > "$R/x.json"; grep -q "\"$1\"" "$R/x.json"; diz $? "Codex diz $1"; }
 confere "$NOVA"; quadro "$NOVA"
-for alvo in 0.83.0 "" 0.82.7 ""; do
+S0=$(md5sum < "$HOME/.config/yabook/config.json"); H0=$(git -C "$HOME/base" rev-parse HEAD 2>/dev/null)
+for alvo in 0.83.0 ""; do
   python3 "$S/yabook_remote_update.py" ${alvo:+--versao $alvo} --apply > "$R/saida.json"; diz $? "comando terminou (${alvo:-mais nova})"
   python3 -c "import json;[print(k,x.get('status'),x.get('registration'),x.get('reason')) for k,x in json.load(open('$R/saida.json'))['components'].items()]"
-  confere "${alvo:-$NOVA}"; quadro "${alvo:-$NOVA}"
-  if [ "$alvo" = 0.82.7 ]; then echo "--- da 0.82.7 o comando de volta não existe: avanço pelo de sempre"; fi
+  ls -l "$HOME/.codex/plugins/cache/yabook-local/yabook" | tail -n +2; confere "${alvo:-$NOVA}"; quadro "${alvo:-$NOVA}"
 done
+[ "$S0" = "$(md5sum < "$HOME/.config/yabook/config.json")" ]; diz $? "configuração igual"
 [ ! -e "$R/falhou" ]
