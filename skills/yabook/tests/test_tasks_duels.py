@@ -183,6 +183,10 @@ class DuelsTest(unittest.TestCase):
         self.assertEqual(gain("perdeu", 0.004, None), ("Puro", "Diferença abaixo de 1%", "custo", None, None))
         self.assertEqual(gain("venceu", None, -0.001), ("Novo", "Diferença abaixo de 1%", "tempo", None, None))
         self.assertEqual(gain("perdeu", -1, None), ("Puro", "Sem medida do ganho", None, None, None))
+        self.assertEqual(gain("venceu", 0, 0.1), ("Novo", "Diferença abaixo de 1%", "custo", None, "foi 10% mais lento"))
+        self.assertEqual(gain("venceu", 0.2, 0), ("Novo", "Diferença abaixo de 1%", "tempo", None, "saiu 20% mais caro"))
+        self.assertEqual(gain("perdeu", 0, -0.5), ("Puro", "Diferença abaixo de 1%", "custo", None, "foi 100% mais lento"))
+        self.assertEqual(gain("venceu", None, 0.1), ("Novo", "Sem medida do ganho", None, None, "foi 10% mais lento"))
 
     def test_the_effect_is_only_read_and_only_when_it_is_text(self):
         for value, expected in ((None, None), ("", None), ("  ", None), (7, None), (["x"], None), ("Nada muda.", "Nada muda."), ("x" * 300, "x" * 300)):
