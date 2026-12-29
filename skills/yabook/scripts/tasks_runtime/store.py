@@ -401,14 +401,9 @@ class TaskStore:
 
     def _stamps(self):
         """[(arquivo, data e tamanho)] das tarefas, lido antes do conteúdo: se o arquivo mudar no meio, a próxima chamada relê."""
-        folder = self.root / "tarefas"
-        try:
-            with os.scandir(folder) as entries:  # no Windows, a data e o tamanho já vêm na listagem
-                found = sorted((entry.name, entry) for entry in entries if entry.name.endswith(".md"))
-        except FileNotFoundError:
-            return []
-        stats = [(name, _patient(entry.stat)) for name, entry in found]
-        return [(folder / name, (stat.st_mtime_ns, stat.st_size)) for name, stat in stats]
+        paths = sorted((self.root / "tarefas").glob("*.md"))
+        stats = [_patient(path.stat) for path in paths]
+        return [(path, (stat.st_mtime_ns, stat.st_size)) for path, stat in zip(paths, stats)]
 
     def _read(self):
         """[(arquivo, marca, tarefa ou None, guardado)] em dia; quem chega junto espera a mesma leitura dos arquivos."""
