@@ -27,3 +27,6 @@ P
 for i in 1 2; do novidade $i; /usr/bin/python3 $PICO rodada$i /usr/bin/python3 rodada.py; cat rodada$i.saida; done
 export DISPLAY=:9; Xvfb :9 -screen 0 1000x700x24 & sleep 2
 /usr/bin/python3 $PICO janela timeout 9 /usr/bin/python3 $S/yabook_launcher.py janela --sem-rede & sleep 6; import -window root fotos/janela.png; wait %2 || true; cat janela.saida
+
+mkdir -p estados; /usr/bin/python3 "$(dirname "$PICO")/estados.py" "$S" estados
+montage estados/*.png -tile 5x -geometry +8+8 -background "#3a3d46" fotos/estados.png
