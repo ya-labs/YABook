@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-FORMAT = 6  # suba quando o conteúdo de uma leitura mudar de formato ou de filtro: o guardado antigo é descartado
+FORMAT = 5  # suba quando o conteúdo de uma leitura mudar de formato ou de filtro: o guardado antigo é descartado
 WAIT = 0.3  # leitura que termina nisso já sai nova
 REST = 10  # a mesma leitura só se repete depois de dez vezes o que ela custou: no máximo um décimo do processador
 REST_MAX = 15  # teto do descanso, em segundos
