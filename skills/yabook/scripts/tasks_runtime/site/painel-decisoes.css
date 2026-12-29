@@ -38,7 +38,9 @@
 .dc-esq { grid-area: esq; display: grid; align-content: start; justify-items: center; gap: 3px; }
 .dc-esq small { color: var(--t2); font-size: 12px; line-height: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; } .dc-esq .forte { color: var(--texto); font-weight: 600 !important; }
 
-.dc .coord { --cor: var(--frente, var(--tema-texto)); --nome: light-dark(oklch(from var(--cor) min(l, .52) min(c, .14) h), oklch(from var(--cor) clamp(.7, l, .86) min(c, .125) h)); } .dc .coord:is(:not([data-cor]), [data-cor="preto"], [data-cor="branco"], [data-cor="cinza"]) { --nome: var(--tema-texto); }
+.dc .coord { --cor: var(--frente, var(--tema-texto)); --nome: light-dark(oklch(from var(--cor) min(l, var(--no-claro, .52)) min(c, .14) h), oklch(from var(--cor) clamp(var(--no-escuro, .7), l, .86) min(c, .125) h)); } .dc .coord:is(:not([data-cor]), [data-cor="preto"], [data-cor="branco"], [data-cor="cinza"]) { --nome: var(--tema-texto); }
+/* Com o mouse em cima, e marcado no Trocar, o fundo muda: o nome acompanha, para continuar com 4,5 de contraste nas 11 paletas. */
+:is(.dc-item, .pn-troca button):hover .coord, .pn-troca button[aria-checked="true"] .coord { --no-claro: .47; --no-escuro: .72; }
 /* Quem fala: o motivo (permissão ou prazo), o nome e "+2". Só o nome encolhe. `responde` = tem recomendação; fica no item
    também depois de copiar, senão a linha encolhe 8 px. */
 .dc-quem { grid-area: quem; display: flex; align-items: baseline; align-self: center; gap: 7px; min-width: 0; padding-left: 2px; line-height: 20px; white-space: nowrap; }
