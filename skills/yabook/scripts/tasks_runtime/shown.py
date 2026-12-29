@@ -43,7 +43,7 @@ SECRET = re.compile(r"token|secret|segredo|passw|passphrase|senha|credential|cre
 WORD = re.compile(r"(?:(?:api|app|access|private|public|client|user|master|encryption|signing|ssh|sas)?keys?|(?:access|login|otp|mfa|sms|pin|invite|verification)?codes?"
                   r"|(?:magic|invite|convite)(?:s|link|id)?|pw|psw|pwd|pass|passcode|pat|creds?|sig|sid|otp|pin|sas|mfa|nonce|ticket|chaves?|claves?|codigo)\d*")
 # Pastas de documentação, só quando todo o resto do caminho são palavras comuns: `design-tokens/cores.html`.
-FOLDER = re.compile(r"(?:design-)?tokens|authentication", re.I)
+FOLDER = re.compile(r"(?:design-)?tokens", re.I)
 COMMON = re.compile(r"(?!.*[b-df-hj-np-tv-xz]{5})(?:(?=[a-zà-ü]*[aeiouyà-ü])[a-zà-ü]{1,16}(?:-(?=[a-z])|(?=\.|$)))+(?:\.html?)?")
 HIDDEN = re.compile(r"[\x00-\x1f\x7f-\x9f\xad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]")
 ARTIFACT = re.compile(r"^/(?:[\w-]+/)*artifacts?/[\w-]+", re.I)
