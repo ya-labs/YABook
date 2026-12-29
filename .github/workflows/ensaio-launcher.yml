@@ -15,3 +15,21 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "foto-${{ matrix.os }}", path: "${{ runner.temp }}/fotos"}
+  volta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    env: {GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm install -g @openai/codex @anthropic-ai/claude-code >/dev/null 2>&1; bash ensaio/volta.sh
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - run: pip install -q pillow && python -X utf8 ensaio/windows.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: foto-windows, path: fotos}
