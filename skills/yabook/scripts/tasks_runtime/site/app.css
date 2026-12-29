@@ -1736,7 +1736,7 @@ details.recolhivel[open] > :not(summary) { margin-top: 8px; }
   --tema-acao-texto: oklch(0.2 0.05 267);
   --tema-acao-fio: light-dark(oklch(0.555 0.14 50), transparent);
   --tema-marca: light-dark(oklch(0.49 0.13 46), oklch(0.795 0.145 58));
-  --acento-suave: var(--tema-faixa); --tema-contagem: var(--tema-marca);
+  --acento-suave: light-dark(oklch(0.912 0.03 266), oklch(0.315 0.05 267));  /* no escuro, abaixo da faixa: o selo P1 do card editado precisa de 4,5 */
   --tema-plano-acao: var(--tema-acao); --tema-plano-acao-hover: var(--tema-acao-hover); --tema-plano-acao-texto: var(--tema-acao-texto); --tema-plano-acao-fio: var(--tema-acao-fio);
   --palco: var(--tema-plano); --palco-texto: var(--tema-texto-2); --palco-icone: light-dark(var(--tema-card), var(--tema-pagina));
   --scrollbar-thumb: var(--tema-linha-forte);

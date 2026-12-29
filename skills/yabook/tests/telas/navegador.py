@@ -16,7 +16,7 @@ from pathlib import Path
 
 ESPERA = 8.0
 TECLAS = {"Escape": 27, "Enter": 13, "Tab": 9, "ArrowDown": 40, "ArrowUp": 38, "ArrowLeft": 37, "ArrowRight": 39,
-          "Home": 36, "End": 35, "Backspace": 8, "F10": 121}
+          "Home": 36, "End": 35, "Backspace": 8, "F6": 117, "F10": 121}
 # Elemento visível que casa com o seletor e, se pedido, com o texto; o texto exato vem antes do parcial.
 ACHAR = """(seletor, texto) => {
   const limpo = (valor) => (valor || "").replace(/\\s+/g, " ").trim();

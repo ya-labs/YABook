@@ -42,9 +42,18 @@ def keep_version_paths(target, names):
 
     O host apaga a pasta da versão antiga, e a sessão aberta perderia o hook até reiniciar. O atalho não pode ser
     cópia: o Codex escolhe a pasta real de maior versão como ativa e ignora atalhos.
+    Ao voltar de versão, a mais nova fica sem atalho: por ele, a próxima atualização não conseguiria instalá-la.
     """
     kept, failed = [], []
-    recent = sorted(names - {target.name}, key=lambda name: [int(part) for part in name.split(".")])[-ALIAS_LIMIT:]
+    number = lambda name: [int(part) for part in name.split(".")] if VERSION.fullmatch(name) else [float("inf")]
+    recent = sorted((name for name in names if number(name) < number(target.name)), key=number)[-ALIAS_LIMIT:]
+    for name in names:
+        link = target.with_name(name)
+        if number(name) > number(target.name) and _is_alias(link):
+            try:
+                link.unlink()
+            except OSError:
+                failed.append(name)
     for name in recent:
         link = target.with_name(name)
         try:
@@ -84,7 +93,7 @@ def sync_codex(source, installed, home, apply=False, runner=run_host):
         current_version = entry["version"] if entry else version
         if installed != (cache / marketplace / "yabook" / current_version).resolve():
             raise ValueError("Destino não corresponde ao cache YABook do Codex")
-        target = (cache / marketplace / "yabook" / version).resolve()
+        target = (cache / marketplace / "yabook").resolve() / version
     old_entry = next((p for p in (previous or {}).get("plugins", []) if p.get("name") == "yabook"), None)
     old_root = home / old_entry["source"]["path"] if old_entry and old_entry.get("source", {}).get("source") == "local" else None
     if installed.exists() and (old_root is None or not old_root.exists()):
@@ -108,6 +117,8 @@ def sync_codex(source, installed, home, apply=False, runner=run_host):
     try:
         if was_installed:
             touched = True
+            if _is_alias(target):  # deixado por uma volta de versão antiga: a instalação cairia na pasta para onde ele aponta
+                target.unlink()  # antes do `remove`: sem o destino, a junção do Windows não é mais reconhecida
             runner(["remove", selector])
         touched = True
         runner(["add", selector])
