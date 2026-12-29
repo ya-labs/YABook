@@ -58,18 +58,46 @@ frame.focus();
 </script></body></html>`;
 }
 
-/** `start` liga o quadro, se preciso, e devolve `{ port, started }`; sem ele no ar, nada. */
-function createTasksPanel(vscode, context, start) {
+/** `start` liga o quadro, se preciso, e devolve `{ port, started }`; sem ele no ar, nada. `own` abre um link desta extensão. `patience`: quanto espera a página responder. */
+function createTasksPanel(vscode, context, start, own, patience = 4000) {
   let panel;
+  let framed = false;  // a aba mostra o quadro, e não um aviso
   let alive = false;  // a página avisou que tem a ponte
+  let asked = 0;
+  const waiting = new Map();
+
+  const within = (ready) => new Promise((resolve) => {
+    const limit = Date.now() + patience;
+    const look = () => { const value = ready(); return value !== undefined || Date.now() >= limit ? resolve(value) : setTimeout(look, 50); };
+    look();
+  });
+
+  // Trocar a página apaga o que não foi salvo nela: pergunta antes. Sem resposta, trata como se houvesse.
+  async function mayReplace() {
+    if (!framed) return true;
+    let pending = true;
+    if (alive) {
+      const id = ++asked;
+      await panel.webview.postMessage({ yabook: 1, tipo: 'pendente', id });
+      pending = await within(() => waiting.get(id));
+      waiting.delete(id);
+    }
+    if (pending === false) return true;
+    const reload = 'Recarregar';
+    return await vscode.window.showWarningMessage('YABook: recarregar o Tasks apaga o texto que ainda não foi salvo nele.', { modal: true }, reload) === reload;
+  }
 
   async function handle(message) {
     if (!message || message.yabook !== 1) return;
     if (message.tipo === 'tela') {
       alive = true;
       await context.globalState.update(PLACE, allowedPlace(message.caminho));
+    } else if (message.tipo === 'pendente') {
+      waiting.set(message.id, message.sim !== false);
     } else if (message.tipo === 'link') {
-      if (allowedLink(message.url)) await vscode.env.openExternal(vscode.Uri.parse(message.url));
+      // A conversa é aberta por esta extensão: pela saída comum, o VS Code pediria permissão antes.
+      if (/^vscode(?:-insiders)?:\/\/yalabs\.yabook\/conversa\?/i.test(message.url)) await own(vscode.Uri.parse(message.url));
+      else if (allowedLink(message.url)) await vscode.env.openExternal(vscode.Uri.parse(message.url));
       else vscode.window.showWarningMessage('YABook: este endereço não abre a partir do Tasks.');
     } else if (message.tipo === 'copiar') {
       const target = panel;
@@ -83,10 +111,11 @@ function createTasksPanel(vscode, context, start) {
 
   async function load(place) {
     const target = panel;
-    alive = false;
+    alive = framed = false;
     target.webview.html = noticeHtml('Abrindo o Tasks…');
     const board = await start();
     if (target !== panel) return;
+    framed = Boolean(board);
     target.webview.html = board ? frameHtml(board.port, place ?? context.globalState.get(PLACE, ''), randomBytes(18).toString('base64'))
       : noticeHtml('O Tasks não abriu. Use <b>YABook: Recarregar o Tasks</b> para tentar de novo.');
   }
@@ -96,7 +125,7 @@ function createTasksPanel(vscode, context, start) {
     panel.webview.options = { enableScripts: true, localResourceRoots: [] };
     panel.iconPath = vscode.Uri.joinPath(context.extensionUri, 'media', 'yabook.svg');
     panel.webview.onDidReceiveMessage(handle);
-    panel.onDidDispose(() => { if (panel === created) { panel = undefined; alive = false; } });
+    panel.onDidDispose(() => { if (panel === created) { panel = undefined; alive = framed = false; } });
   }
 
   async function open(suffix = '') {
@@ -107,10 +136,16 @@ function createTasksPanel(vscode, context, start) {
       return load(place || undefined);
     }
     panel.reveal();
-    const ready = alive, board = await start();
+    if (!framed) return load(place || undefined);
+    const board = await start();
     if (!panel || !board) return undefined;
-    if (board.started || !ready) return load(place || undefined);
-    if (place) await panel.webview.postMessage({ yabook: 1, tipo: 'abrir', caminho: place });
+    if (board.started) return await mayReplace() ? load(place || undefined) : undefined;
+    if (!place) return undefined;
+    if (!(await within(() => alive || undefined))) {
+      vscode.window.showWarningMessage('YABook: o quadro aberto é de uma versão anterior. Salve o que estiver editando e use "YABook: Reiniciar o quadro".');
+      return undefined;
+    }
+    await panel.webview.postMessage({ yabook: 1, tipo: 'abrir', caminho: place });
     return undefined;
   }
 
@@ -123,7 +158,7 @@ function createTasksPanel(vscode, context, start) {
       },
     }));
   }
-  return { open, isOpen: () => Boolean(panel), reload: () => (panel ? load() : open()) };
+  return { open, isOpen: () => Boolean(panel), reload: async () => (!panel ? open() : await mayReplace() ? load() : undefined) };
 }
 
 module.exports = { createTasksPanel, allowedLink, allowedPlace, frameHtml, VIEW };
