@@ -665,6 +665,20 @@ class Handler(BaseHTTPRequestHandler):
                 read = self.board.screen("decisoes")
                 return self._send(HTTPStatus.OK, decisions.answer(self.board.store, self.board.cfg, read["decisoes"] + read["talvez_resolvidas"],
                                                                   unquote(url.path[len("/api/decisoes/"):])))
+            if url.path == "/api/mostras":  # o que os agentes mostraram, para o painel Mapa (#1157)
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import shown_screen
+                self.board.fresh_terms()
+                return self._send(HTTPStatus.OK, self.board.shared(
+                    "mostras", lambda: shown_screen.overview(self.board.store, self.board.cfg, self.port)))
+            if url.path == "/api/mostras/arquivo":  # `<img>` e `<iframe>` não mandam o token: o id sorteado faz as vezes dele
+                if self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none"):
+                    return self._error(HTTPStatus.FORBIDDEN, "Origem não permitida")
+                from . import shown_screen
+                self.board.fresh_terms()
+                mime, data, extra = shown_screen.content(self.board.store, self.board.cfg, query.get("id"), self.port)
+                return self._send(HTTPStatus.OK, data, mime, extra)
             if url.path == "/api/tela-agentes" or url.path.startswith("/api/tela-agentes/"):
                 if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")

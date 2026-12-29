@@ -1,0 +1,444 @@
+"""O que os agentes mostram (#1157): a gravação no fim da resposta e o que o servidor entrega ao painel Mapa.
+
+Nomes, caminhos e termos são inventados."""
+import datetime
+import http.client
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from tasks_runtime import editing, server, shown, shown_screen
+from tasks_runtime.commands import Tasks
+from tasks_runtime.store import TaskStore, scaffold
+
+HOOK = Path(__file__).resolve().parents[1] / "scripts/hook_entrada.py"
+PNG = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", 640, 360) + b"\0" * 20
+COORDINATOR = dict(nome="Horta", cor="verde", numero=7, papel="coordenador")
+DEVELOPER = dict(COORDINATOR, numero=8, papel="desenvolvedor")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name).resolve()
+        self.work = self.base / "yabook-demo"
+        self.work.mkdir()
+        environment = patch.dict(os.environ, YABOOK_CONFIG=str(self.base / "config/config.json"))
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.root = self.base / "dados"
+        scaffold(self.root)
+        self.store, self.cfg = TaskStore(self.root), dict(machine="casa")
+        self.face, self.sends = COORDINATOR, 0
+
+    def file(self, name, data=b"<p>oi</p>"):
+        path = self.work / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def transcript(self, kind="human", files=(), caption="", failed=False, entry="claude-desktop"):
+        rows = [dict(type="user", origin=dict(kind="human"), entrypoint=entry, message=dict(content="antes")),
+                dict(type="user", origin=dict(kind=kind), entrypoint=entry, message=dict(content="pedido"))]
+        if files:
+            self.sends += 1
+            ident = "envio-%d" % self.sends
+            rows.append(dict(type="assistant", message=dict(content=[dict(type="tool_use", id=ident, name="SendUserFile",
+                                                                          input=dict(files=[str(f) for f in files], caption=caption))])))
+            rows.append(dict(type="user", message=dict(content=[dict(type="tool_result", tool_use_id=ident, is_error=failed)])))
+        path = self.base / "conversa.jsonl"
+        path.write_text("".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows), encoding="utf-8")
+        return path
+
+    def show(self, message="", card=None, provider="claude", cwd=None, title="Horta", **turn):
+        path = turn.pop("path", None) or self.transcript(**turn)
+        with patch.object(shown, "_who", lambda *_: (self.face, None, card)):
+            return shown.record(self.store, self.cfg, "s", provider, "c-1", path, message, str(cwd or self.work), title)
+
+    def items(self):
+        return list(shown.load().values())
+
+
+class RecordTest(Base):
+    def test_coordinator_in_any_turn_and_developer_only_when_the_person_opened(self):
+        self.file("a.html")
+        for face, kind, expected in ((COORDINATOR, "peer", 1), (dict(COORDINATOR, papel="orquestrador"), "task-notification", 1),
+                                     (DEVELOPER, "peer", 0), (DEVELOPER, "task-notification", 0), (None, "peer", 0),
+                                     (DEVELOPER, "human", 1), (None, "human", 1)):
+            with self.subTest(face=face, kind=kind):
+                shown.path().unlink(missing_ok=True)
+                self.face = face
+                self.assertEqual(self.show("[tela](a.html)", kind=kind), expected)
+
+    def test_unknown_start_of_turn_is_not_the_persons(self):
+        self.file("a.html")
+        self.face, path = DEVELOPER, self.base / "sem-origem.jsonl"
+        path.write_text('{"type":"user","message":{"content":"oi"}}\n', encoding="utf-8")
+        self.assertEqual(self.show("[tela](a.html)", path=path), 0)
+        self.assertEqual(self.show("[tela](a.html)", path=self.base / "nao-existe.jsonl"), 0)
+
+    def test_automatic_run_and_other_agents_are_left_out(self):
+        self.file("a.html")
+        self.assertEqual(self.show("[tela](a.html)", entry="sdk-cli"), 0)
+        self.assertEqual(self.show("[tela](a.html)", provider="codex"), 0)
+
+    def test_what_becomes_an_item(self):
+        for name in ("a.html", "b.svg", "c d.png", "nota.md", "dados.json"):
+            self.file(name)
+        self.show("""Pronto: [A tela](a.html), [b.svg](b.svg) e [Foto](<%s>).
+[a nota](nota.md), [dados](dados.json), [não existe](z.png), [site](https://example.com/x.html), [PR](https://github.com/o/r/pull/1),
+[quadro](http://127.0.0.1:8765/#x), http://localhost:8765/, [arte](https://claude.ai/public/artifacts/abc-1) e http://localhost:4100/p?v=2#menu.
+`a2.html`
+```
+[código](http://localhost:4999/)
+```""" % (self.work / "c d.png").as_posix())
+        found = {(item["tipo"], item["titulo"], item["fonte"].replace("\\", "/").rsplit("/", 1)[-1]) for item in self.items()}
+        self.assertEqual(found, {("tela", "A tela", "a.html"), ("desenho", None, "b.svg"), ("imagem", "Foto", "c d.png"),
+                                 ("link", "arte", "abc-1"), ("tela", None, "p?v=2#menu")})
+
+    def test_configured_board_port_is_out(self):
+        self.cfg["port"] = 4200
+        self.assertEqual(self.show("http://localhost:4200/ e http://localhost:8765/"), 0)
+
+    def test_sent_file_of_any_type_with_the_caption(self):
+        report = self.file("relatorio.pdf")
+        self.assertEqual(self.show(files=[report], caption="O **relatório**"), 1)
+        self.assertEqual([(item["tipo"], item["titulo"]) for item in self.items()], [("link", "O relatório")])
+        self.assertEqual(self.show(files=[self.file("b.png")], failed=True), 0)
+
+    def test_versioned_file_is_out(self):
+        self.file("do-projeto.html"), self.file("solto.html")
+        git = lambda *args: subprocess.run(["git", "-C", str(self.work), *args], check=True, capture_output=True)
+        git("init", "-q")
+        git("add", "do-projeto.html")
+        self.show("[um](do-projeto.html) [dois](solto.html)", files=[self.work / "do-projeto.html"])
+        self.assertEqual([item["titulo"] for item in self.items()], ["dois"])
+
+    def test_same_target_returns_only_with_a_new_version_or_a_new_send(self):
+        path = self.file("a.html")
+        self.assertEqual(self.show("[tela](a.html)"), 1)
+        first = self.items()[0]["id"]
+        shown_screen.handle(self.store, self.cfg, dict(acao="visto", id=first))
+        self.assertEqual(self.show("[tela](a.html)"), 0)
+        self.assertTrue(self.items()[0]["visto"])
+        os.utime(path, ns=(1, 10**18))
+        self.assertEqual(self.show("[tela](a.html)"), 1)
+        again = self.items()
+        self.assertEqual((len(again), again[0].get("visto")), (1, None))
+        self.assertNotEqual(again[0]["id"], first)
+        turn = self.transcript(files=[path])
+        self.assertEqual([self.show(path=turn), self.show(path=turn)], [1, 0])  # o fim de resposta roda de novo no mesmo turno
+        self.assertEqual(self.show(files=[path]), 1)
+
+    def test_page_version_and_screen(self):
+        shows = [self.show("http://%s" % address) for address in
+                 ("localhost:4100/p", "127.0.0.1:4100/p", "localhost:4100/p?v=2", "localhost:4100/p", "localhost:4100/p#outra")]
+        self.assertEqual(shows, [1, 0, 1, 0, 1])
+
+    def test_removed_item_stays_out_until_a_new_version(self):
+        self.file("a.html")
+        self.show("[tela](a.html)")
+        shown_screen.handle(self.store, self.cfg, dict(acao="tirar", id=self.items()[0]["id"]))
+        self.assertEqual(shown_screen.visible(self.store, self.cfg), [])
+        self.assertEqual(self.show("[tela](a.html)"), 0)
+        self.assertTrue((self.work / "a.html").is_file())
+
+    def test_network_folder_and_credentials_are_refused(self):
+        with patch.object(Path, "resolve", side_effect=AssertionError("abriu a pasta de rede")):
+            for raw in (r"\\servidor\pasta\a.html", "//servidor/pasta/a.html", "file://servidor/pasta/a.html", "%5C%5Cservidor/a.html"):
+                self.assertIsNone(shown._file(raw, str(self.work)))
+        self.assertEqual(shown.links("[x](http://ana:senha@localhost:4100/)", self.work), {})
+
+    def test_damaged_line_and_concurrent_writes(self):
+        shown.path().parent.mkdir(parents=True)
+        shown.path().write_text('[1]\n"x"\n{"id":"a","alvo":1}\n{"id": "cortad', encoding="utf-8")
+        names = [self.file("t%d.html" % number).name for number in range(8)]
+        path = self.transcript()
+        with patch.object(shown, "_who", lambda *_: (COORDINATOR, None, None)):
+            threads = [threading.Thread(target=shown.record, args=(self.store, self.cfg, "s", "claude", "c", path, "[x](%s)" % name,
+                                                                   str(self.work), "Horta", 5)) for name in names]
+            [thread.start() for thread in threads]
+            [thread.join() for thread in threads]
+        self.assertEqual(len(self.items()), 8)
+
+    def test_large_record_keeps_the_newest_and_the_marks(self):
+        self.file("a.html"), self.file("b.html")
+        self.show("[tela](a.html)")
+        shown_screen.handle(self.store, self.cfg, dict(acao="visto", id=self.items()[0]["id"]))
+        with patch.object(shown, "MAX_BYTES", 10):
+            self.show("[outra](b.html)")
+        self.assertEqual([(item["titulo"], bool(item.get("visto"))) for item in self.items()], [("tela", True), ("outra", False)])
+
+    def test_record_stays_outside_the_synced_folder(self):
+        self.file("a.html")
+        self.show("[tela](a.html)")
+        self.assertNotIn(self.root, shown.path().parents)
+        self.assertTrue(shown.path().is_file())
+
+
+class HookTest(Base):
+    def stop(self, message):
+        self.assertTrue(str(self.base).startswith(str(Path(tempfile.gettempdir()).resolve())))
+        shown.path().parent.mkdir(parents=True, exist_ok=True)
+        shown.path().with_name("config.json").write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="casa"))), encoding="utf-8")
+        event = dict(hook_event_name="Stop", session_id="sessao", transcript_path=str(self.transcript()), cwd=str(self.work),
+                     last_assistant_message=message)
+        environment = dict(os.environ, CLAUDECODE="1")
+        environment.pop("CODEX_HOME", None)
+        return subprocess.run([sys.executable, str(HOOK)], input=json.dumps(event), capture_output=True, text=True,
+                              encoding="utf-8", env=environment, timeout=60)
+
+    def test_end_of_answer_records_and_a_failure_stays_silent(self):
+        self.file("a.html")
+        done = self.stop("[A tela](a.html)")
+        self.assertEqual((done.returncode, done.stdout.strip(), done.stderr), (0, "{}", ""))
+        self.assertEqual([item["titulo"] for item in self.items()], ["A tela"])
+        shown.path().unlink()
+        shown.path().mkdir()  # não dá para gravar
+        done = self.stop("[A tela](a.html)")
+        self.assertEqual((done.returncode, done.stdout.strip(), done.stderr), (0, "{}", ""))
+
+
+class ScreenTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.server = server.make_server(self.store, self.cfg, port=0, writer=editing.handle)
+        self.port, self.token = self.server.server_address[1], self.server.RequestHandlerClass.token
+        server.start_background(self.server)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, path, body=None, **headers):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        headers = {"X-YABook-Token": self.token, **{key.replace("_", "-"): value for key, value in headers.items()}}
+        connection.request("POST" if body else "GET", path, json.dumps(body) if body else None, headers)
+        response = connection.getresponse()
+        data = response.read()
+        connection.close()
+        return response.status, response, data
+
+    def listing(self):
+        status, _, data = self.request("/api/mostras")
+        self.assertEqual(status, 200)
+        return json.loads(data)["entregas"]
+
+    def content(self, identifier, **headers):
+        return self.request("/api/mostras/arquivo?id=" + identifier, **headers)
+
+    def test_contract(self):
+        self.file("a.png", PNG)
+        self.file("b.svg", b'<svg viewBox="0 0 480 300"><text font-size="18">a</text><text style="font-size:14px">b</text></svg>')
+        self.show("[Foto](a.png)")
+        self.show("[Desenho novo](b.svg)")
+        drawing, photo = self.listing()
+        self.assertEqual(set(drawing), {"id", "agente", "hora", "tipo", "titulo", "fonte", "largura", "altura", "menorLetra", "miniatura",
+                                        "falha", "visto", "conteudo"})
+        self.assertEqual([drawing[key] for key in ("tipo", "largura", "altura", "menorLetra", "miniatura", "falha", "visto", "conteudo")],
+                         ["desenho", 480, 300, 14.0, None, None, False, True])
+        self.assertEqual([photo[key] for key in ("tipo", "titulo", "largura", "altura", "menorLetra")], ["imagem", "Foto", 640, 360, None])
+        self.assertEqual(drawing["agente"], dict(COORDINATOR, conversa="c-1"))
+
+    def test_marks(self):
+        path = self.file("a.html")
+        self.show("[tela](a.html)")
+        ident = self.listing()[0]["id"]
+        self.assertEqual(self.request("/api/mostras", dict(acao="visto", id=ident))[0], 200)
+        self.assertTrue(self.listing()[0]["visto"])
+        for body in (dict(acao="apagar", id=ident), dict(acao="tirar", id="0" * 32), dict(acao="tirar"), dict(acao="tirar", id=[1])):
+            self.assertEqual(self.request("/api/mostras", body)[0], 400)
+        self.assertEqual(self.request("/api/mostras", dict(acao="tirar", id=ident), X_YABook_Token="x")[0], 403)
+        self.assertEqual(self.request("/api/mostras", dict(acao="tirar", id=ident))[0], 200)
+        self.assertEqual((self.listing(), path.is_file()), ([], True))
+        self.assertEqual(self.content(ident)[0], 404)
+
+    def test_only_recorded_files_by_id(self):
+        secret = self.file("segredo.html", b"segredo")
+        self.file("a.html")
+        self.show("[tela](a.html)")
+        ident = self.listing()[0]["id"]
+        self.assertEqual(self.content(ident)[2], b"<p>oi</p>")
+        for value in ("", "0" * 32, ident + "/../segredo.html", str(secret).replace("\\", "/").replace(" ", "%20"), "../segredo.html", ident.upper() + "x"):
+            status, _, data = self.content(value)
+            self.assertEqual(status, 404, value)
+            self.assertNotIn(b"segredo", data.replace(b"segredo.html", b""))
+        self.assertEqual(self.request("/api/mostras/arquivo?caminho=" + str(secret).replace("\\", "/").replace(" ", "%20"))[0], 404)
+        self.assertEqual(self.request("/api/mostras", X_YABook_Token="errado")[0], 403)
+        self.assertEqual(self.content(ident, Host="exemplo.test")[0], 403)
+        for origin in ("cross-site", "same-site"):
+            self.assertEqual(self.content(ident, Sec_Fetch_Site=origin)[0], 403)
+        self.assertEqual(self.content(ident, Sec_Fetch_Site="same-origin")[0], 200)
+
+    def test_type_that_the_map_does_not_open(self):
+        self.show(files=[self.file("chave.pem", b"segredo")])
+        item = self.listing()[0]
+        self.assertEqual((item["tipo"], item["conteudo"]), ("link", False))
+        status, _, data = self.content(item["id"])
+        self.assertEqual((status, b"segredo" in data), (400, False))
+
+    def test_link_that_takes_the_place_of_the_file_is_refused(self):
+        self.file("fora/a.html", b"segredo")
+        path = self.file("dentro/a.html")
+        self.show("[tela](dentro/a.html)")
+        ident = self.listing()[0]["id"]
+        path.unlink()
+        path.parent.rmdir()
+        try:
+            if os.name == "nt":  # a junção não pede administrador
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(path.parent), str(self.work / "fora")], check=True, capture_output=True)
+            else:
+                path.parent.symlink_to(self.work / "fora", target_is_directory=True)
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("sem permissão para criar o atalho")
+        self.assertEqual(path.read_bytes(), b"segredo")
+        self.assertEqual(self.listing()[0]["falha"], "sumiu")
+        status, _, data = self.content(ident)
+        self.assertEqual((status, b"segredo" in data), (404, False))
+
+    def test_recorded_link_uses_the_type_of_the_real_file(self):
+        self.file("chave.pem", b"segredo")
+        try:
+            (self.work / "foto.png").symlink_to(self.work / "chave.pem")
+        except OSError:
+            self.skipTest("sem permissão para criar o atalho")
+        self.assertEqual(self.show("[Foto](foto.png)"), 0)
+
+    def test_agent_page_is_isolated(self):
+        self.file("a.html", b"<script>1</script>")
+        self.file("b.svg", b"<svg/>")
+        self.show("[tela](a.html) [desenho](b.svg)")
+        policies = {}
+        for item in self.listing():
+            _, response, _ = self.content(item["id"])
+            policies[item["tipo"]] = response.getheader("Content-Security-Policy")
+            self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(response.getheader("Cross-Origin-Resource-Policy"), "same-origin")
+            self.assertNotIn(self.token, str(response.getheaders()))
+        for policy in policies.values():
+            self.assertTrue(policy.startswith("sandbox"))
+            self.assertIn("default-src 'none'", policy)
+            self.assertIn("frame-ancestors 'self'", policy)
+            for open_door in ("allow-same-origin", "allow-top-navigation", "allow-popups", "connect-src", "http"):
+                self.assertNotIn(open_door, policy)
+        self.assertNotIn("allow-scripts", policies["desenho"])
+
+    def test_missing_file_and_page_down(self):
+        self.file("a.html").touch()
+        with socket.socket() as busy, socket.socket() as closed:
+            busy.bind(("127.0.0.1", 0)), busy.listen()
+            closed.bind(("127.0.0.1", 0))
+            up, down = busy.getsockname()[1], closed.getsockname()[1]
+            self.show("[tela](a.html) http://localhost:%d/a http://localhost:%d/b http://127.0.0.1:%d/c" % (up, up, down))
+            (self.work / "a.html").unlink()
+            found = {item["fonte"].rsplit("/", 1)[-1].rsplit("\\", 1)[-1]: item["falha"] for item in self.listing()}
+            with patch.object(shown_screen.socket, "create_connection", wraps=socket.create_connection) as probe:
+                shown_screen.overview(self.store, self.cfg)
+        self.assertEqual(found, {"a.html": "sumiu", "a": None, "b": None, "c": "fora-do-ar"})
+        self.assertEqual(sorted(call.args[0] for call in probe.call_args_list), sorted((host, port) for port in (up, down) for host in ("127.0.0.1", "::1")))
+        self.assertTrue(all(call.kwargs["timeout"] == 0.3 for call in probe.call_args_list))
+
+    def test_this_boards_own_port_is_out(self):
+        self.show("http://localhost:%d/" % self.port)
+        self.assertEqual(len(self.items()), 1)
+        self.assertEqual(self.listing(), [])
+
+    def test_state_gains_nothing(self):
+        before = set(json.loads(self.request("/api/estado")[2]))
+        self.file("a.html")
+        self.show("[Tela única](a.html)")
+        after = self.request("/api/estado")[2].decode()
+        self.assertEqual(set(json.loads(after)), before)
+        self.assertNotIn("Tela única", after)
+
+
+class CompanyTest(ScreenTest):
+    """Fora do PC do trabalho, o que é da empresa não sai na lista, no arquivo nem na marca."""
+
+    def setUp(self):
+        super().setUp()
+        self.terms = self.base / "termos.txt"
+        self.terms.write_text("Quitandex\n", encoding="utf-8")
+        self.store.terms = ["Quitandex"]
+        self.cfg["terms"] = str(self.terms)
+
+    def hidden(self):
+        found = self.listing()
+        for item in self.items():
+            self.assertEqual(self.content(item["id"])[0], 404)
+            self.assertEqual(self.request("/api/mostras", dict(acao="visto", id=item["id"]))[0], 400)
+        return found == []
+
+    def test_link_title_path_folder_and_chat(self):
+        self.file("a.html"), self.file("quitandex_tela.html"), self.file("QuitandexNova/b.html")
+        company = self.base / "Quitandex-yabook"
+        company.mkdir()
+        cases = (("[Tela da Quitandex](a.html)", {}), ("[tela](quitandex_tela.html)", {}), ("[tela](QuitandexNova/b.html)", {}),
+                 ("[tela](http://localhost:4100/quitandex/x)", {}), ("[tela](http://localhost:4100/?c=%51uitandex)", {}),
+                 ("[tela](%s)" % (self.work / "a.html").as_posix().replace(" ", "%20"), dict(cwd=company)), ("[tela](a.html)", dict(title="Chat da Quitandex")))
+        for message, extra in cases:
+            with self.subTest(message=message, extra=extra):
+                shown.path().unlink(missing_ok=True)
+                self.assertEqual(self.show(message, **extra), 1)
+                self.assertTrue(self.hidden())
+
+    def test_card(self):
+        tasks = Tasks(self.store, dict(machine="trabalho"))
+        tasks.add("projeto", "Obra", projeto="9753")
+        tasks.add("issue", "Pessoal", pessoal=True)
+        cards = {task["data"]["titulo"]: task["data"]["id"] for task in self.store.view()}
+        self.file("a.html")
+        for card, visible in ((cards["Obra"], False), ("card-que-sumiu", False), (cards["Pessoal"], True), (None, True)):
+            with self.subTest(card=card):
+                shown.path().unlink(missing_ok=True)
+                self.show("[tela](a.html)", card=card)
+                self.assertEqual(len(self.listing()) == 1, visible)
+
+    def test_in_doubt_nothing_appears(self):
+        self.file("a.html")
+        elsewhere = self.base / "outro-projeto"
+        elsewhere.mkdir()
+        self.show("[tela](%s)" % (self.work / "a.html").as_posix().replace(" ", "%20"), cwd=elsewhere)
+        self.assertTrue(self.hidden())  # chat sem card, fora da pasta do YABook
+        shown.path().unlink()
+        self.show("[tela](a.html)")
+        self.assertEqual(len(self.listing()), 1)
+        self.terms.unlink()
+        self.store.terms = None
+        self.assertTrue(self.hidden())  # a lista de termos não pôde ser lida
+
+    def test_work_machine_shows_everything(self):
+        self.cfg["machine"] = "trabalho"
+        self.file("quitandex.html")
+        self.show("[Quitandex](quitandex.html)")
+        self.assertEqual(len(self.listing()), 1)
+
+
+class MeasureTest(unittest.TestCase):
+    def test_drawing(self):
+        cases = {b'<svg width="960" viewBox="0 0 480 300"><text font-size="10"/></svg>': (960, 600, 20.0),
+                 b'<svg width="100%" viewBox="0 0 480 300"><text font-size="1.2em"/></svg>': (480, 300, None),
+                 b'<svg viewBox="0 0 480 300"><g transform="scale(2)"><text font-size="10"/></g></svg>': (480, 300, None),
+                 b'<svg viewBox="0 0 480 300"><text>a</text></svg>': (480, 300, None),
+                 b"<svg></svg>": (None, None, None), b"nada": (None, None, None)}
+        for data, expected in cases.items():
+            self.assertEqual(shown_screen._svg(data), expected)
+
+    def test_picture(self):
+        jpeg = b"\xff\xd8\xff\xe0\x00\x04ab\xff\xc0\x00\x11\x08" + struct.pack(">HH", 300, 400) + b"\0" * 9
+        webp = b"RIFF\0\0\0\0WEBPVP8X" + b"\0" * 8 + (799).to_bytes(3, "little") + (599).to_bytes(3, "little")
+        for data, expected in ((PNG, (640, 360)), (b"GIF89a" + struct.pack("<HH", 20, 10), (20, 10)), (jpeg, (400, 300)), (webp, (800, 600)),
+                               (b"\xff\xd8\xff", (None, None)), (b"", (None, None))):
+            self.assertEqual(shown_screen._picture(data), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
