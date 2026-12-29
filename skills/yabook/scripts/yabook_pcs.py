@@ -10,8 +10,9 @@ Desligado por padrão. Opções em `pcs_iguais`, no config do YABook:
   repositorios  quais acompanhar: tasks, memoria e docs; sem a opção, os três
   exigir_termos true só envia o Docs com a lista de termos restritos (`tasks.terms`); sem a opção, avisa e envia.
                 No pedido à mão, a lista é sempre exigida
-  janela        o que a janela do YABook guarda ao ligar a rodada automática: `partes`, as únicas que ela percorre, e
-                `antes`, o que havia aqui. Essa rodada não publica a situação deste PC: só sincroniza
+  janela        a rodada automática ligada pela janela do YABook: `partes`, as únicas que ela percorre, e `agendador`.
+                Não usa `ligado`: uma versão anterior, que não conhece esta opção, faria a rodada das três partes.
+                Só sincroniza; não publica a situação deste PC
 """
 import argparse
 import contextlib
@@ -367,10 +368,10 @@ def round_once(config, only_look=False, now=None, asked=None):
     os.environ.update(QUIET_GIT)
     cfg, now, lines = task_init.read_config(config), now or datetime.now().astimezone(), []
     mine = cfg.get("pcs_iguais") or {}
-    window = mine.get("janela") or {}
-    shared = mine.get("ligado") is True and not mine.get("olhar") and not window
-    if window and asked is None:
-        cfg["pcs_iguais"] = mine = dict(mine, repositorios=window["partes"])
+    window = asked is None and not only_look and mine.get("ligado") is not True and mine.get("janela")
+    shared = mine.get("ligado") is True and not mine.get("olhar")
+    if window:
+        cfg["pcs_iguais"] = mine = dict(mine, ligado=True, olhar=False, repositorios=[name for name in folders(cfg) if name in window["partes"]])
     if asked is not None:
         if cfg.get("tasks"):  # quem desligou o envio automático conta com o pedido à mão
             cfg["tasks"] = dict(cfg["tasks"], sync_automatico=True)
@@ -465,16 +466,13 @@ def scheduled(config):
     if text.strip():
         old = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
         atomic_write(path, "\n".join([*old, *(stamp + line for line in text.splitlines())][-LOG_LINES:]) + "\n")
-    if (_read_config(config).get("pcs_iguais") or {}).get("janela"):
+    try:
+        alone = (task_init.read_config(config).get("pcs_iguais") or {}).get("janela")
+    except (OSError, ValueError):  # sem ler a configuração, a rodada parou: a pessoa precisa saber
+        alone = True
+    if alone:
         import yabook_automatic
         yabook_automatic.warn(config, broken)
-
-
-def _read_config(config):
-    try:
-        return task_init.read_config(config)
-    except (OSError, ValueError):  # a rodada já disse o motivo no registro
-        return {}
 
 
 def _in_worktree():
@@ -482,17 +480,18 @@ def _in_worktree():
     return next((mark.is_file() for mark in (parent / ".git" for parent in SCRIPT.parents) if mark.exists()), False)
 
 
-def turn_on(config, only_look=False, chosen=None, minutes=scheduler.MINUTES, window=None):
+def turn_on(config, only_look=False, chosen=None, window=None, minutes=scheduler.MINUTES):
+    """`window` são as partes da rodada automática da janela, que não liga a rodada comum."""
     if _in_worktree():
         raise ValueError("Este YABook está numa worktree, que pode ser apagada; ligue pela instalação do plugin")
     config = Path(config).expanduser().resolve()
     cfg = task_init.read_config(config)
-    mine = dict(cfg.get("pcs_iguais") or {}, ligado=True, olhar=only_look)
-    if chosen:
-        mine["repositorios"] = chosen
+    mine = dict(cfg.get("pcs_iguais") or {})
     mine.pop("janela", None)
     if window:
-        mine["janela"] = window
+        mine["janela"] = dict(partes=window, agendador=scheduler.kind())
+    else:
+        mine.update(ligado=True, olhar=only_look, **(dict(repositorios=chosen) if chosen else {}))
     cfg["pcs_iguais"] = mine
     found = folders(cfg)
     if not found:
@@ -514,6 +513,7 @@ def turn_off(config):
     cfg = task_init.read_config(config)
     if cfg.get("pcs_iguais"):  # primeiro a configuração: se o agendador falhar, a rodada já não faz nada
         cfg["pcs_iguais"].update(ligado=False, olhar=False)
+        cfg["pcs_iguais"].pop("janela", None)
         task_init.write_config(config, cfg)
     return "Desligado no %s" % scheduler.off()
 

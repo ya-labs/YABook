@@ -143,14 +143,15 @@ def _part(key, root, last, state, automatic, now):
 
 def automatic_round(cfg):
     mine = cfg.get("pcs_iguais") or {}
-    return mine.get("ligado") is True and not mine.get("olhar")
+    return not mine.get("olhar") if mine.get("ligado") is True else bool(mine.get("janela"))
 
 
 def automatic_parts(cfg):
     """As partes que sincronizam sozinhas."""
     if not automatic_round(cfg):
         return ()
-    return tuple((cfg["pcs_iguais"].get("janela") or {}).get("partes") or NAMES)
+    mine = cfg["pcs_iguais"]
+    return tuple(NAMES if mine.get("ligado") is True else mine["janela"]["partes"])
 
 
 def parts(config):

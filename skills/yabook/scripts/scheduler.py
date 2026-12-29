@@ -102,9 +102,9 @@ def on(command, minutes=MINUTES):
     return system
 
 
-def off():
-    """Retira o agendamento; sem nenhum, não faz nada."""
-    system = kind()
+def off(system=None):
+    """Retira o agendamento; sem nenhum, não faz nada. `system` é onde ele foi feito, se quem chama guardou."""
+    system = system or kind()
     if system == "windows":
         if not _run([*SCHTASKS, "/Query", "/TN", NAME], check=False).returncode:
             _run([*SCHTASKS, "/Delete", "/TN", NAME, "/F"])

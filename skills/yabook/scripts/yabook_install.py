@@ -100,8 +100,8 @@ def install(config, yes, wants_automatic):
 def uninstall(config, yes):
     import yabook_pcs
     config, (menu, folder) = Path(config).expanduser().resolve(), places()
-    known, mine = folder / "instalado.json", (launcher._read(config).get("pcs_iguais") or {}).get("janela")
-    if not known.exists() and not mine:
+    known, mine = folder / "instalado.json", (yabook_pcs.task_init.read_config(config).get("pcs_iguais") or {}) if config.exists() else {}
+    if not known.exists() and not mine.get("janela"):
         print("A janela não está instalada neste PC. Nada foi mudado.")
         return 0
     print("Vou tirar o atalho YABook do menu, o que ele usa e a sincronização automática, se estiver ligada.\n"
@@ -109,20 +109,18 @@ def uninstall(config, yes):
     if not yes and not agreed("Posso desinstalar?"):
         print("Nada foi mudado.")
         return 0
+    if mine.get("janela"):
+        print(automatic.off(config))
     state = config.parent / "pcs-iguais"
-    if (state / "trava").exists():
+    if state.is_dir() and launcher._read(known).get("estado_existia") is False and not mine.get("ligado"):
         with (state / "trava").open("a+", encoding="utf-8") as stream:
             try:
                 with yabook_pcs.file_lock(stream, blocking=False):
-                    pass
+                    for name in STATE:
+                        (state / name).unlink(missing_ok=True)
             except BlockingIOError:
-                raise ValueError("há uma sincronização em andamento. Espere terminar e tente de novo") from None
-    if mine:
-        print(automatic.off(config))
-    if launcher._read(known).get("estado_existia") is False:
-        for name in STATE:
-            (state / name).unlink(missing_ok=True)
-        if state.is_dir() and not any(state.iterdir()):
+                raise ValueError("há uma sincronização em andamento. Espere terminar e repita o comando") from None
+        if not any(state.iterdir()):
             state.rmdir()
     if menu.exists() and MARK in menu.read_text(encoding="utf-8"):
         menu.unlink()
