@@ -2217,10 +2217,11 @@ async function loadReminders() {
   try {
     const data = await api("/api/lembretes");
     if (turn !== app.lembretesPedido) return;  // a leitura antiga, chegando depois, apagaria a nova
+    retryLater("lembretes", false);
     app.lembretes = data.lembretes || [];
     waitReminder(data.proximo);
   } catch (error) {
-    return;
+    return retryLater("lembretes", true, loadReminders);
   }
   renderBell();
   warnNewReminders();
@@ -7198,6 +7199,7 @@ async function readState() {
     if (early) await render();
     const state = await reading;
     if (request !== app.refreshRequest) return app.refreshing;
+    retryLater("estado", false);
     app.estado = state;
     app.cache = {};
     app.formulario?.sync();
@@ -7219,6 +7221,8 @@ async function readState() {
     main.setAttribute("aria-busy", "false");
     main.replaceChildren(h("div", { class: "aviso erro", role: "alert" }, h("p", {}, "Falha ao ler as tarefas: " + error.message),
       h("button", { class: "botao", type: "button", onclick: refresh }, "Tentar novamente")));
+    // com a aba escondida, a volta a ela relê
+    retryLater("estado", !SNAPSHOT, () => { if (document.hidden) app.atrasado = true; else refresh(); });
   }
 }
 

@@ -100,6 +100,16 @@ def _patient(action):
     return action()
 
 
+def _whole(action):
+    """Arquivo que some entre a listagem e a leitura: o Git ou outro programa mudou a pasta, e tudo é lido de novo."""
+    for wait in (0.02, 0.05, 0.1, 0.2):
+        try:
+            return action()
+        except FileNotFoundError:
+            time.sleep(wait)
+    return action()
+
+
 def read_text(path):
     return _patient(lambda: path.read_text(encoding="utf-8"))
 
@@ -408,25 +418,28 @@ class TaskStore:
     def _read(self):
         """[(arquivo, marca, tarefa ou None, guardado)] em dia; quem chega junto espera a mesma leitura dos arquivos."""
         with self._reading:
-            known, parsed, result = self._parsed, {}, []
-            stamped = self._stamps()
-            changed = [path for path, stamp in stamped if path.name not in known or known[path.name][0] != stamp]
-            texts = (text for start in range(0, len(changed), BATCH) for text in read_many(changed[start:start + BATCH], read_text))
-            for path, stamp in stamped:
-                entry = known.get(path.name)
-                if entry and entry[0] == stamp:
-                    parsed[path.name] = entry
-                    result.append((path.name, stamp, None, entry[1]))
-                    continue
-                text = next(texts)
-                data, body = fmt.split_frontmatter(text)
-                task, kept = dict(data=data, body=body, revision=revision(text)), None
-                if time.time_ns() - stamp[0] > FRESH_NS:
-                    kept = pickle.dumps(task, pickle.HIGHEST_PROTOCOL)
-                    parsed[path.name] = (stamp, kept)
-                    task = None  # a cópia sai do guardado: a leitura inteira não fica duas vezes na memória
-                result.append((path.name, stamp, task, kept))
-            self._parsed = parsed  # troca única: o servidor lê em várias threads
+            return _whole(self._read_now)
+
+    def _read_now(self):
+        known, parsed, result = self._parsed, {}, []
+        stamped = self._stamps()
+        changed = [path for path, stamp in stamped if path.name not in known or known[path.name][0] != stamp]
+        texts = (text for start in range(0, len(changed), BATCH) for text in read_many(changed[start:start + BATCH], read_text))
+        for path, stamp in stamped:
+            entry = known.get(path.name)
+            if entry and entry[0] == stamp:
+                parsed[path.name] = entry
+                result.append((path.name, stamp, None, entry[1]))
+                continue
+            text = next(texts)
+            data, body = fmt.split_frontmatter(text)
+            task, kept = dict(data=data, body=body, revision=revision(text)), None
+            if time.time_ns() - stamp[0] > FRESH_NS:
+                kept = pickle.dumps(task, pickle.HIGHEST_PROTOCOL)
+                parsed[path.name] = (stamp, kept)
+                task = None  # a cópia sai do guardado: a leitura inteira não fica duas vezes na memória
+            result.append((path.name, stamp, task, kept))
+        self._parsed = parsed  # troca única: o servidor lê em várias threads
         return result
 
     def list(self):
