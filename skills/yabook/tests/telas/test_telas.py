@@ -251,6 +251,92 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".filtro-ativo-remover")
         self.esperar_titulos(todos)
 
+    def test_rolar_o_quadro_nao_refaz_o_trilho_nem_mede_o_conteudo_dos_cards(self):
+        self.estreitar()
+        self.assertEqual(self.web.js("getComputedStyle(document.querySelector('.quadro')).flexBasis"), "0px")
+        mudancas = self.web.js("""(async () => { const q = document.querySelector('.quadro'); let n = 0;
+            q.scrollLeft = 2; await new Promise((r) => setTimeout(r, 200));
+            const o = new MutationObserver((l) => { n += l.filter((m) => m.type === 'childList').length; });
+            o.observe(document.querySelector('.borda-aviso'), { childList: true, subtree: true });
+            for (let i = 0; i < 8; i++) { q.scrollLeft += 1; await new Promise((r) => requestAnimationFrame(r)); }
+            o.disconnect(); return n; })()""")
+        self.assertEqual(mudancas, 0)
+
+    def test_o_foco_do_teclado_fica_fora_do_esmaecido(self):
+        ruim = """(() => { const q = document.querySelector('.quadro'), card = document.activeElement.closest('.card');
+            if (!card || !q.contains(card)) return null;
+            const c = card.getBoundingClientRect(), b = q.getBoundingClientRect();
+            const esq = parseFloat(q.style.getPropertyValue('--esm-e')), dir = parseFloat(q.style.getPropertyValue('--esm-d'));
+            return c.width + 112 <= b.width && (c.left < b.left + esq - 1 || c.right > b.right - dir + 1) ? card.dataset.id : ''; })()"""
+        for largura in (375, 1366, 1440):
+            self.web.tamanho(largura, 700)
+            self.web.js("document.querySelector('.quadro').scrollLeft = 0; document.querySelector('.quadro .card').focus()")
+            vistos, fora = 0, []
+            for _ in range(80):
+                self.web.tecla("Tab")
+                time.sleep(0.05)
+                achado = self.web.js(ruim)
+                vistos += achado is not None
+                if achado:
+                    fora.append(achado)
+            self.assertGreater(vistos, 8, "o Tab anda pelos cards")
+            self.assertEqual(fora, [], "largura %d" % largura)
+
+    def test_a_coluna_rolada_ate_o_fim_nao_sobe_na_atualizacao(self):
+        self.web.tamanho(900, 340)
+        lista = "[...document.querySelectorAll('.coluna .itens')].find((n) => n.scrollHeight > n.clientHeight + 20)"
+        self.web.esperar(lista, "uma coluna rolável")
+        antes = self.web.js("(() => { const n = %s; n.scrollTop = 1e6; return [n.closest('.coluna').dataset.coluna, n.scrollTop]; })()" % lista)
+        self.agente_grava()
+        self.assertEqual(self.web.js("document.querySelector('.coluna[data-coluna=\"%s\"] .itens').scrollTop" % antes[0]), antes[1])
+
+    def esperar_quadro_parado(self):
+        self.web.js("""new Promise((pronto) => { let timer; const alvo = document.getElementById('conteudo');
+            const observador = new MutationObserver(() => arma());
+            const arma = () => { clearTimeout(timer); timer = setTimeout(() => { observador.disconnect(); pronto(true); }, 1500); };
+            observador.observe(alvo, { childList: true, subtree: true }); arma(); })""")
+
+    def test_a_atualizacao_espera_o_trilho_ser_solto(self):
+        self.estreitar()
+        self.esperar_quadro_parado()  # uma releitura por trás ainda troca o Quadro logo após abrir
+        x, y = self.web.js("(() => { const b = document.querySelector('.borda-faixa').getBoundingClientRect(); return [b.left + 20, b.top + b.height / 2]; })()")
+        self.web.js("window.__ev = []; for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'])"
+                    " document.querySelector('.borda-faixa').addEventListener(t, (e) => window.__ev.push(t + ' ' + e.buttons), true);"
+                    " window.__q = document.querySelector('.quadro')")
+        self.web._mouse("mouseMoved", x, y)
+        self.web._mouse("mousePressed", x, y, button="left", clickCount=1)
+        self.web._mouse("mouseMoved", x + 120, y, button="left", buttons=1)
+        self.web.js("render(true)")
+        time.sleep(0.3)
+        meio = self.web.js(self.ROLAGEM)
+        self.web._mouse("mouseMoved", x + 400, y, button="left", buttons=1)
+        time.sleep(0.2)
+        self.assertTrue(self.web.js("window.__q === document.querySelector('.quadro')"), "o Quadro não é trocado no meio do arrasto: %s"
+                        % self.web.js("[app.draggingTrack, app.renderHeld, window.__ev]"))
+        self.assertGreater(self.web.js(self.ROLAGEM), meio, "o arrasto segue rolando")
+        self.web._mouse("mouseReleased", x + 400, y, button="left", clickCount=1)
+        self.web.esperar("window.__q !== document.querySelector('.quadro')", "a atualização entrar ao soltar")
+
+    def test_card_sobre_coluna_longa_perto_da_beira_rola_o_quadro(self):
+        self.web.tamanho(900, 480)
+        self.web.clicar("#edicao button", "Editar")
+        self.web.esperar("document.querySelector('.card[draggable]')", "o modo Editar")
+        x, y = self.web._ponto(".card .card-titulo", "Corrigir o caixa")
+        self.web._mouse("mouseMoved", x, y)
+        self.web._mouse("mousePressed", x, y, button="left", clickCount=1)
+        # Uma coluna longa fica atravessada na beira direita, com o card arrastado sobre os cards dela.
+        ex, ey, antes = self.web.js("""(() => { const q = document.querySelector('.quadro');
+            const lista = [...q.querySelectorAll('.coluna .itens')].find((n) => n.scrollHeight > n.clientHeight
+              && n.offsetParent && n.getBoundingClientRect().left > q.getBoundingClientRect().left + 300);
+            const borda = q.getBoundingClientRect(), b = lista.getBoundingClientRect();
+            q.scrollLeft += b.left + b.width / 2 - borda.right;
+            const agora = lista.getBoundingClientRect(); return [borda.right - 30, agora.top + agora.height / 2, q.scrollLeft]; })()""")
+        for passo in range(12):
+            self.web._mouse("mouseMoved", ex, ey + passo % 2, button="left", buttons=1)
+            time.sleep(0.03)
+        self.assertGreaterEqual(self.web.js(self.ROLAGEM), antes + 100)
+        self.web._mouse("mouseReleased", ex, ey, button="left", clickCount=1)
+
     # Borda do Quadro
     ROLAGEM = "document.querySelector('.quadro').scrollLeft"
 
