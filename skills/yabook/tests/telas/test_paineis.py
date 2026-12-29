@@ -685,7 +685,7 @@ class PaineisTest(unittest.TestCase):
         self.web.tecla("Tab")
         self.assertTrue(self.web.js("!document.querySelector('.ap-dica').hidden"))
         self.web.clicar(".ap-mais")
-        self.assertEqual(self.web.js(linha)[:2], [32, "menos"])
+        self.assertEqual(self.web.js("[document.querySelectorAll('.ap-um:not([hidden]) .ap-nome').length, document.querySelector('.ap-linha-parados h3 button').getAttribute('aria-expanded')]"), [32, "true"])
 
     def test_preferencia_do_arranjo_antigo_nao_esconde_ninguem(self):
         for guardada, esperada in (("trab,pre,par,con,orq", ["pre", "trab", "outros", "con", "orq"]), ("orq,con,par,pre,trab", ["orq", "con", "pre", "trab", "outros"])):
