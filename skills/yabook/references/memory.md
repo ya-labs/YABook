@@ -144,6 +144,8 @@ Validação estrutural não confirma fatos; a responsabilidade semântica é do 
 Um lote gera uma transação e, em base Git, um commit; o envio sai em segundo plano (`scheduled`).
 `falha` é o motivo da tentativa anterior. **`conflict` e `refused` não se resolvem sozinhos e nada mais é enviado**:
 avise a pessoa e siga o `aviso`. `local_only`: só neste PC; se `situacao` disser que a base deixou de ser enviada, avise.
+Projeto que não pode ir ao repositório: `--root <base> so-neste-pc --projeto Org/Projeto`, a pedido da pessoa; `--desfazer
+--confirmado` só com a confirmação dela.
 Projeto não cadastrado: a resposta traz o comando em `proximo`.
 Não publicar a cada ferramenta/mensagem. `memory_updated` permite somente um aviso
 curto: `Memória atualizada: <assunto/arquivo>`. Sem novidade, não emitir aviso.
