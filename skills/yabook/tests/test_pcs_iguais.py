@@ -819,6 +819,16 @@ class SchedulerTest(unittest.TestCase):
         shown = subprocess.run([sys.executable, str(launcher)], capture_output=True, text=True, check=True)
         self.assertEqual(shown.stdout.strip(), "1.10.0")
 
+    def test_launcher_survives_a_removed_folder(self):
+        script = self.root / ".local/share/yabook/claude-marketplace/plugins/yabook/skills/yabook/scripts/yabook_pcs.py"
+        script.parent.mkdir(parents=True)
+        script.write_text("print('achou')", encoding="utf-8")
+        launcher = self.root / "iniciar.py"
+        launcher.write_text(pcs.LAUNCHER % ("", str(self.root / "sumiu/skills/yabook/scripts/yabook_pcs.py")), encoding="utf-8")
+        shown = subprocess.run([sys.executable, str(launcher)], capture_output=True, text=True, check=True,
+                               env=dict(os.environ, HOME=str(self.root), USERPROFILE=str(self.root)))
+        self.assertEqual(shown.stdout.strip(), "achou")
+
     def test_scheduled_call_logs_what_the_round_said(self):
         self.assertEqual(pcs.main(["--config", str(self.config), "agendado"]), 0)
         self.assertIn("Desligado neste PC.", (self.root / "pcs-iguais/registro.log").read_text(encoding="utf-8"))

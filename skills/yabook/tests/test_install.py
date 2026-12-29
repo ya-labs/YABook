@@ -98,7 +98,7 @@ class InstallTest(Base):
         old = dict(ligado=False, exigir_termos=True, repositorios=["memoria", "docs"])
         self.write(**dict(self.before, pcs_iguais=old))
         self.assertIn("Ligada: Memória,", automatic.on(self.config))
-        self.assertEqual(automatic.state(self.config)["texto"], "Sozinha a cada 2 horas: Memória.")
+        self.assertEqual(automatic.state(self.config)["texto"], "Memória, sozinha a cada 2 horas.")
         self.write(**dict(self.settings(), pcs_iguais=dict(self.settings()["pcs_iguais"], exigir_termos=False)))  # mudou depois de ligar
         automatic.off(self.config)
         self.assertEqual(self.settings()["pcs_iguais"], dict(old, exigir_termos=False))

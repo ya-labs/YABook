@@ -20,6 +20,7 @@ HOURS = 2
 PARTS = ("memoria", "tasks")
 NOTIFY = ["notify-send"]
 ICON = Path(__file__).resolve().parents[1] / "assets/janela/aplicativo.png"
+ASKED = "Só sincroniza quando você pedir."
 OTHER = "Já há uma rodada automática neste PC, ligada de outro jeito"
 
 
@@ -31,14 +32,19 @@ def names(parts):
     return " e ".join(launcher.NAMES[part] for part in parts)
 
 
+def alone(parts):
+    word = "sozinhos" if len(parts) > 1 else "sozinha" if parts[0] == "memoria" else "sozinho"
+    return "%s, %s a cada %d horas." % (names(parts), word, HOURS)
+
+
 def state(config):
-    """{ligada, pode, texto} para o rodapé da janela."""
+    """{ligada, pode, texto, horas} para o rodapé da janela."""
     mine = _mine(config)
     if mine.get("ligado"):
-        return dict(ligada=False, pode=False, texto="" if launcher.automatic_round(dict(pcs_iguais=mine)) else "Só quando você pedir.")
+        return dict(ligada=False, pode=False, texto="" if launcher.automatic_round(dict(pcs_iguais=mine)) else ASKED)
     if mine.get("janela"):
-        return dict(ligada=True, pode=True, texto="Sozinha a cada %d horas: %s." % (HOURS, names(mine["janela"]["partes"])))
-    return dict(ligada=False, pode=os.name != "nt", texto="Só quando você pedir.")
+        return dict(ligada=True, pode=True, texto=alone(mine["janela"]["partes"]), horas=HOURS)
+    return dict(ligada=False, pode=os.name != "nt", texto=ASKED)
 
 
 def on(config):
@@ -114,7 +120,7 @@ def main(argv=None):
     try:
         print(on(args.config) if args.acao == "ligar" else off(args.config))
     except (OSError, ValueError) as error:
-        print("Não deu para %s a automática. %s" % (args.acao, error), file=sys.stderr)
+        print(error, file=sys.stderr)
         return 1
     return 0
 
