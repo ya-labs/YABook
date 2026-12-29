@@ -377,10 +377,11 @@ class Capture:
             stream.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
 
     def _save(self, task, data, body, started):
-        """Grava e anota em `started` a origem da escolha do card que começa no lote (#917)."""
+        """Grava, registra a troca de coluna e anota em `started` a origem da escolha do card que começa no lote (#917)."""
         _, chosen = self.tasks.save_start(task["data"].get("coluna"), data, body, task["revision"])
         if chosen:
             started.append(dict(chosen, tarefa=data["id"]))
+        self.tasks.moved(task["data"], data["coluna"])
 
     def _set_active(self, identifier, started):
         roles = self.tasks.roles()
