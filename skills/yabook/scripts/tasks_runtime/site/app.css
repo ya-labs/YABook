@@ -2296,6 +2296,7 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 [data-cor="rosa"] { --frente: light-dark(#ca358b, #f86ab5); }
 [data-cor="ciano"] { --frente: light-dark(#2a92bb, #70ccee); }
 [data-cor="cinza"] { --frente: light-dark(#74747a, #97979e); }
+[data-cor="limao"] { --frente: light-dark(#7a9612, #b4d83a); }
 :root [data-frente-linha][data-cor] { border-top: 2px solid var(--frente, var(--tema-texto-2)); }
 :root [data-frente-linha]:is([data-cor="preto"], [data-cor="branco"]) { border-top-color: var(--texto-2); }
 .frente-tag[data-papel="desenvolvedor"] { color: var(--texto-2); font-weight: 400; }
@@ -2454,6 +2455,7 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .agt-icone[data-cor="rosa"] { --cor: #f86ab5; }
 .agt-icone[data-cor="ciano"] { --cor: #70ccee; }
 .agt-icone[data-cor="cinza"] { --cor: #97979e; }
+.agt-icone[data-cor="limao"] { --cor: #b4d83a; }
 .agt-icone svg { width: 56%; height: 56%; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
 .agt-icone svg .cheio { fill: currentColor; stroke: none; }
 .agt-icone.neutro { --cor: var(--tema-texto-2); --tom: var(--tema-texto-2); background: var(--tema-sutil); }
