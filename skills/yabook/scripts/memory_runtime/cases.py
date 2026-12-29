@@ -47,11 +47,16 @@ def _write(root, rows):
 
 
 def cases(root):
-    try:
-        data = json.loads((Path(root) / CASES).read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except (OSError, ValueError):
-        return []
+    """Casos aprovados, com os que ficam só neste PC (#1114)."""
+    from .so_neste_pc import SUFFIX
+    found, root = [], Path(root).expanduser()
+    for folder in (root, root.with_name(root.name + SUFFIX)):
+        try:
+            data = json.loads((folder / CASES).read_text(encoding="utf-8"))
+            found += data if isinstance(data, list) else []
+        except (OSError, ValueError):
+            pass
+    return found
 
 
 def add_candidate(root, prompt, expected, origin):

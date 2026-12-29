@@ -442,7 +442,10 @@ def main():
     elif args.command == "vectors-import":
         result = import_vectors(vault, read_json(args.input))
     elif args.command == "source-add":
-        result = source_add(vault, read_json(args.input))
+        value = read_json(args.input)
+        if so_neste_pc.names_marked(vault, value):
+            raise ValueError("O cadastro de fontes é enviado e cita um projeto que fica só neste PC: tire-o de includes e excludes")
+        result = source_add(vault, value)
     elif args.command == "sync":
         result = sync(vault)
     elif args.command == "sync-apply":

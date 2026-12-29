@@ -166,6 +166,10 @@ def done_change(vault, batches, note="", cfg=None):
     antes (último clean-check desde a faxina anterior) e de depois, e as pendências mantidas."""
     batches = int(batches)
     snapshot = vault.snapshot()
+    from .so_neste_pc import private
+    hidden = {i for i in private(vault).snapshot()["records"]} if private(vault) else set()  # este registro é enviado: não cita os outros
+    def visible(items):
+        return [i for i in items if (i.get("id") if isinstance(i, dict) else i) not in hidden] if isinstance(items, list) else items
     applied = changes_since(vault, last_cleanup(snapshot))
     after = diagnose(vault, cfg or {})
     pending = sum(len(v) for v in after["mechanical"].values())
@@ -180,8 +184,8 @@ def done_change(vault, batches, note="", cfg=None):
     return dict(collection="metadata", id="memory", value=dict(maintenance=dict(
         last_cleanup=now().isoformat(), batches=batches, note=note[:200],
         before=before["totals"] if before else None, after=after["totals"],
-        kept={k: v for k, v in after["judgment"].items() if v},
-        cold=_cold_outcome(snapshot, (before or {}).get("cold") or []))))
+        kept={k: shown for k, v in after["judgment"].items() if (shown := visible(v))},
+        cold=_cold_outcome(snapshot, visible((before or {}).get("cold") or [])))))
 
 
 def _cold_outcome(snapshot, suggested):

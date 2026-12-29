@@ -647,6 +647,9 @@ class Vault:
                 paths += ["memory.json", ".gitignore"]
             automatic = proposal["assessment"].get("learning", {}).get("execution") == "automatic"
             publication_intent(self, paths, "docs: aplica memória " + proposal["id"], automatic)
+        from . import so_neste_pc
+        if so_neste_pc.is_private(self):
+            so_neste_pc.deleted(self, proposal["changes"])
         pending = self.local / "proposals" / (proposal["id"] + ".json")
         pending.unlink(missing_ok=True)
         (self.local / "transaction.json").unlink(missing_ok=True)

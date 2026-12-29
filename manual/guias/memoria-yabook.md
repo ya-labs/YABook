@@ -920,10 +920,18 @@ envio. As consultas juntam as duas.
   do histórico. Os commits ainda não enviados viram um só, e as versões antigas ficam num
   arquivo `versoes-ate-*.bundle`, na segunda base.
 - **Já enviado:** continua no repositório, com o conteúdo da época, e a resposta avisa
-  quantos registros são. O que mudar depois fica só no computador.
+  quantos registros são. O que mudar depois fica só no computador. Se a base for ligada a
+  outro repositório, o que já tinha sido enviado vai para ele também.
+- **Casos do avaliador:** os que ainda não foram enviados ficam só no computador, porque a
+  pergunta não diz de que projeto veio. O avaliador continua lendo todos.
+- **Pasta perdida:** se a segunda base sumir do lugar, nada é gravado nem enviado até ela
+  voltar ou o comando ser repetido, o que começa outra, vazia.
 - **Se parar no meio:** nenhum envio sai até o comando ser repetido.
 - **Desfazer:** `--desfazer --confirmado`, só depois de a pessoa confirmar. Vale para as
   próximas gravações; as que já estavam só no computador continuam lá.
+
+O projeto inteiro é copiado para a segunda base, e é essa cópia que as consultas usam. O
+que outro computador mudar depois num registro copiado não aparece aqui.
 
 A marca vale por computador, e a segunda base não tem cópia em outro lugar: se o
 computador se perder, ela se perde. Um registro dela não pode ser vinculado a um card,

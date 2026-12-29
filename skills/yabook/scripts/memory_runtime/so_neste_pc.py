@@ -11,6 +11,9 @@ from .file_lock import file_lock
 
 SUFFIX = "-so-neste-pc"
 MARK = "marca.json"
+NOTE = "so-neste-pc.json"
+GONE = ("Há projeto marcado como só neste PC, e a pasta da memória dele não está em %s. Por segurança, nada é gravado nem enviado. Devolva a "
+        "pasta a esse lugar; se ela se perdeu, rode `so-neste-pc --projeto %s` para começar outra, vazia")
 GIT_WAIT = 600  # segundos; base grande em PC ocupado leva quase um minuto para refazer o commit
 LOCAL = "Gravada só neste PC, porque este projeto está marcado para nunca ser enviado."
 HALF = "A separação do projeto que fica só neste PC parou no meio, e nada é enviado até ela terminar. Rode `so-neste-pc --projeto %s` de novo."
@@ -31,13 +34,39 @@ def _home(vault):
 
 
 def private(vault):
-    """A segunda base, ou None quando nenhum projeto foi marcado neste PC."""
-    return None if is_private(vault) or not (_home(vault) / MARK).exists() else Vault(_home(vault))
+    """A segunda base, ou None quando nenhum projeto foi marcado neste PC. Se ela sumiu, é erro: na dúvida, nada é gravado nem enviado."""
+    if is_private(vault):
+        return None
+    home, note = _home(vault), vault.local / NOTE
+    if (home / MARK).exists():
+        return Vault(home)
+    if note.exists() and (places := read_json(note)["projetos"]):
+        raise ValueError(GONE % (home, "/".join(places[0])))
+    return None
 
 
 def _mark(vault):
     other = private(vault)
-    return read_json(other.root / MARK) if other else {}  # marca ilegível é erro: na dúvida, nada é gravado nem enviado
+    return read_json(other.root / MARK) if other else {}
+
+
+def _save(vault, mark):
+    """A marca mora na segunda base; a cópia ao lado da principal só serve para notar que a pasta sumiu."""
+    write_json(vault.local / NOTE, dict(projetos=mark["projetos"]))
+    write_json(_home(vault) / MARK, mark)
+
+
+def _entries(other):
+    """Leitura da segunda base, dizendo qual arquivo não abre."""
+    try:
+        return other.valid_snapshot()
+    except ValueError as error:
+        for path in (path for collection in COLLECTIONS for path in (other.root / collection).glob("*.json")):
+            try:
+                read_json(path)
+            except ValueError:
+                raise ValueError("Arquivo ilegível na memória que fica só neste PC: %s. Restaure-o ou tire-o da pasta" % path) from error
+        raise
 
 
 def unfinished(vault):
@@ -64,14 +93,26 @@ def merge(vault, entries):
     other = private(vault)
     if not other:
         return entries
-    mine = [dict(entry, so_neste_pc=True) for entry in snapshot_entries(other.valid_snapshot())]
-    ids = {entry["id"] for entry in mine}
+    mine = [dict(entry, so_neste_pc=True) for entry in snapshot_entries(_entries(other))]
+    ids = {entry["id"] for entry in mine} | set(_mark(vault).get("apagados", []))
     return [entry for entry in entries if entry["id"] not in ids] + mine
 
 
 def records(vault):
-    other = private(vault)
-    return vault.snapshot()["records"] | (other.snapshot()["records"] if other else {})
+    other, shared = private(vault), vault.snapshot()["records"]
+    if not other:
+        return shared
+    gone = set(_mark(vault).get("apagados", []))
+    return {identifier: entry for identifier, entry in shared.items() if identifier not in gone} | _entries(other)["records"]
+
+
+def deleted(other, changes):
+    """Registro apagado na segunda base não volta pela versão que a principal ainda guarda."""
+    mark = read_json(other.root / MARK)
+    before = set(mark.get("apagados", []))
+    after = before - {c["id"] for c in changes if not c.get("delete")} | {c["id"] for c in changes if c.get("delete")}
+    if after != before:
+        write_json(other.root / MARK, dict(mark, apagados=sorted(after)))
 
 
 def holder(vault, proposal):
@@ -94,9 +135,13 @@ def route(vault, cfg, workspace, payload):
     changes = payload.get("changes") if isinstance(payload, dict) else None
     if not other or not isinstance(changes, list):
         return vault, payload
-    places, shared, own = _mark(vault).get("projetos", []), vault.snapshot(), other.snapshot()
-    if not is_open(vault, cfg, workspace) and not any(_touches(places, change, shared, own) for change in changes):
-        return vault, payload
+    places, shared, own = _mark(vault).get("projetos", []), vault.snapshot(), _entries(other)
+    if not is_open(vault, cfg, workspace):
+        touching = [_touches(places, change, shared, own) for change in changes]
+        if not any(touching):
+            return vault, payload
+        if not all(touching):
+            raise ValueError("O lote mistura um projeto que fica só neste PC com o que é enviado. Nada foi gravado: separe em dois lotes")
     payload = copy.deepcopy(payload)
     known = {change.get("id") for change in payload["changes"] if isinstance(change, dict) and isinstance(change.get("id"), str)}
     known |= {identifier for collection in COLLECTIONS for identifier in own[collection]}
@@ -107,8 +152,13 @@ def route(vault, cfg, workspace, payload):
         if change.get("collection") == "groups" and change["id"] in shared["groups"] and change["id"] not in own["groups"]:
             raise ValueError("O assunto %s é da parte que é enviada e não muda com um projeto só neste PC. Nada foi gravado: "
                              "tire-o do lote ou crie outro assunto." % change["id"])
+        if change.get("delete") and change["id"] in outside | {i for c in COLLECTIONS for i in shared[c]} and not any(
+                change["id"] in own[c] for c in COLLECTIONS):
+            raise ValueError(("%s já foi apagado neste PC" if change["id"] in _mark(vault).get("apagados", []) else
+                              "%s é da parte que é enviada: para apagá-lo, rode de outra pasta. Nada foi gravado") % change["id"])
         if isinstance(change.get("value"), dict):
             change["value"] = without(change["value"], outside)
+            change["value"].pop("so_neste_pc", None)  # veio do `show`
         if isinstance(change.get("group"), str) and change["group"] in outside:
             del change["group"]
     return other, payload
@@ -122,8 +172,9 @@ def without(value, ids):
             value[field] = [item for item in value[field] if not isinstance(item, str) or item not in ids]
     if isinstance(value.get("relations"), list):
         value["relations"] = [item for item in value["relations"] if not isinstance(item, dict) or item.get("target") not in ids]
-    if isinstance(value.get("parent"), str) and value["parent"] in ids:
-        del value["parent"]
+    for field in ("parent", "project_id"):
+        if isinstance(value.get(field), str) and value[field] in ids:
+            del value[field]
     if isinstance(value.get("summary_sources"), dict) and set(value["summary_sources"]) & set(ids):
         value.pop("summary", None)  # o resumo foi escrito com o que saiu
         del value["summary_sources"]
@@ -137,10 +188,19 @@ def refuse(vault, before, changes):
         return []
     if stopped := unfinished(vault):
         return [stopped]
-    places, own = _mark(vault).get("projetos", []), other.snapshot()
+    places, own = _mark(vault).get("projetos", []), _entries(other)
+    pattern = _pattern({i for c in COLLECTIONS for i in own[c]} - {i for c in COLLECTIONS for i in before[c]})
+    if any(isinstance(c, dict) and c.get("collection") == "metadata" and pattern.search(json.dumps(c, ensure_ascii=False)) for c in changes):
+        return ["O controle da base cita um registro que fica só neste PC, e esta base é enviada"]
     return ["changes[%d]: este projeto fica só neste PC, e esta base é enviada. Grave com `lembrar` ou `learn` na pasta do projeto." % index
             for index, change in enumerate(changes)
             if _touches(places, change, before, own) and not (change.get("delete") and change["id"] in before[change["collection"]])]
+
+
+def names_marked(vault, source):
+    places = _mark(vault).get("projetos", [])
+    listed = [scope for field in ("includes", "excludes") for scope in (source.get(field) or [])] if isinstance(source, dict) else []
+    return any(covered(places, scope) for scope in listed if isinstance(scope, list))
 
 
 def listing(vault):
@@ -159,137 +219,181 @@ def turn_off(vault, scope):
             raise ValueError(unfinished(vault))
         if scope not in mark.get("projetos", []):
             raise ValueError("Este projeto não está marcado: " + "/".join(scope))
-        write_json(_home(vault) / MARK, dict(mark, projetos=[place for place in mark["projetos"] if place != scope]))
+        _save(vault, dict(mark, projetos=[place for place in mark["projetos"] if place != scope]))
     return dict(status="unmarked", projeto="/".join(scope), mensagem="As próximas gravações deste projeto voltam a ser enviadas. "
                 "As que já estavam só neste PC continuam assim.")
 
 
 def turn_on(vault, scope):
     """Marca o projeto e tira da base enviada, inclusive do histórico, o que ainda não saiu deste PC."""
-    from .gitstore import PUSH_WAIT, clean, git, ready, unfinished_join
+    from .gitstore import PUSH_WAIT, _record, clean, git, has_remote, lost_remote, ready, unfinished_join
     if is_private(vault):
         raise ValueError("Informe em --root a base principal")
     with vault.writing(), vault.lock():
-        resuming = _mark(vault).get("separando")
+        other = Vault(_home(vault))
+        lost = vault.local / NOTE
+        mark = read_json(other.root / MARK) if (other.root / MARK).exists() else dict(projetos=read_json(lost)["projetos"] if lost.exists() else [])
+        resuming = mark.get("separando")
         if resuming and resuming != scope:
             raise ValueError(unfinished(vault))
-        if (vault.local / "transaction.json").exists():
+        if (vault.local / "transaction.json").exists() or (other.local / "transaction.json").exists():
             raise ValueError(INTERRUPTED)
         if stopped := unfinished_join(vault):
             raise ValueError(stopped)
-        versioned = (vault.root / ".git").exists()
-        if versioned and not git(vault.root, "branch", "--show-current").stdout.strip():
-            raise ValueError("A base não está numa branch: rode `git switch main` em %s e repita" % vault.root)
+        if (other.root / MARK).exists() and scope in mark["projetos"] and not resuming:
+            return dict(status="unchanged", **listing(vault))
+        base = branch = ""
+        if (vault.root / ".git").exists():
+            branch = git(vault.root, "branch", "--show-current").stdout.strip()
+            if not branch:
+                raise ValueError("A base não está numa branch: rode `git switch main` em %s e repita" % vault.root)
+            if gone := lost_remote(vault):  # sem o remoto não dá para saber o que já foi enviado
+                raise ValueError("Nada foi marcado. " + gone)
+            # O que este PC e o remoto têm em comum. O que o outro lado tem a mais continua lá e chega pela junção de sempre.
+            base = git(vault.root, "merge-base", "HEAD", "refs/remotes/origin/" + branch, check=False).stdout.strip()
+            if not base and has_remote(vault) and _record(vault).get("enviado"):
+                raise ValueError("Não sei o que já foi enviado ao repositório: rode `sync` nesta base e repita. Nada foi marcado")
         if not resuming:
             ready(vault)
             clean(vault)
-        vault.validate(vault.snapshot())
-        other = Vault(_home(vault))
-        if not (other.root / MARK).exists():
-            other.bootstrap(read_json(vault.root / "memory.json")["owner"])
-        mark = read_json(other.root / MARK) if (other.root / MARK).exists() else dict(projetos=[])
-        if scope in mark["projetos"] and not resuming:
-            return dict(status="unchanged", **listing(vault))
-        mark = dict(mark, projetos=[place for place in mark["projetos"] if place != scope] + [scope], separando=scope)
-        # A marca vem antes de tudo: se o programa parar aqui, nada mais é enviado até o comando ser repetido.
-        write_json(other.root / MARK, mark)
         with (vault.local / "push.lock").open("a", encoding="utf-8") as stream, file_lock(stream, timeout=PUSH_WAIT):
-            moved, sent = _separate(vault, other, scope, mark, versioned)
-        write_json(other.root / MARK, {key: value for key, value in mark.items() if key not in ("separando", "ids")})
-    result = dict(status="marked", projeto="/".join(scope), pasta=str(other.root), movidos=moved, aviso=WARNING)
-    if sent:
-        result["ja_enviados"] = sent
+            # Tudo é montado e conferido antes de qualquer arquivo mudar: uma recusa aqui não deixa nada pela metade.
+            plan = _plan(vault, other, scope, set(mark.get("ids", [])), base, bool(resuming))
+            if not (other.root / "memory.json").exists():
+                other.bootstrap(plan["metadata"]["owner"])
+            mark = dict(mark, projetos=[place for place in mark["projetos"] if place != scope] + [scope], separando=scope, ids=sorted(plan["ids"]))
+            # A marca vem antes de tudo: se o programa parar aqui, nada mais é enviado até o comando ser repetido.
+            _save(vault, mark)
+            _separate(vault, other, plan, branch, base, mark)
+        _save(vault, {key: value for key, value in mark.items() if key not in ("separando", "ids", "guardado")})
+    result = dict(status="marked", projeto="/".join(scope), pasta=str(other.root), movidos=plan["moved"], aviso=WARNING)
+    if plan["sent"]:
+        result["ja_enviados"] = plan["sent"]
         result["aviso_envio"] = ("%d registro(s) deste projeto já tinham sido enviados antes da marca e continuam no repositório, com o "
-                                 "conteúdo da época. O que mudar daqui em diante fica só neste PC." % sent)
+                                 "conteúdo da época. O que mudar daqui em diante fica só neste PC. Se a base for ligada a outro repositório, "
+                                 "o que já tinha sido enviado vai para ele também." % plan["sent"])
+    elif _record(vault).get("enviado") and not base:
+        result["aviso_envio"] = "Esta base já foi enviada a um repositório que não está mais ligado: o que foi para lá continua lá."
     return result
 
 
-def _separate(vault, other, scope, mark, versioned):
-    from .gitstore import _ref, git, has_remote, own_files, related
-    from .views import write_views
-    branch = git(vault.root, "branch", "--show-current").stdout.strip() if versioned else ""
-    base = _ref(vault.root / ".git", "refs/remotes/origin/" + branch) if versioned else ""
-    if base and not related(vault, base):
-        base = ""
-    sent = set(git(vault.root, "-c", "core.quotepath=off", "ls-tree", "-r", "--name-only", base).stdout.splitlines()) if base else set()
-
-    def published(path):
-        return json.loads(git(vault.root, "show", base + ":" + path).stdout)
-
-    snapshot, places = vault.snapshot(), [scope]
+def _plan(vault, other, scope, ids, base, resuming):
+    """O conteúdo final das duas bases, sem gravar nada."""
+    from .gitstore import git
+    def tree(*args):
+        return git(vault.root, "-c", "core.quotepath=off", *args).stdout
+    sent = set(tree("ls-tree", "-r", "--name-only", base).splitlines()) if base else set()
+    changed = set(tree("diff", "--name-only", base).splitlines()) if base else set()
+    snapshot, places, metadata = vault.snapshot(), [scope], vault.snapshot()["metadata"]
+    own = other.snapshot() if (other.root / "memory.json").exists() else {c: {} for c in COLLECTIONS}
     paths = [path for path in sorted((vault.root / "history").glob("*.json")) if "history/" + path.name not in sent]
     receipts = dict(zip(paths, _each(read_json, paths)))
-    ids, mine, already = set(mark.get("ids", [])), [], 0
+    copies, restored, removed, moved, already = {c: {} for c in COLLECTIONS}, [], [], 0, 0
+    # A segunda base recebe o projeto inteiro, para os registros dele continuarem ligados entre si.
     for collection in COLLECTIONS:
         for identifier, entry in snapshot[collection].items():
-            if covered(places, entry.get("scope")):
-                path = "%s/%s.json" % (collection, identifier)
-                already += collection == "records" and path in sent
-                if path not in sent:
-                    ids.add(identifier)
-                    mine.append((collection, entry, None))
-                elif (old := published(path)) != entry:
-                    mine.append((collection, entry, old))
-    def project_change(change):
+            if not covered(places, entry.get("scope")):
+                continue
+            path = "%s/%s.json" % (collection, identifier)
+            already += collection == "records" and path in sent
+            if path not in sent:
+                removed.append((collection, identifier))
+                moved += collection == "records"
+            elif path in changed:
+                restored.append((collection, identifier, json.loads(tree("show", base + ":" + path))))
+                moved += collection == "records"
+            elif identifier in own[collection]:
+                continue  # a versão da segunda base é a mais nova
+            copies[collection][identifier] = entry
+    def of_project(change):
         return any(covered(places, (change.get(side) or {}).get("scope")) for side in ("before", "after"))
+    ids = ids | {identifier for _, identifier in removed}
     for receipt in receipts.values():  # também o que já foi apagado ou mudou de projeto sem nunca ter sido enviado
-        ids |= {change["id"] for change in receipt["changes"] if project_change(change)
+        ids |= {change["id"] for change in receipt["changes"] if of_project(change)
                 and "%s/%s.json" % (change["collection"], change["id"]) not in sent}
     # Registro que saiu do projeto antes da marca é de quem o recebeu: fica, sem as versões da época do projeto.
     ids -= {i for c in COLLECTIONS for i, entry in snapshot[c].items() if not covered(places, entry.get("scope"))}
-    write_json(other.root / MARK, dict(mark, ids=sorted(ids)))
-
-    # Primeiro a cópia; só depois a retirada. Repetir depois de uma parada chega ao mesmo resultado.
-    private_ids = {entry["id"] for _, entry, _ in mine} | {i for c in COLLECTIONS for i in other.snapshot()[c]}
-    outside = {i for c in COLLECTIONS for i in snapshot[c]} - private_ids
-    _each(lambda item: write_json(other.path(item[0], item[1]["id"]), without(item[1], outside)), mine)
-    write_json(other.root / "memory.json", dict(read_json(other.root / "memory.json"), schema_version=snapshot["metadata"]["schema_version"]))
     pattern = _pattern(ids)
     def mentions(value):
         return bool(pattern.search(json.dumps(value, ensure_ascii=False)))
-    hidden = [path for path, receipt in receipts.items() if any(map(project_change, receipt["changes"])) or mentions(receipt)]
-    _each(lambda path: write_json(other.root / "history" / path.name, receipts[path]), hidden)
-    other.validate(other.snapshot())
-    write_views(other, other.snapshot())
-    if versioned:
-        head = git(vault.root, "rev-parse", "HEAD").stdout.strip()
-        if head != base and not mark.get("guardado"):  # as versões antigas ficam aqui, num arquivo que o Git sabe abrir
-            git(vault.root, "bundle", "create", str(other.root / ("versoes-ate-%s.bundle" % now()[:19].replace(":", ""))), "HEAD", timeout=GIT_WAIT)
-            mark["guardado"] = True
-            write_json(other.root / MARK, dict(mark, ids=sorted(ids)))
+    hidden = {path: receipt for path, receipt in receipts.items() if any(map(of_project, receipt["changes"])) or mentions(receipt)}
 
-    for collection, entry, old in mine:
-        path = vault.path(collection, entry["id"])
-        write_json(path, old) if old else path.unlink(missing_ok=True)
-    for path in hidden:
-        path.unlink(missing_ok=True)
-    for collection in COLLECTIONS:
-        for identifier, entry in vault.snapshot()[collection].items():
-            if (cleaned := _erased(without(entry, ids), pattern)) != entry:
-                write_json(vault.path(collection, identifier), cleaned)
-    metadata = read_json(vault.root / "memory.json")
+    inside = {i for c in COLLECTIONS for i in (*copies[c], *own[c])}
+    outside = {i for c in COLLECTIONS for i in snapshot[c]} - inside
+    copies = {c: {i: without(entry, outside) for i, entry in values.items()} for c, values in copies.items()}
     ledger = metadata.get("source_sync", {}).get("entries", {})
-    leaving = [key for key, value in ledger.items() if value.get("target") in ids]
-    if leaving or mentions(metadata):
-        for key in leaving:
-            del ledger[key]
-        write_json(vault.root / "memory.json", _erased(metadata, pattern))
-    cases = vault.root / "avaliacao/casos.json"
-    if cases.exists() and (rows := read_json(cases)) != (kept := [row for row in rows if not (
-            mentions(row) or ids & {*row.get("esperados", []), *row.get("proibidos", [])})]):
-        write_json(cases, kept)
-    vault.validate(vault.snapshot())
+    private_metadata = {key: value for key, value in metadata.items() if key != "maintenance"}  # a origem dos registros continua a mesma
+    final = dict(metadata=private_metadata, **{c: {**own[c], **copies[c]} for c in COLLECTIONS})
+    vault.validate(final)
+
+    shared = {c: dict(snapshot[c]) for c in COLLECTIONS}
+    for collection, identifier in removed:
+        del shared[collection][identifier]
+    for collection, identifier, entry in restored:
+        shared[collection][identifier] = entry
+    shared = {c: {i: _erased(without(entry, ids), pattern) for i, entry in values.items()} for c, values in shared.items()}
+    if ledger:
+        kept = {key: value for key, value in ledger.items() if value.get("target") not in ids}
+        metadata = dict(metadata, source_sync=dict(metadata["source_sync"], entries=kept))
+    metadata = _erased(metadata, pattern)
+    vault.validate(dict(metadata=metadata, **shared))
+    writes = [(c, i, entry) for c in COLLECTIONS for i, entry in shared[c].items() if entry != snapshot[c][i]]
+    sources = vault.root / "sources.json"
+    if sources.exists() and pattern.search(sources.read_text(encoding="utf-8")):
+        raise ValueError("sources.json cita um registro do projeto: tire a citação e repita. Nada foi marcado")
+
+    # A pergunta de um caso não diz de que projeto veio: o que ainda não foi enviado fica todo neste PC, e o avaliador lê os dois.
+    from .cases import CASES
+    cases = read_json(vault.root / CASES) if (vault.root / CASES).exists() else []
+    old = json.loads(tree("show", base + ":" + CASES.as_posix())) if CASES.as_posix() in sent else []
+    return dict(ids=ids, moved=moved, sent=already, copies=copies, hidden=hidden, private_metadata=private_metadata, metadata=metadata,
+                removed=removed, writes=writes, cases=(old, [row for row in cases if row not in old]))
+
+
+def _separate(vault, other, plan, branch, base, mark):
+    """Grava o que `_plan` montou: primeiro as cópias, depois a retirada. Repetir depois de uma parada chega ao mesmo resultado."""
+    from .cases import CANDIDATES, CASES
+    from .gitstore import git, has_remote
+    from .views import write_views
+    _each(lambda item: write_json(other.path(item[0], item[1]["id"]), item[1]), [(c, entry) for c in COLLECTIONS for entry in plan["copies"][c].values()])
+    _each(lambda item: write_json(other.root / "history" / item[0].name, item[1]), list(plan["hidden"].items()))
+    write_json(other.root / "memory.json", plan["private_metadata"])
+    write_views(other, other.snapshot())
+    old, cases = plan["cases"]
+    if cases:
+        before = read_json(other.root / CASES) if (other.root / CASES).exists() else []
+        write_json(other.root / CASES, before + [row for row in cases if row not in before])
+    candidates = vault.root / CANDIDATES  # ainda sem aprovação, e também sem dizer de que projeto vieram
+    if candidates.exists():
+        kept = other.root / CANDIDATES
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        with kept.open("a", encoding="utf-8") as stream:
+            stream.write(candidates.read_text(encoding="utf-8"))
+        candidates.unlink()
+    if branch and git(vault.root, "rev-parse", "HEAD").stdout.strip() != base and not mark.get("guardado"):
+        # As versões antigas ficam aqui, num arquivo que o Git sabe abrir.
+        git(vault.root, "bundle", "create", str(other.root / ("versoes-ate-%s.bundle" % now()[:26].replace(":", "").replace(".", "-"))),
+            "HEAD", timeout=GIT_WAIT)
+        mark["guardado"] = True
+        _save(vault, mark)
+
+    for collection, identifier in plan["removed"]:
+        vault.path(collection, identifier).unlink(missing_ok=True)
+    for path in plan["hidden"]:
+        path.unlink(missing_ok=True)
+    _each(lambda item: write_json(vault.path(item[0], item[1]), item[2]), plan["writes"])
+    if read_json(vault.root / "memory.json") != plan["metadata"]:
+        write_json(vault.root / "memory.json", plan["metadata"])
+    if cases and old:
+        write_json(vault.root / CASES, old)
+    elif cases:
+        (vault.root / CASES).unlink()
     write_views(vault, vault.snapshot())
-    for name in own_files(vault.root)[0]:
-        if name not in sent and pattern.search((vault.root / name).read_text(encoding="utf-8")):
-            raise ValueError("Ainda há citação ao projeto em %s; nada será enviado até isso ser resolvido" % name)
-    if versioned:
-        _commit(vault, branch, base)
+    if branch:
+        head = _commit(vault, branch, base)
         (vault.local / "publication.json").unlink(missing_ok=True)
-        head = git(vault.root, "rev-parse", "HEAD").stdout.strip()
         if head != base and has_remote(vault):
             write_json(vault.local / "publication.json", dict(paths=[], files={}, message="docs: envia a memória deste PC", commit=head, automatic=True))
-    return sum(collection == "records" for collection, _, _ in mine), already
 
 
 def _pattern(ids):
@@ -311,14 +415,19 @@ def _erased(value, pattern):
 
 
 def _commit(vault, branch, base):
-    """Refaz num commit só o que ainda não foi enviado: os commits antigos guardavam o conteúdo do projeto."""
+    """Refaz num commit só o que ainda não foi enviado: os commits antigos guardavam o conteúdo do projeto. A branch só muda no
+    fim, de uma vez: parar antes deixa o commit antigo no lugar."""
     from .gitstore import git, identify
-    ref = "refs/heads/" + branch
-    git(vault.root, "update-ref", ref, base) if base else git(vault.root, "update-ref", "-d", ref)
     git(vault.root, "add", "-A", timeout=GIT_WAIT)
-    if base and not git(vault.root, "diff", "--cached", "--quiet", check=False).returncode:
-        return
-    message = "docs: separa o que fica só neste PC"
-    if git(vault.root, "commit", "-q", "-m", message, check=False, timeout=GIT_WAIT).returncode:
-        identify(vault.root)
-        git(vault.root, "commit", "-q", "-m", message, timeout=GIT_WAIT)
+    tree = git(vault.root, "write-tree").stdout.strip()
+    if base and tree == git(vault.root, "rev-parse", base + "^{tree}").stdout.strip():
+        head = base
+    else:
+        create = ["commit-tree", tree, *(["-p", base] if base else []), "-m", "docs: separa o que fica só neste PC"]
+        done = git(vault.root, *create, check=False)
+        if done.returncode:
+            identify(vault.root)
+            done = git(vault.root, *create)
+        head = done.stdout.strip()
+    git(vault.root, "update-ref", "refs/heads/" + branch, head)
+    return head

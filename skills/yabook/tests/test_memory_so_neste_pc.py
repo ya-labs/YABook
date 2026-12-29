@@ -163,6 +163,96 @@ print(_save(Vault(base), Path(config), project, "pref-automatica", value), sorte
         self.assertNotIn("automatic", self.sent(path))
         self.assertEqual(self.cli("show", "pref-automatica")["content"], "Conteúdo automatico")
 
+    def save(self, *changes, folder=None, command="learn", code=0):
+        batch = self.home / "varios.json"
+        batch.write_text(json.dumps(dict(learning=dict(source="development", conflicts=[]), changes=list(changes), assessment=dict(
+            verdict="update", reason="r", utility="u", application="a", evidence_status="e"))), encoding="utf-8")
+        place = ["--workspace", str(folder or self.project)] if command == "learn" else []
+        return self.cli(command, "--input", str(batch), "--actor", "teste", *place, code=code, SEM_ENVIO="1")
+
+    def entry(self, name, **fields):
+        words = ["%s%s" % (name, letter) for letter in "abcde"]
+        return dict(collection="records", id="kn-" + name, value=dict(dict(
+            title=" ".join(words), kind="knowledge", scope=["Org", "Segredo"], content="Conteúdo " + name, application="Ao testar.",
+            state="confirmed", triggers=words, evidence=[dict(type="code", ref="arquivo de teste", level="static")]), **fields))
+
+    def test_what_another_computer_sent_is_not_undone(self):
+        self.record("geral", "Geral")
+        path = self.link()
+        self.cli("publish")
+        work = self.home / "outro-pc"
+        self.git("clone", "-q", str(path), str(work), root=self.home)
+        other = json.loads((work / "records/kn-geral.json").read_text(encoding="utf-8"))
+        other.update(id="kn-dooutro", title="Do outro computador", content="Conteúdo do outro computador")
+        other["origin"]["id"] = "kn-dooutro"
+        (work / "records/kn-dooutro.json").write_text(json.dumps(other), encoding="utf-8")
+        self.git("add", "-A", root=work)
+        self.git("-c", "user.name=O", "-c", "user.email=o@x.invalid", "commit", "-q", "-m", "outro", root=work)
+        self.git("push", "-q", root=work)
+        self.record("antes")
+        self.git("fetch", "-q", "origin")
+        self.mark()
+        self.record("depois", "Geral")
+        self.assertEqual(self.cli("publish")["status"], "published")
+        self.assertIn("kn-dooutro.json", self.git("ls-tree", "-r", "--name-only", "main", root=path))
+        self.assertNotIn("antesa", self.sent(path))
+
+    def test_project_partly_sent_stays_whole_here(self):
+        group = dict(collection="groups", id="prj-segredo", value=dict(title="Projeto", kind="project", scope=["Org", "Segredo"], members=["kn-um", "kn-dois"],
+                                                                       summary="Resumo", summary_sources={"kn-um": 1, "kn-dois": 1}))
+        self.save(group, self.entry("um"), self.entry("dois", relations=[dict(type="depends", target="kn-um")]))
+        path = self.link()
+        self.cli("publish")
+        self.save(dict(self.entry("tres", project_id="prj-segredo"), group="prj-segredo"))
+        before = self.cli("show", "prj-segredo")
+        self.mark()
+        after = self.cli("show", "prj-segredo")
+        self.assertEqual((after["members"], after["summary"]), (before["members"], before["summary"]))
+        self.assertEqual(self.cli("show", "kn-tres")["project_id"], "prj-segredo")
+        value = {k: v for k, v in self.cli("show", "kn-dois").items() if k not in ("id", "revision", "origin", "collection", "source")}
+        self.assertEqual(self.save(dict(collection="records", id="kn-dois", value=dict(value, content="Conteúdo novo")))["status"], "memory_updated")
+        removal = self.save(dict(collection="records", id="kn-tres", delete=True), dict(group, value=dict(group["value"], members=["kn-um", "kn-dois"])), command="prepare")
+        self.cli("apply", removal["id"], "--approval-hash", removal["approval_hash"])
+        self.cli("show", "kn-tres", code=1)
+        self.cli("publish")
+        for word in ("tresa", "Conteúdo novo"):
+            self.assertNotIn(word, self.sent(path))
+
+    def test_stopping_while_the_commit_is_made_can_be_repeated(self):
+        self.record("antes")
+        self.cli("so-neste-pc", "--projeto", "Org/Segredo", code=9, MATAR_NO_GIT="add")
+        self.assertEqual(self.mark()["status"], "marked")
+        self.record("geral", "Geral")
+        path = self.link()
+        self.assertEqual(self.cli("publish")["status"], "published")
+        self.assertNotIn("antesa", self.sent(path))
+        self.record("geraldois", "Geral")
+        self.cli("so-neste-pc", "--projeto", "Org/Geral")
+        self.assertEqual(len(list((self.home / "base-so-neste-pc").glob("*.bundle"))), 2)  # cada marca guarda as versões antigas
+
+    def test_side_files_and_a_missing_folder_do_not_leak(self):
+        self.record("geral", "Geral")
+        self.cli("learn-triggers", "--id", "kn-geral", "--phrase", "perguntareservada do projeto", "--actor", "teste", "--workspace", str(self.other))
+        candidate = self.cli("casos")["candidatos"][0]["id"]
+        self.mark()
+        self.assertEqual(self.cli("casos")["candidatos"], [])
+        self.record("fulano")
+        self.cli("retorno", "kn-fulano", "--marca", "errado")
+        path = self.link()
+        done = subprocess.run([sys.executable, str(SCRIPTS / "yabook_memory.py"), "--root", str(self.base), "clean-done", "--batches", "1", "--actor", "teste"],
+                              env=self.env, capture_output=True, text=True, encoding="utf-8", cwd=self.other)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.cli("publish")
+        self.assertNotIn("fulano", self.sent(path))
+        self.cli("casos-aprovar", candidate, code=1)
+        self.save(self.entry("misturado"), self.entry("livre", scope=["Org", "Geral"]), folder=self.other, code=1)
+        (self.home / "base-so-neste-pc").rename(self.home / "sumiu")
+        self.record("depois", code=1)
+        self.record("outro", "Geral", code=1)
+        (self.home / "sumiu").rename(self.home / "base-so-neste-pc")
+        self.assertEqual(self.record("depois")["status"], "memory_updated")
+        self.assertNotIn("depois", self.sent(path))
+
     def test_undo_needs_confirmation_and_keeps_what_was_private(self):
         self.mark()
         self.record("guardado")
