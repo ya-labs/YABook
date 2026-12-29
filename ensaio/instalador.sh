@@ -23,6 +23,8 @@ chega a; systemctl --user start $T.service; diz $? "rodada do agendador"
 tem memoria a; diz $? "memória chegou sozinha"; tem tasks a; diz $? "Tasks chegou sozinho"; ! tem docs a; diz $? "Docs não foi tocado pela automática"
 pgrep -af 'yabook_pcs|yabook_auto|iniciar.py'; diz $((! $?)) "nada ficou na memória"
 [ ! -e "$R/avisos.txt" ]; diz $? "sem erro, sem aviso"
+(cd "$GITHUB_WORKSPACE"; git fetch -q --depth 1 origin 9d1daef3e053497c29f2a55ca9e32d0382f8a4fa; mkdir "$R/antiga"; git archive FETCH_HEAD plugins/yabook | tar -x -C "$R/antiga")
+python3 "$R/antiga/plugins/yabook/skills/yabook/scripts/yabook_pcs.py" --config "$C" rodar | tee "$R/velha.txt"; grep -q "Desligado neste PC" "$R/velha.txt"; diz $? "voltando à 0.82.7, a automática para e não envia nada"
 git -C "$R/casa/tasks" remote set-url origin "$R/errado.git"; systemctl --user start $T.service; systemctl --user start $T.service; cat "$R/avisos.txt"
 [ "$(grep -c 'YABook não sincronizou' "$R/avisos.txt")" = 1 ]; diz $? "erro avisado uma vez só"
 git -C "$R/casa/tasks" remote set-url origin "$R/remoto/tasks.git"
