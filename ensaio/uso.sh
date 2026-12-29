@@ -2,7 +2,7 @@
 set -u
 R=$RUNNER_TEMP; export HOME=$R/pessoa; unset YABOOK_CONFIG; export DISPLAY=:8; Xvfb :8 -screen 0 900x700x24 & sleep 2
 L=$HOME/.local/share/yabook/claude-marketplace/plugins; mkdir -p "$L" "$HOME/.config/yabook"
-/usr/bin/python3 "$GITHUB_WORKSPACE/.github/scripts/publicar_plugin.py" --montar "$R/pacote" --versao 0.83.0 && cp -r "$R/pacote/plugins/yabook" "$L/yabook"
+(cd "$GITHUB_WORKSPACE"; git fetch -q --depth 1 origin 9f4ead97b8f73cfea485654737664cea5c9421f2; mkdir "$R/pacote"; git archive FETCH_HEAD plugins | tar -x -C "$R/pacote"); cp -r "$R/pacote/plugins/yabook" "$L/yabook"; grep version "$L/yabook/.claude-plugin/plugin.json"
 cp "$R/cfg/config.json" "$HOME/.config/yabook/config.json"; md5sum "$HOME/.config/yabook/config.json"
 (cd "$R/outro/memoria" && git pull -q --rebase && echo oi >> novo.md && git add -A && git commit -qm n && git push -q)
 C="python3 $L/yabook/skills/yabook/scripts/yabook_launcher.py janela"; echo "comando: $C"
