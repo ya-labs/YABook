@@ -289,6 +289,8 @@ class WindowTest(Base):
         window.items = [dict(id="tasks", nome="Tasks", estado="espera", texto=reason)]
         window.show()
         self.assertIn(reason, " ".join(self.texts(window.canvas)))
+        for item in (dict(resumo="em uso", texto=""), dict(texto="")):  # sem texto, a linha não encolhe
+            self.assertEqual(window.plan([dict(id="tasks", nome="Tasks", estado="espera", **item)], 6)[0][1], 68)
 
     def test_list_keeps_its_place_and_shows_the_bar_at_once(self):
         window = self.open()

@@ -370,8 +370,8 @@ class Window:
                 lines = self.few(item["texto"], 440, limit)
                 found.append((lines, ROW + 8 + 20 * len(lines)))
             else:
-                text = "Sincronizando…" if item["id"] in self.busy else item["texto"] if item["estado"] == "espera" else item.get("resumo") or item["texto"]
-                lines = self.few(text, 432 - self.right(item)[1], limit)
+                text = "Sincronizando…" if item["id"] in self.busy else item["texto"] if item["texto"] and item["estado"] == "espera" else item.get("resumo") or item["texto"]
+                lines = self.few(text, 432 - self.right(item)[1], limit) or [""]
                 found.append((lines, ROW + 20 * (len(lines) - 1)))
         return found
 
