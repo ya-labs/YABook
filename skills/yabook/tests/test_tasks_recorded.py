@@ -309,7 +309,8 @@ class RecordedTest(unittest.TestCase):
 
         token = srv.RequestHandlerClass.token
         self.assertEqual(get("errado")[0], 403)
-        self.assertEqual(get(token), (200, dict(chave=key, texto=whole.strip())))
+        since = next(item for item in decisions.overview(self.store, self.cfg)["decisoes"] if item["chave"] == key)["espera_desde"]
+        self.assertEqual(get(token), (200, dict(chave=key, texto=whole.strip(), espera_desde=since)))
         self.assertEqual(get(token, "0" * 16)[0], 404)
         self.store.terms = ["Detalhe"]
         self.assertEqual(get(token)[0], 404)
