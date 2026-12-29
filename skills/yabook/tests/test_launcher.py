@@ -290,7 +290,9 @@ class WindowTest(Base):
     def test_list_keeps_its_place_and_shows_the_bar_at_once(self):
         window = self.open()
         self.news(window, [("0.%d.0" % number, ["Mudança"]) for number in range(30, 0, -1)])
+        window.glide(unittest.mock.Mock(delta=(-600 & 0xFFFF)))  # deslizar fora da lista não a faz saltar depois
         window.go("mudancas")
+        self.assertEqual((window.drift, window.list.yview()[0]), (0, 0))
         _, top, _, bottom = window.list.coords("barra")
         self.assertGreater(bottom - top, 10)
         for _ in range(5):

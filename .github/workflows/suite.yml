@@ -69,7 +69,7 @@ jobs:
         working-directory: skills/yabook/tests
         run: python -m unittest discover -s .
 
-      # Sem tela, a suíte acima pula os testes da janela; aqui eles são obrigatórios.
+      # A suíte acima pula os testes da janela, para não abrir nada no PC de quem a roda; aqui eles são obrigatórios.
       - name: Janela do YABook
         if: ${{ !cancelled() && steps.novo.outputs.testar != 'false' }}
         working-directory: skills/yabook/tests

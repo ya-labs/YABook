@@ -302,10 +302,12 @@ class Window:
 
     def glide(self, event):
         """Touchpad no Tk 9: o deslocamento vertical, em pontos, vem nos 16 bits de baixo."""
+        if not self.list:
+            return
         down = event.delta & 0xFFFF
         self.drift += down - 0x10000 if down & 0x8000 else down
         steps = int(self.drift / self.px(22))
-        if self.list and steps:
+        if steps:
             self.drift -= steps * self.px(22)
             self.list.yview_scroll(-steps, "units")
             self.bar()
@@ -313,7 +315,7 @@ class Window:
     # Telas -------------------------------------------------------------------
     def go(self, screen):
         if screen != self.screen:
-            self.screen, self.focus, self.chosen = screen, None, None
+            self.screen, self.focus, self.chosen, self.drift = screen, None, None, 0
             self.show()
 
     def show(self):
