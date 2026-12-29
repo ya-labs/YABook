@@ -213,7 +213,7 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".filtro-ativo-remover")
         self.esperar_titulos(todos)
         self.web.clicar("#abrir-planos")
-        self.web.clicar(".frente-nome", "Loja")
+        self.web.clicar("#painel .frente-nome", "Loja")
         self.esperar_titulos(["Corrigir o caixa", "Trocar a vitrine", "Revisar o cadastro"])
 
     def test_filtro_salvo_volta_com_um_clique_e_depois_de_recarregar(self):
@@ -261,6 +261,12 @@ class TelasTest(unittest.TestCase):
             render(); })()""" % self.base.id["caixa"])
         self.web.ver("Tasks", ".card-frente")
 
+    def esperar_quadro_parado(self):
+        self.web.js("""new Promise((pronto) => { let timer; const alvo = document.getElementById('conteudo');
+            const observador = new MutationObserver(() => arma());
+            const arma = () => { clearTimeout(timer); timer = setTimeout(() => { observador.disconnect(); pronto(true); }, 1500); };
+            observador.observe(alvo, { childList: true, subtree: true }); arma(); })""")
+
     def test_card_mostra_dono_plano_e_issue_e_o_teclado_chega_neles(self):
         self.dar_dono_e_issue()
         card = ".card[data-id=%s]" % self.base.id["caixa"]
@@ -271,6 +277,7 @@ class TelasTest(unittest.TestCase):
         self.web.tecla("Enter")
         self.web.ver("Tasks", "#filtros-ativos")
         self.assertTrue(self.web.js(FECHADO), "o plano filtra sem abrir o card")
+        self.esperar_quadro_parado()  # uma releitura por trás redesenha o Quadro e fecharia o menu
         self.web.js("document.querySelector('%s .card-issue-linha').focus()" % card)
         self.web.tecla("F10", shift=True)
         self.web.ver("Filtrar este repositório", "#menu-codigo-tarefa")
