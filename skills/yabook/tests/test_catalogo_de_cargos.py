@@ -46,12 +46,25 @@ class CatalogoTest(unittest.TestCase):
         paused = found["Cliente YABook"]
         self.assertEqual((paused["estado"], paused["disponivel"]), ("pausado", False))
 
-    def test_planned_becomes_active_when_the_file_exists(self):
-        planned = self.by_name()["Desenhista de telas"]
-        self.assertEqual((planned["estado"], planned["disponivel"], planned["ajudante"]), ("previsto", False, True))
+    def test_designer_is_one_role_and_the_file_only_marks_the_helper(self):
+        found = self.by_name()
+        self.assertNotIn("Desenhista de telas", found)
+        designer = found["Desenhista"]
+        self.assertEqual((designer["icone"], designer["chat"], designer["categoria"], designer["estado"], designer["ajudante"]),
+                         ("\U0001F3A8", True, "fixo", "ativo", False))
         self.helper("desenhista-de-telas", "Desenha uma tela.", "Corpo.")
         found = role_sheet.catalogo(agents_dir=self.agents)
-        same = [item for item in found if item["cargo"] == "Desenhista de telas"]
+        same = [item for item in found if item["cargo"].startswith("Desenhista")]
+        self.assertEqual([item["cargo"] for item in same], ["Desenhista"])
+        self.assertEqual((same[0]["ajudante"], same[0]["chat"], same[0]["estado"]), (True, True, "ativo"))
+        self.assertEqual(same[0]["texto"], role_sheet.render(dict(papel="desenhista"))[0])
+
+    def test_planned_becomes_active_when_the_file_exists(self):
+        planned = ("assistente", "Assistente", "\U0001F916", "Ajuda.", "Ganho.")
+        with patch.object(role_sheet, "PLANNED", (planned,)):
+            self.assertEqual(self.by_name()["Assistente"]["estado"], "previsto")
+            self.helper("assistente", "Ajuda.", "Corpo.")
+            same = [item for item in role_sheet.catalogo(agents_dir=self.agents) if item["cargo"] == "Assistente"]
         self.assertEqual(len(same), 1)
         self.assertEqual((same[0]["estado"], same[0]["disponivel"], same[0]["texto"]), ("ativo", True, "Corpo."))
 

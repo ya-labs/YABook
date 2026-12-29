@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import CHATS, Exemplo, dia
 from tasks_runtime import routines
 from navegador import Navegador, encontrar
+from test_paineis import AGENTES
 
 ABERTO = "!document.getElementById('painel').hidden && !document.querySelector('#painel.fechando')"
 FECHADO = "document.getElementById('painel').hidden"
@@ -846,6 +847,20 @@ class TelasTest(unittest.TestCase):
         self.assertEqual(self.web.js("[icone.isConnected, document.activeElement.innerText.includes('Loja')]"), [True, True])
         self.web.clicar(".agt-quatro button", "Curso")
         self.web.ver("Fazendo agora", "#painel")
+
+    def test_agentes_cabe_na_janela_e_abrir_o_chat_usa_o_botao_do_tema(self):
+        self.web.js("location.hash = 'agentes'")
+        self.web.esperar("document.querySelector('.agt-tela')", "a tela Agentes")
+        self.web.js(AGENTES + "; app.equipe.uso.contas.forEach((conta) => { conta.leitura.lido = new Date(Date.now() - 9e6).toISOString(); }); render()")
+        self.web.ver("86% usado", ".agt-usos")
+        for largura, altura in ((1366, 630), (1440, 900), (1600, 900)):
+            self.web.tamanho(largura, altura)
+            sobra = self.web.js("(() => { const tela = document.getElementById('conteudo'), direita = tela.getBoundingClientRect().left + tela.clientWidth;"
+                                " return [tela.scrollWidth - tela.clientWidth, [...document.querySelectorAll('.agt-uso')].filter((conta) => conta.getBoundingClientRect().right > direita).length]; })()")
+            self.assertEqual(sobra, [0, 0], largura)
+        cores = """((no) => { const prova = document.createElement('i'); prova.style.cssText = 'background: var(--tema-plano-acao); color: var(--tema-plano-acao-texto)'; no.after(prova);
+          const [a, b] = [no, prova].map((item) => [getComputedStyle(item).backgroundColor, getComputedStyle(item).color].join()); prova.remove(); return [no.innerText.startsWith('Abrir o chat'), a === b]; })(document.querySelector('%s'))"""
+        self.assertEqual(self.web.js(cores % ".agt-ficha .botao.primario"), [True, True])
 
     def test_agentes_abre_a_equipe_a_fila_e_o_card_e_continua_aberto_na_releitura(self):
         self.web.js("""(() => {

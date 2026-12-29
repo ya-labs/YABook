@@ -171,7 +171,7 @@ def parts(config):
         if key in active:
             item = dict(_part(key, active[key], (state.get("partes") or {}).get(key), state, key in alone, now), pasta=str(active[key]), roda=True, sozinha=key in alone)
         else:
-            item = dict(estado="desligada", texto="Não sincroniza neste PC" if key in known else "Não configurad%s neste PC" % ("a" if key == "memoria" else "o"))
+            item = dict(estado="desligada", fora=key in known, texto="Fora da sincronização desta janela" if key in known else "Não configurad%s neste PC" % ("a" if key == "memoria" else "o"))
         found.append(dict(id=key, nome=name, **item))
     return found
 
@@ -220,6 +220,11 @@ def sync(config, chosen=()):
 def switch(config, wanted):
     """Liga ou desliga a rodada automática, a pedido da pessoa."""
     return _program("yabook_automatic.py", config, "ligar" if wanted else "desligar").strip()
+
+
+def choose(config, part, wanted):
+    """Põe ou tira uma parte da sincronização da janela, a pedido da pessoa."""
+    return _program("yabook_automatic.py", config, "ligar" if wanted else "desligar", "--parte", part).strip()
 
 
 def situation(config):
