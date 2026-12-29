@@ -607,6 +607,23 @@ class TaskStore:
     def render(self, data, body=""):
         return fmt.join_frontmatter(data, body, ORDER)
 
+    def refuse_terms(self, data, text):
+        """Recusa o card que cita termo confidencial, no arquivo pronto (`text`) ou em algum campo."""
+        def values(value):
+            if isinstance(value, dict):
+                for item in value.values():
+                    yield from values(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from values(item)
+            elif isinstance(value, str):
+                yield value
+
+        hits = find_terms("\n".join((text, *values(data))), self.terms)
+        if hits:
+            raise ValueError("Texto com termo confidencial (%s); mova para o complemento confidencial"
+                             % ", ".join(hits))
+
     def save(self, data, body="", expected_revision=None, touch=True):
         """Grava a tarefa. Sem `expected_revision`, a tarefa precisa ser nova.
 
@@ -658,20 +675,7 @@ class TaskStore:
             validate_title(data, previous)
             self.validate(data)
             text = self.render(data, body)
-            def values(value):
-                if isinstance(value, dict):
-                    for item in value.values():
-                        yield from values(item)
-                elif isinstance(value, list):
-                    for item in value:
-                        yield from values(item)
-                elif isinstance(value, str):
-                    yield value
-
-            hits = find_terms("\n".join((text, body, *values(data))), self.terms)
-            if hits:
-                raise ValueError("Texto com termo confidencial (%s); mova para o complemento confidencial"
-                                 % ", ".join(hits))
+            self.refuse_terms(data, text)
             from .calibration import record_estimate
             record_estimate(self, data, previous, stamp)
             # A revisão devolvida é a do arquivo relido, que só tem \n.

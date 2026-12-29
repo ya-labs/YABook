@@ -18,11 +18,13 @@ RECONCILED = "Card criado na conciliação"  # quem rodava a conciliação não 
 
 
 def _names(store, items):
-    """{id, nome ou nome antigo: id}. O id vale antes. O da frente apagada leva à que hoje atende pelo último nome dela."""
+    """{id, nome ou nome antigo: id}, nesta ordem de preferência, como em `fronts._match`.
+    O id da frente apagada leva à que hoje atende pelo último nome dela."""
     found = {}
-    for item in items:
-        for name in fronts.names(item):
-            found.setdefault(name, item["id"])
+    for old in (False, True):  # o nome de hoje de uma vence o antigo de outra
+        for item in items:
+            for name in fronts.names(item)[1:] if old else fronts.names(item)[:1]:
+                found.setdefault(name, item["id"])
     found.update({item["id"]: item["id"] for item in items})
     gone = {}
     for path in sorted((Path(store.root) / fronts.DIRECTORY / fronts.DELETED).glob("*/*.json")):  # a cópia mais nova por último
@@ -145,8 +147,11 @@ def fill(store, apply=False):
                 task = store.get(identifier)
                 if not task["data"].get(FIELD):
                     # Sem o `save`, que recalcula estimativa e datas de espera: aqui só entra a dona.
-                    atomic_write(store.path(identifier), store.render(dict(task["data"], **{FIELD: front}), task["body"]))
+                    data = dict(task["data"], **{FIELD: front})
+                    text = store.render(data, task["body"])
+                    store.refuse_terms(data, text)
+                    atomic_write(store.path(identifier), text)
                     saved += 1
-        except (KeyError, ValueError):  # card removido ou ilegível
+        except (KeyError, ValueError):  # card removido, ilegível ou com termo restrito
             failed.append(identifier)
     return dict(result, gravados=saved, recusados=failed)

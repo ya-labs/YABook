@@ -5,9 +5,7 @@ import json
 import os
 import sys
 import tempfile
-import threading
 import unittest
-import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,7 +14,7 @@ import yabook_tasks as cli
 from tasks_runtime import agents, front_owner, fronts, issueflow, sync_data, team
 from tasks_runtime.batch import Capture
 from tasks_runtime.commands import Tasks
-from tasks_runtime.server import Board, make_server
+from tasks_runtime.server import Board
 from tasks_runtime.store import TaskStore, scaffold
 
 
@@ -181,6 +179,22 @@ class FrenteDonaTest(unittest.TestCase):
         fronts.define(self.store, "+Comercial")
         self.assertEqual(self.dono_na_tela(card), "comercial")
 
+    def test_nome_atual_vale_antes_do_antigo_de_outra(self):
+        """O renomear recusa esse par; ele chega pela sincronização, com um nome dado em cada PC."""
+        antiga = dict(id="balcao", nome="+Balcão", nomes_antigos=["+Caixa"], cards=[])
+        atual = dict(id="loja", nome="+Caixa", nomes_antigos=[], cards=[])
+        for items in ([antiga, atual], [atual, antiga]):
+            self.assertEqual(front_owner._names(self.store, items)["caixa"], "loja")
+
+    def test_copia_de_frente_apagada_com_formato_estranho_e_ignorada(self):
+        card = self.criar("Card de Vendas", "c-dono")
+        folder = self.root / fronts.DIRECTORY / fronts.DELETED / "antiga"
+        folder.mkdir(parents=True)
+        for number, front in enumerate((["x"], "x", 7, dict(nome=["x"]), dict(nome="+X", nomes_antigos=7))):
+            with self.subTest(frente=front):
+                (folder / ("%d.json" % number)).write_text(json.dumps(dict(frente=front)), encoding="utf-8")
+                self.assertEqual(self.dono_na_tela(card), "vendas")
+
     # Estado do quadro -----------------------------------------------------------
     def test_estado_traz_todas_as_frentes(self):
         card = self.antigo("Card do plano")
@@ -207,21 +221,6 @@ class FrenteDonaTest(unittest.TestCase):
                     self.assertEqual(self.dono_na_tela(card, maquina="casa"), "vendas")
                     self.tasks.forget(card)
                     self.assertIsNone(self.dono_na_tela(card, maquina="casa"))
-
-    def test_termo_novo_vale_no_estado_sem_abrir_outra_tela(self):
-        termos = self.home / "termos.txt"
-        termos.write_text("Outro\n", encoding="utf-8")
-        card = self.criar("Card do Projeto Lua", "c-dono")
-        server = make_server(self.store, dict(self.cfg, terms=str(termos)), 0)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
-
-        def dono():
-            with urllib.request.urlopen("http://127.0.0.1:%d/api/estado" % server.server_address[1]) as resposta:
-                return next(item for item in json.load(resposta)["tarefas"] if item["id"] == card).get("dono")
-        self.assertEqual(dono(), "vendas")
-        termos.write_text("Outro\nLua\n", encoding="utf-8")
-        self.assertIsNone(dono())
 
     def test_card_com_confidencial_bloqueado_nao_diz_a_dona(self):
         card = self.criar("Card com referência", "c-dono", refs=["confidencial:nota"])
@@ -275,6 +274,13 @@ class FrenteDonaTest(unittest.TestCase):
         self.assertEqual([self.gravada(card) for card in (plano, conversa, nada, achado, ja)],
                          ["estoque", "vendas", None, None, "vendas"])
         self.assertEqual(self.rodar("--apply")[0]["gravados"], 0)
+
+    def test_apply_recusa_e_lista_o_card_com_termo_restrito(self):
+        bom, citado = self.antigo("Card do chat", "c-dono"), self.antigo("Card do Projeto Lua", "c-dono")
+        antes = self.store.path(citado).read_bytes()
+        feito = front_owner.fill(TaskStore(self.root, terms=["Lua"]), apply=True)
+        self.assertEqual((feito["gravados"], feito["recusados"]), (1, [citado]))
+        self.assertEqual((self.gravada(bom), self.store.path(citado).read_bytes()), ("vendas", antes))
 
     def test_gravar_a_dona_nao_mexe_na_data_do_card(self):
         card = self.antigo("Card do chat", "c-dono")

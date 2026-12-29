@@ -620,7 +620,6 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(HTTPStatus.NOT_FOUND, "Parte Docs não instalada")
                 return self._send(HTTPStatus.OK, docs_screen.answer(self.board.store, self.board.cfg, url.path, query))
             if url.path == "/api/estado":
-                self.board.fresh_terms()
                 return self._send(HTTPStatus.OK, self.board.shared(
                     "estado", self.board.state, lambda: self.board.marked(STATE_SOURCES, self.board.outside_state())))
             if url.path == "/api/materiais":
