@@ -12,7 +12,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "scripts"), str(Path(_
 from tasks_runtime import agents, fronts, participations, role_sheet, server, team, team_screen
 from tasks_runtime.store import TaskStore, scaffold
 
-LOCAL = "- **Entra quando:** falta alguém.\n\n## Decisão guardada\n\nSegredo da horta."
+LOCAL = "- **Entra quando:** falta alguém.\n\n### Decisão guardada\n\nSegredo da horta."
 
 
 def role(name, category="fixo", text="", why=None, state="ativo"):
@@ -74,9 +74,43 @@ class EquipeTest(unittest.TestCase):
         self.assertEqual(uses(), [None, 0, 2])
 
     def test_a_company_term_hides_only_the_text_that_has_it(self):
-        self.catalog(role("Revisor", "descartável", "Leia tudo.", LOCAL + "\n\n## Outra\n\nSem nada."))
+        self.catalog(role("Revisor", "descartável", "Leia tudo.", LOCAL + "\n\n### Outra\n\nSem nada."))
         self.store.terms = ["segredo"]
         self.assertEqual([part["titulo"] for part in self.read()["cargos"][0]["porque"]], ["Ficha do cargo", "Outra"])
+
+    def test_the_real_file_format_gives_one_part_for_each_subheading(self):
+        why = self.home / "cargos-porque.md"
+        why.write_text("# Cargos\n\n## Crítico\n\n- **Entra quando:** há plano.\n\n### Por que existe\n\nA horta secou.\n\n#### Detalhe\n\nDuas vezes.\n\n"
+                       "### Como foi testado\n\nNa horta.\n\n## Coordenador\n\nUma frase só.\n", encoding="utf-8")
+        with patch.object(role_sheet, "why_path", lambda: why):
+            found = {item["nome"]: item["porque"] for item in self.read()["cargos"]}
+        self.assertEqual([part["titulo"] for part in found["Crítico"]], ["Ficha do cargo", "Por que existe", "Como foi testado"])
+        self.assertIn("#### Detalhe\n\nDuas vezes.", found["Crítico"][1]["texto"])
+        self.assertEqual(found["Coordenador"], [dict(titulo="Ficha do cargo", texto="Uma frase só.")])
+        self.assertEqual([name for name, parts in found.items() if parts], ["Coordenador", "Crítico"])
+
+    def test_the_hidden_documents_terms_also_hide_the_local_part(self):
+        self.catalog(role("Revisor", "descartável", "Leia a horta.", LOCAL + "\n\n### Plano da Horta\n\nSem nada.\n\n### Outra\n\nSem nada."))
+        self.cfg["documentos_ocultos"] = ["HORTA"]
+        read = lambda: self.read()["cargos"][0]
+        self.assertEqual([part["titulo"] for part in read()["porque"]], ["Ficha do cargo", "Outra"])
+        self.assertEqual(read()["texto"], "Leia a horta.")  # o texto que vem no pacote não é deste PC
+        with patch.dict(sys.modules, {"tasks_runtime.docs_screen": None}):  # plugins separados, sem a parte Docs
+            self.assertEqual(read()["porque"], [])
+            self.cfg["documentos_ocultos"] = []
+            self.assertEqual(len(read()["porque"]), 4)
+
+    def test_a_merged_agent_is_out_and_a_company_front_has_no_name(self):
+        self.catalog(role("Desenvolvedor"))
+        fronts.define(self.store, "+Horta")
+        people = [agents.create(self.store, "claude", "casa", "c-%d" % number, None) for number in range(2)]
+        for person in people:
+            team.give(self.store, person, "desenvolvedor", "coordenador", title="Conversa", front_name="+Horta")
+        self.assertEqual(sorted(self.read()["pessoas"]), ["$1@casa", "$2@casa"])
+        agents.merge(self.store, 2, 1)
+        self.assertEqual(self.read()["pessoas"], {"$1@casa": dict(cargo="Desenvolvedor", frente="+Horta")})
+        self.store.terms = ["horta"]
+        self.assertEqual(self.read()["pessoas"], {"$1@casa": dict(cargo="Desenvolvedor", frente=None)})
 
     def test_a_broken_catalog_does_not_break_the_answer(self):
         self.catalog(dict(sem="nome"))

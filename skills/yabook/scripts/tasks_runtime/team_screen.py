@@ -71,17 +71,29 @@ def labels(text):
 
 
 def sections(text):
-    """[{titulo, texto}]: uma parte por título `##`; o que vem antes do primeiro é a ficha do cargo."""
-    parts = [["Ficha do cargo", []]]
-    for line, inside in _lines(text):
-        if not inside and (heading := re.match(r"##\s+(.+?)\s*$", line)):
+    """[{titulo, texto}]: uma parte por título do nível mais alto; o que vem antes do primeiro é a ficha do cargo.
+
+    No arquivo local, `##` é o nome do cargo e as partes dele são `###`; um título mais fundo fica dentro da parte."""
+    parts, found = [["Ficha do cargo", []]], list(_lines(text))
+    level = min((len(mark.group()) for line, inside in found if not inside and (mark := re.match(r"##+(?=\s+\S)", line))), default=2)
+    for line, inside in found:
+        if not inside and (heading := re.match(r"#{%d}\s+(.+?)\s*$" % level, line)):
             parts.append([re.sub(r"[*`]", "", heading.group(1)), []])
         elif inside or not re.match(r"#\s", line):  # o título do documento repete o nome do cargo
             parts[-1][1].append(line)
     return [dict(titulo=title, texto="\n".join(lines).strip()) for title, lines in parts if "\n".join(lines).strip()]
 
 
-def _role(item, uses, clean):
+def _hidden(cfg):
+    """A mesma conferência de `tasks.documentos_ocultos` da tela Documentos, para o texto que só existe neste PC."""
+    try:
+        from .docs_screen import Restricted
+    except ImportError:  # plugins separados, sem a parte Docs: com termos escolhidos e sem como conferir, nada aparece
+        return lambda *texts: bool(cfg.get("documentos_ocultos"))
+    return Restricted(cfg).match
+
+
+def _role(item, uses, clean, hidden):
     text = lambda field: clean(str(item.get(field) or ""))
     reading = text("texto")
     if summary := labels(reading):
@@ -89,7 +101,7 @@ def _role(item, uses, clean):
     name, fixed, state = str(item["cargo"]), slug(item.get("categoria")) == "fixo", item.get("estado")
     return dict(nome=name, frase=text("frase"), fixo=fixed, previsto=state == "previsto",
                 pausado=state == "pausado", ganho=text("ganho"), resumo=summary, texto=paragraphs(reading),
-                porque=[part for part in sections(str(item.get("porque") or "")) if clean(part["titulo"]) and clean(part["texto"])],
+                porque=[part for part in sections(str(item.get("porque") or "")) if clean(part["titulo"]) and clean(part["texto"]) and not hidden(part["titulo"], part["texto"])],
                 usos=None if fixed or uses is None else uses.get(slug(name), 0))
 
 
@@ -107,13 +119,14 @@ def reading(store, cfg):
         found, state = catalog(), "lido"
         uses = participations.uses(store, cfg.get("machine"))
         uses = uses and {slug(name): number for name, number in uses.items()}
-        roles = [_role(item, uses, clean) for item in found or ()]
+        hidden = _hidden(cfg)
+        roles = [_role(item, uses, clean, hidden) for item in found or ()]
         state = "ausente" if found is None else state
     except Exception as error:  # o catálogo lê arquivos da pessoa: uma falha nele não esconde a equipe
         print("tela Equipe, cargos: %s" % type(error).__name__, flush=True)
         roles, state = [], "falhou"
     names = {slug(role["nome"]): role["nome"] for role in roles}
-    front_names, people = {item["id"]: item["nome"] for item in fronts.listing(store)}, {}
+    front_names, people = {item["id"]: clean(item["nome"]) or None for item in fronts.listing(store)}, {}
     for data in agents.all_agents(store):
         role = data.get("equipe") or {}
         if role.get("cargo") in team.ROLES and data.get("estado") != "mesclado":

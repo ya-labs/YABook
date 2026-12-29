@@ -5,8 +5,9 @@
 
 (() => {
   const RELER = 15000;  // leitura mais nova que isto serve de novo
+  const RELOGIO = 45000;  // sem aviso nenhum, relê neste passo, como a tela Agentes
   const COORDENADOR = "Coordenador", ORQUESTRADOR = "Orquestrador", DESENVOLVEDOR = "Desenvolvedor";
-  const ui = { no: null, time: null, papeis: null, lendo: null, em: 0, falhou: false, aberto: null, origem: "", rolagem: 0, tudo: false, apontado: null };
+  const ui = { no: null, time: null, papeis: null, lendo: null, denovo: false, relogio: 0, em: 0, falhou: false, aberto: null, origem: "", rolagem: 0, tudo: false, apontado: null };
 
   // Desenhos dos cargos, em 24 por 24, pela primeira palavra do nome.
   const DESENHOS = {
@@ -55,8 +56,16 @@
       if (papeis.status === "fulfilled") ui.papeis = papeis.value;
       Object.assign(ui, { lendo: null, em: Date.now(), falhou: time.status === "rejected" || papeis.status === "rejected" });
       retryLater("equipe", !ui.falhou && time.value.atualizando, () => { if (naTela()) ler(); });
-      if (naTela()) desenhar();
+      if (!naTela()) return;
+      marcar(ui.denovo && !ui.falhou ? RELER : RELOGIO);
+      ui.denovo = false;
+      desenhar();
     });
+  }
+  // Um relógio só. Fora da tela ele não se rearma; com a aba escondida nada é pedido, e a volta para a aba relê.
+  function marcar(espera) {
+    clearTimeout(ui.relogio);
+    ui.relogio = setTimeout(() => { if (naTela() && !document.hidden) ler(); }, espera);
   }
   const naTela = () => currentView() === "equipe";
   const temEquipe = () => Boolean(ui.time && ui.papeis);
@@ -170,7 +179,7 @@
   }
   function parte({ titulo, texto: fonte }) {
     const dentro = h("div", { class: "eq-dentro" }, texto(fonte)), previa = [...dentro.children].map((no) => no.textContent).join(" ").replace(/\s+/g, " ").trim().slice(0, 150);
-    return h("details", { "data-chave": titulo, open: ui.tudo }, h("summary", {}, svg('<path d="M9 6l6 6-6 6"/>', "eq-seta"), h("span", {}, h("b", {}, titulo), h("small", {}, previa))), dentro);
+    return h("details", { "data-chave": titulo }, h("summary", {}, svg('<path d="M9 6l6 6-6 6"/>', "eq-seta"), h("span", {}, h("b", {}, titulo), h("small", {}, previa))), dentro);
   }
   function corpo(item) {
     if (item.previsto) return rotulos([["O que faz", item.frase], ["O que você ganha", item.ganho]].filter(([, valor]) => valor));
@@ -199,7 +208,15 @@
     const [conteudo, lado] = ui.no.children;
     patchChildren(conteudo, h("div", {}, ui.aberto ? documento(equipe, cargo(ui.aberto)) : principal(equipe)));
     patchChildren(lado, h("div", {}, coluna(equipe)));
+    conferirTudo();
     acender();
+  }
+
+  // Quem abre e fecha as partes é a pessoa: uma leitura nova não mexe nelas, só o botão acompanha.
+  function conferirTudo() {
+    const partes = [...ui.no.querySelectorAll(".eq-texto details")], botao = ui.no.querySelector(".eq-tudo");
+    ui.tudo = partes.length > 0 && partes.every((no) => no.open);
+    if (botao) fill(botao, ui.tudo ? "Fechar tudo" : "Abrir tudo");
   }
 
   // Com o mouse ou o foco do teclado num cargo, quem o ocupa acende e o resto apaga; se ninguém na tela o ocupa, nada apaga.
@@ -231,9 +248,9 @@
     if (acao === "volta") return fechar();
     if (acao === "tentar") return tentar();
     if (acao === "tudo") {
-      ui.tudo = !ui.tudo;
-      for (const no of ui.no.querySelectorAll("details")) no.open = ui.tudo;
-      return fill(event.target.closest("button"), ui.tudo ? "Fechar tudo" : "Abrir tudo");
+      const abertas = !ui.tudo;
+      for (const no of ui.no.querySelectorAll(".eq-texto details")) no.open = abertas;
+      return conferirTudo();
     }
     const alvo = event.target.closest("[data-origem]");
     if (alvo) return alvo.dataset.cargo === ui.aberto ? fechar() : abrir(alvo.dataset.cargo, alvo.dataset.origem);
@@ -242,6 +259,8 @@
   function criar() {
     ui.no = h("div", { class: "eq" }, h("section", { class: "eq-principal", "aria-label": "Equipe" }), h("aside", { class: "eq-cargos", "aria-label": "Cargos do YABook" }));
     ui.no.addEventListener("click", clicar);
+    ui.no.addEventListener("toggle", conferirTudo, true);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && naTela()) ler(); });
     const alvo = (event) => event.target.closest?.("[data-cargo]");
     ui.no.addEventListener("mouseover", (event) => { if (alvo(event)?.dataset.cargo !== ui.apontado) acender(alvo(event)?.dataset.cargo || null); });
     ui.no.addEventListener("mouseleave", () => acender(null));
@@ -258,7 +277,11 @@
   function render() {
     if (!ui.no) criar();
     if (!ui.no.isConnected) Object.assign(ui, { aberto: null, apontado: null });  // vir de outra tela é entrada nova
-    if (Date.now() - ui.em > RELER || !ui.no.isConnected) ler();
+    // O aviso que chega durante uma leitura, ou logo depois dela, não se perde: vira uma leitura nova assim que puder.
+    const passou = Date.now() - ui.em;
+    if (ui.lendo) ui.denovo = true;
+    else if (passou > RELER || !ui.no.isConnected) ler();
+    else marcar(RELER - passou);
     desenhar();
     return ui.no;
   }

@@ -19,8 +19,8 @@ from navegador import Navegador, encontrar
 from tasks_runtime import agents, agents_screen, decisions, fronts, participations, role_sheet, team
 
 PASSOS = "\n".join("Passo %d: escreva o que mudou na peça e onde guardou." % n for n in range(1, 16))
-PORQUE = ("# Jardineiro\n\n- **Entra quando:** há planta nova.\n- **Não faz:** poda grande.\n\n## Por que existe\n\nA horta secou duas vezes.\n\n"
-          "## Como foi testado\n\n| Canteiro | Resultado |\n|---|---|\n| Norte | brotou |\n\n```markdown\n## Isto é exemplo\n```\n")
+PORQUE = ("# Jardineiro\n\n- **Entra quando:** há planta nova.\n- **Não faz:** poda grande.\n\n### Por que existe\n\nA horta secou duas vezes.\n\n"
+          "### Como foi testado\n\n| Canteiro | Resultado |\n|---|---|\n| Norte | brotou |\n\n```markdown\n## Isto é exemplo\n```\n")
 
 
 def cargo(nome, categoria, frase, texto="", porque=None, estado="ativo", ganho="Menos trabalho repetido."):
@@ -34,7 +34,7 @@ CATALOGO = [
     cargo("Coordenador", "fixo", "Planeja a frente e aprova o trabalho dela.", "- Faz: planeja a frente.\n- Não faz: editar código.", "Uma frase só."),
     cargo("Desenvolvedor", "fixo", "Faz a tarefa inteira, com testes.", "- Faz: a tarefa inteira.\n- Ao terminar: avisa o coordenador."),
     cargo("Desenhista de telas", "fixo", "Desenha as telas novas e as refeitas.", "Veja a tela pronta.\n" + PASSOS, PORQUE),
-    cargo("Cliente YABook", "fixo", "Usa o YABook num projeto e aponta o que incomoda.", "", "## A ideia\n\nUsar de verdade.", "pausado"),
+    cargo("Cliente YABook", "fixo", "Usa o YABook num projeto e aponta o que incomoda.", "", "### A ideia\n\nUsar de verdade.", "pausado"),
     cargo("Revisor", "descartável", "Revisa sem saber quem fez.", "Leia a mudança inteira.\nDiga se dá para juntar."),
     cargo("Pesquisador", "descartável", "Acha um fato que se encontra lendo.", "Só leitura."),
     cargo("Analista de gravações", "descartável", "Tira um número das gravações.", "Só números."),
@@ -303,8 +303,12 @@ class TelaEquipeTest(unittest.TestCase):
         self.foto("1650-escuro-documento-aberto")
         self.web.js("document.getElementById('conteudo').scrollTop = 900")
         self.assertTrue(self.web.js("['.eq-volta', '.eq-cargos'].every((alvo) => { const caixa = document.querySelector(alvo).getBoundingClientRect(); return caixa.top >= 0 && caixa.bottom <= innerHeight; })"))
-        self.web.js("Equipe.render()")  # uma leitura nova não fecha o que a pessoa abriu
-        self.assertEqual(self.web.js("document.querySelectorAll('.eq-texto details[open]').length"), 3)
+        self.web.clicar(".eq-texto summary", "Por que existe")
+        self.web.esperar("document.querySelector('.eq-tudo').textContent === 'Abrir tudo'", "o botão acompanhar")
+        self.web.js("Equipe.render()")  # uma leitura nova não reabre nem fecha o que a pessoa escolheu
+        self.assertEqual(self.web.js(partes), [["Ficha do cargo", True], ["Por que existe", False], ["Como foi testado", True]])
+        self.web.clicar(".eq-tudo")
+        self.assertEqual(self.web.js("[document.querySelectorAll('.eq-texto details[open]').length, document.querySelector('.eq-tudo').textContent]"), [3, "Fechar tudo"])
 
     def test_o_que_o_chat_le_ja_sao_os_rotulos(self):
         self.abrir()
@@ -334,6 +338,32 @@ class TelaEquipeTest(unittest.TestCase):
         self.web.clicar(".eq-ca", "Revisor")
         self.assertIn("<img src=x", self.web.texto(".eq-texto"))
         self.assertIsNone(self.web.js("window.furou"))
+
+    # Leitura de novo
+    DEPRESSA = """(() => { const [espera, pedir] = [window.setTimeout, window.fetch]; window.pedidos = 0;
+      window.setTimeout = (faz, ms, ...resto) => espera(faz, ms / 20, ...resto);
+      window.fetch = (...pedido) => { if (String(pedido[0]).includes("/api/equipe")) window.pedidos += 1; return pedir(...pedido); }; })()"""
+
+    def test_cargo_dado_com_a_tela_aberta_aparece(self):
+        self.abrir()
+        self.web.js(self.DEPRESSA)
+        antigo = next(item for item in agents.all_agents(self.base.base) if not item.get("equipe") and not item.get("frente"))
+        team.give(self.base.base, antigo, "desenhista", "coordenador", title="Conversa", front_name="+Memória")
+        self.web.esperar("[...document.querySelectorAll('.eq-co')].find((no) => no.querySelector('.eq-nome').textContent === 'Memória').querySelectorAll('.eq-pe').length === 3", "o cargo novo chegar", 30)
+
+    def test_aviso_logo_depois_da_leitura_nao_se_perde_e_o_relogio_para_fora_da_tela(self):
+        self.abrir()
+        self.web.esperar("document.querySelectorAll('.eq-ca').length === 10", "a leitura terminar")
+        self.web.js(self.DEPRESSA)
+        self.web.js("Equipe.render()")
+        self.assertEqual(self.web.js("window.pedidos"), 0)  # leitura recente: espera a vez
+        self.web.esperar("window.pedidos >= 2", "o aviso e depois o relógio relerem", 30)
+        self.web.js("location.hash = 'quadro'")
+        self.web.ver("Trocar a vitrine")
+        self.web.js("new Promise((pronto) => setTimeout(pronto, 10000))")
+        antes = self.web.js("window.pedidos")
+        self.web.js("new Promise((pronto) => setTimeout(pronto, 60000))")  # três segundos, mais que uma volta do relógio
+        self.assertEqual(self.web.js("window.pedidos"), antes)
 
     # Estados
     def test_carregando(self):
