@@ -20,8 +20,9 @@ from pathlib import Path
 
 import yabook_docs
 from yabook_docs import FENCE, blank
-from . import card_docs, company, screen_cache, tree
+from . import card_docs, company, tree
 from .precommit_hook import find_terms
+from .store import _patient
 try:
     from . import fronts
 except ImportError:  # plugins separados: sem a parte de Agentes, as áreas saem sem cor
@@ -302,7 +303,7 @@ def _recall(store, root):
 def _forget(store, names="documentos.*"):
     for path in _kept(store).parent.glob(names):
         try:
-            screen_cache._insist(lambda: path.unlink(missing_ok=True))
+            _patient(lambda: path.unlink(missing_ok=True))
         except OSError as error:
             print("tela documentos: %s" % error, file=sys.stderr, flush=True)
 
@@ -332,7 +333,7 @@ def _keep(store, root, cfg, saved, index):
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_suffix(".%d.tmp" % os.getpid())
             temporary.write_text(text, encoding="utf-8", newline="")
-            screen_cache._insist(lambda: temporary.replace(path))
+            _patient(lambda: temporary.replace(path))
         saved["gravado"], saved["conferido"] = key, time.monotonic()
     except (OSError, ValueError):  # o anterior pode ter o que agora é escondido: sem conseguir trocar, sai
         _forget(store)
