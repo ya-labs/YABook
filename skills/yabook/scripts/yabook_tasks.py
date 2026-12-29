@@ -203,7 +203,8 @@ def build_parser():
     front = sub.add_parser("frente", help="Frentes de trabalho e o plano de cada uma, com os cards em ordem")
     front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "escrever", "incluir", "retirar",
                                        "sem-plano", "excluir", "restaurar", "fila", "pausar", "retomar", "caixa", "devolver", "rodar",
-                                       "planos", "plano-criar", "plano-mudar", "plano-descartar", "renomear", "quem", "fichas"])
+                                       "planos", "plano-criar", "plano-mudar", "plano-descartar", "renomear", "quem", "fichas", "donas"])
+    front.add_argument("--apply", action="store_true", help="donas: grava a frente dona nos cards antigos; sem ele, só conta")
     front.add_argument("--numero", type=int, help="plano-mudar, plano-descartar, incluir e retirar: número do plano; incluir e retirar sem ele usam o 1")
     front.add_argument("--titulo", help="plano-criar e plano-mudar: título do plano")
     front.add_argument("--descricao", help="plano-criar e plano-mudar: descrição do plano")
@@ -694,6 +695,16 @@ def front_command(args, store, cfg, tasks):
         raise ValueError("--%s não vale em frente %s" % (extra[0].replace("_", "-"), args.acao))
     if args.continuo and args.acao != "rodar":
         raise ValueError("--continuo vale só em frente rodar")
+    if args.apply and args.acao != "donas":
+        raise ValueError("--apply vale só em frente donas")
+    if args.acao == "donas":
+        if args.nome:
+            raise ValueError("frente donas vale para todas as frentes; tire o nome")
+        from tasks_runtime import front_owner
+        result = front_owner.fill(store, args.apply)
+        if result.get("gravados"):
+            tasks._event("frente_donas", gravados=result["gravados"])
+        return result
     if args.acao == "renomear" and not args.card:
         raise ValueError("Informe o nome atual e o novo: frente renomear +Antigo +Novo")
     if bool(args.card) != (args.acao in ("incluir", "retirar", "devolver", "renomear")) and args.acao != "quem":
@@ -1383,6 +1394,7 @@ def main(argv=None):
     links_write = links_write or (args.command == "documento" and args.acao in {"ligar", "desligar"})
     links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa", "planos",
                                                                                    "quem", "fichas"})
+    links_write = links_write and not (args.command == "frente" and args.acao == "donas" and not args.apply)
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "concluir", "retomar", "cargo"}
                                  or args.command == "agente" and args.acao == "unir" and not args.previa)
     links_write = links_write or (args.command == "lote" and result["gravadas"] > 0)  # uma sincronização por lote

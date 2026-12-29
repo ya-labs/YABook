@@ -23,7 +23,7 @@ PAPEIS = ("entrada", "pronto", "ativo", "validacao", "concluido", "arquivado")
 NIVEIS = ("epico", "historia", "tarefa")
 TIPOS_TRABALHO = ("ideia", "feature", "correcao", "estudo")  # `tipo` já diz se o card é issue, demanda ou tarefa
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
-ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
+ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "assuntos_secundarios", "frente_dona", "tipo_trabalho", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
          "cobertura_estimativa", "reestimativas", "rodada", "pessoal", "subetapas", "entrega", "conversas",
          "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_em", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "documentos_desligados", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
@@ -545,6 +545,8 @@ class TaskStore:
             raise ValueError("`prioridade` precisa ser inteiro de 1 (mais urgente) a 5")
         if "assunto" in data and (not isinstance(data["assunto"], str) or not _ID.fullmatch(data["assunto"])):
             raise ValueError("Assunto precisa ser o id de um assunto cadastrado")
+        if "frente_dona" in data and (not isinstance(data["frente_dona"], str) or not _ID.fullmatch(data["frente_dona"])):
+            raise ValueError("`frente_dona` precisa ser o id de uma frente")
         others = data.get("assuntos_secundarios", [])
         if not isinstance(others, list) or any(not isinstance(item, str) or not _ID.fullmatch(item) for item in others):
             raise ValueError("Assuntos secundários precisam ser uma lista de ids de assuntos cadastrados")
