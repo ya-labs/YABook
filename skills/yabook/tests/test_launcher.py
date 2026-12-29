@@ -292,6 +292,18 @@ class DataTest(Base):
         self.assertEqual(launcher.when((now - timedelta(days=1)).isoformat(), now), "ontem às 20h00")
         self.assertEqual(launcher.when((now - timedelta(days=9)).isoformat(), now), "em 19/12 às 20h00")
 
+    def test_update_gives_the_command_of_the_new_window_or_the_reason(self):
+        answer = lambda **report: patch.object(launcher, "_program", return_value=json.dumps(dict(components=dict(codex=dict(status="synchronized"), claude=report))))
+        with answer(status="updated", registration="updated") as program:
+            command = launcher.update(self.config)
+        program.assert_called_once_with("yabook_remote_update.py", None, "--apply")
+        self.assertEqual(command[-3:], ["--config", str(self.config), "janela"])
+        compile(command[2], "abrir", "exec")
+        for report, reason in ((dict(status="blocked", reason="alterado à mão"), "alterado à mão"), (dict(status="updated", registration="pending: falta o Claude"), "falta o Claude"),
+                               (dict(status="outro"), "não terminou")):
+            with answer(**report), self.assertRaisesRegex(ValueError, reason):
+                launcher.update(self.config)
+
     def test_headline_puts_what_needs_the_person_first(self):
         try:
             from yabook_janela import headline
@@ -485,6 +497,35 @@ class WindowTest(Base):
         window.go("inicio")
         self.assertEqual((window.at, self.labels(window)), (0, ["mudancas", "sincronizar"]))
 
+    def test_the_plugin_is_updated_from_the_list_of_changes(self):
+        self.write(tasks=dict(root=self.folder("tasks")))
+        window, opened = self.open(), []
+        self.news(window, [("0.2.0", ["Mudança"])])
+        window.go("mudancas")
+        self.assertEqual(self.labels(window), ["fechar", "atualizar", "sincronizar"])
+        with patch.object(launcher, "update", side_effect=ValueError("sem rede")):
+            window.keep("atualizar")
+            window.press()
+            self.assertEqual(self.labels(window), [])  # nada mais começa enquanto a pasta do programa é trocada
+            window.go("inicio")
+            window.start()
+            window.update()
+            self.assertEqual((window.screen, window.busy), ("mudancas", ()))
+            self.assertIn("Atualizando o Plugin", self.texts(window))
+            self.wait(window, lambda: not window.updating)
+        self.assertIn("Não consegui atualizar. sem rede", " ".join(self.texts(window)))
+        self.assertIn("Tentar de novo", self.texts(window))
+        with patch.object(launcher, "update", return_value=["comando"]), patch.object(launcher, "reopen", side_effect=opened.append), \
+                patch.object(window, "close") as close:
+            window.update()
+            self.wait(window, lambda: opened)
+        self.assertEqual((opened, close.call_count), ([["comando"]], 1))
+
+    def test_the_new_window_tells_it_was_updated(self):
+        with patch.dict(os.environ, YABOOK_ATUALIZADA="1"):
+            self.assertIn("Atualizado agora. Vale para conversas novas, não para as abertas.", " ".join(self.texts(self.open())))
+            self.assertNotIn("YABOOK_ATUALIZADA", os.environ)
+
     def test_nothing_is_drawn_outside_the_window(self):
         """Texto comprido em todas as partes, janela no mínimo e tela ampliada: o meio rola, o topo e o rodapé cabem."""
         long = "C:/caminho/" + "muito-longo/" * 12 + " e o motivo. " * 9
@@ -500,6 +541,7 @@ class WindowTest(Base):
                     window.note = note
                     for screen in ("mudancas", "inicio"):
                         window.go(screen)
+                        window.failed = note
                         window.show()
                         room, where = 2 * scale + 1, (scale, size, screen)  # o Tk conta a ponta das linhas
                         left, top, right, bottom = window.canvas.bbox("all")

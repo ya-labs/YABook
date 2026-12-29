@@ -8,7 +8,7 @@ chama a cada 5 minutos, sem modelo. Vem desligado.
 | ver a situação | `situacao`: "Casa em dia às 10h39 · Trabalho em dia às 18h02 de ontem" |
 | ver o que faria | `rodar --olhar`: não altera nada |
 | sincronizar agora, a pedido | `rodar --agora [docs tasks memoria]`: vale com o agendador desligado, sem ligá-lo; o Docs só é enviado com a lista de termos |
-| abrir a janela | `python3 scripts/yabook_launcher.py janela`: situação, sincronizar agora e mudanças da versão nova; sem o Tk (`python3-tk`), diz a situação em texto |
+| abrir a janela | `python3 scripts/yabook_launcher.py janela`: situação, sincronizar agora e, com versão nova, o que muda e o botão Atualizar, que troca o plugin e reabre a janela; sem o Tk (`python3-tk`), diz a situação em texto |
 | instalar a janela no Linux | `python3 scripts/yabook_launcher.py instalar`: atalho no menu, sem administrador; diz o que muda e pergunta. `desinstalar` desfaz |
 | sincronizar sozinho a cada 2 horas | opção da janela e do `instalar`: só Memória e Tasks, também ao ligar o PC; `yabook_automatic.py ligar` ou `desligar` |
 | tirar uma parte da sincronização da janela | aba Partes das Configurações, ou `yabook_automatic.py desligar --parte docs`; `ligar --parte docs` devolve; com a rodada a cada 5 minutos ligada, use `ligar --so`. O Tasks e a Memória continuam com o envio próprio deles |

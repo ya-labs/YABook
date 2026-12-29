@@ -200,7 +200,7 @@ def last_round(config):
 
 def _program(name, config, *args):
     """Roda um programa do YABook em outro processo e devolve o que ele escreveu; falha vira ValueError."""
-    command = [sys.executable, "-X", "utf8", str(SCRIPTS / name), "--config", str(config), *args]
+    command = [sys.executable, "-X", "utf8", str(SCRIPTS / name), *(["--config", str(config)] if config else []), *args]
     if os.name == "nt":  # o `pythonw` não tem janela, mas os `git` abertos por ele teriam
         command[0] = str(Path(command[0]).with_name("python.exe"))
     try:
@@ -225,6 +225,26 @@ def switch(config, wanted):
 def choose(config, part, wanted):
     """Põe ou tira uma parte da sincronização da janela, a pedido da pessoa."""
     return _program("yabook_automatic.py", config, "ligar" if wanted else "desligar", "--parte", part).strip()
+
+
+def update(config):
+    """Instala a versão publicada, como o Sincronizar do VS Code. Devolve o comando que abre a janela nela."""
+    import yabook_pcs  # antes da troca: depois dela, a pasta deste programa pode não existir mais
+    again = [sys.executable, "-c", yabook_pcs.LAUNCHER % ("", str(SCRIPTS / "yabook_launcher.py")), "--config", str(config), "janela"]
+    reports = json.loads(_program("yabook_remote_update.py", None, "--apply")).get("components", {}).values()
+    for report in reports:
+        pending = str(report.get("registration") or "")
+        if report.get("status") not in ("updated", "synchronized") or pending.startswith("pending"):
+            raise ValueError(report.get("reason") or pending.partition(": ")[2] or "A instalação não terminou")
+    if not reports:
+        raise ValueError("Nada foi instalado")
+    return again
+
+
+def reopen(command):
+    """Abre a janela da versão nova. O aviso vai pelo ambiente: outra versão do programa o ignora, em vez de não abrir."""
+    subprocess.Popen(command, cwd=str(Path.home()), env=dict(os.environ, YABOOK_ATUALIZADA="1"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, creationflags=NO_WINDOW, start_new_session=os.name != "nt")
 
 
 def situation(config):
