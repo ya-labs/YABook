@@ -1,6 +1,6 @@
 {
   "name": "yabook",
-  "version": "0.84.0",
+  "version": "0.85.0",
   "description": "Método YABook e memória própria rastreável para agentes de desenvolvimento.",
   "skills": "./skills/",
   "agents": [
