@@ -4,6 +4,7 @@ Usa entregas inventadas, gravadas ao lado de um config temporário."""
 import datetime
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
@@ -17,15 +18,14 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 from exemplo import Exemplo
 from mostras import TELA, esquema
 from navegador import Navegador
+from tasks_runtime import shown, shown_screen
 from test_painel_mapa import Pagina
 
-try:
-    from tasks_runtime import shown, shown_screen
-except ImportError:
-    shown = None
+
+class Servidor6(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
 
 
-@unittest.skipUnless(shown, "O servidor das entregas (#1157) ainda não está nesta versão")
 class PainelMapaServidorTest(unittest.TestCase):
     def setUp(self):
         base = Exemplo()
@@ -45,7 +45,7 @@ class PainelMapaServidorTest(unittest.TestCase):
         hora = (datetime.datetime.now().astimezone() - datetime.timedelta(minutes=minutos)).isoformat(timespec="milliseconds")
         with shown.lock() as alvo:
             shown.append(alvo, [dict(id="%032x" % n, alvo=mais.pop("alvo", "arquivo|%s|" % fonte), tipo=tipo, fonte=str(fonte), titulo=titulo, versao="1", hora=hora,
-                                     agente=agente, chat="Conversa %d" % n, conversa="conversa-%d" % n, **mais)])
+                                     agente=agente, chat="Conversa %d" % n, conversa="conversa-%d" % n, pasta="C:/exemplo/yabook", **mais)])
 
     def arquivo(self, nome, texto):
         caminho = self.pasta / nome
@@ -78,6 +78,12 @@ class PainelMapaServidorTest(unittest.TestCase):
         self.gravar(2, "tela", self.arquivo("card.html", TELA), "Uma tela", 2)
         self.gravar(3, "tela", "http://127.0.0.1:%d/previa" % porta, "Uma prévia", 3, alvo="pagina|%d" % porta, porta=porta)
         self.gravar(4, "desenho", self.pasta / "apagado.svg", "Um que sumiu", 4)
+        previa6 = Servidor6(("::1", 0), Pagina)  # a política da página não deixa embutir este endereço
+        threading.Thread(target=previa6.serve_forever, daemon=True).start()
+        self.addCleanup(previa6.server_close)
+        self.addCleanup(previa6.shutdown)
+        porta6 = previa6.server_address[1]
+        self.gravar(5, "tela", "http://[::1]:%d/previa" % porta6, "Uma prévia em IPv6", 5, alvo="pagina|%d" % porta6, porta=porta6)
         self.abrir()
         self.carregada()
         self.assertEqual(self.web.js("[document.querySelector('.mp-quem h3').textContent, document.querySelector('.mp-quem [data-cor]').dataset.cor, document.querySelector('.mp-foco .mp-obra img').naturalWidth]"), ["Um fluxo", "verde", 840])
@@ -89,12 +95,15 @@ class PainelMapaServidorTest(unittest.TestCase):
         self.escolher(3)
         self.carregada()
         self.assertEqual(self.web.js("document.querySelector('.mp-foco iframe').src"), "http://127.0.0.1:%d/previa" % porta)
+        self.escolher(5)
+        self.assertEqual(self.web.js("[document.querySelectorAll('.mp-foco iframe').length, document.querySelector('.mp-ligacao a').href]"), [0, "http://[::1]:%d/previa" % porta6])
+        self.web.ver("Abrir a prévia", ".mp-ligacao")
         self.escolher(4)
         self.web.ver("O arquivo não está mais aqui", ".mp-figura")
         self.web.clicar(".mp-falha button", "Tirar do Mapa")
         self.web.esperar("document.querySelector('.mp-quem h3').textContent !== 'Um que sumiu'", "sair do Mapa")
         itens = {item["titulo"]: (bool(item.get("visto")), bool(item.get("tirado"))) for item in shown.load().values()}
-        self.assertEqual(itens, {"Um fluxo": (True, False), "Uma tela": (True, False), "Uma prévia": (True, False), "Um que sumiu": (True, True)})
+        self.assertEqual(itens, {"Um fluxo": (True, False), "Uma tela": (True, False), "Uma prévia": (True, False), "Uma prévia em IPv6": (True, False), "Um que sumiu": (True, True)})
         self.assertEqual(self.web.erros, [])
 
     def test_endereco_vencido_se_renova(self):
