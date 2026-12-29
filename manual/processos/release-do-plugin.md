@@ -9,8 +9,8 @@ entra por squash, num commit só. Logo depois, antes de qualquer outro PR, atual
 `main` por um PR com merge commit. Sem essa atualização, ou com ela por squash, a versão seguinte pode dar conflito.
 
 Cada versão nova é publicada sozinha depois que o PR entra na `dev` e a suíte completa passa. Vale só para este
-repositório; a extensão do VS Code tem versão própria e continua pelo
-`npm run vscode:release`.
+repositório; a extensão do VS Code tem versão própria e também sai da `dev`, mas a pedido, com
+`npm run vscode:release`, depois que a suíte do commit integrado passa.
 
 ## Como funciona
 

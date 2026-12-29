@@ -36,7 +36,8 @@ DECISOES = """(() => {
   window.abertos = []; window.pedidos = []; window.copiado = null; window.chega = {}; window.falha = {};
   window.reler = (itens) => { if (itens) window.lidas = itens; app.decisoes = { itens: window.lidas, ...window.queda }; };
   window.loadDecisions = async () => { window.reler(); };
-  window.chatRequest = (caminho, corpo) => new Promise((sim, nao) => { window.pedidos.push([caminho, corpo ?? null]); const chave = decodeURIComponent(caminho.split("/").pop()); window.chega[chave] = (texto, espera_desde) => sim({ chave, texto, espera_desde }); window.falha[chave] = (erro) => nao(new Error(erro)); });
+  const deVerdade = window.chatRequest;  // a chave do aviso (#1230) não é pedido de decisão
+  window.chatRequest = (caminho, corpo) => caminho.startsWith("/api/avisos/") ? deVerdade(caminho, corpo) : new Promise((sim, nao) => { window.pedidos.push([caminho, corpo ?? null]); const chave = decodeURIComponent(caminho.split("/").pop()); window.chega[chave] = (texto, espera_desde) => sim({ chave, texto, espera_desde }); window.falha[chave] = (erro) => nao(new Error(erro)); });
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (texto) => { if (window.semCopia) throw new Error("negado"); window.copiado = texto; } } });
   document.addEventListener("click", (e) => { const link = e.target.closest?.("a[href^='claude:']"); if (link) { e.preventDefault(); window.abertos.push(link.getAttribute("href")); } }, true);
   window.reler();
@@ -265,6 +266,64 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.js("Paineis.mesa.abrir('decisoes')")
         self.web.esperar("document.querySelector('.dc-item[data-chave=\"%s\"]')" % chave, "o cartão")
         return dela, chave, vigia, guardadas
+
+    # O aviso do sistema (#1230).
+    SINOS = "[...document.querySelectorAll('.aviso-decisoes')].map((sino) => sino.getAttribute('aria-pressed') + ' ' + sino.title.split(': ')[1] + ' ' + sino.getAttribute('aria-busy'))"
+    LIGADO, DESLIGADO = "true ligado false", "false desligado false"
+
+    def sinos(self, *esperados):
+        self.web.esperar("JSON.stringify(%s) === %s" % (self.SINOS, json.dumps(json.dumps(list(esperados), separators=(",", ":")))), "os sinos ficarem " + repr(esperados))
+
+    def com_servidor(self):
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url + "#perguntas")
+        self.web.js("Paineis.mesa.abrir('decisoes')")
+
+    def na_config(self):
+        return json.loads(self.base.config.read_text(encoding="utf-8"))["tasks"].get("avisar_decisoes")
+
+    def test_sino_liga_e_desliga_no_painel_e_na_tela(self):
+        self.com_servidor()
+        self.sinos(self.LIGADO, self.LIGADO)
+        desenho = "document.querySelector('#pn-decisoes .aviso-decisoes path').getAttribute('d')"
+        inteiro = self.web.js(desenho)
+        self.web.clicar("#pn-decisoes .aviso-decisoes")
+        self.sinos(self.DESLIGADO, self.DESLIGADO)
+        self.assertIs(self.na_config(), False)
+        self.assertNotEqual(self.web.js(desenho), inteiro)
+        self.web.ver("Notificações de decisões desligadas neste PC.", "#feedback")
+        self.com_servidor()  # continua depois de recarregar
+        self.sinos(self.DESLIGADO, self.DESLIGADO)
+        self.web.clicar("#edicao .aviso-decisoes")
+        self.sinos(self.LIGADO, self.LIGADO)
+        self.assertIs(self.na_config(), True)
+        self.assertEqual(self.web.js("document.querySelector('#edicao .aviso-decisoes').getAttribute('aria-label')"), "Notificar decisões novas neste PC")
+
+    def test_sino_ja_comeca_desligado_para_quem_tem_isso_gravado(self):
+        self.sinos(self.LIGADO)  # a leitura do painel terminou: nada lê o arquivo enquanto ele é trocado
+        self.web.abrir("about:blank")
+        texto = json.dumps(dict(tasks=dict(machine="casa", avisar_decisoes=False)))
+        self.base.config.write_text(texto, encoding="utf-8")
+        self.com_servidor()
+        self.sinos(self.DESLIGADO, self.DESLIGADO)
+        self.assertEqual(self.base.config.read_text(encoding="utf-8"), texto)  # abrir a tela não grava nada
+
+    def test_sino_volta_e_diz_o_motivo_se_nao_gravar(self):
+        self.com_servidor()
+        self.sinos(self.LIGADO, self.LIGADO)
+        texto = self.base.config.read_text(encoding="utf-8")
+        self.base.config.write_text("{", encoding="utf-8")
+        self.web.clicar("#pn-decisoes .aviso-decisoes")
+        self.web.ver("Não foi possível mudar as notificações: Não consegui ler a configuração deste PC", "#feedback")
+        self.sinos(self.LIGADO, self.LIGADO)
+        self.assertEqual(self.base.config.read_text(encoding="utf-8"), "{")
+        self.base.config.write_text(texto, encoding="utf-8")
+        self.web.erros.clear()  # o navegador registra a resposta 400, que é a esperada
+
+    def test_sino_cabe_no_painel_estreito(self):
+        self.largura(300)
+        self.assertTrue(self.web.js("(() => { const cab = document.querySelector('#pn-decisoes .pn-cab'); return cab.scrollWidth <= cab.clientWidth + 1 && [...cab.children].every((no) => no.getBoundingClientRect().right <= cab.getBoundingClientRect().right + 1); })()"))
+        self.assertGreater(self.web.js("document.querySelector('#pn-decisoes .pn-nome').getBoundingClientRect().width"), 50)
 
     def test_resposta_de_outra_pergunta_trava_ate_reler_a_lista(self):
         self.web.js("window.loadDecisions = () => new Promise((fim) => { window.leu = () => { window.reler(window.lidas.map((item) => item.chave === 'muda' ? { ...item, espera_desde: 'depois', recomendacao: 'Nos fundos.' } : item)); fim(); }; })")

@@ -107,6 +107,22 @@ da aba e da visão ativas. Os arquivos em
 `themes/` são gerados por `python3 apps/vscode/scripts/themes.py`; edite a
 paleta no script, não o JSON.
 
+## Tasks numa aba
+
+**YABook: Abrir o Tasks**, na paleta, no topo das visões **Agora** e **Tarefa
+ativa** ou em **Ajuda e atalhos**, abre numa aba a mesma página do navegador. Se
+o quadro estiver desligado, ele liga. O navegador continua funcionando em
+paralelo, com tema e preferências próprios.
+
+- Fechar a aba libera a memória dela. Escondida atrás de outra, ela continua
+  viva, para não perder o texto em edição.
+- Com a aba aberta, os atalhos de card da extensão abrem nela.
+- O VS Code não mostra as caixas de confirmação da página: um aviso aparece, e
+  clicar de novo no mesmo lugar confirma.
+- Antes de recarregar com texto não salvo, a extensão pergunta. O X da aba não
+  pergunta: salve antes de fechar.
+- **YABook: Recarregar o Tasks** (ícone no topo da aba) faz o papel do F5.
+
 ## Conversas no painel Agora
 
 Clique na conversa para abrir a sessão no agente. O Codex usa a barra lateral e
@@ -172,13 +188,13 @@ versão nova do mesmo jeito.
 ## Publicar uma versão
 
 Suba `version` em `apps/vscode/package.json` no PR da mudança. Depois do merge,
-na `main` atualizada e sem alterações locais:
+no commit integrado da `dev`, com a suíte completa aprovada e sem alterações locais:
 
 ```bash
 npm run vscode:release -- --notas <arquivo-com-o-que-mudou.md>
 ```
 
-O script recusa commit fora da `origin/main` e tag já publicada; `--dry-run`
+O script recusa commit fora da `origin/dev` ou sem a suíte aprovada, e tag já publicada; `--dry-run`
 mostra a tag, o título e o corpo sem publicar.
 
 ## Configuração
