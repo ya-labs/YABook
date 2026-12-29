@@ -463,6 +463,7 @@ class PaineisTest(unittest.TestCase):
         self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-orq')].map((item) => item.innerText.trim())"), ["Trabalho"])
 
     def test_cada_tarefa_conta_uma_vez_e_toda_fila_sem_dono_aparece(self):
+        self.largura(1100)
         self.web.esperar("!!document.querySelector('.ap-faixa')", "a equipe")
         self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-faixa > h4')].map((item) => item.innerText.replace(/\\s+/g, ' ').trim())"), ["Fazendo 1", "Pronto para dev 1", "Backlog 1"])
         self.assertRegex(self.web.texto(".ap-semdono"), r"Sem dono\s*14")  # o card dividido entre duas filas conta uma vez
