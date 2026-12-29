@@ -391,9 +391,30 @@ RUNNING_SILENCE = 600  # segundos sem escrever em que um histórico sem fim de t
 RUNNING_TAIL = 512 * 1024
 
 
+LEFT_BEHIND = re.compile(r"\A\s*<task-notification>(?:(?!</?summary>).)*<summary>[^<]*didn't finish before the previous session ended</summary>", re.S)
+NO_REPLY = "No response requested."
+
+
+def automatic(item):
+    """A linha que o Claude grava sem o agente trabalhar: `aviso`, `comando`, `resposta` ou None.
+
+    `aviso`: ao reabrir o chat, o comando ou ajudante em segundo plano que não terminou na sessão anterior. O aviso de
+    um que terminou agora não entra: esse acorda o agente. `comando`: o do próprio Claude, como /model, que não traz
+    origem. `resposta`: a que ele escreve no lugar do agente quando não há o que responder."""
+    message = item.get("message") if isinstance(item.get("message"), dict) else {}
+    text, origin = _text(message.get("content"), ("text",)).strip(), item.get("origin")
+    if item.get("type") == "assistant":
+        return "resposta" if message.get("model") == "<synthetic>" and text == NO_REPLY else None
+    if isinstance(origin, dict):
+        return "aviso" if origin.get("kind") == "task-notification" and LEFT_BEHIND.match(text) else None
+    return "comando" if text.startswith(("<command-name>", "<local-command-")) else None
+
+
 def _turn_of(path):
-    """(turno sem fim, quando começou, o que o agente está fazendo) pelo fim do histórico do Claude."""
-    since, step, last = None, "", None
+    """(turno sem fim, quando começou, o que o agente está fazendo, última linha de antes) pelo fim do histórico do Claude.
+
+    A última linha de antes só vem quando depois dela há apenas linhas automáticas: elas mudam o arquivo, não o turno."""
+    since, step, last, skipped, before = None, "", None, False, None
     for line in reversed(_lines(path, RUNNING_TAIL)):
         if '"type":"assistant"' not in line and '"type":"user"' not in line:
             continue
@@ -406,12 +427,17 @@ def _turn_of(path):
         message = item.get("message") or {}
         if not isinstance(message, dict):
             continue
+        kind = automatic(item)
+        if kind in ("aviso", "comando") and (last is None or since):  # só abre o turno a que o agente respondeu
+            skipped = skipped or last is None
+            continue
         content = message.get("content")
         blocks = content if isinstance(content, list) else [dict(type="text", text=content or "")]
-        ended = item["type"] == "assistant" and message.get("stop_reason") == "end_turn"
+        ended = item["type"] == "assistant" and (message.get("stop_reason") == "end_turn" or kind == "resposta")
         if last is None:
             said = " ".join(str(block.get("text") or "") for block in blocks if isinstance(block, dict))
             last = "fim" if ended or said.startswith("[Request interrupted") else "aberto"
+            before = _moment(item.get("timestamp")) if skipped else None
         elif ended:
             break  # daqui para trás é o turno anterior
         for block in reversed(blocks):
@@ -421,7 +447,7 @@ def _turn_of(path):
             step = (block.get("text") or "").strip() if block.get("type") == "text" else ""
         if item["type"] == "user" and not any(isinstance(block, dict) and block.get("type") == "tool_result" for block in blocks):
             since = item.get("timestamp") or since
-    return last == "aberto", since, step
+    return last == "aberto", since, step, before
 
 
 def running(store, now, files, machine=None):
@@ -440,7 +466,9 @@ def running(store, now, files, machine=None):
         if not fresh and conversation not in opened and not inside:
             continue
         helpers = [item for item in subagents(path, now) if item["estado"] == "trabalhando"] if inside else []
-        working, since, step = _turn_of(path) if fresh or conversation in opened else (False, None, "")
+        working, since, step, before = _turn_of(path) if fresh or conversation in opened else (False, None, "", None)
+        if before and now.timestamp() - before.timestamp() >= RUNNING_SILENCE:
+            fresh = False  # quem mexeu no arquivo foi a reabertura, não o agente
         # parado por limite não grava fim de turno: a mesma regra de open_turns
         if working and _usage_limit("claude", path, _moment(since) or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)):
             working = False

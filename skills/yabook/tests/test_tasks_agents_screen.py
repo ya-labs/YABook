@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import agents, agents_screen, company as company_rule, agents_talks, decisions, fronts, server
+from tasks_runtime import agents, agents_screen, company as company_rule, agents_talks, conversations, decisions, fronts, rounds, server
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -266,6 +266,80 @@ class AgentsScreenTest(unittest.TestCase):
                                       message=dict(role="assistant", content=[dict(type="text", text="Limite atingido")])),
                                  separators=(",", ":")) + "\n")
         self.assertFalse(agents_screen.cards(self.store, self.cfg)["coordenadores"][0]["agente"]["turno"])
+
+    # O que o Claude grava sozinho ao reabrir um chat, no formato real e com texto inventado
+    def notice(self, summary="Background shell command didn't finish before the previous session ended", status="stopped", minutes=0):
+        return self.row("user", "<task-notification>\n<task-id>b1</task-id>\n<status>%s</status>\n<summary>%s</summary>\n</task-notification>" % (status, summary),
+                        minutes, origin=dict(kind="task-notification"), promptSource="system")
+
+    def row(self, role, text, minutes=0, stop=None, **extra):
+        message = dict(role=role, content=text if role == "user" else [dict(type="text", text=text)], **(dict(stop_reason=stop) if stop else {}))
+        return dict(extra, type=role, timestamp=(NOW - datetime.timedelta(minutes=minutes)).isoformat(), message=message)
+
+    def reopened(self, *rows):
+        """O chat 2 com estas linhas, num arquivo que acabou de mudar: a entrada dele em `running`, ou None."""
+        self.chat(2, "x")
+        path = self.home / ".claude/projects/p" / (CHAT % 2 + ".jsonl")
+        path.write_text("".join(json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
+        return rounds.running(self.store, NOW, {CHAT % 2: path}, "casa").get(CHAT % 2)
+
+    def ended(self, minutes=840):
+        return self.row("user", "Revise o guia", minutes + 1, origin=dict(kind="human")), self.row("assistant", "Guia revisado.", minutes, "end_turn")
+
+    def test_a_chat_only_reopened_is_not_working(self):
+        agent = self.notice("Background agent \"Revisar\" didn't finish before the previous session ended")
+        local = [self.row("user", text) for text in ("<command-name>/model</command-name>\n<command-args>x</command-args>", "<local-command-stdout>ok</local-command-stdout>")]
+        caveat = self.row("user", "<local-command-caveat>x</local-command-caveat>", isMeta=True)
+        automatic = self.row("assistant", "No response requested.", stop="stop_sequence", isApiErrorMessage=False)
+        automatic["message"]["model"] = "<synthetic>"
+        for name, rows in dict(comando=[self.notice()], ajudante=[agent], varios=[self.notice(), agent, self.notice()], local=[caveat, *local],
+                               automatica=[automatic], automatica_e_aviso=[automatic, self.notice()]).items():
+            with self.subTest(name):
+                self.assertIsNone(self.reopened(*self.ended(), *rows))
+                self.assertIsNone(self.reopened(*self.ended(), self.row("user", "[Request interrupted by user]", 800), *rows))
+
+    def test_a_turn_cut_with_the_previous_session_does_not_come_back_as_working(self):
+        cut = self.row("assistant", "Vou ler o guia.", 840, "tool_use")
+        self.assertIsNone(self.reopened(cut, self.notice()))
+        self.assertTrue(self.reopened(dict(cut, timestamp=NOW.isoformat()), self.notice())["proprio"])  # sem o aviso, também estaria
+
+    def test_the_agent_answering_after_the_notice_is_working_since_the_notice(self):
+        found = self.reopened(*self.ended(), self.notice(minutes=3), self.row("assistant", "Vou refazer o comando.", 2, "tool_use"))
+        self.assertEqual((found["proprio"], found["desde"], found["passo"]), (True, (NOW - datetime.timedelta(minutes=3)).isoformat(), "Vou refazer o comando."))
+
+    def test_a_request_long_after_the_notice_counts_from_the_request(self):
+        asked = self.row("user", "Refaça", 1, origin=dict(kind="human"))
+        self.assertEqual(self.reopened(*self.ended(), self.notice(minutes=180), asked)["desde"], asked["timestamp"])
+
+    def test_a_common_notice_still_opens_a_turn(self):
+        for notice in (self.notice("Background command completed", "completed"), self.notice("Background command was stopped"),
+                       dict(self.notice(), origin=dict(kind="human"))):  # a pessoa pode colar o mesmo texto
+            self.assertTrue(self.reopened(*self.ended(), notice)["proprio"])
+
+    def test_reopening_a_stopped_chat_keeps_it_waiting_for_the_person(self):
+        stopped = [*self.ended(), self.row("user", "[Request interrupted by user]", 800)]
+        answer = self.row("assistant", "Vou refazer o comando.", stop="tool_use")
+        peer = self.row("user", "Siga com o guia", origin=dict(kind="peer"), isMeta=True)  # é assim que o Claude grava
+        for name, rows, waits in (("nada depois", [], True), ("aviso de sessão anterior", [self.notice()], True), ("vários avisos", [self.notice(), self.notice()], True),
+                                  ("aviso e resposta do agente", [self.notice(), answer], False),
+                                  ("comando que terminou", [self.notice("Background command completed", "completed")], False),
+                                  ("recado de outro chat, ainda sem resposta", [peer], True), ("recado de outro chat e resposta", [peer, answer], False),
+                                  ("mensagem da pessoa", [self.row("user", "Siga", origin=dict(kind="human"))], False)):
+            with self.subTest(name):
+                self.reopened(*stopped, *rows)
+                decisions._found.clear()
+                left = decisions._chat(self.home / ".claude/projects/p" / (CHAT % 2 + ".jsonl")) or {}
+                self.assertEqual(left.get("espera") == "interrompido", waits)
+
+    def test_the_notice_keeps_the_question_and_the_conversation_closed(self):
+        path = self.home / ".claude/projects/p" / (CHAT % 2 + ".jsonl")
+        question = self.row("assistant", "Terminei.\n\nPosso publicar?", 840, "end_turn")
+        self.reopened(self.ended()[0], question, self.notice())
+        left = decisions._chat(path)
+        self.assertEqual((left["texto"], left.get("espera")), ("Posso publicar?", None))
+        self.assertTrue(conversations.read(path)["encerrado"])
+        self.reopened(*self.ended(), self.notice())
+        self.assertIsNone(decisions._chat(path))  # não cria "Você parou o chat"
 
     def test_a_valid_line_in_an_unexpected_shape_is_ignored(self):
         self.chat(2, "Terminei o rascunho.", stop="tool_use")

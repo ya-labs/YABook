@@ -179,7 +179,7 @@ def _chat(path):
             continue
         message = item.get("message") if isinstance(item.get("message"), dict) else {}
         blocks = [block for block in message.get("content") or [] if isinstance(block, dict)]
-        if item.get("type") in ("user", "assistant") and not item.get("isMeta"):  # só vale se for a última mensagem
+        if item.get("type") in ("user", "assistant") and not item.get("isMeta") and rounds.automatic(item) != "aviso":  # só vale se for a última mensagem; reabrir o chat não conta
             stopped = item.get("timestamp") if item["type"] == "user" and _interrupted(message) else None
         if _opens(item):
             turn = item.get("timestamp")
