@@ -62,7 +62,7 @@ class DataTest(Base):
         self.assertEqual([item["estado"] for item in self.parts().values()], ["so_neste_pc", "nunca", "nunca"])
         self.state(tasks=(["conflito"], []), docs=(["sem_termos"], ["baixou 2 commit(s)"]))
         found = self.parts()
-        self.assertEqual((found["tasks"]["estado"], found["tasks"]["botao"]), ("erro", "tentar"))
+        self.assertEqual((found["tasks"]["estado"], found["tasks"]["botao"]), ("erro", ""))
         self.assertRegex(found["tasks"]["rotulo"], r"^Conflito desde \d\dh\d\d$")
         self.assertEqual((found["docs"]["estado"], found["docs"]["texto"]), ("em_dia", "Baixou 2 commits"))
         self.assertIn("lista de termos", found["docs"]["dica"])
@@ -73,6 +73,9 @@ class DataTest(Base):
         found = self.parts()
         self.assertEqual((found["docs"]["estado"], found["tasks"]["estado"]), ("espera", "erro"))
         self.assertIn("Use Sincronizar agora", found["docs"]["texto"])  # sem a rodada automática, ninguém tenta sozinho
+        self.now -= timedelta(hours=1)  # rodada de uma hora atrás, e ninguém olhou a pasta desde então
+        self.state(docs=(["ocupado"], []))
+        self.assertEqual(self.parts()["docs"]["estado"], "espera")
         self.state(docs=(["ocupado"], []), since={"docs:ocupado": (self.now - timedelta(hours=2)).isoformat()})
         self.assertEqual(self.parts()["docs"]["rotulo"], "Pasta em uso")
 
@@ -83,7 +86,11 @@ class DataTest(Base):
         found = self.parts()
         self.assertTrue(found["tasks"]["texto"].startswith("O GitHub não respondeu"))
         self.assertEqual((found["docs"]["texto"], found["docs"]["estado"]), ("O disco está cheio", "erro"))
-        self.assertIn("Falhou às ", found["docs"]["rotulo"])
+        for reason in ("[Errno 13] Permission denied: 'C:/x/tasks.json'", "error: unable to unlink old 'a.md': Permission denied"):
+            self.state(docs=(["parado"], [reason]), tasks=(["parado"], ["git@github.com: Permission denied (publickey)."]))
+            found = self.parts()
+            self.assertIn("Permission denied", found["docs"]["texto"])  # arquivo preso neste PC não é a internet
+            self.assertTrue(found["tasks"]["texto"].startswith("O GitHub não respondeu"))
         self.write(**folders, pcs_iguais=dict(ligado=True))  # a rodada automática tenta de novo antes de incomodar
         self.assertEqual((self.parts()["docs"]["estado"], self.parts()["docs"]["texto"]), ("espera", "Não consegui sincronizar. Tento de novo sozinho."))
 
@@ -92,9 +99,29 @@ class DataTest(Base):
         old = (self.now - timedelta(days=1)).isoformat()
         for code in ("conflito", "divergiu", "interrompido", "sem_commit", "falta_termos", "ocupado", "retido", "destino", "manual", "ignorado"):
             self.assertNotIn("precisa de conferência", describe(dict(repositorio="docs", codigo=code, desde=old), self.now), code)
-            found = launcher._advice("docs", code, True, True, "", old, old, self.now)
+            found = launcher._advice(code, True, True, "", old, self.now)
             self.assertIn(found["estado"], ("aviso", "erro"), code)
-            self.assertNotEqual(found["texto"], launcher._advice("docs", "codigo novo", True, True, "", old, old, self.now)["texto"], code)
+            self.assertNotEqual(found["texto"], launcher._advice("codigo novo", True, True, "", old, self.now)["texto"], code)
+
+    def test_first_send_of_the_memory_is_not_a_wait(self):
+        import yabook_pcs
+        self.write(memory_root=self.folder("memoria"), pcs_iguais=dict(ligado=True))
+        for reason, expected in ((yabook_pcs.FIRST_SEND, "aviso"), (yabook_pcs.SENDING, "espera"), (yabook_pcs.ONLY_HERE, "so_neste_pc")):
+            folder = self.config.parent / "pcs-iguais"
+            folder.mkdir(exist_ok=True)
+            (folder / "estado.json").write_text(json.dumps(dict(partes=dict(memoria=dict(em=self.now.isoformat(), codigos=[], linhas=[], pulou=reason)))), encoding="utf-8")
+            self.assertEqual(self.parts()["memoria"]["estado"], expected, reason)
+
+    def test_round_tells_which_parts_left_without_syncing(self):
+        import yabook_pcs
+        seen, steps = [], dict(tasks=lambda *args: "motivo", docs=lambda *args: None, memoria=lambda *args: None)
+        self.write(tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")), memory_root=self.folder("memoria"))
+        write = lambda path, text: seen.append(json.loads(text)) if path.name == "andamento.json" else None
+        with patch.dict(yabook_pcs.STEPS, steps), patch.object(yabook_pcs, "atomic_write", side_effect=write), \
+                patch.object(yabook_pcs, "STEPS", dict(tasks=steps["tasks"], docs=steps["docs"], memoria=steps["memoria"])):
+            yabook_pcs.round_once(self.config, asked=[])
+        self.assertEqual([(item["agora"], item["feitas"]) for item in seen],
+                         [("tasks", {}), ("docs", dict(tasks=["pulou"])), ("memoria", dict(tasks=["pulou"], docs=[]))])
 
     def test_progress_ignores_what_an_old_round_left(self):
         folder = self.config.parent / "pcs-iguais"
@@ -183,6 +210,30 @@ class DataTest(Base):
         self.assertEqual(launcher.when((now - timedelta(days=1)).isoformat(), now), "ontem às 20h00")
         self.assertEqual(launcher.when((now - timedelta(days=9)).isoformat(), now), "em 19/12 às 20h00")
 
+    def test_headline_puts_what_needs_the_person_first(self):
+        try:
+            from yabook_janela import headline
+        except ImportError:
+            self.skipTest("sem o Tk")
+        part = lambda key, state: dict(id=key, nome=launcher.NAMES[key], estado=state)
+        same, new = dict(estado="em_dia"), dict(estado="novidade")
+        for plugin, states, automatic, expected in (
+                (same, ("em_dia", "erro", "em_dia"), False, ("O Tasks não sincronizou", "O resto segue: Plugin, Memória e Docs.")),
+                (new, ("erro", "erro", "aviso"), False, ("Duas partes não sincronizaram", "O motivo está abaixo.")),
+                (same, ("aviso", "em_dia", "em_dia"), False, ("A Memória precisa de você", "O resto está em dia.")),
+                (same, ("aviso", "em_dia", "nunca"), False, ("A Memória precisa de você", "O que fazer está abaixo.")),
+                (new, ("aviso", "em_dia", "em_dia"), False, ("A Memória precisa de você", "O que fazer está abaixo.")),
+                (same, ("em_dia", "em_dia", "espera"), True, ("O Docs vai tentar de novo", "Você não precisa fazer nada.")),
+                (same, ("em_dia", "em_dia", "espera"), False, ("O Docs ainda não sincronizou", "Use Sincronizar agora.")),
+                (same, ("nunca", "nunca", "nunca"), False, ("Ainda não sincronizou", "Use Sincronizar agora para começar.")),
+                (same, ("em_dia", "nunca", "nunca"), False, ("Duas partes ainda não sincronizaram", "Use Sincronizar agora para começar.")),
+                (new, ("em_dia", "em_dia", "em_dia"), False, ("Há uma versão nova do Plugin", "Memória, Tasks e Docs estão em dia.")),
+                (same, ("so_neste_pc", "em_dia", "desligada"), False, ("Tudo em dia", "O que está ligado está sincronizado.")),
+                (same, ("em_dia", "em_dia", "em_dia"), False, ("Tudo em dia", "Nada para fazer por aqui.")),
+                (dict(estado="sem_consulta"), ("em_dia", "em_dia", "em_dia"), False, ("Tudo em dia", "Só não deu para ver se há versão nova do Plugin.")),
+                (same, ("desligada", "desligada", "so_neste_pc"), False, ("YABook neste PC", "Nada para sincronizar neste PC."))):
+            self.assertEqual(headline(plugin, [part(key, state) for key, state in zip(launcher.NAMES, states)], (), [], automatic, True), expected)
+
 
 @unittest.skipUnless(os.environ.get("YABOOK_TESTE_JANELA"), "abre janela na tela: roda no CI, com tela virtual")
 class WindowTest(Base):
@@ -193,6 +244,7 @@ class WindowTest(Base):
         self.addCleanup(gc.collect)  # roda depois de fechar: o Tk precisa ser solto por quem o abriu
         self.addCleanup(window.close)
         window.root.withdraw()
+        window.version = "0.1.0"  # a do repositório é a de desenvolvimento, que não compara versões
         self.wait(window, lambda: window.ready)
         return window
 
@@ -319,6 +371,7 @@ class WindowTest(Base):
     def test_round_shows_each_part_as_it_goes(self):
         window = self.open()
         self.failing(window, "tasks")
+        window.items[-1].update(estado="desligada")  # o pedido à mão sincroniza o Docs mesmo com o envio automático desligado
         with patch.object(window, "work"), patch.object(launcher, "progress", return_value=(dict(memoria=["parado"], docs=["sem_termos"]), "tasks")):
             window.start()
             self.assertIn("Sincronizando: 0 de 3", self.texts(window))
@@ -340,7 +393,7 @@ class WindowTest(Base):
 
     def failing(self, window, *names):
         """A mesma situação chegando de novo, como depois de uma leitura."""
-        parts = [dict(id=key, nome=name, estado="erro" if key in names else "em_dia", rotulo="Falhou às 22h40", botao="tentar", texto="sem rede") for key, name in launcher.NAMES.items()]
+        parts = [dict(id=key, nome=name, estado="erro" if key in names else "em_dia", rotulo="Falhou às 22h40", botao="tentar", texto="sem rede", roda=True) for key, name in launcher.NAMES.items()]
         window.items = []
         window.done.put(("situacao", dict(partes=parts, ultima=None), None))
         self.wait(window, lambda: window.items)
@@ -408,6 +461,28 @@ class WindowTest(Base):
         window.items = []
         window.show()
         self.assertLessEqual(len(window.images), start + 3)
+        gc.collect()
+        known, bound = len(window.root.tk.splitlist(window.root.tk.call("image", "names"))), len(window.body._tclCommands or ())
+        for _ in range(20):
+            window.show()
+        gc.collect()
+        self.assertLessEqual(len(window.root.tk.splitlist(window.root.tk.call("image", "names"))), known)
+        self.assertEqual(len(window.body._tclCommands or ()), bound)
+
+    def test_wheel_of_the_touchpad_adds_up(self):
+        window = self.open()
+        self.news(window, [("0.%d.0" % number, ["Mudança"]) for number in range(30, 0, -1)])
+        window.go("mudancas")
+        for _ in range(12):
+            window.scroll(unittest.mock.Mock(num="??", delta=-10, keysym="??"))
+        self.assertAlmostEqual(window.at, window.px(44), delta=1)
+
+    def test_development_copy_never_offers_a_version(self):
+        window = self.open()
+        window.version = "0.0.0"
+        window.done.put(("versao", [("0.2.0", ["Mudança"])], None))
+        self.wait(window, lambda: window.done.empty())
+        self.assertEqual((window.found, window.plugin["estado"]), (None, "lendo"))
 
     def test_click_released_outside_the_button_does_nothing(self):
         window = self.open()
@@ -415,27 +490,6 @@ class WindowTest(Base):
         left, top, right, bottom = window.canvas.bbox(tag)
         self.assertTrue(window.inside(window.canvas, tag, unittest.mock.Mock(x=left + 5, y=top + 5)))
         self.assertFalse(window.inside(window.canvas, tag, unittest.mock.Mock(x=left - 40, y=top + 5)))
-
-    def test_headline_puts_what_needs_the_person_first(self):
-        self.open()  # sem Tk, o módulo da tela não abre
-        from yabook_janela import headline
-        part = lambda key, state: dict(id=key, nome=launcher.NAMES[key], estado=state)
-        same, new = dict(estado="em_dia"), dict(estado="novidade")
-        for plugin, states, automatic, expected in (
-                (same, ("em_dia", "erro", "em_dia"), False, ("O Tasks não sincronizou", "O resto segue: Plugin, Memória e Docs.")),
-                (new, ("erro", "erro", "aviso"), False, ("Duas partes não sincronizaram", "O motivo está abaixo.")),
-                (same, ("aviso", "em_dia", "em_dia"), False, ("A Memória precisa de você", "O resto está em dia.")),
-                (same, ("aviso", "em_dia", "nunca"), False, ("A Memória precisa de você", "O que fazer está abaixo.")),
-                (same, ("em_dia", "em_dia", "espera"), True, ("O Docs vai tentar de novo", "Você não precisa fazer nada.")),
-                (same, ("em_dia", "em_dia", "espera"), False, ("O Docs ainda não sincronizou", "Use Sincronizar agora daqui a pouco.")),
-                (same, ("nunca", "nunca", "nunca"), False, ("Ainda não sincronizou", "Use Sincronizar agora para começar.")),
-                (same, ("em_dia", "nunca", "nunca"), False, ("Duas partes ainda não sincronizaram", "Use Sincronizar agora para começar.")),
-                (new, ("em_dia", "em_dia", "em_dia"), False, ("Há uma versão nova do Plugin", "Memória, Tasks e Docs estão em dia.")),
-                (same, ("so_neste_pc", "em_dia", "desligada"), False, ("Tudo em dia", "O que está ligado está sincronizado.")),
-                (same, ("em_dia", "em_dia", "em_dia"), False, ("Tudo em dia", "Nada para fazer por aqui.")),
-                (dict(estado="sem_consulta"), ("em_dia", "em_dia", "em_dia"), False, ("Tudo em dia", "Só não deu para ver se há versão nova do Plugin.")),
-                (same, ("desligada", "desligada", "so_neste_pc"), False, ("YABook neste PC", "Nada para sincronizar neste PC."))):
-            self.assertEqual(headline(plugin, [part(key, state) for key, state in zip(launcher.NAMES, states)], (), [], automatic, True), expected)
 
 
 if __name__ == "__main__":

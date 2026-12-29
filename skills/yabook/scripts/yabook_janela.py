@@ -80,13 +80,13 @@ def headline(plugin, items, busy, finished, automatic, ready):
         return title if len(bad) == 1 else "%s partes não sincronizaram" % count(len(bad)).capitalize(), "O resto segue: %s." % names if names else "O motivo está abaixo."
     if warned := at.get("aviso"):
         return ("%s precisa de você" % THE[warned[0]["id"]] if len(warned) == 1 else "%s partes precisam de você" % count(len(warned)).capitalize(),
-                "O resto está em dia." if fine and len(rest) == len(warned) else "O que fazer está abaixo.")
+                "O resto está em dia." if fine and len(rest) == len(warned) and plugin["estado"] == "em_dia" else "O que fazer está abaixo.")
     if waiting := at.get("espera"):
         if automatic:
             return ("%s vai tentar de novo" % THE[waiting[0]["id"]] if len(waiting) == 1 else "%s partes vão tentar de novo" % count(len(waiting)).capitalize(),
                     "Você não precisa fazer nada.")
         return ("%s ainda não sincronizou" % THE[waiting[0]["id"]] if len(waiting) == 1 else "%s partes ainda não sincronizaram" % count(len(waiting)).capitalize(),
-                "Use Sincronizar agora daqui a pouco.")
+                "Use Sincronizar agora.")
     if never := at.get("nunca"):
         title = "Ainda não sincronizou" if not fine else "%s ainda não sincronizou" % THE[never[0]["id"]] if len(never) == 1 else "%s partes ainda não sincronizaram" % count(len(never)).capitalize()
         return title, "Use Sincronizar agora para começar."
@@ -106,7 +106,7 @@ class Window:
             with contextlib.suppress(AttributeError, OSError):
                 ctypes.windll.shcore.SetProcessDpiAwareness(1)  # sem isto, o texto fica borrado em tela ampliada
         self.config, self.done, self.found, self.busy, self.note = config, queue.Queue(), None, (), ""
-        self.ending, self.used, self.chosen = False, set(), None
+        self.ending, self.used, self.chosen, self.faces, self.drift = False, set(), None, {}, 0
         self.items, self.last, self.ready, self.screen, self.automatic = [], None, False, "inicio", False
         self.images, self.buttons, self.focus, self.at, self.span = {}, [], None, 0, (1, 1)
         self.steps, self.began, self.ticks, self.redraw = ({}, None), None, 0, None
@@ -123,6 +123,11 @@ class Window:
                                         weight="bold" if bold and not strong else "normal")
                       for name, size, bold in (("titulo", 19, True), ("nome", 14, True), ("botao", 13, True), ("texto", 13, False), ("apoio", 12, False))}
         root.title("YABook")
+        if os.name == "nt":  # o .ico tem um desenho para cada tamanho
+            root.iconbitmap(default=str(ICONS / "yabook.ico"))
+        else:
+            self.brand = tk.PhotoImage(master=root, file=str(ICONS / "aplicativo.png"))
+            root.iconphoto(True, self.brand)
         root.minsize(self.px(MIN_WIDTH), self.px(MIN_HEIGHT))
         room = root.winfo_screenheight() - self.px(110)  # barra de título e a do sistema
         self.size = self.px(WIDTH), max(self.px(MIN_HEIGHT), min(self.px(HEIGHT), room))
@@ -177,7 +182,7 @@ class Window:
     def start(self, chosen=()):
         if self.busy:
             return
-        active = [item["id"] for item in self.items if item["estado"] not in ("desligada", "so_neste_pc") and item["id"] in data.NAMES]
+        active = [item["id"] for item in self.items if item.get("roda") and item["estado"] != "so_neste_pc"]
         self.busy, self.note = tuple(chosen) or tuple(active) or tuple(data.NAMES), ""
         self.steps, self.began = ({}, None), datetime.now().astimezone()
         self.show()
@@ -209,9 +214,11 @@ class Window:
                 self.found = result
                 if error:
                     self.plugin.update(estado="sem_consulta", texto="%s. %s" % (self.mine(), error))
+                elif data.number(self.version) in (None, (0, 0, 0)):
+                    self.found = None  # cópia de desenvolvimento: não há com o que comparar
                 elif result:
                     self.plugin.update(estado="novidade", texto="Versão %s disponível. A sua é a %s." % (result[0][0], self.version))
-                elif data.number(self.version) not in (None, (0, 0, 0)):
+                else:
                     self.plugin.update(estado="em_dia", texto="%s, a mais nova" % self.mine())
             else:
                 self.ending = True
@@ -233,8 +240,10 @@ class Window:
         return int(round(value * self.scale))
 
     def png(self, name):
-        big = name == "livro"
-        size = (32 if self.scale < 1.2 else 48) if big else 16 if self.scale < 1.2 else 24 if self.scale < 1.75 else 32
+        if name == "livro":
+            size = max(size for size in (32, 40, 48, 64, 80) if size == 32 or size <= self.px(32))
+        else:
+            size = 16 if self.scale < 1.2 else 24 if self.scale < 1.75 else 32
         key = "%s-%d%s" % (name, size, "-claro" if self.theme == "claro" else "")
         self.used.add(key)
         if key not in self.images:
@@ -349,11 +358,18 @@ class Window:
         base = on.create_image(self.px(x), self.px(y), anchor="nw", image=looks[0], tags=(tag,))
         self.text(on, x + width / 2, y + 15.5, label, "botao", ink, "center", tags=(tag,))
         if kind != "parado":
-            for event, look, cursor in (("<Enter>", looks[1], "hand2"), ("<Leave>", looks[0], "")):
-                on.tag_bind(tag, event, lambda _, look=look, cursor=cursor: (on.itemconfigure(base, image=look), on.configure(cursor=cursor)))
-            on.tag_bind(tag, "<ButtonRelease-1>", lambda event: self.inside(on, tag, event) and action())
+            if (on, tag) not in self.faces:  # uma vez só: até o Python 3.14, religar deixaria o anterior na memória
+                on.tag_bind(tag, "<Enter>", lambda event: self.hover(on, tag, True))
+                on.tag_bind(tag, "<Leave>", lambda event: self.hover(on, tag, False))
+                on.tag_bind(tag, "<ButtonRelease-1>", lambda event: self.inside(on, tag, event) and self.faces[on, tag][2]())
+            self.faces[on, tag] = base, looks, action
             self.buttons.append((tag, key, action, on, y))
         return x
+
+    def hover(self, on, tag, over):
+        base, looks, _ = self.faces[on, tag]
+        on.itemconfigure(base, image=looks[over])
+        on.configure(cursor="hand2" if over else "")
 
     def inside(self, on, tag, event):
         """Soltar o botão do mouse fora desiste do clique."""
@@ -385,7 +401,12 @@ class Window:
             self.body.coords("barra", right - self.px(4), top, right, top + tall / total * tall)
 
     def scroll(self, event):
-        self.move(self.at + self.px(44) * (-1 if event.num == 4 or event.delta > 0 or event.keysym == "Up" else 1))
+        """Uma volta da roda anda 44 pontos; o touchpad do Windows manda frações dela, que se somam."""
+        turn = -event.delta / 120 if event.delta else -1 if event.num == 4 or event.keysym == "Up" else 1
+        self.drift += turn * self.px(44)
+        whole = int(self.drift)
+        self.drift -= whole
+        self.move(self.at + whole)
 
     def glide(self, event):
         """Touchpad no Tk 9: o deslocamento vertical, em pontos, vem nos 16 bits de baixo."""
@@ -412,7 +433,7 @@ class Window:
             top = self.header("O que muda no Plugin", "É uma versão desde a sua." if len(self.found) == 1 else "São %s versões desde a sua." % count(len(self.found)))
             self.button(self.canvas, self.wide - 16, 24, "fechar", "Fechar lista", lambda: self.go("inicio"), "ligacao", self.colors["fundo"])
         else:
-            finished = [item["nome"] for item in self.items if item["id"] in self.steps[0]]
+            finished = [item["nome"] for item in self.items if item["id"] in self.steps[0] and item["id"] in self.busy]
             top = self.header(*headline(self.plugin, self.items, self.busy, finished, self.automatic, self.ready))
         total = self.px((self.changes() if changing else self.home()) + 8)
         foot = self.footer()
@@ -423,7 +444,9 @@ class Window:
         if total > room:
             self.body.create_rectangle(0, 0, 0, 0, fill=self.colors["borda"], outline=self.colors["borda"], tags="barra")
         self.move(at)
-        self.root.iconphoto(True, self.png("livro"))
+        current = {(button[3], button[0]) for button in self.buttons}
+        for key in self.faces.keys() - current:  # sem isto, um botão que saiu da tela seguraria a imagem dele
+            self.faces[key] = None, (None, None), lambda: None
         for key in set(self.images) - self.used:  # sem isto, cada tela nova somaria memória até fechar
             del self.images[key]
         for index, button in enumerate(self.buttons):

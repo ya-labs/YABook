@@ -321,11 +321,11 @@ def _folder(config):
     return Path(config).expanduser().parent / "pcs-iguais"
 
 
-def _progress(path, results, current):
+def _progress(path, results, skipped, current):
     """Até onde a rodada foi, para a janela do YABook. Sem conseguir gravar, a rodada segue."""
     with contextlib.suppress(OSError):
         atomic_write(path, json.dumps(dict(em=datetime.now().astimezone().isoformat(), agora=current,
-                                           feitas={name: sorted(found) for name, found in results.items()})))
+                                           feitas={name: [*sorted(found), *(["pulou"] if name in skipped else [])] for name, found in results.items()})))
 
 
 def _each(cfg, action, say, skipped=None, step=None):
@@ -389,7 +389,7 @@ def round_once(config, only_look=False, now=None, asked=None):
             state = {}
         skipped, doing = {}, folder / "andamento.json"
         results = _each(cfg, lambda name, root, found: STEPS[name](cfg, root, found, lines.append), lines.append, skipped,
-                        lambda done, name: _progress(doing, done, name))
+                        lambda done, name: _progress(doing, done, skipped, name))
         with contextlib.suppress(OSError):
             doing.unlink(missing_ok=True)
         # a rodada agendada que pula uma parte não apaga o resultado que a pessoa viu ao pedir à mão
