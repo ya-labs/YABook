@@ -22,7 +22,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import CHATS, Exemplo, dia
 import yabook_tasks as cli
-from tasks_runtime import agents, fronts, routines, team
+from tasks_runtime import agents, fronts, routines, team, tree
 from navegador import Navegador, encontrar
 from test_paineis import AGENTES
 
@@ -785,6 +785,15 @@ class TelasTest(unittest.TestCase):
 
     # Decisões
     def test_decisao_abre_o_card_e_sai_da_lista_quando_resolvida(self):
+        # As duas perguntas vêm do coordenador de uma frente; a vitrine sai do plano, que neste PC a esconderia.
+        base, chat = self.base.base, CHATS["pedido"]
+        coordenador = agents.reference(agents.create(base, "claude", "casa", chat, None))
+        fronts.define(base, "+Obra", agent=coordenador)
+        fronts.define(base, "Loja", plan=dict(frente="Loja", assunto="loja", documentos=[], cards=[dict(card=self.base.card("teste")["numero"], titulo="x")]))
+        pergunta = next(card["id"] for card in tree.index_of(base.view()).values() if card.get("tipo") == "pergunta")
+        self.base.tarefas().edit(pergunta, dict(perguntado_por=dict(provedor="claude", conversa=chat)))
+        self.web.abrir(self.base.url)  # a página já estava aberta: abre de novo com a frente e a pergunta criadas
+        self.web.ver("Trocar a vitrine")
         self.web.clicar(".nav-mais")
         self.ir("Decisões")
         self.web.ver("Qual cor usar na vitrine?", ".decisoes")
