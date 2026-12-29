@@ -246,14 +246,14 @@ class RecordTest(Base):
 
     def test_ordinary_words_are_not_secrets(self):
         for tail in ("?monkey=1&zipcode=2&keyboard=3&barcode=4&author_id=5", "monkey/1", "zipcode/2", "telas/chaveiro/3", "senha", "senha/", "#/monkey/2",
-                     "?path=1&credito=2&monkey1=3", "docs/tokens/cores", "design-tokens/cores.html", "docs/authentication/intro", "docs/tokens/cores-e-letras/",
+                     "?path=1&credito=2&monkey1=3", "docs/tokens/cores", "design-tokens/cores.html", "docs/tokens/cores-e-letras/",
                      "#/docs/tokens/cores", "Tokens/espa%C3%A7amento/base"):
             item, = shown.links("[x](http://localhost:4100/%s)" % tail, self.work).values()
             self.assertEqual(item["fonte"], "http://localhost:4100/" + tail)
 
     def test_documentation_folder_in_doubt_is_left_out(self):
         for tail in ("docs/tokens/x8f3", "docs/tokens/cores/x8f3", "tokens/Cores", "tokens/qzxkvbwt", "tokens/abcdefghijklmnopqrstu", "tokens/cores_base",
-                     "authentication/confirm/x8f3", "token/cores", "auth/login", "access-tokens/cores", "reset-authentication/cores", "tokens/cores.json",
+                     "authentication/confirm/x8f3", "docs/authentication/intro", "authentication/cavalo-janela-grampo", "token/cores", "auth/login", "access-tokens/cores", "reset-authentication/cores", "tokens/cores.json",
                      "tokens/-", "tokens/cores--", "?volta=/tokens/cores%26b=x8", "#/tokens/x8f3"):
             self.assertEqual(shown.links("[x](http://localhost:4100/%s)" % tail, self.work), {}, tail)
 

@@ -8,7 +8,7 @@
   // Até os dados entrarem no servidor, o painel só existe neste navegador com `?mapa=sim`. Depois, vale `true` e a trava sai.
   const LIBERADO = false;
   const { criarTroca, forma, svg, tempo } = window.Paineis;
-  const RELER = 15000, LEGIVEL = 12, CRESCE = 1.25, PASSO = 80, TIPOS = { desenho: "Desenho", imagem: "Imagem", tela: "Tela", link: "Link" };
+  const RELER = 15000, DENOVO = 2000, PRAZO = 10000, LEGIVEL = 12, CRESCE = 1.25, PASSO = 80, TIPOS = { desenho: "Desenho", imagem: "Imagem", tela: "Tela", link: "Link" };
   const ICONES = {
     ampliar: '<path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/>',
     perto: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14M5 7h4M7 5v4"/>',
@@ -24,28 +24,32 @@
   };
   const lim = (valor, minimo, maximo) => Math.max(minimo, Math.min(maximo, valor));
   const desenho = (nome) => { const marca = h("span", { class: "dc-i", "aria-hidden": "true" }); marca.innerHTML = svg(ICONES[nome]); return marca; };
+  const esperar = (tempo) => new Promise((fim) => setTimeout(fim, tempo));
   const ponto = () => h("i", { class: "mp-ponto", "aria-hidden": "true" });
   const escondido = (texto) => h("span", { class: "sr-only" }, texto);
   const ha = (hora) => { const texto = tempo(hora); return !texto || texto === "agora" ? texto : "há " + texto; };
   const chaveDe = (texto) => String(texto).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/^\+/, "").trim().toLowerCase();
 
   // Dados ---------------------------------------------------------------------------------------------------------------
-  // `agente` pode vir como a frente inteira, o nome, o número ou o id dela: a cor e o desenho saem das frentes do Quadro.
-  function rostoDe(agente) {
-    if (agente && typeof agente === "object") return { ...agente, nome: String(agente.nome || ""), papel: agente.papel || "coordenador" };
-    const texto = String(agente ?? ""), chave = chaveDe(texto);
-    const frente = (app.estado?.frentes || []).find((item) => item.id === agente || chaveDe(item.nome || "") === chave || item.numero && chave.replace(/^%/, "") === String(item.numero));
-    return frente ? { numero: frente.numero, nome: frente.nome, cor: frente.cor, papel: frente.papel || "coordenador" } : { nome: texto, papel: "coordenador" };
-  }
+  const textoOuNada = (valor) => valor === null || valor === undefined || typeof valor === "string";
+  // O que não tem a forma combinada é ignorado: uma entrega ruim não derruba as outras.
+  const serve = (cru) => Boolean(cru) && typeof cru === "object" && Boolean(cru.id) && ["string", "number"].includes(typeof cru.id) && Object.hasOwn(TIPOS, cru.tipo) && typeof cru.fonte === "string" && typeof cru.hora === "string" && Number.isFinite(Date.parse(cru.hora))
+    && ["titulo", "chat", "conversa", "arquivo", "miniatura", "falha"].every((nome) => textoOuNada(cru[nome])) && (!cru.agente || typeof cru.agente === "object" && ["nome", "cor", "papel"].every((nome) => textoOuNada(cru.agente[nome])));
   const arquivoDe = (fonte) => { try { return decodeURIComponent(fonte.split(/[?#]/)[0].split(/[\\/]/).filter(Boolean).at(-1) || ""); } catch (falha) { return ""; } };
   const GENERICO = /^(imagem|desenho|tela|print|captura|sem titulo)?[\s_-]*\d*$/;
   const medida = (valor) => (Number.isFinite(valor) && valor > 0 ? Math.min(valor, 20000) : null);
+  // Sem frente, quem mostrou é o próprio chat.
   function lerEntrega(cru) {
-    if (!cru || cru.id === null || cru.id === undefined) return null;
-    const tipo = TIPOS[cru.tipo] ? cru.tipo : "link", fonte = String(cru.fonte || ""), arquivo = arquivoDe(fonte), titulo = String(cru.titulo || "").trim(), chave = chaveDe(titulo);
-    const fraco = GENERICO.test(chave) || chave === chaveDe(arquivo) || chave === chaveDe(arquivo.replace(/\.[^.]+$/, "")), rosto = rostoDe(cru.agente);
-    return { id: String(cru.id), rosto, dono: chaveDe(rosto.nome), agente: teamBoss(shortFront(rosto.nome)) || "Agente sem nome", hora: cru.hora || "", quando: Date.parse(cru.hora) || 0, tipo, fonte, titulo: fraco ? TIPOS[tipo] + " sem título" : titulo, arquivo: fraco ? arquivo : "",
-      largura: medida(cru.largura), altura: medida(cru.altura), letra: medida(cru.menorLetra) || 16, miniatura: String(cru.miniatura || ""), falha: cru.falha || "", visto: cru.visto === true };
+    const { tipo, fonte } = cru, id = String(cru.id), arquivo = arquivoDe(fonte), titulo = (cru.titulo || "").trim(), chave = chaveDe(titulo), nome = cru.agente?.nome || "";
+    const fraco = GENERICO.test(chave) || chave === chaveDe(arquivo) || chave === chaveDe(arquivo.replace(/\.[^.]+$/, ""));
+    return { id, rosto: nome ? { nome, cor: cru.agente.cor, papel: cru.agente.papel || "coordenador" } : { nome: "" }, dono: nome ? "frente " + chaveDe(nome) : "chat " + (cru.conversa || id), agente: nome ? teamBoss(shortFront(nome)) : cru.chat || "Chat sem nome",
+      hora: cru.hora, quando: Date.parse(cru.hora), tipo, fonte, titulo: fraco ? TIPOS[tipo] + " sem título" : titulo, nomeDoArquivo: fraco ? arquivo : "",
+      largura: medida(cru.largura), altura: medida(cru.altura), letra: medida(cru.menorLetra) || 16, arquivo: daqui(cru.arquivo), miniatura: /^data:image\//i.test(cru.miniatura) ? cru.miniatura : daqui(cru.miniatura), falha: cru.falha || "", visto: cru.visto === true };
+  }
+  // Endereço do próprio servidor, como o navegador o entende: "/\\fora" e "/<tabulação>/fora" sairiam daqui.
+  function daqui(endereco) {
+    if (!endereco) return "";
+    try { const url = new URL(endereco, location.href); return url.origin === location.origin ? url.href : ""; } catch (falha) { return ""; }
   }
 
   // Só http e https, e nunca o próprio Tasks: aberto numa aba, um endereço dele teria a sessão da pessoa.
@@ -56,10 +60,16 @@
     if (!/^https?:$/.test(url.protocol)) return null;
     return url.origin === location.origin || local(url.hostname) && local(location.hostname) && url.port === location.port ? null : url;
   }
-  const arquivoNoServidor = (item) => "/api/mostras/arquivo?id=" + encodeURIComponent(item.id);
-  const temFigura = (item) => item.tipo !== "link" && !item.falha;
-  // A miniatura do servidor, ou a própria imagem reduzida. Endereço de fora não é pedido: a lista não avisa ninguém que foi vista.
-  const miniaturaDe = (item) => (/^(\/(?!\/)|data:image\/)/.test(item.miniatura) ? item.miniatura : ["desenho", "imagem"].includes(item.tipo) ? arquivoNoServidor(item) : "");
+  // O arquivo tem endereço assinado, que vence; a página deste PC abre pelo endereço dela.
+  function obraDe(item) {
+    if (item.falha || item.tipo === "link") return "";
+    if (item.tipo !== "tela" || item.arquivo) return item.arquivo;
+    const url = enderecoDe(item.fonte);
+    return url && ["localhost", "127.0.0.1"].includes(url.hostname) ? url.href : "";
+  }
+  const foraDoTasks = (item) => (item.tipo === "tela" && !item.arquivo ? enderecoDe(item.fonte) : null);
+  // Sem miniatura, a própria imagem reduzida.
+  const miniaturaDe = (item) => item.miniatura || (["desenho", "imagem"].includes(item.tipo) ? item.arquivo : "");
 
   // PR, prévia e outros links: o número faz o papel da figura.
   function lerLigacao(item) {
@@ -76,7 +86,7 @@
   const escalaInteira = (obra, largura, altura) => Math.min(CRESCE, largura / obra.w, altura / obra.h);
 
   // Desenha a entrega num espaço que anda: abas nas bordas, arraste, roda e setas. Serve ao painel e ao Ampliar.
-  function criarCena(item, { aoTocar, aoMudar, dica }) {
+  function criarCena(item, { aoTocar, aoMudar, dica, renovar }) {
     const obra = { w: item.largura || (item.tipo === "tela" ? 1280 : 0), h: item.altura || (item.tipo === "tela" ? 800 : 0), letra: item.letra };
     const palco = h("div", { class: "mp-palco", tabindex: "0", role: "button", "data-foco": "palco" }), caixa = h("div", { class: "mp-obra" });
     const espera = h("div", { class: "mp-espera" }, h("i", { class: "mp-osso" }), h("span", { role: "status" }, "Carregando " + (item.tipo === "tela" ? "a tela" : item.tipo === "imagem" ? "a imagem" : "o desenho") + "…"));
@@ -87,16 +97,38 @@
     let x = 0, y = 0, w = 0, alt = 0, W = 0, H = 0, mini = null, feita = "", inicio = null;
     const conteudo = item.tipo === "tela"
       // Sem `allow-same-origin`, e parada: não recebe clique, tecla nem foco.
-      ? h("iframe", { sandbox: "allow-scripts", referrerpolicy: "no-referrer", title: item.titulo, tabindex: "-1", inert: true, src: enderecoDe(item.fonte)?.href || arquivoNoServidor(item) })
-      : h("img", { alt: "", draggable: "false", src: arquivoNoServidor(item) });
+      ? h("iframe", { sandbox: "allow-scripts", referrerpolicy: "no-referrer", title: item.titulo, tabindex: "-1", inert: true })
+      : h("img", { alt: "", draggable: "false" });
     conteudo.addEventListener("load", () => {
+      if (!conteudo.getAttribute("src")) return;  // o quadro ainda em branco
       if (item.tipo !== "tela" && !(item.largura && item.altura)) Object.assign(obra, { w: conteudo.naturalWidth || 800, h: conteudo.naturalHeight || 600 });
       cena.pronta = true;
       espera.hidden = true;
       feita = "";
       aoMudar(cena);
     });
-    conteudo.addEventListener("error", () => { cena.falhou = true; aoMudar(cena); });
+    const falhar = () => { cena.falhou = true; aoMudar(cena); };
+    // Endereço vencido (403): pede a lista de novo, uma vez. Registro preso (503): espera e repete, até três vezes.
+    // O quadro não diz que falhou, então a tela é conferida antes.
+    async function situacao(endereco) {
+      const corte = new AbortController();
+      try { return (await fetch(endereco, { signal: corte.signal })).status; } catch (falha) { return 0; } finally { corte.abort(); }
+    }
+    let renovou = false, presos = 0;
+    async function outroEndereco(endereco, resposta) {
+      if (resposta === 503 && presos++ < 3) { await esperar(DENOVO); return endereco; }
+      if (resposta !== 403 || renovou) return "";
+      renovou = true;
+      return renovar(item.id);
+    }
+    conteudo.addEventListener("error", async () => { const antes = conteudo.src, novo = item.arquivo && await outroEndereco(antes, await situacao(antes)); if (novo) conteudo.src = novo; else falhar(); });
+    (async () => {
+      let endereco = obraDe(item);
+      if (item.tipo === "tela" && item.arquivo) {
+        for (let resposta; endereco && (resposta = await situacao(endereco)) !== 200;) endereco = await outroEndereco(endereco, resposta);
+      }
+      if (endereco) conteudo.src = endereco; else falhar();
+    })();
     caixa.append(conteudo);
     palco.append(caixa);
 
@@ -185,44 +217,52 @@
     no.append(raiz);
     const troca = criarTroca(raiz);
 
-    let entregas = null, erro = false, atual = null, modo = "", nadaNovo = false, aviso = null, mostradas = [], cena = null, figuraDe = "", tentativa = 0, grande = null, pedida = null;
+    let entregas = null, erro = false, recusada = false, atual = null, modo = "", nadaNovo = false, aviso = null, mostradas = [], cena = null, figuraDe = "", tentativa = 0, grande = null, pedida = null, alturaFixa = {};
     let visivel = false, relogio = 0, pedido = 0, naLista = false, apertou = false;
-    const conhecidas = new Set(), vistas = new Set(), enviando = new Set();
+    const chegadas = new Map(), conhecidas = new Set(), vistas = new Set(), enviando = new Set(), tirados = new Set();
 
     const novo = (item) => !item.visto && !vistas.has(item.id);
     const achar = (id) => entregas?.find((item) => item.id === id);
-    // Um cartão por agente, com a entrega mais nova dele. A aberta não se repete na lista.
-    function grupos() {
+    // Um cartão por agente, com a entrega mais nova que falta ver ou, sem nenhuma, a mais nova. A aberta não se repete na lista.
+    function outras() {
       const donos = new Map();
       for (const item of entregas || []) donos.set(item.dono, [...(donos.get(item.dono) || []), item]);
-      return [...donos.values()].map((itens) => ({ item: itens[0], total: itens.length }));
+      return [...donos.values()].map((itens) => {
+        const resto = itens.filter((item) => item.id !== atual?.id), item = resto.find(novo) || itens[0];
+        return { item, total: resto.length };
+      }).filter(({ item }) => item.id !== atual?.id);
     }
-    const outras = () => grupos().filter(({ item }) => item.id !== atual?.id);
     const folha = (item, lado) => h("span", { class: "dc-ag" }, forma("folha", item.rosto, lado));
 
     // Leitura: só com o painel à vista. O destaque é escolhido ao abrir e não troca sozinho depois.
+    // `false` quando a leitura falhou. A primeira recusa do servidor (registro preso) não vira aviso: repete logo.
     async function ler() {
       const vez = ++pedido;
       clearTimeout(relogio);
-      let lidas = null;
-      try { lidas = (await chatRequest("/api/mostras")).entregas; } catch (falha) { /* o aviso sai abaixo */ }
+      let lidas = null, recusou = false;
+      // O número no endereço separa os pedidos: o navegador faria o segundo esperar o primeiro, preso, terminar.
+      const prazo = new Promise((fim, desistir) => setTimeout(desistir, PRAZO));
+      try { lidas = (await Promise.race([chatRequest("/api/mostras?vez=" + vez), prazo])).entregas; } catch (falha) { recusou = Boolean(falha); }
       if (vez !== pedido || !visivel) return;
-      erro = !Array.isArray(lidas);
-      if (!erro) receber(lidas.map(lerEntrega).filter(Boolean).sort((a, b) => b.quando - a.quando));
+      const leu = Array.isArray(lidas), calada = recusou && !recusada;
+      recusada = recusou;
+      if (!calada) erro = !leu;
+      if (leu) receber(lidas.filter(serve).map(lerEntrega).sort((a, b) => b.quando - a.quando));
       desenhar();
-      relogio = setTimeout(ler, RELER);
+      relogio = setTimeout(ler, calada ? DENOVO : RELER);
+      return leu;
     }
     function receber(lidas) {
       const primeira = !entregas;
-      entregas = lidas;
+      entregas = lidas.filter((item) => !tirados.has(item.id));
       const agora = atual && achar(atual.id);
       if (!agora) {
         if (atual) dizer("O que você via saiu do Mapa.", true);
         destacar();
       } else atual = agora;
       if (!primeira) {
-        const chegada = entregas.find((item) => !conhecidas.has(item.id) && novo(item) && item !== atual);
-        if (chegada) { aviso = chegada; dizer(`${chegada.agente} mostrou: ${chegada.titulo}`); }
+        const outrasNovas = entregas.filter((item) => !conhecidas.has(item.id) && novo(item) && item !== atual), chegada = outrasNovas[0];
+        if (chegada) { if (lado()) outrasNovas.forEach(({ id }) => chegadas.set(id, 0)); else aviso = chegada; nadaNovo = false; dizer(`${chegada.agente} mostrou: ${chegada.titulo}`); }
       }
       if (aviso && !achar(aviso.id)) aviso = null;
       for (const item of entregas) {
@@ -232,8 +272,8 @@
     }
     // A nova mais recente; sem nenhuma, a última que a pessoa viu.
     function destacar() {
-      const todas = grupos().map(({ item }) => item), nova = todas.find(novo);
-      atual = achar(pedida) || nova || achar(pref("mapa.ultima", "")) || todas[0] || null;
+      const nova = entregas.find(novo);
+      atual = achar(pedida) || nova || achar(pref("mapa.ultima", "")) || entregas[0] || null;
       nadaNovo = Boolean(atual) && !nova && !achar(pedida);
       pedida = null;
       modo = "";
@@ -253,7 +293,7 @@
     }
 
     // Peças
-    const falhaCurta = (item) => (item.falha === "fora-do-ar" ? h("em", {}, "fora do ar") : item.falha === "sumiu" ? h("em", {}, "arquivo sumiu") : item.arquivo);
+    const falhaCurta = (item) => (item.falha === "fora-do-ar" ? h("em", {}, "fora do ar") : item.falha === "sumiu" ? h("em", {}, "arquivo sumiu") : item.nomeDoArquivo);
     function miniatura(item) {
       const imagem = item.falha !== "sumiu" && miniaturaDe(item);
       return h("span", { class: "mp-mini", "aria-hidden": "true" }, imagem ? h("img", { src: imagem, alt: "", loading: "lazy", draggable: "false" })
@@ -261,16 +301,18 @@
     }
     function linha({ item, total }) {
       const pedacos = [item.agente, ha(item.hora), total > 1 ? "mais " + (total - 1) : "", falhaCurta(item)].filter(Boolean);
-      return h("button", { type: "button", class: "mp-linha" + (novo(item) ? "" : " visto"), "data-chave": item.id, "data-a": "escolher", "data-k": item.id }, folha(item, 36), h("b", {}, item.titulo),
+      return h("button", { type: "button", class: "mp-linha" + (novo(item) ? "" : " visto") + (chegadas.has(item.id) ? " chegada" : ""), "data-chave": item.id, "data-a": "escolher", "data-k": item.id }, folha(item, 36), h("b", {}, item.titulo),
         h("small", {}, pedacos.flatMap((pedaco, i) => (i ? [" · ", pedaco] : [pedaco])), novo(item) ? escondido(" · novo") : null), miniatura(item));
     }
     function grupo(nome, itens) {
       return itens.length ? h("section", { "data-chave": nome }, h("div", { class: "mp-grupo" }, h("h3", {}, nome), h("span", {}, itens.length)), h("div", { class: "mp-lista" }, itens.map(linha))) : null;
     }
     function cabeca() {
+      const quadros = () => h("span", { class: "dc-quadros", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"));
       const trocar = outras().length ? h("button", { type: "button", class: "dc-trocar", "data-a": "trocar", "data-trocar": true, "aria-haspopup": "menu", "aria-expanded": String(troca.aberta()) },
-        h("span", { class: "dc-quadros", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i")), "Trocar", outras().some(({ item }) => novo(item)) ? [ponto(), escondido(", há novidade")] : null) : null;
-      return [folha(atual, 42), h("h3", {}, atual.titulo), h("p", { class: "mp-quando" + (atual.arquivo ? " duas" : "") }, h("b", {}, atual.agente), " mostrou " + ha(atual.hora) + (atual.arquivo ? " · " + atual.arquivo : "")), trocar];
+        quadros(), "Trocar", outras().some(({ item }) => novo(item)) ? [ponto(), escondido(", há novidade")] : null)
+        : h("span", { class: "dc-trocar mp-vaga", "aria-hidden": "true" }, quadros(), "Trocar");  // guarda o lugar: o título não muda de altura quando chega a segunda
+      return [folha(atual, 42), h("h3", {}, atual.titulo), h("p", { class: "mp-quando" + (atual.nomeDoArquivo ? " duas" : "") }, h("b", {}, atual.agente), " mostrou " + ha(atual.hora) + (atual.nomeDoArquivo ? " · " + atual.nomeDoArquivo : "")), trocar];
     }
     const acao = (nome, texto, classe = "") => h("button", { type: "button", class: "botao" + classe, "data-a": nome, "data-chave": nome }, texto);
     const abrirFora = (url, texto, classe = "") => h("a", { class: "botao" + classe, "data-chave": "fora", href: url.href, target: "_blank", rel: "noopener noreferrer" }, desenho("fora"), texto);
@@ -287,34 +329,41 @@
 
     // Desenho
     const lado = () => raiz.clientWidth >= 960;
+    // Depois de calculada, a altura só muda com outra obra, outro modo ou outro tamanho de painel: entrega que chega não mexe nela.
+    function alturaPara(obra) {
+      const chave = [atual.id, modo, tentativa, obra.w, obra.h, raiz.clientWidth, raiz.clientHeight].join();
+      if (alturaFixa.chave !== chave) alturaFixa = { chave, valor: alturaDaObra(obra) };
+      return alturaFixa.valor;
+    }
     // A obra pede a altura de que precisa; o resto é da lista: 42 px do título e 56 px por linha.
     function alturaDaObra(obra) {
-      const W = foco.clientWidth, alto = raiz.clientHeight + 42, resto = outras(), novas = resto.filter(({ item }) => novo(item)).length;
+      const W = foco.clientWidth, alto = raiz.clientHeight + 42, resto = mostradas, novas = resto.filter(({ item }) => novo(item)).length;
       const fora = corpo.clientHeight - 10 - quem.offsetHeight - (faixa.hidden ? 0 : faixa.offsetHeight + 10) - 47, sobra = (n) => Math.max(180, fora - (n ? 42 + 56 * n : 0));
       const linhas = !resto.length ? 0 : alto < 640 || W >= 606 ? 1 : lim(novas, 1, 2);
       const cabe = (n) => escalaInteira(obra, W, sobra(n)) >= escalaLegivel(obra), espaco = sobra(linhas === 2 && !cabe(2) && cabe(1) ? 1 : linhas), inteira = escalaInteira(obra, W, espaco);
       const s = modo === "inteiro" || inteira >= escalaLegivel(obra) ? inteira : escalaLegivel(obra);
       return Math.max(160, Math.min(espaco, Math.round(obra.h * s)));
     }
+    async function renovar(id) { if (await ler() === false) { await esperar(DENOVO); await ler(); } return achar(id)?.arquivo || ""; }
     function desenharFigura() {
-      const pede = JSON.stringify([atual.id, atual.tipo, atual.fonte, atual.largura, atual.altura, atual.letra, atual.falha, tentativa]);
+      const pede = JSON.stringify([atual.id, atual.tipo, atual.fonte, atual.largura, atual.altura, atual.letra, atual.falha, Boolean(obraDe(atual)), tentativa]);
       if (pede !== figuraDe) {
         figuraDe = pede;
         cena = null;
-        if (temFigura(atual)) cena = criarCena(atual, { aoTocar: ampliar, aoMudar: (qual) => { if (qual === cena) desenhar(); }, dica });
+        if (obraDe(atual)) cena = criarCena(atual, { renovar, aoTocar: ampliar, aoMudar: (qual) => { if (qual === cena) desenhar(); }, dica });
         fill(figura, cena ? cena.no : semFigura(atual));
       }
       if (cena?.falhou) {
-        fill(figura, h("div", { class: "mp-falha" }, desenho("alerta"), h("h4", {}, (atual.tipo === "imagem" ? "A imagem" : "O desenho") + " não abriu"), atual.fonte ? h("p", {}, atual.fonte) : null, h("div", { class: "mp-botoes" }, acao("tentar", "Tentar de novo"))));
+        fill(figura, h("div", { class: "mp-falha" }, desenho("alerta"), h("h4", {}, { imagem: "A imagem", tela: "A tela", desenho: "O desenho" }[atual.tipo] + " não abriu"), atual.fonte ? h("p", {}, atual.fonte) : null, h("div", { class: "mp-botoes" }, acao("tentar", "Tentar de novo"))));
         cena = null;
       }
       corpo.classList.toggle("sem-figura", !cena);
       acoes.hidden = !cena;
       if (!cena) return;
       const { obra } = cena;
-      cena.no.style.height = lado() ? "" : (obra.w ? alturaDaObra(obra) : 300) + "px";
+      cena.no.style.height = lado() ? "" : (obra.w ? alturaPara(obra) : 300) + "px";
       const [W, H] = [cena.palco.clientWidth, cena.palco.clientHeight], seLe = !obra.w || escalaInteira(obra, W, H) >= escalaLegivel(obra) - 0.001, perto = !seLe && modo !== "inteiro";
-      const k = Math.min(60 / obra.w, 34 / obra.h), fonte = miniaturaDe(atual), url = atual.tipo === "tela" && enderecoDe(atual.fonte);
+      const k = Math.min(60 / obra.w, 34 / obra.h), fonte = miniaturaDe(atual), url = foraDoTasks(atual);
       patchChildren(acoes, h("div", {}, perto && cena.pronta ? h("span", { class: "mp-mapa", "aria-hidden": "true", title: "Onde você está", style: `width:${Math.round(obra.w * k)}px;height:${Math.round(obra.h * k)}px` }, fonte ? h("img", { src: fonte, alt: "", draggable: "false" }) : null, h("i")) : null,
         seLe ? null : h("button", { type: "button", class: "botao discreto", "data-chave": "modo", "data-a": "modo" }, desenho(perto ? "inteiro" : "perto"), perto ? "Ver inteiro" : "De perto"),
         h("button", { type: "button", class: "botao discreto mp-ampliar", "data-chave": "ampliar", "data-a": "ampliar", disabled: !cena.pronta }, desenho("ampliar"), h("span", { class: "rot" }, "Ampliar")),
@@ -328,10 +377,18 @@
     function desenharLista(solta) {
       if (!solta && segura()) return;
       mostradas = outras();
+      raiz.classList.toggle("avisada", !velha.hidden);
       const novas = mostradas.filter(({ item }) => novo(item));
       patchChildren(lista, h("div", {}, grupo("Novos", novas), grupo("Já vistos", mostradas.filter((entrada) => !novas.includes(entrada)))));
+      // Com a lista ao lado, a que chegou fica 4 segundos com outro fundo. O tempo conta de quando ela aparece: a lista pode estar parada.
+      for (const [id, conta] of chegadas) {
+        const cartao = lista.querySelector(`[data-chave="${CSS.escape(id)}"]`);
+        if (!cartao) chegadas.delete(id);
+        else if (!conta) chegadas.set(id, setTimeout(() => { chegadas.delete(id); cartao.classList.remove("chegada"); }, 4000));
+      }
     }
     function desenharAviso() {
+      if (lado()) aviso = null;  // cobriria a própria lista
       chegou.hidden = !aviso;
       if (!aviso) return;
       patchChildren(chegou, h("div", {}, folha(aviso, 36), h("div", {}, h("b", {}, `${aviso.agente} mostrou ${ha(aviso.hora)}`), h("small", {}, aviso.titulo)), acao("ver", "Ver"),
@@ -362,11 +419,14 @@
       if (!entregas && !erro) { if (!figura.querySelector(".mp-osso")) ossos(); return; }
       if (corpo.hidden) { aviso = null; return desenharAviso(); }
       marcarVisto();
-      raiz.style.setProperty("--quantos", grupos().length);
+      raiz.style.setProperty("--quantos", outras().length + 1);
       patchChildren(quem, h("div", {}, cabeca()));
       quem.append(dica);
-      faixa.hidden = !nadaNovo;
-      faixa.textContent = nadaNovo ? "Nada novo. Este é o último que você viu." : "";
+      // Quando chega outra, o texto some e o lugar dele fica: o desenho não sobe sob os olhos da pessoa.
+      if (nadaNovo) faixa.dataset.de = atual.id;
+      faixa.hidden = faixa.dataset.de !== atual.id;
+      faixa.textContent = nadaNovo ? "Nada novo. Este é o último que você viu." : "\u00a0";
+      faixa.classList.toggle("vaga", !nadaNovo);
       desenharLista(solta);
       desenharFigura();
       desenharAviso();
@@ -376,10 +436,10 @@
     // Ampliar: cresce a partir da obra e volta para ela.
     function ampliar() {
       if (grande || !cena?.pronta) return;
-      const item = atual, dicaGrande = h("p", { class: "mp-dica", "aria-hidden": "true" }), url = item.tipo === "tela" && enderecoDe(item.fonte), origem = cena.no;
+      const item = atual, dicaGrande = h("p", { class: "mp-dica", "aria-hidden": "true" }), url = foraDoTasks(item), origem = cena.no;
       let perto = null;
       const arrumar = () => { const [W, H] = [grandeCena.palco.clientWidth, grandeCena.palco.clientHeight]; if (grandeCena.obra.w && W) grandeCena.ajustar(perto ?? escalaInteira(grandeCena.obra, W, H) < escalaLegivel(grandeCena.obra)); };
-      const grandeCena = criarCena(item, { dica: dicaGrande, aoMudar: arrumar, aoTocar: () => { perto = !grandeCena.corta; arrumar(); } });
+      const grandeCena = criarCena(item, { renovar, dica: dicaGrande, aoMudar: arrumar, aoTocar: () => { perto = !grandeCena.corta; arrumar(); } });
       grandeCena.palco.setAttribute("aria-label", item.titulo + ". Enter alterna entre inteiro e de perto.");
       grande = h("dialog", { class: "dc mp-grande", "aria-label": item.titulo }, h("header", { class: "mp-topo" }, folha(item, 40), h("div", {}, h("h2", {}, item.titulo), h("p", { class: "mp-quando" }, `${item.agente} mostrou ${ha(item.hora)}`), dicaGrande),
         h("div", { class: "mp-fim" }, url ? abrirFora(url, "Abrir a prévia") : null, h("button", { type: "button", class: "botao", autofocus: true, onclick: () => voltar() }, "Voltar", h("span", { class: "mp-esc" }, "Esc")))), grandeCena.no);
@@ -408,7 +468,7 @@
     }
 
     // Ações
-    const focarObra = () => [raiz.querySelector(".dc-trocar"), cena?.palco, foco.querySelector(".mp-figura .botao")].find((alvo) => alvo?.checkVisibility())?.focus({ preventScroll: true });
+    const focarObra = () => [raiz.querySelector("button.dc-trocar"), cena?.palco, foco.querySelector(".mp-figura .botao")].find((alvo) => alvo?.checkVisibility())?.focus({ preventScroll: true });
     function escolher(id) {
       const item = achar(id);
       if (!item) { desenhar(true); return dizer("Essa entrega saiu do Mapa.", true); }
@@ -419,7 +479,7 @@
       dizer(`${item.titulo}, de ${item.agente}`);
     }
     function abrirTroca(botao, opcoes) {
-      const itens = grupos().map(({ item }) => item).sort((a, b) => novo(b) - novo(a));
+      const itens = [atual, ...outras().map(({ item }) => item)].sort((a, b) => novo(b) - novo(a));
       troca.trocar(botao, itens.map((item) => ({ chave: item.id, atual: item.id === atual.id, nome: item.agente, marca: novo(item) ? "novo" : "", detalhe: item.titulo, icone: h("span", { class: "mp-marca" }, folha(item, 36), novo(item) ? ponto() : null) })), escolher, opcoes);
     }
     async function copiar(texto) {
@@ -442,19 +502,23 @@
       async tentar(k, botao) {
         const { id, falha } = atual;
         [botao.disabled, botao.textContent] = [true, "Tentando…"];
-        await ler();
+        const leu = await ler();
         if (atual?.id !== id) return;
         tentativa++;
         desenhar();
         focarObra();
-        if (falha && atual.falha === falha) dizer("Continua fora do ar.", true);
+        if (erro || leu === false) dizer("Não deu para conferir: a leitura do Mapa falhou.", true);
+        else if (falha && atual.falha === falha) dizer("Continua fora do ar.", true);
       },
       async tirar(k, botao) {
         const { id } = atual;
         botao.disabled = true;
         try { await chatRequest("/api/mostras", { acao: "tirar", id }); } catch (falha) { botao.disabled = false; return dizer("Não saiu do Mapa: " + falha.message, true); }
-        await ler();
+        tirados.add(id);
+        receber(entregas);
+        desenhar(true);
         focarObra();
+        ler();
       },
       reler: ler,
     };
@@ -487,6 +551,7 @@
         if (!sim) return troca.fechar();
         [entregas, atual, aviso, erro, mostradas] = [null, null, null, false, []];
         fill(figura);
+        delete faixa.dataset.de;
         desenhar();
         ler();
       },
