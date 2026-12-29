@@ -307,6 +307,41 @@ class TelasTest(unittest.TestCase):
             const arma = () => { clearTimeout(timer); timer = setTimeout(() => { observador.disconnect(); pronto(true); }, 1500); };
             observador.observe(alvo, { childList: true, subtree: true }); arma(); })""")
 
+    def mudar_card(self, **campos):
+        self.web.js("""(() => { const task = app.estado.tarefas.find((t) => t.id === %r); Object.assign(task, %s); render(); })()"""
+                    % (self.base.id["caixa"], json.dumps(campos)))
+
+    def test_a_linha_da_issue_termina_no_texto_e_mantem_o_foco_na_atualizacao(self):
+        self.dar_dono_e_issue()
+        card = ".card[data-id=%s]" % self.base.id["caixa"]
+        self.web.js("app.estado.tarefas.find((t) => t.id === %r).issue = ['https://github.com/exemplo/loja/issues/7']; render()" % self.base.id["caixa"])
+        self.assertFalse(self.web.js("""(() => { const s = document.querySelector('%s .card-situacao'); s.scrollIntoView({ block: 'center', inline: 'center' });
+            const link = s.querySelector('.card-issue-linha').getBoundingClientRect(), b = s.getBoundingClientRect();
+            return !!document.elementFromPoint(b.right - 6, link.top + link.height / 2)?.closest('a'); })()""" % card), "o vazio à direita abre o card")
+        self.web.js("document.querySelector('%s a.card-issue-linha').focus()" % card)
+        self.web.js("render(true)")
+        self.web.esperar("document.activeElement.matches('%s .card-issue-linha')" % card, "o foco na linha da issue")
+
+    def test_card_confidencial_bloqueado_nao_mostra_o_nome_do_plano(self):
+        self.dar_dono_e_issue()
+        card = ".card[data-id=%s]" % self.base.id["caixa"]
+        self.mudar_card(confidencial="bloqueado")
+        chip = "document.querySelector('%s .card-plano-nome')" % card
+        self.assertEqual(self.web.js(chip + ".innerText.trim()"), "Tasks-1")
+        self.assertIn("um título bem comprido", self.web.js(chip + ".title"))
+
+    def test_card_sobe_o_tamanho_encurta_o_plano_e_nao_mostra_repositorio_como_codigo(self):
+        self.dar_dono_e_issue()
+        card = ".card[data-id=%s]" % self.base.id["caixa"]
+        self.web.js("app.estado = { ...app.estado, frentes: [{ ...app.estado.frentes[0], titulo: '$112: núcleo e skill' }] }")
+        self.mudar_card(size=2, prioridade=None, prioridade_regra=None, prazo=None, pai=None)
+        partes = ("(() => { const c = document.querySelector('%s'); return [c.querySelector('.plano-nome').innerText,"
+                  " !!c.querySelector('.card-situacao > .size-numero'), !!c.querySelector('.card-pe')]; })()" % card)
+        self.assertEqual(self.web.js(partes), ["Núcleo e skill", True, False])
+        self.assertIn("$112: núcleo e skill", self.web.js("document.querySelector('%s .card-plano-nome').title" % card))
+        self.mudar_card(issue=[], codigo="EXEMPLO/loja", size=None)
+        self.assertNotIn("EXEMPLO/loja", self.web.js("document.querySelector('%s').innerText" % card))
+
     def test_card_mostra_dono_plano_e_issue_e_o_teclado_chega_neles(self):
         self.dar_dono_e_issue()
         card = ".card[data-id=%s]" % self.base.id["caixa"]

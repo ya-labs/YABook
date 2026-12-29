@@ -2886,22 +2886,27 @@ div.agt-membro { padding: 10px 14px !important; }
 /* Sem coordenador: o número flutua no canto do título, na altura em que fica nos outros cards. */
 .card-enxuto .card-titulo > .card-chave { display: flex; float: right; align-items: center; gap: 6px; height: 21px; margin-left: 10px; color: var(--tema-texto-2); }
 .card-enxuto .card-chave .card-numero, .card-enxuto .card-chave .card-codigo { margin: 0; font-size: 12px; color: var(--tema-texto-2); font-variant-numeric: tabular-nums; }
-.card-enxuto .card-frente { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; max-width: 45%; margin: 0; color: var(--tema-texto); font-size: 12px; line-height: 20px; white-space: nowrap; }
+.card-enxuto .card-frente { display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; margin: 0; color: var(--tema-texto); font-size: 12px; line-height: 20px; white-space: nowrap; }
 .card-enxuto .card-frente .frente-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .card-enxuto .card-frente .agt-icone svg { width: 14px; height: 14px; stroke-width: 2; }
 .card-enxuto .card-frente[data-forma="quadrado"] .agt-icone { outline: 1px dashed currentColor; outline-offset: -1px; }
 /* Plano: na linha do coordenador, logo depois do nome. Mesmo corpo e mesma altura de linha, para assentar na mesma base. */
-.card-enxuto .card-topo > .card-plano-nome { display: flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--tema-texto); font: inherit; font-size: 12px; line-height: 20px; cursor: pointer; }
+.card-enxuto .card-topo > .card-plano-nome { display: flex; flex: 0 8 auto; align-items: center; gap: 4px; min-width: 40px; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--tema-texto); font: inherit; font-size: 12px; line-height: 20px; cursor: pointer; }
 .card-enxuto .card-plano-nome .plano-icone { display: flex; flex: none; }
 .card-enxuto .card-plano-nome .plano-icone svg { width: 14px; height: 14px; }
 .card-enxuto .card-plano-nome .plano-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-enxuto .card-plano-nome:hover { background: var(--tema-hover); }
 
+/* Nível: 13 px, na cor do texto de apoio; em verde disputava com o visto de concluído. */
+.card-enxuto .card-chave .icone { color: var(--tema-texto-2); }
+.card-enxuto .card-chave .icone svg { width: 13px; height: 13px; }
+
 /* Situação: a issue e quem está trabalhando, em texto, sem fundo. */
-.card-enxuto .card-situacao { display: grid; gap: 4px; min-width: 0; color: var(--tema-texto-2); font-size: 12px; line-height: 18px; }
+.card-enxuto .card-situacao { display: grid; justify-items: start; gap: 4px; min-width: 0; color: var(--tema-texto-2); font-size: 12px; line-height: 18px; }
 .card-enxuto .card-situacao > * { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; min-height: 18px; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; }
 .card-enxuto .card-pe .card-demanda .card-pai-numero { color: inherit; font-weight: 400 !important; }
 .card-enxuto .card-pe .card-demanda .icone { color: inherit; }
+.card-enxuto .card-situacao.com-tamanho { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .card-enxuto .card-situacao .icone { color: inherit; }
 .card-enxuto .card-situacao .card-issue-linha { text-decoration: none; }
 .card-enxuto .card-situacao a.card-issue-linha:hover { color: var(--tema-texto); text-decoration: underline; }
@@ -2923,12 +2928,14 @@ div.agt-membro { padding: 10px 14px !important; }
 /* Prioridade: P1 cheia, P2 com borda e tinta, 3 a 5 só texto. Herdada: tracejada, sem fundo. */
 .card-enxuto .card-pe .card-prioridade { color: var(--tema-texto-2); font-size: 12.5px; }
 .card-enxuto .card-pe .card-prioridade .icone svg { width: 13px; height: 13px; }
-.card-enxuto .card-pe .card-prioridade:is(.prioridade-3, .prioridade-4, .prioridade-5):not(.pela-regra) { padding-left: 0; }
+.card-enxuto .card-pe .card-prioridade:is(.prioridade-3, .prioridade-4, .prioridade-5):not(.pela-regra, select) { padding-left: 0; }
 .card-enxuto .card-pe .prioridade-1 { color: var(--tema-card); background: rgb(var(--c-red)); font-weight: 500 !important; }
 .card-enxuto .card-pe .prioridade-2 { color: color-mix(in oklab, rgb(var(--c-atencao)) 72%, var(--tema-texto)); background: color-mix(in oklab, rgb(var(--c-atencao)) 20%, var(--tema-card)); box-shadow: inset 0 0 0 1px rgb(var(--c-atencao)); font-weight: 500 !important; }
 .card-enxuto .card-pe .card-prioridade.pela-regra { background: none; box-shadow: none; border: 1px dashed currentColor; }
 .card-enxuto .card-pe .prioridade-1.pela-regra { color: rgb(var(--c-red)); }
 .card-enxuto .card-pe > .card-prioridade-editar { field-sizing: content; width: auto; min-width: 0; min-height: 0; padding: 0 4px 0 7px; cursor: pointer; }
+.card-enxuto .card-pe > .card-prioridade-editar:not(.prioridade-1, .prioridade-2) { border: 1px solid var(--tema-linha); background: var(--tema-card); }
+.card-enxuto .card-pe > .card-prioridade-editar option { color: var(--tema-texto); background: var(--tema-card); }
 
 /* Prazo: só quando pesa. */
 .card-enxuto .card-pe .card-prazo { padding: 0 2px; color: var(--tema-texto-2); font-size: 12px; }
@@ -2944,6 +2951,7 @@ div.agt-membro { padding: 10px 14px !important; }
 .escada .vazio { opacity: .28; }
 
 /* Tamanho: escada sem cor própria. 4 com borda; 5 com borda mais forte e fundo leve. */
-.card-enxuto .card-pe .size-numero { min-width: 0; margin-left: auto; color: var(--tema-texto-2); background: none; font-size: 12.5px; }
-.card-enxuto .card-pe .size-4 { color: var(--tema-texto); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tema-texto) 30%, var(--tema-card)); }
-.card-enxuto .card-pe .size-5 { color: var(--tema-texto); background: color-mix(in oklab, var(--tema-texto) 30%, var(--tema-card)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tema-texto) 66%, var(--tema-card)); }
+.card-enxuto .card-situacao > .size-numero { display: inline-flex; justify-self: end; gap: 5px; height: 22px; padding: 0 7px; border-radius: 6px; line-height: 1; font-variant-numeric: tabular-nums; }
+.card-enxuto :is(.card-pe, .card-situacao) .size-numero { min-width: 0; margin-left: auto; color: var(--tema-texto-2); background: none; font-size: 12.5px; }
+.card-enxuto :is(.card-pe, .card-situacao) .size-4 { color: var(--tema-texto); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tema-texto) 30%, var(--tema-card)); }
+.card-enxuto :is(.card-pe, .card-situacao) .size-5 { color: var(--tema-texto); background: color-mix(in oklab, var(--tema-texto) 30%, var(--tema-card)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tema-texto) 66%, var(--tema-card)); }

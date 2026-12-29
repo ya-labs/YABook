@@ -901,17 +901,21 @@ function planChip(task, owner) {
   if (!plan) return null;
   const number = /-(\d+)$/.exec(plan.rotulo)?.[1], name = plan.titulo || plan.rotulo;
   const title = `${shortFront(plan.nome)} · plano ${number}: ${name}`;
-  return boardCardAction("card-plano-nome", title, () => filterByPlan(plan.id), planIcon(), h("span", { class: "plano-nome" }, name));
+  // "$112: núcleo e skill" mostra "Núcleo e skill". No card confidencial sem a base, o nome fica só no balão.
+  const rest = name.replace(/^\$\d+:\s*/, "");
+  const text = task.confidencial === "bloqueado" ? plan.rotulo : rest ? rest[0].toUpperCase() + rest.slice(1) : name;
+  return boardCardAction("card-plano-nome", title, () => filterByPlan(plan.id), planIcon(), h("span", { class: "plano-nome" }, text));
 }
 
 // Repositório (sem o dono) e número. O clique abre a issue; o clique direito e Shift+F10 filtram ou ocultam o repositório.
-function issueLine(ref) {
+function issueLine(task, ref) {
   if (!ref) return null;
   const github = !ref.repository.startsWith("http") || ref.repository.includes("//github.com/");
   const content = [icon(github ? "github" : "repo"), h("span", { class: "card-agente-texto" }, `${ref.repo} #${ref.number}`)];
-  const line = ref.url ? h("a", { class: "card-issue-linha", href: ref.url, target: "_blank", rel: "noopener noreferrer", title: ref.full,
+  const focus = `issue:${task.id}`;  // o foco volta à linha quando os dados se atualizam
+  const line = ref.url ? h("a", { class: "card-issue-linha", "data-focus": focus, href: ref.url, target: "_blank", rel: "noopener noreferrer", title: ref.full,
       "aria-label": `Abrir ${ref.full}`, onclick: (e) => e.stopPropagation() }, content)
-    : h("span", { class: "card-issue-linha", title: ref.full, tabindex: "0", onclick: (e) => e.stopPropagation() }, content);
+    : h("span", { class: "card-issue-linha", "data-focus": focus, title: ref.full, tabindex: "0", onclick: (e) => e.stopPropagation() }, content);
   const repo = ref.repository.toLowerCase();
   const openMenu = (event) => {
     event.preventDefault();
@@ -966,7 +970,8 @@ function cardBody(task, tasks) {
   const owner = cardOwner(task), ref = issueRef(task);
   const number = task.numero ? `@${task.numero}` : null;
   const demand = cardCode(task, tasks, "demanda");
-  const code = !ref && task.codigo && ![String(number), String(demand)].includes(String(task.codigo)) ? task.codigo : null;
+  // Código com "/" é repositório: toma o lugar do plano e fica no detalhe.
+  const code = !ref && task.codigo && !String(task.codigo).includes("/") && ![String(number), String(demand)].includes(String(task.codigo)) ? task.codigo : null;
   const level = task.tipo === "pergunta" || task.nivel === "epico" || task.nivel === "historia" ? stateIcon(task) : null;
   const key = h("span", { class: "card-chave" }, level,
     code ? boardCodeAction(task, "card-codigo", code, code) : null,
@@ -974,14 +979,16 @@ function cardBody(task, tasks) {
     number || code ? null : h("span", { class: "card-codigo" }, label(task.tipo)));
   const chat = taskChats(task)[0];  // o servidor põe quem está trabalhando primeiro
   const agent = chat && ["trabalhando", "precisa de voce"].includes(chat.estado) ? agentBadge(task) : null;
-  const issue = issueLine(ref), plan = planChip(task, owner);  // dependência fica no detalhe
+  const issue = issueLine(task, ref), plan = planChip(task, owner);  // dependência fica no detalhe
   const foot = [prioritySeal(task), dueSeal(task), demand ? codeBadge("demanda", demand, task, tasks) : null,
     task.size ? sizeSeal(task) : null].filter(Boolean);
+  // Pé só com o tamanho e uma linha de situação: o tamanho sobe para a direita dela, sem pé vazio.
+  const risen = !!issue !== !!agent && foot.length === 1 && !!task.size ? foot.pop() : null;
   // Sem coordenador não há linha do alto: nível, código e número vão para o canto do título, no mesmo lugar dos outros cards.
   return [
     owner ? h("header", { class: "card-rodape card-topo" }, ownerSeal(owner), plan, key) : null,
     h("div", { class: "card-titulo" }, owner ? null : key, completedTitleIcon(task), task.titulo),
-    issue || agent ? h("div", { class: "card-situacao" }, issue, agent) : null,
+    issue || agent ? h("div", { class: "card-situacao" + (risen ? " com-tamanho" : "") }, issue, agent, risen) : null,
     foot.length ? h("div", { class: "card-pe" + (!task.prioridade && [1, 2].includes(task.prioridade_regra?.valor) ? " alta-herdada" : "") }, foot) : null,
     task.nivel === "epico" ? epicProgress(task) : null,
   ].filter(Boolean);
@@ -2944,7 +2951,7 @@ function waitingGroup(columnId, cards) {
       h("span", { class: "grupo-espera-seta", "aria-hidden": "true" }, open ? "▾" : "▸"),
       h("span", { class: "nome" }, "Em espera"), h("span", { class: "contador" }, String(cards.length))),
     open ? cards.map((task) => h("div", { class: "espera-item" },
-      h("p", { class: "espera-motivo" }, `Aguardando: ${task.aguardando}${days(task)}`), card(task))) : null);
+      h("p", { class: "espera-motivo" }, `Aguardando: ${task.aguardando}${days(task)}`), card(task, { enxuto: true }))) : null);
 }
 
 // Cards da coluna na ordem mostrada, sem os do grupo de espera, que tem ordem própria.
@@ -7041,7 +7048,7 @@ function loadingState() {
     h("div", { class: "esqueleto-pilha", "aria-hidden": "true" }, Array.from({ length: 3 }, () => h("div", { class: "esqueleto" }))));
 }
 
-const CONTROLS = "button, input, select, .card";
+const CONTROLS = "button, input, select, a, .card, .card-issue-linha";
 
 function rememberControl() {
   const focused = document.activeElement;
