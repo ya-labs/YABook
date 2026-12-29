@@ -103,7 +103,7 @@ class Mostras:
             assert rota.headers["X-YABook-Token"] == rota.token
             mostras.pedidos.append((pedido["acao"], pedido["id"]))
             for entrega in list(mostras.entregas):
-                if entrega["id"] == pedido["id"] and not mostras.recusa:
+                if isinstance(entrega, dict) and entrega.get("id") == pedido["id"] and not mostras.recusa:
                     if pedido["acao"] == "tirar":
                         mostras.entregas.remove(entrega)
                     entrega["visto"] = True
