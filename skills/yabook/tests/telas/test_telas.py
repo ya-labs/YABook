@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import CHATS, Exemplo, dia
+from tasks_runtime import routines
 from navegador import Navegador, encontrar
 
 ABERTO = "!document.getElementById('painel').hidden && !document.querySelector('#painel.fechando')"
@@ -251,6 +252,91 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".filtro-ativo-remover")
         self.esperar_titulos(todos)
 
+    # Abas: o que não é outra aba não some enquanto lê
+    CARREGANDO = "!!document.querySelector('#conteudo .carregando')"
+
+    def test_trocar_de_secao_e_voltar_nao_tira_a_pagina_da_tela(self):
+        pagina = self.base.casa / "docs" / "loja" / "guia.md"
+        pagina.parent.mkdir(parents=True, exist_ok=True)
+        pagina.write_text("# Guia\n\n## Primeira\n\nTexto um.\n\n## Segunda\n\nTexto dois.\n", encoding="utf-8")
+        self.base.cfg["plano"] = dict(docs=str(self.base.casa / "docs"))
+        self.web.js("location.hash = 'documentos/pagina/loja%2Fguia.md'")
+        self.web.ver("Texto um.", ".doc-texto")
+        self.atrasar("/api/docs", 2)
+        for troca in ("location.hash = 'documentos/pagina/loja%2Fguia.md/segunda'", "history.back()"):
+            self.web.js(troca)
+            time.sleep(0.4)
+            self.assertFalse(self.web.js(self.CARREGANDO), troca)
+            self.assertTrue(self.web.js("!!document.querySelector('.doc-texto')"), troca)
+            time.sleep(2)
+
+    def test_trocar_o_periodo_das_metricas_mantem_a_lista_para_o_teclado(self):
+        self.web.js("location.hash = 'metricas'")
+        self.web.ver("Análises", "#visao-titulo")
+        self.web.esperar("!!document.querySelector('#conteudo select')", "as Métricas")
+        self.atrasar("/api/metricas", 2)
+        self.web.js("""(() => { const s = document.querySelector('#conteudo select'); s.focus(); s.value = '30';
+            s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+        time.sleep(0.4)
+        self.assertFalse(self.web.js(self.CARREGANDO))
+        self.assertEqual(self.web.js("document.activeElement.tagName"), "SELECT")
+
+    def esperar_leitura_por_tras(self):
+        self.web.esperar("['/api/semana?', '/api/ficha?semana=1', '/api/rotinas?'].every((t) =>"
+                         " [...screens].some(([p, e]) => p.includes(t) && e.data !== undefined))", "as abas lidas por trás")
+
+    ROTINAS = ".semana-abas button", "Rotinas"
+    NOVA = "Pintar o balcão?"
+
+    def decidir_por_fora(self):
+        routines.register(self.base.base, "casa", "Ideias do dia", "Mais uma ideia", decision=self.NOVA)
+
+    def test_decisao_gravada_por_fora_aparece_sozinha_na_aba_ja_lida(self):
+        self.ir("Semana")
+        self.web.clicar(*self.ROTINAS)
+        self.web.ver("Testar a vitrine azul?")
+        self.web.clicar(".semana-abas button", "Limites")
+        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
+        self.esperar_leitura_por_tras()
+        self.atrasar("/api/rotinas", 1.5)
+        antes = self.web.js("app.estado.revisao")
+        self.decidir_por_fora()
+        self.web.esperar("app.estado.revisao !== %r" % antes, "o estado novo chegar")
+        time.sleep(0.3)  # a leitura da aba está no ar
+        self.web.clicar(*self.ROTINAS)
+        self.web.ver(self.NOVA)
+
+    def test_dois_cliques_na_aba_enquanto_carrega_mostram_o_dado_novo(self):
+        self.atrasar("/api/rotinas", 1.5)
+        self.ir("Semana")
+        self.web.clicar(*self.ROTINAS)
+        self.web.esperar(self.CARREGANDO, "o Carregando")
+        self.decidir_por_fora()
+        self.web.clicar(*self.ROTINAS)
+        self.web.ver(self.NOVA)
+
+    def test_releitura_que_falha_avisa_e_se_recupera(self):
+        self.ir("Semana")
+        self.web.clicar(*self.ROTINAS)
+        self.web.ver("Testar a vitrine azul?")
+        self.web.js("""(() => { const original = window.fetch; window.__falhar = true;
+            window.fetch = (url, opcoes) => String(url).includes('/api/rotinas') && window.__falhar
+              ? Promise.reject(new TypeError('sem rede')) : original(url, opcoes); })()""")
+        self.decidir_por_fora()
+        self.web.esperar("!!document.getElementById('leitura-falhou')", "o aviso da releitura")
+        self.web.js("window.__falhar = false")
+        self.web.ver(self.NOVA)
+        self.web.esperar("!document.getElementById('leitura-falhou')", "o aviso sair")
+
+    def test_a_leitura_por_tras_respeita_o_limite_guardado(self):
+        self.ir("Semana")
+        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
+        self.esperar_leitura_por_tras()
+        self.web.js("screens.delete([...screens.keys()].find((k) => k.includes('rotinas'))); for (let i = 0; screens.size < 40; i++) screens.set('/api/historico?' + i, {}); render()")
+        self.web.esperar("[...screens.keys()].some((k) => k.includes('rotinas'))", "as Rotinas lidas de novo")
+        time.sleep(0.5)
+        self.assertLessEqual(self.web.js("screens.size"), 40)
+
     # Semana e ficha
     def test_semana_mostra_limites_atividade_e_rotinas(self):
         self.ir("Semana")
@@ -268,6 +354,51 @@ class TelasTest(unittest.TestCase):
         self.web.ver("30min capturado + 2h 15min informado", ".ficha-indicadores")
         self.web.clicar("#conteudo button", "Dia anterior")
         self.web.ver("%s/%s" % (dia(-1)[8:], dia(-1)[5:7]), ".ficha-periodo")
+
+    def atrasar(self, trecho, segundos):
+        """Segura na página as respostas cujo endereço contém `trecho`: o servidor lento de verdade."""
+        self.web.js("""(() => { const original = window.fetch; window.__pedidos = [];
+            window.fetch = (url, opcoes) => { window.__pedidos.push(String(url));
+              if (!String(url).includes(%r)) return original(url, opcoes);
+              return new Promise((resolve) => setTimeout(() => resolve(original(url, opcoes)), %d)); }; })()""" % (trecho, segundos * 1000))
+
+    def marcada(self, aba):
+        return "[...document.querySelectorAll('.semana-abas button')].some((b) => b.innerText === %r && b.getAttribute('aria-pressed') === 'true')" % aba
+
+    def test_o_clique_na_aba_responde_antes_do_servidor_e_vale_o_ultimo(self):
+        self.atrasar("/api/semana?", 3)
+        self.ir("Semana")
+        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
+        self.web.clicar(".semana-abas button", "Atividade")
+        self.web.esperar(self.marcada("Atividade") + " && !!document.querySelector('#conteudo .carregando')",
+                         "a aba marcada e o Carregando", 1)
+        self.web.clicar(".semana-abas button", "Rotinas")
+        self.web.ver("Testar a vitrine azul?")
+        time.sleep(3.5)  # a resposta atrasada da Atividade chega e não pode trocar a tela
+        self.assertTrue(self.web.js(self.marcada("Rotinas")))
+        self.assertFalse(self.web.js("!!document.querySelector('.semana-grade')"))
+        self.web.ver("Testar a vitrine azul?")
+
+    def test_as_outras_abas_da_semana_sao_lidas_antes_do_clique(self):
+        self.atrasar("nada", 0)
+        self.ir("Semana")
+        pedidos = "['/api/semana?', '/api/ficha?semana=1', '/api/rotinas?'].every((t) => window.__pedidos.some((p) => p.includes(t)))"
+        self.web.esperar(pedidos, "as outras abas lidas por trás")
+        time.sleep(1)
+        antes = self.web.js("window.__pedidos.length")
+        self.web.clicar(".semana-abas button", "Atividade")
+        self.web.esperar("!!document.querySelector('.semana-grade')", "a Atividade já lida", 0.3)
+        self.web.clicar(".semana-abas button", "Rotinas")
+        self.web.ver("Testar a vitrine azul?")
+        self.assertEqual(self.web.js("window.__pedidos.length"), antes, "trocar de aba já lida não pede de novo")
+
+    def test_a_aba_das_analises_avisa_enquanto_carrega(self):
+        self.atrasar("/api/revisoes", 2)
+        self.web.js("location.hash = 'metricas'")
+        self.web.ver("Análises", "#visao-titulo")
+        self.web.esperar("document.getElementById('conteudo').getAttribute('aria-busy') === 'false'", "as Métricas")
+        self.web.clicar(".contexto-opcao", "Revisões")
+        self.web.esperar("!!document.querySelector('#conteudo .carregando')", "o Carregando das Revisões", 1)
 
     def test_ficha_desconsidera_uma_janela(self):
         self.ir("Ficha de horas")
