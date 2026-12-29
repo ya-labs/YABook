@@ -322,6 +322,12 @@ class TelasTest(unittest.TestCase):
         self.web.js("render(true)")
         self.web.esperar("document.activeElement.matches('%s .card-issue-linha')" % card, "o foco na linha da issue")
 
+    def test_o_nome_do_coordenador_so_corta_quando_falta_espaco(self):
+        self.dar_dono_e_issue()
+        self.assertTrue(self.web.js("""(() => { const c = document.querySelector('.card[data-id=%s]');
+            const nome = c.querySelector('.frente-nome'), plano = c.querySelector('.plano-nome');
+            return nome.scrollWidth <= nome.clientWidth && plano.scrollWidth > plano.clientWidth; })()""" % self.base.id["caixa"]))
+
     def test_card_confidencial_bloqueado_nao_mostra_o_nome_do_plano(self):
         self.dar_dono_e_issue()
         card = ".card[data-id=%s]" % self.base.id["caixa"]

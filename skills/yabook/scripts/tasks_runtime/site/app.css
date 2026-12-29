@@ -2891,7 +2891,7 @@ div.agt-membro { padding: 10px 14px !important; }
 .card-enxuto .card-frente .agt-icone svg { width: 14px; height: 14px; stroke-width: 2; }
 .card-enxuto .card-frente[data-forma="quadrado"] .agt-icone { outline: 1px dashed currentColor; outline-offset: -1px; }
 /* Plano: na linha do coordenador, logo depois do nome. Mesmo corpo e mesma altura de linha, para assentar na mesma base. */
-.card-enxuto .card-topo > .card-plano-nome { display: flex; flex: 0 8 auto; align-items: center; gap: 4px; min-width: 40px; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--tema-texto); font: inherit; font-size: 12px; line-height: 20px; cursor: pointer; }
+.card-enxuto .card-topo > .card-plano-nome { display: flex; flex: 1 1 0; align-items: center; gap: 4px; min-width: 40px; max-width: max-content; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--tema-texto); font: inherit; font-size: 12px; line-height: 20px; cursor: pointer; }
 .card-enxuto .card-plano-nome .plano-icone { display: flex; flex: none; }
 .card-enxuto .card-plano-nome .plano-icone svg { width: 14px; height: 14px; }
 .card-enxuto .card-plano-nome .plano-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
