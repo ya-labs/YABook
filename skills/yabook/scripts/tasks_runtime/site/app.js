@@ -3558,8 +3558,11 @@ const TEAM_ICONS = {
   metricas: "M4 4v16h17M9 16v-4M13.5 16V7M18 16v-6",
   design: "M4 20l1.5-5.5L16 4l4 4L9.5 18.5zM13.5 6.5l4 4M5.5 14.5l4 4",
   desenvolvedor: "M7 7l-4 5 4 5M17 7l4 5-4 5M14 5l-4 14",
+  desenhista: "M12 3a9 9 0 1 0 0 18c1.3 0 2-.8 2-1.8 0-1-1-1.4-1-2.4s.8-1.8 1.8-1.8H17c2.2 0 4-1.7 4-4C21 6.5 17 3 12 3z",
   ia: "M6 6h12v12h-12zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3",
 };
+// As partes cheias do desenho.
+const TEAM_FILLS = { ia: "M10 10h4v4h-4z", desenhista: ["6.15 12", "8.15 7.8", "13.15 7.5"].map((ponto) => `M${ponto}a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0-2.7 0z`).join("") };
 const TEAM_ICON = "M8 4h8v7H8zM4 20l2-6h12l2 6z";  // frente sem desenho próprio e chat sem frente
 
 // `gira`: trabalhando, a luz percorre a borda; `acesa`: espera a pessoa. Só o coordenador tem a cor da frente.
@@ -3569,7 +3572,7 @@ function agentIcon(face, size, state = "") {
     // atraso pelo número, em múltiplos de 1/60 s: cada luz começa num ponto, e todas mudam no mesmo quadro
     style: `--l:${size}px;--atraso:${(-((face.numero || 0) * 50 % 192) / 60).toFixed(6)}s` },
     state === "gira" ? [h("span", { class: "halo" }, h("i")), h("span", { class: "volta" }, h("i"))] : null);
-  mark.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 24 24"><path d="${TEAM_ICONS[name] || TEAM_ICON}"/>${name === "ia" ? '<path class="cheio" d="M10 10h4v4h-4z"/>' : ""}</svg>`);
+  mark.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 24 24"><path d="${TEAM_ICONS[name] || TEAM_ICON}"/>${TEAM_FILLS[name] ? `<path class="cheio" d="${TEAM_FILLS[name]}"/>` : ""}</svg>`);
   return mark;
 }
 
@@ -3611,7 +3614,7 @@ function teamModel(data, found, reading) {
   const people = data.coordenadores.map((item) => {
     const face = { nome: item.frente, cor: item.cor, numero: item.numero, papel: "coordenador" }, work = teamWork(item);
     const its = of((wait) => wait.frente === item.frente || item.desenvolvedores.some((person) => person.referencia === wait.agente));
-    const working = [item.agente, ...item.desenvolvedores].find((person) => person?.turno), text = JSON.stringify(item.desenvolvedores.map((person) => [person.area, person.titulo, (person.fila || []).map(teamCard)]));
+    const working = [item.agente, ...item.desenvolvedores].find((person) => person?.turno), text = JSON.stringify(item.desenvolvedores.map((person) => [person.area, otherRole(person) ? person.cargo : "", person.titulo, (person.fila || []).map(teamCard)]));
     return { key: "f" + item.numero, face, item, person: item.agente, waits: its, work, working: Boolean(working), workingSince: working?.desde, group: its.length ? "precisa" : working ? "trabalhando" : "parado",
       since: its.length ? its[0].em : working ? working.desde : item.agente?.ultimo,
       developers: item.desenvolvedores.map((person) => ({ person, waits: of((wait) => wait.agente === person.referencia) })),
@@ -3706,7 +3709,14 @@ const teamItem = (entry, ...content) => h("button", { type: "button", hidden: !e
 const teamSeen = (list) => list.filter((entry) => entry.shown).length;
 
 // O cargo: o plano "$8: telas" faz do $8 desenvolvedor de telas; "$9: especialista em testes" já diz o cargo.
-const teamRole = (person) => (/^especialista\b/i.test(person.area || "") ? person.area.replace(/^./, (letter) => letter.toUpperCase()) : ["Desenvolvedor", person.area].filter(Boolean).join(" · "));
+// Outro cargo, assumido pelo agente, vale mais que o plano; a área só aparece se o nome do cargo não a disser.
+const TEAM_ROLE = "Desenvolvedor";
+const otherRole = (person) => Boolean(person.cargo && person.cargo !== TEAM_ROLE);
+function teamRole(person) {
+  const area = person.area || "";
+  if (otherRole(person)) return [person.cargo, ` ${person.cargo}`.toLowerCase().endsWith(" " + area.toLowerCase()) ? "" : area].filter(Boolean).join(" · ");
+  return /^especialista\b/i.test(area) ? area.replace(/^./, (letter) => letter.toUpperCase()) : [TEAM_ROLE, area].filter(Boolean).join(" · ");
+}
 const PLAIN_HELPERS = ["", "general-purpose", "claude", "fork", "explore", "plan", "web-fetch"];  // sem especialidade própria
 const helperRole = (type) => (PLAIN_HELPERS.includes(type.toLowerCase()) ? "Ajudante" : "Especialista · " + type.split(":").pop().replace(/-/g, " "));
 const itself = (person) => Boolean(person?.turno && person.proprio !== false);  // o chat dele trabalha, e não só os ajudantes
@@ -3733,7 +3743,7 @@ const queueSize = (cards) => h("small", {}, cards.length ? `${cards.length} na f
 function teamMember(entry, person) {
   const name = "$" + person.numero, queue = person.fila || [];
   return h("details", { class: "agt-membro", "data-chave": "m" + person.referencia }, h("summary", { "data-focus": `agt:m:${entry.key}:${person.referencia}` },
-    agentIcon({ nome: "desenvolvedor", numero: person.numero, papel: "desenvolvedor", cor: "" }, 30, itself(person) ? "gira" : ""),
+    agentIcon({ nome: /desenhista/i.test(person.cargo || "") ? "desenhista" : "desenvolvedor", numero: person.numero, papel: "desenvolvedor", cor: "" }, 30, itself(person) ? "gira" : ""),
     h("span", { class: "agt-quem-e" }, h("b", {}, name, " ", h("span", { class: "agt-cargo" }, teamRole(person))),
       h("span", { class: "agt-situacao" }, person.turno ? h("span", { class: "agt-selo azul" }, "trabalhando ", teamAgo(person.desde)) : h("span", { class: "agt-tempo" }, "parado ", teamAgo(person.ultimo)), queueSize(queue)),
       person.turno ? h("span", { class: "agt-oque" }, queue.find((card) => card.fazendo)?.titulo || personWork(person).texto || teamChatName(person) || "Sem descrição do trabalho") : null)),
@@ -3971,10 +3981,10 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
     h("div", { class: "agt-pe" }, teamChat(wait.link, name), h("button", { type: "button", class: "botao discreto",
       onclick: () => { (app.decisoesTexto = app.decisoesTexto || new Set()).add(wait.chave); closePanel(false); location.hash = "perguntas"; } }, "Ver em Decisões"))));
   const chat = person?.link && !waits.length ? h("div", { class: "agt-pe" }, teamChat(person.link, name)) : null;
-  const hands = developers.filter((item) => item.person.turno).length, helpers = (person?.abertos || []).filter((text) => text && text !== work?.texto);
+  const mixed = developers.some((item) => otherRole(item.person)), hands = developers.filter((item) => item.person.turno).length, helpers = (person?.abertos || []).filter((text) => text && text !== work?.texto);
   const doing = work ? teamPart("Fazendo agora", "", h("p", { class: "agt-fala" }, work.texto || "Sem descrição do trabalho"),
     work.card?.numero || hands ? h("p", { class: "agt-nota" }, work.card?.numero ? teamTask(work.card, "@" + work.card.numero) : null, work.card?.numero && hands ? " · " : null,
-      hands ? `${hands} ${hands > 1 ? "desenvolvedores" : "desenvolvedor"}` : null) : null,
+      hands ? `${hands} ${mixed ? "da equipe" : hands > 1 ? "desenvolvedores" : "desenvolvedor"}` : null) : null,
     helpers.length ? h("p", { class: "agt-nota" }, "Ajudantes: " + helpers.join(", ")) : null, chat) : waits.length ? null : teamPart("", "", h("p", { class: "agt-nota" }, "Sem trabalho em andamento."), chat);
   const places = (app.equipe?.dados?.orquestradores || []).map((item) => h("section", { class: "agt-parte agt-lugar" + (item.fora ? "" : " aqui") },
     h("h3", {}, teamBoss(item.nome).replace("Orquestrador ", ""), item.fora ? null : h("span", { class: "agt-selo acento" }, "neste PC")), h("p", {}, personState(item)), item.fora ? null : teamChat(item.link, name)));
@@ -3993,7 +4003,7 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
     } }, `Ver todas (${lined.length})`) : null) : null,
     talks.length ? teamPart("Conversas recentes", "", teamList(talks.map((talk) => h("button", { type: "button", class: "agt-card", onclick: () => openTalk(talk) },
       h("span", { class: "agt-par" }, teamPair(talk.entre), h("span", { class: "agt-tempo" }, agentAgo(talk.em))), h("span", { class: "agt-sobre" }, talk.assunto))))) : null,
-    developers.length ? teamPart("Desenvolvedores", "", teamDevelopers(face, developers)) : null,
+    developers.length ? teamPart(mixed ? "Equipe" : "Desenvolvedores", "", teamDevelopers(face, developers)) : null,
     arrived.length ? teamPart("Pronto, chega na próxima sincronização", "", teamList(arrived.map((item) => (item.card ? teamTask(item.card, item.titulo) : item.titulo)))) : null, said);
   if (person?.mensagem) show({ mensagem: person.mensagem, campos: person.campos });
   else if (person?.referencia) chatRequest("/api/tela-agentes/" + encodeURIComponent(person.referencia)).then(
@@ -4035,9 +4045,9 @@ function decisionsWaiting() {
   return app.decisoes ? app.decisoes.itens.filter((item) => ["chat", "card"].includes(item.origem) && !item.marca).length : SNAPSHOT ? app.estado.perguntas.length : 0;
 }
 
-// A cor é da frente; o CSS a lê pelo nome. `-quadrado`: da décima frente em diante, com traço interrompido.
+// A cor é da frente; o CSS a lê pelo nome. `-quadrado` é só a cor repetida, da décima frente em diante: o ícone e o nome dizem de quem é.
 function frontColor(front) {
-  return { "data-cor": (front.cor || "").replace("-quadrado", ""), "data-forma": front.cor?.endsWith("-quadrado") ? "quadrado" : null };
+  return { "data-cor": (front.cor || "").replace("-quadrado", "") };
 }
 
 // Card de um coordenador: linha da cor no topo.
@@ -4047,7 +4057,7 @@ function frontCard(front) {
 
 // Coordenador ou desenvolvedor de uma frente: a cor dela, sempre junto do número e do nome.
 function frontTag(front, text) {
-  return h("span", { class: "frente-tag", "data-papel": front.papel, title: front.papel === "desenvolvedor" ? "Desenvolvedor do " + front.nome : null, ...frontColor(front) },
+  return h("span", { class: "frente-tag", "data-papel": front.papel, title: front.papel === "desenvolvedor" ? `${front.cargo || TEAM_ROLE} do ${front.nome}` : null, ...frontColor(front) },
     h("b", {}, front.numero ? (front.papel === "coordenador" ? "%" : "$") + front.numero : front.nome.replace(/^\+/, "")[0]),
     h("span", {}, text?.replace(/^[$%]\d+[\s·]*/, "") || front.nome));
 }
@@ -5787,6 +5797,14 @@ const VIEWS = {
         data.total > limit ? h("p", {}, h("button", { class: "botao", type: "button", onclick: () => { app.historicoLimite = limit + 200; render(); } }, "Carregar mais")) : null);
     },
   },
+  equipe: {  // desenho e leitura em equipe.js
+    titulo: "Equipe",
+    descricao: "Os coordenadores, quem trabalha com cada um e os cargos do YABook.",
+    icone: "relacoes",
+    semEstado: true,
+    foraDoMenu: () => !app.estado?.tela_equipe,  // a versão instalada ainda não tem a lista de cargos
+    render: () => (SNAPSHOT ? emptyState("Equipe indisponível", "A equipe aparece só no painel local do Tasks.") : window.Equipe.render()),
+  },
   mapa: {
     titulo: "Mapa",
     descricao: "Para que serve cada frente, o que faz agora e o que espera por você.",
@@ -6309,20 +6327,21 @@ async function removeNote() {
 
 // Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
 const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha", "documentos"];
-const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "mapa"];
+const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"];
+const inMenu = (name) => ORDER.includes(name) && !VIEWS[name].foraDoMenu?.();
 
 // As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
 function pinnedViews() {
   try {
     const saved = JSON.parse(pref("menu.fixas", "null"));
-    if (Array.isArray(saved)) return [...new Set(saved)].filter((name) => ORDER.includes(name));
+    if (Array.isArray(saved)) return [...new Set(saved)].filter(inMenu);
   } catch (error) { /* preferência ilegível: usa o padrão */ }
   return DEFAULT_PINNED;
 }
 
 function menuOrder() {
   const pinned = pinnedViews();
-  return [...pinned, ...ORDER.filter((name) => !pinned.includes(name))];
+  return [...pinned, ...ORDER.filter((name) => inMenu(name) && !pinned.includes(name))];
 }
 
 // Alt+1 a Alt+0 seguem as dez primeiras telas do menu, na ordem que a pessoa escolheu.
@@ -6880,11 +6899,14 @@ function renderTabs() {
   if (!app.menu) buildMenu(nav);
   const { buttons, toggle, organize, sum } = app.menu;
   const pinned = pinnedViews(), order = menuOrder(), open = !!app.maisTelas;
-  if (app.menu.order !== pinned.join()) {
+  if (!order.includes(current)) order.push(current);  // aberta pelo endereço: continua no menu, para o teclado ter onde parar
+  const arranged = [pinned.length, ...order].join();
+  if (app.menu.order !== arranged) {
+    for (const name of ORDER) if (!order.includes(name)) buttons[name].hidden = true;
     // Move os mesmos botões, sem recriar: o foco volta para "Organizar menu" ao fechar o painel.
     app.menu.pinned.append(...pinned.map((name) => buttons[name]));
     app.menu.more.append(toggle, ...order.slice(pinned.length).map((name) => buttons[name]), organize);
-    app.menu.order = pinned.join();
+    app.menu.order = arranged;
   }
   app.menu.pinned.hidden = !pinned.length;
   toggle.setAttribute("aria-expanded", String(open));
@@ -7038,7 +7060,7 @@ async function render(updating) {
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
-  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa";
+  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa" || name === "equipe";
   document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : name === "documentos" ? "Buscar documentos por título ou texto" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : name === "documentos" ? "Buscar por título ou texto…" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = app.estado ? effectiveState() : null;
