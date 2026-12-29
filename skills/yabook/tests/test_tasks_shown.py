@@ -392,6 +392,51 @@ bloco.png
             self.show("[outra](b.html)")
         self.assertEqual([(item["titulo"], bool(item.get("visto"))) for item in self.items()], [("tela", True), ("outra", False)])
 
+    def docs(self, *names):
+        """Um Docs no Git, com a pasta dele na configuração."""
+        root = self.base / "docs-inventado"
+        for name in names:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# Oi", encoding="utf-8")
+        for args in (("init", "-q"), ("add", "-A")):
+            subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+        self.cfg["plano"] = dict(docs=str(root))
+        return root
+
+    def test_linked_document_enters_quietly(self):
+        root = self.docs("a.md", "b.md", ".interno/c.md", "foto.png")
+        self.file("solto.md")
+        links = lambda *names: " ".join("[%s](<%s>)" % (name[0].upper(), root / name) for name in names)
+        self.show(links("a.md", ".interno/c.md", "foto.png") + " [solto](solto.md)", files=[root / "b.md"], caption="Enviado")
+        self.assertEqual({(item["titulo"], bool(item.get("quieto"))) for item in self.items()}, {("A", True), ("solto", False), ("Enviado", False)})
+        self.assertEqual({item["titulo"]: item["quieto"] for item in shown_screen.overview(self.store, self.cfg)["entregas"]}, {"A": True, "solto": False, "Enviado": False})
+        for name in ("a.md", "b.md"):
+            os.utime(root / name, ns=(1, 10**18))
+        self.show(links("a.md", "b.md"))  # o enviado ainda não foi visto: a versão nova não o cala
+        self.assertEqual({item["titulo"]: bool(item.get("quieto")) for item in self.items() if item["titulo"] != "solto"}, {"A": True, "B": False})
+        shown.path().unlink()
+        del self.cfg["plano"]
+        self.assertEqual(self.show(links("a.md")), 0)  # sem o Docs na configuração, vale a regra do Git
+        self.cfg["plano"] = dict(docs=str(self.base / "nao-existe"))
+        self.assertEqual(self.show(links("a.md")), 0)
+        self.cfg["plano"] = dict(docs=str(root))
+        self.cfg["documentos_ocultos"] = ["oi"]
+        self.assertEqual(self.show(links("a.md")), 1)
+        self.assertEqual(shown_screen.overview(self.store, self.cfg)["entregas"], [])
+
+    def test_without_room_the_oldest_quiet_documents_leave_first(self):
+        now = datetime.datetime.now().astimezone()
+        base = dict(tipo="texto", fonte="x", versao="1", titulo=None)
+        with shown.lock() as target:
+            shown.append(target, [dict(base, id=letter, alvo="arquivo|%s|" % letter, quieto=n % 2 == 1, hora=(now - datetime.timedelta(minutes=9 - n)).isoformat())
+                                  for n, letter in enumerate("abcdef")])
+        self.file("nova.png", PNG)
+        for kept, expected in ((4, "acef"), (2, "ce")):
+            with patch.object(shown, "MAX_BYTES", 10), patch.object(shown, "KEPT", kept), shown.lock() as target:
+                shown.append(target, [])
+            self.assertEqual("".join(item["id"] for item in self.items()), expected)
+
     def test_record_stays_outside_the_synced_folder(self):
         self.file("a.html")
         self.show("[tela](a.html)")
@@ -403,7 +448,7 @@ class HookTest(Base):
     def stop(self, message):
         self.assertTrue(str(self.base).startswith(str(Path(tempfile.gettempdir()).resolve())))
         shown.path().parent.mkdir(parents=True, exist_ok=True)
-        shown.path().with_name("config.json").write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="casa"))), encoding="utf-8")
+        shown.path().with_name("config.json").write_text(json.dumps(dict(getattr(self, "config", dict(plano=dict(docs=str(self.base / "sem-docs")))), tasks=dict(root=str(self.root), machine="casa"))), encoding="utf-8")
         (self.root / "local").mkdir(exist_ok=True)
         (self.root / "local/merge-check").touch()  # sem a conferência de PR em segundo plano, que seguraria a pasta do teste
         event = dict(hook_event_name="Stop", session_id="sessao", transcript_path=str(self.transcript()), cwd=str(self.work),
@@ -418,6 +463,12 @@ class HookTest(Base):
         done = self.stop("[A tela](a.html)")
         self.assertEqual((done.returncode, done.stdout.strip(), done.stderr), (0, "{}", ""))
         self.assertEqual([item["titulo"] for item in self.items()], ["A tela"])
+        docs = self.base / "docs-inventado"
+        docs.mkdir()
+        (docs / "a.md").write_text("# Oi", encoding="utf-8")
+        self.config = dict(plano=dict(docs=str(docs)))
+        self.stop("[O texto](<%s>)" % (docs / "a.md"))
+        self.assertEqual([(item["titulo"], item.get("quieto")) for item in self.items()], [("A tela", None), ("O texto", True)])
         shown.path().unlink()
         shown.path().mkdir()  # não dá para gravar
         done = self.stop("[A tela](a.html)")
@@ -489,7 +540,7 @@ class ScreenTest(Base):
         self.show("[Desenho novo](b.svg)")
         drawing, photo = self.listing()
         self.assertEqual(set(drawing), {"id", "alvo", "agente", "hora", "tipo", "titulo", "fonte", "largura", "altura", "menorLetra", "miniatura",
-                                        "falha", "visto", "arquivo", "chat", "conversa"})
+                                        "falha", "visto", "quieto", "arquivo", "chat", "conversa"})
         self.assertEqual([drawing[key] for key in ("tipo", "largura", "altura", "menorLetra", "miniatura", "falha", "visto")],
                          ["desenho", 480, 300, 14.0, None, None, False])
         self.assertEqual([photo[key] for key in ("tipo", "titulo", "largura", "altura", "menorLetra")], ["imagem", "Foto", 640, 360, None])

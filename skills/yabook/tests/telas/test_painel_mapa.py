@@ -226,6 +226,31 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
         self.web.ver("Texto que chegou", ".mp-quem")
         self.assertEqual(self.web.js("document.querySelector('.mp-filtros [aria-pressed=true]').textContent"), "Tudo")
 
+    def test_documento_do_docs_nao_chama_atencao_nem_tira_a_imagem(self):
+        self.mostras.por("foto", "docs", 30, "imagem", "Foto antiga", visto=True)
+        self.mostras.por("outra", "design", 40, "imagem", "Outra foto", visto=True)
+        self.mostras.por("d1", "docs", 5, "texto", "Um documento", quieto=True)
+        self.abrir()
+        self.assertEqual((self.titulo(), self.web.texto(".mp-faixa")), ("Foto antiga", "Nada novo. Este é o último que você viu."))
+        self.web.clicar(".mp-linha[data-k=outra]")
+        self.web.ver("Outra foto", ".mp-quem")
+        self.assertIn("mais 1", self.web.texto(".mp-linha[data-k=foto]"))  # a imagem é o cartão do agente, e não o documento mais novo
+        for largura in (400, 1100):
+            self.abrir(largura)
+            antes, lidas = self.titulo(), len(self.mostras.pedidos)
+            self.mostras.por("n%d" % largura, "tasks", 0, "texto", "Documento que chegou", quieto=True)
+            self.reler()
+            self.assertEqual((self.titulo(), self.existe(".mp-chegou"), self.existe(".mp-linha.chegada"), self.existe(".mp-linha .mp-ponto, .dc-trocar .mp-ponto"), len(self.mostras.pedidos)),
+                             (antes, False, False, False, lidas))
+            self.assertEqual(self.linhas()[-1], "n%d" % largura)  # depois das imagens
+        self.web.clicar(".mp-filtros button", "Textos")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.mp-grupo h3')].map((n) => n.textContent)"), ["Do Docs"])
+        self.assertEqual(self.titulo(), "Documento que chegou")
+        self.assertEqual(sorted([*self.linhas(), "n1100"]), ["d1", "n1100", "n400"])
+        self.web.esperar("document.querySelector('.mp-foco .mp-pagina h3')", "o documento abrir")
+        self.web.js("new Promise((fim) => setTimeout(fim, 150))")
+        self.assertIn(("visto", "n1100"), self.mostras.pedidos)
+
     # Conteúdo não confiável
     def test_svg_do_agente_entra_como_imagem_e_nao_executa(self):
         mau = ('<svg xmlns="http://www.w3.org/2000/svg" width="840" height="680" onload="parent.invadiu=1"><script>window.top.invadiu = 1; document.title = "INVADIDA"</script>'

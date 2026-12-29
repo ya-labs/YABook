@@ -47,7 +47,7 @@
     const fraco = GENERICO.test(chave) || chave === chaveDe(arquivo) || chave === chaveDe(arquivo.replace(/\.[^.]+$/, ""));
     return { id, alvo: cru.alvo || "", rosto: nome ? { nome, cor: cru.agente.cor, papel: cru.agente.papel || "coordenador" } : { nome: "" }, dono: nome ? "frente " + chaveDe(nome) : "chat " + (cru.conversa || id), agente: nome ? teamBoss(shortFront(nome)) : cru.chat || "Chat sem nome",
       hora: cru.hora, quando: Date.parse(cru.hora), tipo, fonte, titulo: !fraco ? titulo : tipo === "texto" && arquivo ? arquivo : TIPOS[tipo] + " sem título", nomeDoArquivo: fraco && tipo !== "texto" ? arquivo : "",
-      largura: medida(cru.largura), altura: medida(cru.altura), letra: medida(cru.menorLetra) || 16, arquivo: daqui(cru.arquivo), miniatura: /^data:image\//i.test(cru.miniatura) ? cru.miniatura : daqui(cru.miniatura), falha: cru.falha || "", visto: cru.visto === true };
+      largura: medida(cru.largura), altura: medida(cru.altura), letra: medida(cru.menorLetra) || 16, arquivo: daqui(cru.arquivo), miniatura: /^data:image\//i.test(cru.miniatura) ? cru.miniatura : daqui(cru.miniatura), falha: cru.falha || "", visto: cru.visto === true, quieto: cru.quieto === true };
   }
   // Endereço do próprio servidor, como o navegador o entende: "/\\fora" e "/<tabulação>/fora" sairiam daqui.
   function daqui(endereco) {
@@ -332,7 +332,9 @@
     let visivel = false, relogio = 0, pedido = 0, naLista = false, apertou = false, filtro = "tudo", tocou = false, mexeu = 0;
     const chegadas = new Map(), conhecidas = new Set(), vistas = new Set(), enviando = new Set(), tirados = new Set();
 
-    const novo = (item) => !item.visto && !vistas.has(item.id);
+    const visto = (item) => item.visto || vistas.has(item.id);
+    // O documento do Docs que só veio por link é quieto: fica na lista, sem ponto, sem aviso e sem abrir sozinho.
+    const novo = (item) => !visto(item) && !item.quieto;
     // PR, prévia e outro arquivo não são texto nem figura: aparecem só em "Tudo".
     const passa = (item) => filtro === "tudo" || item.tipo !== "link" && (item.tipo === "texto") === (filtro === "textos");
     // Nada sendo lido: em destaque está a última já vista, e a pessoa não mexeu nela; ou ninguém mexe na página há 3 minutos.
@@ -343,7 +345,7 @@
     function outras(todas = false) {
       const donos = new Map(), itens = (entregas || []).filter(passa);
       if (todas) return itens.filter((item) => item.id !== atual?.id).map((item) => ({ item, total: 1 }));
-      for (const item of itens) donos.set(item.dono, [...(donos.get(item.dono) || []), item]);
+      for (const item of [...itens].sort((a, b) => a.quieto - b.quieto)) donos.set(item.dono, [...(donos.get(item.dono) || []), item]);
       return [...donos.values()].map((itens) => {
         const resto = itens.filter((item) => item.id !== atual?.id), item = resto.find(novo) || itens[0];
         return { item, total: resto.length };
@@ -379,7 +381,7 @@
         if (atual) dizer("O que você via saiu do Mapa.", true);
         destacar();
       } else {
-        if (agora.id !== atual.id) { nadaNovo = false; dizer(`${agora.titulo} foi atualizado.`); }
+        if (agora.id !== atual.id && !agora.quieto) { nadaNovo = false; dizer(`${agora.titulo} foi atualizado.`); }
         atual = agora;
       }
       if (!primeira) {
@@ -403,7 +405,7 @@
     // A nova mais recente; sem nenhuma, a última que a pessoa viu.
     function destacar() {
       const quer = achar(pedida), itens = entregas.filter(passa), nova = itens.find(novo);
-      atual = quer || nova || itens.find(({ id }) => id === pref("mapa.ultima", "")) || itens[0] || entregas[0] || null;
+      atual = quer || nova || itens.find(({ id }) => id === pref("mapa.ultima", "")) || itens.find((item) => !item.quieto) || itens[0] || entregas[0] || null;
       nadaNovo = Boolean(atual) && !novo(atual) && !quer;
       if (atual && !passa(atual)) filtro = "tudo";
       [pedida, modo, tocou] = [null, "", Boolean(quer)];
@@ -417,7 +419,7 @@
     function marcarVisto() {
       if (!atual || doc().hidden) return;
       if (pref("mapa.ultima", "") !== atual.id) setPref("mapa.ultima", atual.id);
-      if (!novo(atual)) return;
+      if (visto(atual)) return;
       vistas.add(atual.id);
       gravarVisto(atual.id);
     }
@@ -548,8 +550,9 @@
       if (!solta && segura()) return;
       mostradas = outras(filtro !== "tudo");
       raiz.classList.toggle("avisada", !velha.hidden);
-      const novas = mostradas.filter(({ item }) => novo(item));
-      patchChildren(lista, h("div", {}, filtros(), filtro !== "tudo" && !mostradas.length ? h("p", { class: "mp-nada" }, passa(atual) ? "Nenhum outro por aqui." : "Nenhum por aqui ainda.") : null, grupo("Novos", novas), grupo("Já vistos", mostradas.filter((entrada) => !novas.includes(entrada)))));
+      const novas = mostradas.filter(({ item }) => novo(item)), quietas = mostradas.filter(({ item }) => item.quieto && !visto(item)), vistos = mostradas.filter((entrada) => !novas.includes(entrada) && !quietas.includes(entrada));
+      const doDocs = grupo("Do Docs", quietas), jaVistos = grupo("Já vistos", vistos);
+      patchChildren(lista, h("div", {}, filtros(), filtro !== "tudo" && !mostradas.length ? h("p", { class: "mp-nada" }, passa(atual) ? "Nenhum outro por aqui." : "Nenhum por aqui ainda.") : null, grupo("Novos", novas), ...(filtro === "textos" ? [doDocs, jaVistos] : [jaVistos, doDocs])));
       for (const falta of lista.querySelectorAll("[data-mini]")) { olheiro.unobserve(falta); olheiro.observe(falta); }  // de novo: avisa outra vez o que está à vista
       // Com a lista ao lado, a que chegou fica 4 segundos com outro fundo. O tempo conta de quando ela aparece: a lista pode estar parada.
       for (const [id, conta] of chegadas) {
@@ -596,7 +599,7 @@
       // Quando chega outra, o texto some e o lugar dele fica: o desenho não sobe sob os olhos da pessoa.
       if (nadaNovo) faixa.dataset.de = atual.id;
       faixa.hidden = faixa.dataset.de !== atual.id;
-      faixa.textContent = nadaNovo ? "Nada novo. Este é o último que você viu." : "\u00a0";
+      faixa.textContent = nadaNovo ? "Nada novo." + (atual.visto || !atual.quieto ? " Este é o último que você viu." : "") : "\u00a0";
       faixa.classList.toggle("vaga", !nadaNovo);
       desenharLista(solta);
       desenharFigura();

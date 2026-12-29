@@ -324,7 +324,7 @@ def overview(store, cfg, port=None, key=b""):
         found.append(dict(id=item["id"], alvo=hashlib.sha256(item["alvo"].encode()).hexdigest()[:32],  # o mesmo quando o arquivo é mandado de novo
                           agente=item["agente"], hora=item["hora"], tipo=kind, titulo=item.get("titulo"),
                           fonte=item["fonte"], largura=width, altura=height, menorLetra=letter, miniatura=None, falha=failure,
-                          visto=bool(item.get("visto")), chat=plain_title(item.get("chat")) or None, conversa=item.get("conversa"),
+                          visto=bool(item.get("visto")), quieto=bool(item.get("quieto")), chat=plain_title(item.get("chat")) or None, conversa=item.get("conversa"),
                           arquivo=address(key, item["id"]) if path and path.suffix.lower() in MIMES else None))
     return dict(entregas=found)
 
