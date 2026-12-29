@@ -5,6 +5,7 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
+from . import so_neste_pc
 from .core import MANAGED, filled, project_scope
 from .learning import attach_recent_failure, learn, policy, subject_terms
 
@@ -261,7 +262,7 @@ def remember(vault, args, command):
 
 def _remember(vault, args, command):
     cfg, _ = policy(args.config, vault.root)
-    records = vault.snapshot()["records"]
+    records = so_neste_pc.records(vault)
     current = records.get(args.id) if args.id else None
     if args.id and current is None:
         return "%s: o registro de --id não existe nesta base." % NOTHING, False
@@ -309,4 +310,4 @@ def _remember(vault, args, command):
         return _show_related(records, [m["id"] for m in result["similar"][0]["matches"]], command, args.origem), True
     if not told:  # o que a pessoa contou não é a solução do último erro
         result = attach_recent_failure(vault, payload, result, actor, args.config, workspace, publish="background")
-    return _answer(result, value, identifier, vault.root), True
+    return _answer(result, value, identifier, result.get("base", vault.root)), True

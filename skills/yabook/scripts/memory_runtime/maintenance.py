@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .core import read_json, snapshot_entries, stale_groups, write_json
+from .core import COLLECTIONS, read_json, snapshot_entries, stale_groups, write_json
 
 DEFAULTS = dict(days=14, changes=10, problems=10, max_days=30, proposal_days=14, hypothesis_days=60,
                 retention_floor=0.15)
@@ -166,6 +166,11 @@ def done_change(vault, batches, note="", cfg=None):
     antes (último clean-check desde a faxina anterior) e de depois, e as pendências mantidas."""
     batches = int(batches)
     snapshot = vault.snapshot()
+    from .so_neste_pc import private
+    here = {i for c in COLLECTIONS for i in snapshot[c]}
+    def visible(items):
+        """O registro da faxina é enviado: não cita o que já saiu da base nem o que fica só neste PC (#1114)."""
+        return items if not private(vault) else [i for i in items if not isinstance(i, str) or i in here or i.startswith("P-")]
     applied = changes_since(vault, last_cleanup(snapshot))
     after = diagnose(vault, cfg or {})
     pending = sum(len(v) for v in after["mechanical"].values())
@@ -180,8 +185,8 @@ def done_change(vault, batches, note="", cfg=None):
     return dict(collection="metadata", id="memory", value=dict(maintenance=dict(
         last_cleanup=now().isoformat(), batches=batches, note=note[:200],
         before=before["totals"] if before else None, after=after["totals"],
-        kept={k: v for k, v in after["judgment"].items() if v},
-        cold=_cold_outcome(snapshot, (before or {}).get("cold") or []))))
+        kept={k: shown for k, v in after["judgment"].items() if (shown := visible(v))},
+        cold=_cold_outcome(snapshot, visible((before or {}).get("cold") or [])))))
 
 
 def _cold_outcome(snapshot, suggested):
