@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import commands, server, steady, sync_data
+from tasks_runtime import agents, agents_screen, commands, decisions, server, steady, sync_data
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 from test_tasks_store import GIT_ENV
@@ -138,6 +138,55 @@ class MergeReadingTest(unittest.TestCase):
         self.assertEqual(self.get(path)[0], 200)
         with patch.object(steady, "WAIT", 0.1):
             self.assertEqual(self.get(path, token=False)[0], 403)
+
+    def test_a_new_hidden_term_leaves_every_kept_answer(self):
+        """Com a junção aberta, o primeiro pedido depois do termo novo já sai como num servidor que nasceu com ele."""
+        board, listed, term = self.handler.board, self.home.parent / "termos.txt", "loja-beta"
+        listed.write_text("", encoding="utf-8")
+        board.cfg["terms"], board.store.terms = str(listed), []
+        project = self.home.parent / ".claude" / "projects" / "p"
+        project.mkdir(parents=True)
+        chat = "11111111-2222-4333-8444-000000000005"
+        (project / (chat + ".jsonl")).write_text(json.dumps(dict(type="assistant", timestamp="2026-01-02T03:04:05Z", message=dict(
+            role="assistant", stop_reason="end_turn", content=[dict(type="text", text="Revisei o loja-beta.")])), separators=(",", ":")) + "\n", encoding="utf-8")
+        record = self.home.parent / "app/claude-code-sessions/a/b/local_5.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps(dict(cliSessionId=chat, title="Chat", originCwd=str(self.home.parent / "YABook"))), encoding="utf-8")
+        agents.save(board.store, dict(numero=5, maquina="casa", estado="ativo", frente=None, tarefas=[], atualizado="2026-01-02T03:04:05-03:00",
+                                      chats=[dict(provedor="claude", conversa=chat, ultimo="2026-01-02T03:04:05-03:00")]))
+        path = self.home / "tarefas" / (CARD + ".md")
+        path.write_text(path.read_text(encoding="utf-8").replace("Agenda", "Agenda do loja-beta"), encoding="utf-8")
+        agents_screen._lists.clear()
+        hides = ["/api/tela-agentes", "/api/tela-agentes/$5@casa"]
+        paths = hides + ["/api/tela-agentes/esperas", "/api/tela-agentes/conversas", "/api/estado", "/api/tarefa/" + CARD, "/api/decisoes",
+                         "/api/equipe", "/api/mostras", "/api/historico", "/api/lembretes", "/api/agentes", "/api/docs"]
+        with patch.object(Path, "home", return_value=self.home.parent), patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.home.parent / ".claude")), \
+                patch.object(decisions, "_app_folders", return_value=[self.home.parent / "app"]), patch.object(steady, "WAIT", 0.05):
+            for path in paths:
+                self.assertEqual(self.get(path)[0], 200, path)
+            for path in hides:
+                self.assertIn(term, json.dumps(self.get(path)[1]), path)
+            (self.home / ".git" / "MERGE_HEAD").write_text("x", encoding="utf-8")
+            served = board.steady.served
+            for path in paths:
+                self.get(path)
+            self.assertEqual(board.steady.served, served + len(paths))  # todas saem do guardado
+            for path in paths:  # cada rota como a primeira pedida depois do termo novo
+                with self.subTest(path):
+                    listed.write_text("", encoding="utf-8")
+                    self.get(path)
+                    self.assertIn((path, True), board.steady._kept)
+                    served = board.steady.served
+                    listed.write_text(term, encoding="utf-8")
+                    status, answer = self.get(path)
+                    self.assertEqual(board.steady.served, served)
+                    if path in hides:
+                        self.assertNotIn(term, json.dumps(answer))
+
+    def test_an_answer_read_before_the_change_is_not_kept(self):
+        firm = steady.Steady(self.home)
+        firm.read(lambda: firm.forget() or (200, b"antes"), "a")
+        self.assertFalse(firm._kept)
 
     def test_a_broken_card_without_a_merge_still_shows_the_error(self):
         self.assertEqual(self.get("/api/estado")[0], 200)

@@ -21,6 +21,7 @@ class Steady:
     def __init__(self, root):
         self._git = self._folder(Path(root) / ".git")
         self._lock, self._kept, self._size = threading.Lock(), collections.OrderedDict(), 0
+        self._turn = 0  # sobe quando o guardado perde a validade
         self.served = 0  # respostas guardadas que saíram: quem as recebeu precisa reler quando a junção acabar
         self._served_at = -KEPT_AGE
 
@@ -62,7 +63,7 @@ class Steady:
                 self.wait()
                 before = self._state()
             writing = self._stat("index.lock")
-            error = value = None
+            error, value, turn = None, None, self._turn
             try:
                 value = build()
             except (FileNotFoundError, ValueError) as found:
@@ -70,7 +71,7 @@ class Steady:
             bad = error is not None or failed(value)
             moved = self._state() != before
             if not bad and not moved:
-                self._keep(key, value)
+                self._keep(key, value, turn)
                 return value
             # arquivo que sumiu entre listar e ler, ou erro com o Git gravando: mudou, lê de novo
             if attempt == RETRIES or not (moved or writing or self._stat("index.lock") or isinstance(error, FileNotFoundError)):
@@ -95,10 +96,12 @@ class Steady:
     def served_lately(self):
         return time.monotonic() - self._served_at < STEP * 200
 
-    def _keep(self, key, value):
+    def _keep(self, key, value, turn):
         if key is None:
             return
         with self._lock:
+            if turn != self._turn:  # lido antes de a pessoa gravar ou de o filtro mudar
+                return
             self._drop(key)
             self._kept[key] = time.monotonic(), value
             self._size += len(value[1])
@@ -110,7 +113,8 @@ class Steady:
             self._size -= len(old[1][1])
 
     def forget(self):
-        """A pessoa gravou: o guardado não tem o que ela acabou de mudar."""
+        """A pessoa gravou ou o filtro mudou: o guardado não vale mais, nem a leitura que já tinha começado."""
         with self._lock:
+            self._turn += 1
             self._kept.clear()
             self._size = 0

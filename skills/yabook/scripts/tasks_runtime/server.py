@@ -88,7 +88,7 @@ class Board:
         self.store, self.cfg = store, cfg or {}
         self.tasks = Tasks(store, self.cfg)
         self.screens = screen_cache.ScreenCache(store.root / "local" / "telas", self.stamp())
-        self.steady = steady.Steady(store.root)
+        self.steady, self._terms = steady.Steady(store.root), threading.Lock()
         self._slots, self._guard, self._turns, self._writes = {}, threading.Lock(), itertools.count(), 0
 
     def stamp(self):
@@ -101,10 +101,12 @@ class Board:
         if not isinstance(path, str):
             return
         from .precommit_hook import load_terms
-        terms = load_terms(path)
-        if terms is not None and terms != self.store.terms:
-            self.store.terms = terms
-            self.screens.restamp(self.stamp())
+        with self._terms:  # quem chega junto espera o guardado sair, para não receber o que o termo novo esconde
+            terms = load_terms(path)
+            if terms is not None and terms != self.store.terms:
+                self.store.terms = terms
+                self.screens.restamp(self.stamp())
+                self.steady.forget()
 
     def reading(self, name):
         """O que lê cada tela guardada. Plugins separados: sem a parte, ImportError."""
@@ -617,6 +619,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.held[0]
             finally:
                 self.held = None
+        try:
+            self.board.fresh_terms()  # antes do guardado: na junção, a resposta sai sem passar pela rota
+        except (OSError, ValueError):  # lista ilegível: nada guardado sai, e a rota que filtra mostra o erro
+            self.board.steady.forget()
         # o acesso entra na chave: a resposta de quem tem o token não sai para quem não tem; arquivo baixado não fica guardado
         key = None if path in FILES else (self.path, self._valid_token())
         self._send(*self.board.steady.read(build, key, lambda answer: answer[0] != HTTPStatus.OK))
