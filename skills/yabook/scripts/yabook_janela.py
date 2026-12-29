@@ -74,7 +74,7 @@ def headline(plugin, items, busy, finished, automatic, ready):
     names = joined([*(["Plugin"] if plugin["estado"] == "em_dia" else []), *fine])
     rest = [item for item in items if item["estado"] not in ("em_dia", "so_neste_pc", "desligada")]  # as que faltam
     if busy:
-        return "Sincronizando", "Já terminaram: %s." % joined(finished) if finished else "Pode fechar a janela: a sincronização termina sozinha."
+        return "Sincronizando", "%s: %s." % ("Já terminou" if len(finished) == 1 else "Já terminaram", joined(finished)) if finished else "Pode fechar a janela: a sincronização termina sozinha."
     if bad := at.get("erro"):
         title = "%s não sincronizou" % THE[bad[0]["id"]] if bad[0]["id"] in THE else "Não deu para ler a situação"
         return title if len(bad) == 1 else "%s partes não sincronizaram" % count(len(bad)).capitalize(), "O resto segue: %s." % names if names else "O motivo está abaixo."
@@ -414,7 +414,7 @@ class Window:
         else:
             finished = [item["nome"] for item in self.items if item["id"] in self.steps[0]]
             top = self.header(*headline(self.plugin, self.items, self.busy, finished, self.automatic, self.ready))
-        total = self.px((self.changes() if changing else self.home()) + 16)
+        total = self.px((self.changes() if changing else self.home()) + 8)
         foot = self.footer()
         room = max(1, self.size[1] - self.px(top) - self.px(foot))
         self.body.place(x=0, y=self.px(top), width=self.size[0], height=room)
