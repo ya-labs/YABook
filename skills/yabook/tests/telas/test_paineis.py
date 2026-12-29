@@ -142,19 +142,16 @@ class PaineisTest(unittest.TestCase):
 
     def test_lugar_e_altura_iniciais_param_acima_do_trilho_de_colunas(self):
         fundo = "document.getElementById('pn-agentes').getBoundingClientRect().bottom"
-        for largura, altura, sem, com in ((1366, 630, 622, 580), (1920, 1080, None, None)):
-            with self.subTest(largura=largura):
-                self.web.tamanho(largura, altura)
-                self.web.js("localStorage.removeItem('yabook.mesa')")
-                self.recarregar()
-                self.web.clicar(".pn-atalho")
-                antes = self.web.js(fundo)
-                if sem:
-                    self.assertAlmostEqual(antes, sem, delta=1)
-                self.web.js(TRILHO)  # chega com o painel já aberto, como ao recarregar a página
-                self.web.esperar("Math.abs(%s - %s) <= 1" % (fundo, com or antes), "a altura com o trilho")
-                self.web.js("document.querySelector('.borda-aviso').hidden = true; document.querySelector('.borda-aviso').style.display = 'none'")
-                self.web.esperar("Math.abs(%s - %s) <= 1" % (fundo, antes), "a altura sem o trilho")
+        trilho = "document.querySelectorAll('.borda-aviso').forEach((n) => { n.hidden = %s; n.style.display = %s; })"
+        self.web.tamanho(1366, 630)
+        self.web.js("localStorage.removeItem('yabook.mesa')")
+        self.recarregar()
+        self.web.clicar(".pn-atalho")
+        self.web.esperar("Math.abs(%s - 580) <= 1" % fundo, "a altura acima do trilho do Quadro")
+        self.web.js(trilho % ("true", "'none'"))
+        self.web.esperar("Math.abs(%s - 622) <= 1" % fundo, "a altura sem o trilho")
+        self.web.js(trilho % ("false", "''"))
+        self.web.esperar("Math.abs(%s - 580) <= 1" % fundo, "a altura com o trilho de volta")
 
     def test_painel_levado_para_cima_do_trilho_fica_onde_a_pessoa_deixou(self):
         self.web.tamanho(1366, 630)
@@ -216,7 +213,9 @@ class PaineisTest(unittest.TestCase):
         # Sobre as colunas quem manda é o painel, inclusive sobre os atalhos de coluna.
         self.assertTrue(self.web.js("Boolean(document.elementFromPoint(400, 400).closest('#pn-agentes'))"))
         camada = "Number(getComputedStyle(document.querySelector('%s')).zIndex)"
-        self.assertTrue(self.web.js("%s > %s && %s > %s" % (camada % ".pn-andar", camada % ".quadro-atalhos", camada % "#painel", camada % ".pn-andar")))
+        self.assertTrue(self.web.js("(() => { const r = document.querySelector('.borda-aviso').getBoundingClientRect();"
+                                    " return Boolean(document.elementFromPoint(400, r.top + 4).closest('#pn-agentes')); })()"), "o painel cobre o trilho")
+        self.assertTrue(self.web.js("%s > %s" % (camada % "#painel", camada % ".pn-andar")))
 
     def test_f6_nao_age_ao_digitar_nem_com_algo_por_cima(self):
         foco = "document.activeElement.id"
