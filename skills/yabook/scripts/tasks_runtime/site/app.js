@@ -458,7 +458,7 @@ function taskChats(task) {
   return (app.conversas || {})[task.id] || [];
 }
 
-// `$n` da conversa (#737): rótulo com a máquina quando o número se repete entre máquinas.
+// `$n` da conversa (#737): rótulo com a máquina quando o número se repete entre máquinas e, no chat de um chamado, o código dele.
 function agentRef(chat) {
   return chat.agente_rotulo || (chat.agente_id ? `$${chat.agente_id}` : "");
 }
@@ -1113,12 +1113,17 @@ function draftField(id, name, value) {
   if (app.salvando) return;
   const original = app.estado.tarefas.find((t) => t.id === id);
   if ((original[name] || null) !== value) { draftTask(id, { [name]: value }); return; }
+  if (!app.rascunho.tarefas[id]) return;
+  delete app.rascunho.tarefas[id].campos[name];
+  dropEmptyEntry(id);
+  persistDraft();
+}
+
+function dropEmptyEntry(id) {
   const entry = app.rascunho.tarefas[id];
   if (!entry) return;
-  delete entry.campos[name];
   const extras = Object.keys(entry).some((key) => !["revision", "campos", "unset", "anotacoes"].includes(key));
   if (!Object.keys(entry.campos).length && !entry.unset?.length && !entry.anotacoes?.length && !extras) delete app.rascunho.tarefas[id];
-  persistDraft();
 }
 
 function sizeNumber(task, withIcon = false) {
@@ -2021,9 +2026,9 @@ function taskMemories(detail) {
 async function openTask(id, detail = null, { recarga = false } = {}) {
   if (!recarga) {
     const open = cardOpen(id);
-    if (open && app.gestoVezes > 1) return;  // o segundo clique de um clique duplo
+    if (app.gestoVezes > 1 && (open || app.folhaFechada === "card:" + id)) return;  // o segundo clique de um clique duplo
     if (!leaveCard()) return;
-    if (open && !app.gesto?.closest?.("#painel, dialog")) return closePanel();
+    if (open && !app.gesto?.closest?.("#painel, dialog")) return closeSame();
   }
   app.painelLembretes = false;
   const panel = document.getElementById("painel");
@@ -2130,7 +2135,7 @@ async function openTask(id, detail = null, { recarga = false } = {}) {
           detail.confidencial === "bloqueado" && !Object.keys(detail.referencias || {}).length
             ? h("p", { class: "vazio" }, "Complemento confidencial só na máquina que possui a base.") : null,
           editing ? h("div", { class: "comentario" },
-            h("div", { class: "comentario-corpo" }, editForm(data, detail.data.relatorio_conclusao, detail.base), archiveAction(data, detail.base))) : null),
+            h("div", { class: "comentario-corpo" }, editForm(data, detail), archiveAction(data, detail))) : null),
         h("aside", { class: "painel-lateral" },
           sideSection("Campos",
             field("Status", h("span", { class: "selo neutro forte" }, h("span", { class: `status papel-${roleOf(data.coluna)}` }), columnName(data.coluna))),
@@ -2163,9 +2168,11 @@ async function openTask(id, detail = null, { recarga = false } = {}) {
             })()),
           !SNAPSHOT && !editing && task.tipo !== "pergunta" ? taskMemories(detail) : null,
           !SNAPSHOT && task.tipo !== "pergunta" ? taskMaterials(detail, editing) : null)));
+    lockCard();
     watchChildList(panel);
     panel.setAttribute("aria-busy", "false");
     focusPanel();
+    if (editing && detail.revision && detail.revision !== revisionNow()) readOpenForm();  // o Quadro ainda mostra o de antes
   } catch (error) {
     if (request !== app.painelRequest) return;
     // Na mesma folha: o "Voltar" continua valendo.
@@ -2205,8 +2212,10 @@ async function postReminder(body) {
 
 async function loadReminders() {
   if (SNAPSHOT) return;
+  const turn = app.lembretesPedido = (app.lembretesPedido || 0) + 1;
   try {
     const data = await api("/api/lembretes");
+    if (turn !== app.lembretesPedido) return;  // a leitura antiga, chegando depois, apagaria a nova
     app.lembretes = data.lembretes || [];
     waitReminder(data.proximo);
   } catch (error) {
@@ -2275,8 +2284,9 @@ function warnNewReminders() {
   }
   if (!fresh.length || document.getElementById("painel")?.hidden === false) return;
   app.lembretesSeguros = [];
-  markRemindersSeen(fresh);
   app.avisoNaTela = { node: showReminderToast(reminderMessage(fresh), fresh.length), ids: fresh.map((item) => item.id) };
+  placeReminderToast();
+  if (!app.lembretesSeguros.length) markRemindersSeen(fresh);  // sem espaço na tela, ninguém viu ainda
 }
 
 // Aviso que já estava na tela quando o painel abriu: sai e volta quando ele fechar.
@@ -2297,6 +2307,27 @@ function showReminderToast(message, count) {
   document.body.append(toast);
   return toast;
 }
+
+// Com um painel no canto do aviso, ele fica ao lado (#1202); sem espaço ao lado, espera o painel sair, como faz com o card.
+function placeReminderToast() {
+  const toast = app.avisoNaTela?.node;
+  if (!toast?.isConnected) return;
+  toast.style.right = "";
+  const nav = document.querySelector(".navegacao").getBoundingClientRect(), start = nav.width < innerWidth / 2 ? nav.right : 0;
+  const panels = [...document.querySelectorAll(".pn:not([hidden])")].map((panel) => panel.getBoundingClientRect());
+  for (;;) {
+    const box = toast.getBoundingClientRect();
+    const under = panels.filter((panel) => panel.left < box.right && panel.right > box.left && panel.top < box.bottom && panel.bottom > box.top);
+    if (!under.length) return;
+    const right = Math.min(...under.map((panel) => panel.left)) - 16;
+    if (right - box.width < start + 8) return holdReminderToast();
+    toast.style.right = document.documentElement.clientWidth - right + "px";
+  }
+}
+for (const name of ["mesa:mudou", "resize"]) window.addEventListener(name, () => {
+  placeReminderToast();
+  if (app.lembretesSeguros?.length) warnNewReminders();
+});
 
 function reminderTarget(item) {
   const target = item.destino || {};
@@ -2420,7 +2451,7 @@ async function openAgent(key, origin = "") {
     (item.numero ? `@${item.numero} ` : "") + (item.titulo || item.id)) : "—";
   const front = data.frente;
   const reminders = (app.lembretes || []).filter((item) => item.agente && item.agente.chave === data.chave);
-  fill(panel, panelHeader([h("span", { class: "agente-numero" }, `$${agent.numero}`), " · ", front ? front.titulo : "Agente"]),
+  fill(panel, panelHeader([h("span", { class: "agente-numero" }, data.chamado || `$${agent.numero}`), " · ", front ? front.titulo : "Agente"]),
     h("div", { class: "painel-corpo ficha-agente" },
       h("section", { class: "caixa" }, h("header", {}, icon("tarefa"), h("h3", {}, "Frente")),
         h("p", {}, taskLink(front), agent.estado && agent.estado !== "ativo" ? ` · ${agent.estado}` : ""),
@@ -2939,6 +2970,10 @@ function cardHandle() {
 }
 
 const sheetOpen = () => { const panel = document.getElementById("painel"); return !panel.hidden && !panel.classList.contains("fechando"); };
+function sheetCovers(node) {
+  const sheet = document.getElementById("painel").getBoundingClientRect(), box = node.getBoundingClientRect();
+  return sheetOpen() && box.left < sheet.right && box.right > sheet.left && box.top < sheet.bottom && box.bottom > sheet.top;
+}
 const cardOpen = (id) => app.folha === "card:" + id && sheetOpen();
 
 // O formulário do card guarda o que se digita no rascunho. A anotação, o link, o anexo ou o motivo de arquivar ainda não
@@ -2965,7 +3000,17 @@ function leavePanel(restoreFocus) {
 }
 
 // De onde saiu o último clique ou tecla: diz de que painel o card foi aberto.
-for (const name of ["click", "keydown"]) document.addEventListener(name, (event) => { app.gesto = event.target; app.gestoVezes = event.detail || 0; }, true);
+for (const name of ["click", "keydown"]) document.addEventListener(name, (event) => {
+  app.gesto = event.target;
+  app.gestoVezes = event.detail || 0;
+  if (app.gestoVezes < 2) app.folhaFechada = null;
+}, true);
+
+// O mesmo card ou nome, clicado de novo, fecha. O segundo clique de um clique duplo não o abre outra vez.
+function closeSame() {
+  app.folhaFechada = app.folha;
+  closePanel();
+}
 window.addEventListener("mesa:mudou", () => { placePanel(); markOpened(); });
 
 // Marca na lista de Agentes o coordenador ou o card aberto ao lado. A lista se refaz sozinha: enquanto há folha, a marca volta.
@@ -3794,6 +3839,8 @@ function teamDoing(item) {
   return teamCard(card) || texto;
 }
 
+// Chat aberto para um chamado aparece com o código dele; os demais, com o `$n`.
+const personRef = (person) => person.chamado || "$" + person.numero;
 const personWork = (person) => ({ card: person.card, texto: person.card?.titulo || (person.fila || []).find((card) => card.fazendo)?.titulo || (person.abertos || []).find(Boolean) || "" });
 
 // Só pergunta clara (termina em "?") ou pedido de permissão põe alguém em "Precisam de você", coordenador também.
@@ -3827,8 +3874,8 @@ function teamModel(data, found, reading) {
     const its = of((wait) => wait.agente === person.referencia);
     return { key: "s" + person.referencia, person, waits: its, work: personWork(person), group: "outro",
       since: person.turno ? person.desde : person.ultimo,
-      face: { nome: teamChatName(person) || person.referencia.split("@")[0], numero: person.numero, papel: "desenvolvedor", cor: "" },
-      shown: matches(person.referencia, teamCard(person.card), person.frase, person.titulo, its.map(teamAsked).join(" ")) };
+      face: { nome: teamChatName(person) || personRef(person), numero: person.numero, chamado: person.chamado, papel: "desenvolvedor", cor: "" },
+      shown: matches(person.referencia, person.chamado || "", teamCard(person.card), person.frase, person.titulo, its.map(teamAsked).join(" ")) };
   }).filter(({ person, waits, shown }) => (text ? shown : person.turno || waits.length || halted.some((wait) => wait.agente === person.referencia)));
   const group = (name) => [...people, ...loose].filter((entry) => entry.group === name);
   const talks = (reading.conversas || []).filter((talk) => matches(talk.entre.map((face) => face.nome + " " + (face.numero || "")).join(" "), talk.assunto, talk.ultimo));
@@ -3943,7 +3990,7 @@ const queueSize = (cards) => h("small", {}, cards.length ? `${cards.length} na f
 
 // Uma coluna da equipe: quem é e a situação em cima; aberta, os ajudantes e a fila.
 function teamMember(entry, person) {
-  const name = "$" + person.numero, queue = person.fila || [];
+  const name = personRef(person), queue = person.fila || [];
   return h("details", { class: "agt-membro", "data-chave": "m" + person.referencia }, h("summary", { "data-focus": `agt:m:${entry.key}:${person.referencia}` },
     agentIcon({ nome: /desenhista/i.test(person.cargo || "") ? "desenhista" : "desenvolvedor", numero: person.numero, papel: "desenvolvedor", cor: "" }, 30, itself(person) ? "gira" : ""),
     h("span", { class: "agt-quem-e" }, h("b", {}, name, " ", h("span", { class: "agt-cargo" }, teamRole(person))),
@@ -3995,7 +4042,7 @@ function teamStopped(list, others) {
 }
 
 // Cada ponta da conversa: o ícone e o nome; o desenvolvedor leva o número, porque o nome é o da frente.
-const teamSide = (face) => [agentIcon(face, 24), h("b", {}, shortFront(face.nome)), face.papel === "desenvolvedor" && face.numero ? h("span", { class: "agt-num" }, "$" + face.numero) : null];
+const teamSide = (face) => [agentIcon(face, 24), h("b", {}, shortFront(face.nome)), face.papel === "desenvolvedor" && face.numero ? h("span", { class: "agt-num" }, personRef(face)) : null];
 const teamPair = ([from, to]) => [teamSide(from), h("span", { class: "seta" }, icon("seta")), h("span", { class: "sr-only" }, "para"), teamSide(to)];
 
 function teamTalks({ text, total, talks }, reading) {
@@ -4137,8 +4184,9 @@ function teamLights() {
 // Ocupa o lugar do card, uma folha por vez. O mesmo nome, clicado de novo, fecha: aí, ou se a pessoa desistir, devolve 0.
 function startPanel(key) {
   const panel = document.getElementById("painel");
+  if (app.gestoVezes > 1 && app.folhaFechada === key) return 0;
   if (app.folha === key && panel.classList.contains("aberto") && !app.gesto?.closest?.("#painel")) {
-    if (!(app.gestoVezes > 1)) closePanel();
+    if (!(app.gestoVezes > 1)) closeSame();
     return 0;
   }
   if (!leaveCard()) return 0;
@@ -4169,8 +4217,8 @@ function openUsage(usage) {
 function teamDevelopers(face, developers) {
   const old = developers.filter(({ person, waits }) => !person.turno && !waits.length && Date.now() - Date.parse(person.ultimo) > 86400000);
   const list = (items) => teamList(items.map(({ person, waits }) => h("button", { type: "button", class: "agt-card agt-dev",
-    onclick: () => openTeamPanel({ ...face, numero: person.numero, papel: "desenvolvedor" }, person, waits, [], person.fila || [], person.turno ? personWork(person) : null) },
-    h("span", { class: "agt-num" }, "$" + person.numero), h("span", {}, person.card?.titulo || teamChatName(person) || "Sem descrição do trabalho"),
+    onclick: () => openTeamPanel({ ...face, numero: person.numero, chamado: person.chamado, papel: "desenvolvedor" }, person, waits, [], person.fila || [], person.turno ? personWork(person) : null) },
+    h("span", { class: "agt-num" }, personRef(person)), h("span", {}, person.card?.titulo || teamChatName(person) || "Sem descrição do trabalho"),
     person.turno ? h("span", { class: "agt-selo azul" }, "trabalhando") : waits.length ? h("span", { class: "agt-selo laranja" }, "espera você") : h("span", { class: "agt-tempo" }, agentAgo(person.ultimo)))));
   return [list(developers.filter((item) => !old.includes(item))),
     old.length ? h("details", { class: "agt-outros" }, h("summary", {}, `${old.length} ${old.length > 1 ? "parados" : "parado"}`), list(old)) : null];
@@ -4218,7 +4266,7 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
   const talks = (app.equipe?.conversas || []).filter((talk) => talk.entre.some((side) => side.papel === face.papel && side.numero === face.numero)).slice(0, 3);
   const arrived = face.papel === "coordenador" ? (app.equipe?.entregas || []).filter((item) => item.frente?.numero === face.numero) : [];
   teamPanel(agentIcon(face, 52, boss ? "aqui" : waits.length ? "acesa" : work && itself(person) ? "gira" : ""),
-    [boss ? "Orquestrador" : name, face.numero ? h("span", { class: "agt-num" }, (face.papel === "coordenador" ? "%" : "$") + face.numero) : null],
+    [boss ? "Orquestrador" : name, face.numero && !(face.chamado && name.includes(face.chamado)) ? h("span", { class: "agt-num" }, face.papel === "coordenador" ? "%" + face.numero : personRef(face)) : null],
     boss ? "Distribui o trabalho" : waits.length ? h("span", { class: "agt-selo laranja" }, "Espera você " + agentAgo(waits[0].em))
       : work ? h("span", { class: "agt-selo azul" }, ["Trabalhando", agentAgo(person?.desde)].filter(Boolean).join(" · ")) : h("span", { class: "agt-selo" }, personState(person).replace(/^./, (letter) => letter.toUpperCase())),
     asks, boss ? h("div", { class: "agt-dois" }, places) : doing,
@@ -4245,7 +4293,7 @@ function talkText(text) {
 function openTalk(talk) {
   if (!startPanel("conversa:" + talk.chave)) return;
   const said = h("div", { class: "agt-lido" }, loadingState());
-  teamPanel(null, talk.entre.map((face) => shortFront(face.nome) + (face.papel === "desenvolvedor" && face.numero ? " $" + face.numero : "")).join(" e "), "Recados das últimas 24 horas", said);
+  teamPanel(null, talk.entre.map((face) => shortFront(face.nome) + (face.papel === "desenvolvedor" && face.numero ? " " + personRef(face) : "")).join(" e "), "Recados das últimas 24 horas", said);
   chatRequest("/api/tela-agentes/conversa/" + talk.chave).then((data) => {
     const all = data.assuntos.flatMap((subject) => subject.mensagens.map((message) => ({ ...message, card: subject.card })))
       .sort((a, b) => Date.parse(b.em) - Date.parse(a.em));
@@ -7099,6 +7147,7 @@ async function readState() {
     if (request !== app.refreshRequest) return app.refreshing;
     app.estado = state;
     app.cache = {};
+    app.formulario?.sync();
     generation += 1;
     document.getElementById("maquina").textContent = app.estado.maquina || "local";
     const open = app.estado.tarefas.filter((t) => t.tipo !== "pergunta" && !["concluido", "arquivado"].includes(t.papel)).length;
@@ -7130,7 +7179,13 @@ async function backgroundReads() {
 
 // Aba escondida só anota que mudou e relê quando voltar.
 function changedOutside() {
-  if (app.editando) { app.pendente = true; renderToolbar(); return; }
+  if (app.editando) {
+    app.pendente = true;
+    if (document.hidden) app.atrasado = true;
+    else readOpenForm();
+    renderToolbar();
+    return;
+  }
   if (document.hidden) {
     app.atrasado = true;
     loadReminders();  // o aviso não espera a aba voltar
@@ -7297,7 +7352,13 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "/" && !event.shiftKey) {
     const filter = document.getElementById("filtro");
-    if (!filter.closest(".filtro").hidden) { event.preventDefault(); if (!leaveCard()) return; closePanel(false); filter.focus(); filter.select(); }
+    if (filter.closest(".filtro").hidden) return;
+    event.preventDefault();
+    if (sheetCovers(filter)) {
+      if (!leaveCard()) return;
+      closePanel(false);
+    }
+    filter.focus(); filter.select();
   } else if (event.key === "?") { event.preventDefault(); showShortcuts(); }
 });
 // O menu aberto num painel (Opções ou Trocar). Ele já fecha com o toque fora dele; aqui, com Esc e a folha aberta.
@@ -7311,7 +7372,7 @@ function closeListMenu() {
 }
 
 // Clicar numa área vazia da tela fecha a folha. Um controle só faz o que é dele, e num painel nada a fecha.
-const KEEPS_SHEET = "#painel-borda, .pn, .pn-atalho, .card, a, button, input, select, textarea, label, summary, .quadro-ocultas, #opcoes, "
+const KEEPS_SHEET = "#painel-borda, .pn, .pn-atalho, .card, .filtro-ativo-rotulo, a, button, input, select, textarea, label, summary, .quadro-ocultas, #opcoes, "
   + "[role=button], [role=menu], [role=menuitem], [role=menuitemradio], [role=option], [role=tab], [popover]";
 document.addEventListener("click", (event) => {
   const panel = document.getElementById("painel");
@@ -7398,6 +7459,7 @@ function loadDraft() {
 
 function persistDraft() {
   app.draftVersion = (app.draftVersion || 0) + 1;
+  app.formulario?.sync();
   try { localStorage.setItem("yabook.rascunho", JSON.stringify(app.rascunho)); } catch (error) { /* sem armazenamento: rascunho só na memória */ }
 }
 
@@ -7433,6 +7495,7 @@ function draftTask(id, campos, extra = {}, base = null) {
   if (app.salvando) return;
   const original = app.estado.tarefas.find((t) => t.id === id);
   const entry = app.rascunho.tarefas[id] || { revision: base || original.revision, campos: {}, unset: [] };
+  if (base && base !== original.revision) entry.revision = base;  // feito sobre um card já mudado por outra ponta: salvar avisa do conflito
   Object.assign(entry.campos, campos);
   Object.assign(entry, extra);
   app.rascunho.tarefas[id] = entry;
@@ -7569,7 +7632,7 @@ function renameColumn(column) {
   input.select();
 }
 
-function archiveAction(task, base) {
+function archiveAction(task, detail = {}) {
   const reason = app.rascunho.tarefas[task.id]?.arquivar;
   if (reason) return h("p", { class: "aviso" }, "Arquivamento no rascunho. Use Salvar para gravar.");
   if (roleOf(task.coluna) === "arquivado" || !effectiveState().colunas.some(c => c.papel === "arquivado")) return null;
@@ -7583,7 +7646,7 @@ function archiveAction(task, base) {
       e.preventDefault();
       const reason = input.value.trim();
       if (!reason || !app.editando || app.salvando) return;
-      draftTask(task.id, {}, { arquivar: reason }, base);
+      draftTask(task.id, {}, { arquivar: reason }, detail.base);
       input.value = "";
       leavePanel();
       render();
@@ -7592,71 +7655,158 @@ function archiveAction(task, base) {
     h("label", { class: "campo" }, h("span", {}, "Motivo"), input), confirm));
 }
 
-function editForm(task, originalReport, base) {
+// Campos do formulário do card. Cada um vira um texto só, para comparar o que está na tela, no rascunho e gravado.
+const FORM_FIELDS = ["titulo", "descricao", "relatorio_conclusao", "coluna", "prazo", "prioridade", "size", "proximo_passo", "ficha", "aguardando", "projeto",
+  "demanda", "issue", "nivel", "pai", "assunto", "tipo_trabalho", "pessoal", "assuntos_secundarios", "dependencias", "registro"];
+const FORM_LISTS = ["assuntos_secundarios", "dependencias"];
+
+function fieldText(name, value) {
+  if (name === "assuntos_secundarios") value = (value || []).filter((ref) => app.estado.assuntos?.some((item) => item.id === ref));
+  if (FORM_LISTS.includes(name)) return [...(value || [])].sort().join("\n");
+  if (name === "issue") return (value || []).join(", ");
+  if (name === "pessoal") return value == null ? "auto" : value ? "sim" : "nao";
+  return String(value ?? "").replace(/\r\n?/g, "\n");
+}
+
+function fieldValue(name, text) {
+  const list = (items) => items.length ? items : null;
+  if (FORM_LISTS.includes(name)) return list(text.split("\n").filter(Boolean));
+  if (name === "issue") return list(text.split(",").map((item) => item.trim()).filter(Boolean));
+  if (name === "prioridade" || name === "size") return Number(text) || null;
+  if (name === "pessoal") return text === "auto" ? null : text === "sim";
+  return text.trim() || null;
+}
+
+// O formulário grava só o campo em que a pessoa mexeu (`stage`). Os outros seguem o rascunho e o gravado (`sync`):
+// a mudança feita no Quadro, ou a que chegou de outra ponta, aparece aqui e não é desfeita.
+function formFields(form, detail, id) {
+  const names = FORM_FIELDS.filter((name) => form.elements[name]);
+  const read = (name) => FORM_LISTS.includes(name) ? new FormData(form).getAll(name).sort().join("\n") : form.elements[name].value.replace(/\r\n?/g, "\n");
+  const saved = (name) => {
+    if (name === "relatorio_conclusao") return fieldText(name, detail.data.relatorio_conclusao);
+    return fieldText(name, app.estado.tarefas.find((t) => t.id === id)?.[name === "pessoal" ? "pessoal_marcado" : name]);
+  };
+  const wanted = (name) => {
+    const entry = app.rascunho.tarefas[id];
+    if (name === "registro") return fieldText(name, entry?.registro);
+    if (entry?.unset?.includes(name)) return fieldText(name, null);
+    return entry && name in entry.campos ? fieldText(name, entry.campos[name]) : saved(name);
+  };
+  const halfDate = (name) => name === "prazo" && form.elements.prazo.validity.badInput;
+  const focused = (name) => document.activeElement?.name === name && form.contains(document.activeElement);
+  // Tudo o que o card guarda e este formulário não refaz: anotações, links, anexos, histórico e o que vier a existir.
+  // `ordem` vem do Quadro, relido junto, e `atualizada` muda em toda gravação.
+  const redone = new Set([...names.filter((name) => name !== "registro"), "ordem", "atualizada"]);
+  const outside = ({ data, body }) => JSON.stringify([body || "", Object.entries(data).filter(([key]) => !redone.has(key)).sort(([a], [b]) => a < b ? -1 : 1)]);
+  const opened = outside(detail);
+  let next = null, stuck = false;  // a revisão nova espera todos os campos a mostrarem; `stuck`: a pessoa escreveu sobre um valor que não viu
+  const write = (name, text) => {
+    const field = form.elements[name], chosen = text.split("\n");
+    if (name === "assuntos_secundarios") {
+      for (const box of form.querySelectorAll('[name="assuntos_secundarios"]')) box.checked = chosen.includes(box.value);
+      return;
+    }
+    if (field.options) for (const value of name === "dependencias" ? chosen.filter(Boolean) : [text]) {
+      if ([...field.options].some((option) => option.value === value)) continue;
+      const state = effectiveState();  // a opção que passou a existir depois de o card abrir
+      field.append(h("option", { value }, state.tarefas.find((t) => t.id === value)?.titulo || state.colunas.find((c) => c.id === value)?.nome || value));
+    }
+    if (name === "dependencias") for (const option of field.options) option.selected = chosen.includes(option.value);
+    else field.value = text;
+  };
+  const shown = Object.fromEntries(names.map((name) => [name, read(name)]));
+  const known = Object.fromEntries(names.map((name) => [name, wanted(name)]));
+  const stageField = (name, text) => {
+    const value = fieldValue(name, text);
+    const entry = app.rascunho.tarefas[id] ||= { revision: detail.base || app.estado.tarefas.find((t) => t.id === id).revision, campos: {}, unset: [] };
+    if (name === "registro") {
+      if (value) entry.registro = value; else delete entry.registro;
+      return;
+    }
+    if (entry.unset) entry.unset = entry.unset.filter((key) => key !== name);
+    // Título vazio não vale: fica o gravado.
+    if (name === "titulo" && !value || fieldText(name, value).trim() === saved(name).trim()) { delete entry.campos[name]; return; }
+    if (name === "coluna" && value !== entry.campos.coluna) delete entry.campos.ordem;
+    entry.campos[name] = value;
+  };
+  return {
+    id, detail,
+    stage() {
+      // Data pela metade chega vazia: fica o prazo que o card tinha, para não apagar o gravado.
+      const touched = names.filter((name) => !halfDate(name) && read(name) !== shown[name]);
+      if (!touched.length) return;
+      for (const name of touched) {
+        if (wanted(name) !== known[name]) stuck = true;
+        shown[name] = read(name);
+        stageField(name, shown[name]);
+        known[name] = wanted(name);  // o texto fica como a pessoa digitou, com o espaço do fim
+      }
+      if (stuck) app.rascunho.tarefas[id].revision = detail.base;  // salvar avisa do conflito
+      dropEmptyEntry(id);
+      persistDraft();
+    },
+    // O card foi relido. A base do rascunho só avança se nada fora do formulário mudou.
+    reread(fresh) {
+      next = outside(fresh) === opened ? fresh.revision : null;
+      detail.data.relatorio_conclusao = fresh.data.relatorio_conclusao;
+      this.sync();
+    },
+    // O campo com o cursor não muda debaixo da pessoa: espera ela sair dele.
+    sync() {
+      if (app.salvando) return;
+      let waiting = false;
+      for (const name of names) {
+        const text = wanted(name);
+        if (text === known[name]) continue;
+        if (halfDate(name) || focused(name)) { waiting = true; continue; }
+        known[name] = text;
+        write(name, text);
+        shown[name] = read(name);
+      }
+      if (next && !waiting && !stuck) { detail.base = next; next = null; }
+    },
+  };
+}
+
+// Em edição o Quadro não se relê sozinho. O card aberto, sim: o campo não tocado mostra o que está gravado agora.
+function readOpenForm() {
+  if (app.formularioEspera) return;
+  app.formularioEspera = setTimeout(async () => {
+    app.formularioEspera = null;
+    const open = app.formulario, request = app.formularioLeitura = (app.formularioLeitura || 0) + 1;
+    const current = () => app.formulario === open && request === app.formularioLeitura && app.editando && !app.salvando && cardOpen(open?.id);
+    if (!current()) return;
+    app.formularioLidoEm = Date.now();
+    try {
+      const [state, fresh] = await Promise.all([api("/api/estado"), api("/api/tarefa/" + encodeURIComponent(open.id))]);
+      const task = state.tarefas.find((t) => t.id === open.id);
+      if (!task || !current()) return;
+      if (task.revision !== fresh.revision) return readOpenForm();  // gravaram entre as duas leituras
+      app.estado = { ...app.estado, tarefas: app.estado.tarefas.map((t) => t.id === open.id ? task : t) };
+      app.cache = {};
+      app.rascunhoDigitado = true;  // o Quadro acompanha ao fechar o card
+      open.reread(fresh);
+    } catch (error) { /* sem leitura, os campos ficam como estão, e salvar confere a revisão */ }
+  }, Math.max(300, (app.formularioLidoEm || 0) + REFRESH_GAP - Date.now()));
+}
+
+function editForm(task, detail) {
   const id = task.id;
   const original = app.estado.tarefas.find((t) => t.id === id);
   const parents = app.estado.tarefas.filter((t) => t.id !== id && ["epico", "historia"].includes(t.nivel));
-  const marked = "pessoal_marcado" in task ? (task.pessoal_marcado ? "sim" : "nao") : "auto";
+  const entry = app.rascunho.tarefas[id];
+  const marked = fieldText("pessoal", entry && "pessoal" in entry.campos ? entry.campos.pessoal : task.pessoal_marcado);
   const field = (name, labelText, input) => h("label", { class: "campo" }, h("span", {}, labelText), input);
-  const stage = (target) => {
-    const values = Object.fromEntries(new FormData(target).entries());
-    const campos = {};
-    const compare = (key, value, before) => { if ((value ?? "") !== (before ?? "")) campos[key] = value === "" ? null : value; };
-    compare("titulo", values.titulo.trim(), original.titulo);
-    compare("descricao", values.descricao.trim(), original.descricao);
-    compare("relatorio_conclusao", values.relatorio_conclusao.trim(), originalReport);
-    compare("coluna", values.coluna, original.coluna);
-    // Data pela metade chega vazia: vale o prazo que o card tinha ao abrir, para não apagar o gravado.
-    compare("prazo", target.elements.prazo.validity.badInput ? task.prazo : values.prazo, original.prazo);
-    if ((Number(values.prioridade) || null) !== (original.prioridade || null)) campos.prioridade = Number(values.prioridade) || null;
-    compare("size", values.size, original.size ? String(original.size) : "");
-    compare("proximo_passo", values.proximo_passo.trim(), original.proximo_passo);
-    compare("ficha", values.ficha.trim(), original.ficha);
-    compare("aguardando", values.aguardando.trim(), original.aguardando);
-    compare("projeto", values.projeto.trim(), original.projeto);
-    compare("demanda", values.demanda.trim(), original.demanda);
-    compare("nivel", values.nivel, original.nivel);
-    compare("pai", values.pai, original.pai);
-    compare("tipo_trabalho", values.tipo_trabalho, original.tipo_trabalho);
-    if ("assunto" in values) {
-      compare("assunto", values.assunto, original.assunto);
-      const others = new FormData(target).getAll("assuntos_secundarios");
-      const known = (original.assuntos_secundarios || []).filter((ref) => app.estado.assuntos.some((item) => item.id === ref));
-      if (JSON.stringify([...others].sort()) !== JSON.stringify(known.sort())) campos.assuntos_secundarios = others.length ? others : null;
-    }
-    const refs = new FormData(target).getAll("dependencias");
-    if (JSON.stringify([...refs].sort()) !== JSON.stringify([...(original.dependencias || [])].sort())) {
-      campos.dependencias = refs.length ? refs : null;
-    }
-    const draftLinks = app.rascunho.tarefas[id]?.campos.links;
-    if (draftLinks !== undefined) campos.links = draftLinks;
-    const issues = values.issue.split(",").map((i) => i.trim()).filter(Boolean);
-    if (issues.join(",") !== (original.issue || []).join(",")) campos.issue = issues.length ? issues : null;
-    const before = "pessoal_marcado" in original ? (original.pessoal_marcado ? "sim" : "nao") : "auto";
-    if (values.pessoal !== before) campos.pessoal = values.pessoal === "auto" ? null : values.pessoal === "sim";
-    if (!campos.titulo && campos.titulo === null) delete campos.titulo;
-    const entry = app.rascunho.tarefas[id];
-    const registro = values.registro.trim();
-    const anotacoes = entry?.anotacoes || [];
-    const arquivar = entry?.arquivar;
-    if (!Object.keys(campos).length && !registro && !anotacoes.length && !arquivar) {
-      if (entry) { delete app.rascunho.tarefas[id]; persistDraft(); }
-    } else {
-      const keep = entry && entry.campos.ordem !== undefined && !("coluna" in campos && campos.coluna !== entry.campos.coluna) ? { ordem: entry.campos.ordem } : {};
-      app.rascunho.tarefas[id] = { revision: entry?.revision || base || original.revision, campos: { ...keep, ...campos }, unset: [], anotacoes, ...(registro ? { registro } : {}), ...(arquivar ? { arquivar } : {}) };
-      persistDraft();
-    }
-  };
   const form = h("form", { class: "formulario", oninput: (e) => {
     // O que a pessoa digita já fica no rascunho: Esc, clique fora ou outra tela não apagam o texto.
     if (app.salvando) return;
-    stage(e.currentTarget);
+    app.formulario.stage();
     app.rascunhoDigitado = true;
     renderToolbar();
-  }, onsubmit: (e) => {
+  }, onfocusout: () => app.formulario.sync(), onsubmit: (e) => {
     e.preventDefault();
     if (app.salvando) return;
-    stage(e.target);
+    app.formulario.stage();
     leavePanel();
     render();
     announce("Rascunho atualizado. Use Salvar para gravar as alterações.");
@@ -7710,6 +7860,7 @@ function editForm(task, originalReport, base) {
       }))),
     field("registro", "Acrescentar ao registro", h("textarea", { name: "registro", rows: 2 }, (app.rascunho.tarefas[id] || {}).registro || "")),
     h("div", { class: "filtros" }, h("button", { class: "botao primario", type: "submit" }, "Aplicar ao rascunho")));
+  app.formulario = formFields(form, detail, id);
   return form;
 }
 
@@ -7773,6 +7924,7 @@ function renderToolbar() {
     panelExit.disabled = !!app.salvando;
     panelExit.lastElementChild.textContent = draftExitLabel(count);
   }
+  lockCard();
   const items = app.editando ? [
     app.pendente ? h("span", { class: "selo cor-orange", title: "Salve ou descarte para ver as mudanças" }, "repositório mudou") : null,
     h("span", { class: "selo cor-orange" }, count ? `${count} ${count === 1 ? "alteração" : "alterações"} no rascunho` : "Modo Editar"),
@@ -7780,6 +7932,26 @@ function renderToolbar() {
     h("button", { id: "salvar", class: "botao primario", type: "button", disabled: !count || !!app.salvando, onclick: saveDraft }, icon("salvar"), app.salvando ? "Salvando…" : "Salvar"),
   ] : ["anotacoes", "agentes", "documentos", "mapa", "testes"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
   bar.replaceChildren(...items.filter(Boolean));
+}
+
+// Durante a gravação o card não recebe texto: ele não iria junto e se perderia.
+function lockCard() {
+  const body = document.querySelector("#painel .painel-colunas");
+  if (!body) return;
+  if (app.salvando && body.contains(document.activeElement)) document.activeElement.blur();  // o navegador só tiraria o foco depois
+  body.inert = !!app.salvando;
+}
+
+// A falha ao salvar aparece no próprio card, que continua aberto com o texto.
+function saveFailed(...children) {
+  const body = app.folha?.startsWith("card:") && sheetOpen() && document.querySelector("#painel .painel-colunas");
+  if (!body) return showPanel(...children);
+  const notice = h("div", { class: "card-falha", role: "alert" }, children);
+  document.querySelector("#painel .card-falha")?.remove();
+  body.before(notice);
+  notice.scrollIntoView({ block: "nearest" });
+  app.formulario?.sync();
+  if (app.pendente) readOpenForm();  // o que chegou durante a gravação
 }
 
 async function discardDraft() {
@@ -7798,6 +7970,7 @@ async function discardDraft() {
 async function saveDraft() {
   if (app.salvando || !draftCount() || !leaveCard()) return;
   app.salvando = true;
+  document.querySelector("#painel .card-falha")?.remove();
   renderToolbar();
   announce("Salvando alterações…");
   const d = app.rascunho;
@@ -7813,7 +7986,7 @@ async function saveDraft() {
     if (new TextEncoder().encode(payload).length > 2000000) {
       app.salvando = false;
       renderToolbar();
-      return showPanel(h("p", { class: "aviso erro" }, "O rascunho passa de 2 MB. Remova anexos do rascunho e salve em etapas."));
+      return saveFailed(h("p", { class: "aviso erro" }, "O rascunho passa de 2 MB. Remova anexos do rascunho e salve em etapas."));
     }
     response = await sendWrite("/api/salvar", { method: "POST", headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: payload });
     result = await response.json();
@@ -7821,17 +7994,19 @@ async function saveDraft() {
     app.salvando = false;
     renderToolbar();
     announce("Falha ao salvar. O rascunho continua guardado.");
-    return showPanel(h("p", { class: "aviso erro" }, "Servidor indisponível; o rascunho continua guardado. " + error.message));
+    return saveFailed(h("p", { class: "aviso erro" }, "Servidor indisponível; o rascunho continua guardado. " + error.message));
   }
-  app.salvando = false;
-  renderToolbar();
+  // Gravou, ou o card mudou em outro lugar: os campos seguem bloqueados até a tela ser relida.
+  const reread = async () => {
+    try { await refresh(); } finally { app.salvando = false; renderToolbar(); }
+  };
   if (response.ok) {
     app.rascunho = emptyDraft();
     app.anexosRascunho = {};
     persistDraft();
     app.editando = false;
     app.pendente = false;
-    await refresh();
+    await reread();
     announce("Alterações salvas.");
     return showPanel(
       h("h2", {}, "Salvo"),
@@ -7845,7 +8020,7 @@ async function saveDraft() {
     const materials = lost.some(([id, e]) => e?.anotacoes?.length || e?.campos?.links !== undefined || e?.arquivar || app.anexosRascunho[id]);
     if (materials) {
       app.pendente = false;
-      await refresh();
+      await reread();
       return showPanel(h("h2", {}, "Tarefa alterada em outro lugar"),
         h("p", { class: "aviso erro" }, result.error),
         h("p", {}, "O rascunho foi mantido. Confira as alterações no card antes de descartar e refazer sobre a versão atual."));
@@ -7853,15 +8028,17 @@ async function saveDraft() {
     for (const [id] of lost) delete d.tarefas[id];
     persistDraft();
     app.pendente = false;
-    await refresh();
+    await reread();
     return showPanel(h("h2", {}, "Tarefas alteradas em outro lugar"),
       h("p", { class: "aviso erro" }, result.error),
       h("p", {}, "Nada foi gravado. A tela foi recarregada; refaça estas alterações sobre a versão atual:"),
       h("pre", { class: "registro" }, lost.map(([id, e]) => `${id}: ${JSON.stringify(e && e.campos)}${e && e.registro ? " + registro: " + e.registro : ""}`).join("\n")));
   }
+  app.salvando = false;
+  renderToolbar();
   if (response.status === 422) {
     announce("Nada foi gravado. Revise o termo confidencial indicado.");
-    return showPanel(h("h2", {}, "Termo confidencial"),
+    return saveFailed(h("h2", {}, "Termo confidencial"),
       h("p", { class: "aviso erro" }, result.error + ". Nada foi gravado."),
       h("ul", { class: "perguntas" }, (result.termos || []).map((hit) => h("li", {},
         h("strong", {}, `${hit.id} · ${hit.campo}: `), hit.termos.join(", "), h("div", { class: "passo" }, hit.texto),
@@ -7869,10 +8046,11 @@ async function saveDraft() {
           ? h("button", { class: "botao", type: "button", onclick: () => moveToComplement(hit) }, "Mover para o complemento confidencial")
           : h("div", { class: "passo" }, "Reescreva este texto sem o termo.")))));
   }
-  return showPanel(h("p", { class: "aviso erro" }, result.error || "Falha ao salvar"));
+  return saveFailed(h("p", { class: "aviso erro" }, result.error || "Falha ao salvar"));
 }
 
 function moveToComplement(hit) {
+  if (!leaveCard()) return;
   const entry = app.rascunho.tarefas[hit.id];
   if (entry) {
     if (hit.campo === "registro") delete entry.registro;

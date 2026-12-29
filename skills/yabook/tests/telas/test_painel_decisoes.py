@@ -112,24 +112,24 @@ class PainelDecisoesTest(unittest.TestCase):
 
     # Lista
     def test_ordem_contagem_e_uma_entrada_por_coordenador(self):
-        self.assertEqual(self.web.js(NOMES), ["Rotinas até amanhã", "Docs 3 dias", "Tasks 1 dia +1", "Design 5 h", "IA Pede permissão"])
+        self.assertEqual(self.web.js(NOMES), ["Até amanhã Rotinas", "Docs", "Tasks +1", "Design", "Pede permissão IA"])
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.dc-esq small')].map((item) => item.innerText)"), ["3 h", "3 dias", "1 dia", "5 h", "1 h"])
         self.assertEqual(self.web.js("document.querySelector('#pn-decisoes .pn-nome').textContent"), "Decisões 6")
         self.assertNotIn("Sem recomendação", self.web.js("document.getElementById('pn-decisoes').textContent"))
         self.assertEqual(self.web.js("""(() => { const conta = document.querySelector('#pn-decisoes .pn-conta'), faixa = document.createRange(); faixa.selectNode(conta.previousSibling);
             return [Math.round(conta.getBoundingClientRect().left - faixa.getBoundingClientRect().right), getComputedStyle(conta).color === getComputedStyle(document.querySelector('#pn-decisoes .pn-bt')).color, getComputedStyle(conta).color !== getComputedStyle(conta.parentNode).color]; })()"""), [8, True, True])
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.dc-quem .forte')].map((item) => item.innerText)"), ["até amanhã"])
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.dc-item .forte')].map((item) => item.innerText)"), ["3 h"])
         self.assertEqual(self.web.js("[...document.querySelectorAll('.dc-item')].map((item) => Boolean(item.querySelector('.dc-bt')))"), [True, True, True, True, False])
         self.assertEqual(self.web.js("document.querySelectorAll('.dc-item .ap-pausa').length"), 1)
         self.assertEqual(self.web.js("[...document.querySelectorAll('#pn-decisoes .dc button')].filter((botao) => !botao.dataset.a).length"), 0)
 
     def test_altura_do_cartao_acompanha_o_texto(self):
         """Em uma coluna, cada cartão tem a altura do próprio texto; em duas, só os da mesma fileira se igualam."""
-        self.web.js("""Object.assign(window.lidas[0].campos, { recomendacao: 'r' }); window.lidas[0].recomendacao = 'Sim, no tom claro, porque a sala pega pouca luz de manhã e o escuro deixaria tudo apagado.';
-            window.lidas[3].campos.pergunta = 'Planto a rosa na frente da casa, que pega sol de manhã, ou nos fundos, perto do muro?'; window.reler()""")
+        self.web.js("""window.lidas[3].campos.pergunta = 'Planto a rosa na frente da casa, que pega sol de manhã, ou nos fundos, perto do muro?'; window.reler()""")
         altos = "Object.fromEntries([...document.querySelectorAll('.dc-item')].map((item) => [item.dataset.chave, item.offsetHeight]))"
         self.web.esperar("%s.muda > %s.piso" % (altos, altos), "o de duas linhas mais alto")
         medidas = self.web.js(altos)
-        self.assertEqual({medidas[chave] for chave in ("prazo", "piso", "cor", "luz")}, {medidas["piso"]})  # nem a resposta longa e escondida estica
+        self.assertEqual({medidas[chave] for chave in ("prazo", "piso", "cor")}, {medidas["piso"]})
         self.assertEqual(medidas["muda"] - medidas["piso"], 21)
         self.web.clicar(".dc-item[data-chave=muda] .dc-bt")
         self.web.ver("Copiada", ".dc-item[data-chave=muda]")
@@ -137,7 +137,7 @@ class PainelDecisoesTest(unittest.TestCase):
         self.largura(760)
         self.web.js("window.lidas[3].campos.pergunta = 'Planto a rosa na frente da casa, que pega sol de manhã, ou nos fundos, perto do muro?'; window.reler()")
         fileiras = "Object.values(Object.groupBy([...document.querySelectorAll('.dc-item')].map((item) => item.getBoundingClientRect()), (caixa) => caixa.top)).map((fila) => fila.map((caixa) => Math.round(caixa.height)))"
-        self.web.esperar("%s[0]?.[0] > %s[1]?.[0]" % (fileiras, fileiras), "a primeira fileira mais alta")
+        self.web.esperar("%s[0]?.[0] > %s[2]?.[0]" % (fileiras, fileiras), "a primeira fileira mais alta")
         self.assertEqual([len(set(fila)) for fila in self.web.js(fileiras)], [1, 1, 1])
 
     def test_sem_coordenador_o_alto_da_aberta_mostra_so_o_numero(self):
@@ -596,7 +596,7 @@ class PainelDecisoesTest(unittest.TestCase):
         x, y = self.web._ponto(".dc-trocar", None)
         self.web._mouse("mouseMoved", x, y)
         self.web.esperar("!document.querySelector('#pn-decisoes .pn-troca').hidden", "abrir com o mouse")
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.pn-troca button')].map((item) => item.querySelector(':scope > span:not(.dc-ag)').firstChild.data + ' ' + item.getAttribute('aria-checked'))"),
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.pn-troca button')].map((item) => item.querySelector(':scope > span:not(.dc-ag)').firstChild.textContent + ' ' + item.getAttribute('aria-checked'))"),
                          ["Rotinas false", "Docs true", "Tasks false", "Design false", "IA false"])
         self.web._mouse("mouseMoved", 300, 500)
         self.web.esperar("document.querySelector('#pn-decisoes .pn-troca').hidden", "fechar sozinha")
@@ -648,10 +648,10 @@ class PainelDecisoesTest(unittest.TestCase):
     # Larguras, alturas e textos longos
     def test_cada_largura_e_altura_sem_corte_nem_vazamento(self):
         vaza = """(() => { const raiz = document.querySelector('.dc'), limite = raiz.getBoundingClientRect(); return [...raiz.querySelectorAll('.dc-uma:not([hidden]) *, .dc-lista *')].filter((no) => { const r = no.getBoundingClientRect(); return r.width && !no.closest('svg, .dc-lista[inert]') && (r.left < limite.left - 1 || r.right > limite.right + 1); }).map((no) => no.className || no.tagName); })()"""
-        for largura, altura, classe, nivel in ((340, 430, "est", "nv-uma"), (400, 640, "est", "nv-duas"), (560, 760, "med", "nv-rec"), (760, 640, "amp", "nv-rec"), (1050, 430, "amp", "nv-rec")):
+        for largura, altura, classe, resposta in ((340, 430, "est", False), (400, 640, "est", False), (560, 760, "med", True), (560, 430, "med", False), (760, 640, "amp", True), (1050, 430, "amp", True)):
             with self.subTest(largura=largura):
                 self.largura(largura, altura)
-                self.assertEqual(self.web.js("[document.querySelector('.dc').className, document.querySelector('.dc-lista').classList.contains('%s'), %s]" % (nivel, vaza)), ["dc " + classe, True, []])
+                self.assertEqual(self.web.js("[document.querySelector('.dc').className, document.querySelector('.dc-lista').classList.contains('nv-rec'), %s]" % vaza), ["dc " + classe, resposta, []])
                 self.web.js("document.querySelector('.dc-item[data-chave=piso] .dc-alvo').click()")
                 self.assentar()
                 self.web.js("window.chega.piso('Uma frase com o motivo da troca do piso e o que muda na pintura. '.repeat(30))")
@@ -679,7 +679,7 @@ class PainelDecisoesTest(unittest.TestCase):
 
     def test_pesos_de_letra_valem_sobre_a_regra_geral(self):
         self.abrir("piso")
-        pesos = {".dc-quem b": "600", ".dc-item .dc-q": "500", ".dc-bt": "500", ".dc-uma h2": "600", ".dc-cab-t b": "600", ".dc-resolve .botao.primario": "600", ".dc-trocar": "500", ".dc-bloco > span": "500", ".dc-seja b": "600", ".dc-seja span": "400", ".dc-resposta h3": "600", ".pn-conta": "500"}
+        pesos = {".dc-quem.coord b": "700", ".dc-item .dc-q": "500", ".dc-bt": "500", ".dc-uma h2": "600", ".dc-cab-t b": "600", ".dc-resolve .botao.primario": "600", ".dc-trocar": "500", ".dc-bloco > span": "500", ".dc-seja b": "600", ".dc-seja span": "400", ".dc-resposta h3": "600", ".pn-conta": "500"}
         self.assertEqual(self.web.js("Object.fromEntries(%s.map((alvo) => [alvo, getComputedStyle(document.querySelector('#pn-decisoes ' + alvo)).fontWeight]))" % json.dumps(list(pesos))), pesos)
 
     def test_fechado_nao_pede_nada(self):

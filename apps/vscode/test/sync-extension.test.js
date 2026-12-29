@@ -1,7 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const Module = require('node:module');
+const os = require('node:os');
+const path = require('node:path');
 const sync = require('../lib/sync');
 
 test('atalho aguarda sincronização e exige escolha explícita para operar offline', async () => {
@@ -9,6 +12,8 @@ test('atalho aguarda sincronização e exige escolha explícita para operar offl
   const pending = new Promise((resolve) => { finish = resolve; });
   const commands = new Map();
   const opened = [];
+  const executed = [];
+  let links;
   let choice;
   const disposable = () => ({ dispose() {} });
   const watcher = () => ({ ...disposable(), onDidCreate: disposable, onDidChange: disposable, onDidDelete: disposable });
@@ -20,9 +25,9 @@ test('atalho aguarda sincronização e exige escolha explícita para operar offl
     workspace: { getConfiguration: () => settings, createFileSystemWatcher: watcher,
       registerTextDocumentContentProvider: disposable, workspaceFolders: [] },
     window: { createStatusBarItem: () => ({ ...disposable(), show() {} }),
-      registerTreeDataProvider: disposable, registerWebviewViewProvider: disposable, createTreeView: () => ({ ...disposable(), badge: undefined }), registerUriHandler: disposable,
+      registerTreeDataProvider: disposable, registerWebviewViewProvider: disposable, createTreeView: () => ({ ...disposable(), badge: undefined }), registerUriHandler: (handler) => { links = handler; return disposable(); },
       showWarningMessage: async () => choice },
-    commands: { executeCommand: async () => {}, registerCommand: (name, fn) => { commands.set(name, fn); return disposable(); } },
+    commands: { executeCommand: async (...args) => { executed.push(args); }, registerCommand: (name, fn) => { commands.set(name, fn); return disposable(); } },
     comments: { createCommentController: disposable },
     env: { openExternal: async (url) => opened.push(url) },
   };
@@ -40,6 +45,9 @@ test('atalho aguarda sincronização e exige escolha explícita para operar offl
   let extension;
   try { extension = require('../extension'); } finally { Module._load = original; }
   const context = { subscriptions: [], globalState: { get: (_, fallback) => fallback, update: async () => {} } };
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yabook-link-'));
+  const config = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = home;
   try {
     extension.activate(context);
     const open = commands.get('yabook.memoria.mapa')();
@@ -53,7 +61,18 @@ test('atalho aguarda sincronização e exige escolha explícita para operar offl
     choice = 'Continuar offline';
     await commands.get('yabook.memoria.mapa')();
     assert.equal(opened.length, 2);
+    const id = 'cd40391b-cd53-4398-b6f7-0d21f4e7eb4a';
+    fs.mkdirSync(path.join(home, 'projects', 'p'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'projects', 'p', `${id}.jsonl`), '{}\n');
+    executed.length = 0;
+    await links.handleUri({ path: '/conversa', query: 'id=../../outra' });
+    assert.deepEqual(executed, []);
+    await links.handleUri({ path: '/conversa', query: `id=${id}` });
+    assert.deepEqual(executed, [['claude-vscode.editor.open', id, undefined, undefined, undefined, undefined,
+      { programmatic: 'honor-preferred-location' }]]);
   } finally {
+    if (config === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = config;
+    fs.rmSync(home, { recursive: true, force: true });
     for (const item of context.subscriptions) item?.dispose?.();
   }
 });

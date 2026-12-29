@@ -732,12 +732,12 @@
     function alguem(entrada, pessoa) {
       const [nome, ...area] = teamRole(pessoa).split(" · "), turno = Boolean(pessoa.turno), feito = turno && personWork(pessoa).texto;
       const situacaoDele = pede(pessoa) ? "precisa de você" : turno ? ha(pessoa.desde) : pessoa.ultimo ? "parado " + ha(pessoa.ultimo) : "";
-      return { chave: "p" + pessoa.referencia, nome, numero: pessoa.numero, desenho: teamRole(pessoa), turno, pede: pede(pessoa), cards: pessoa.fila || [], link: pessoa.link,
-        sub: [area.join(" · "), situacaoDele].filter(Boolean).join(" · "), quem: nome + " $" + pessoa.numero, ref: pessoa.referencia,
+      return { chave: "p" + pessoa.referencia, nome, codigo: personRef(pessoa), desenho: teamRole(pessoa), turno, pede: pede(pessoa), cards: pessoa.fila || [], link: pessoa.link,
+        sub: [area.join(" · "), situacaoDele].filter(Boolean).join(" · "), quem: nome + " " + personRef(pessoa), ref: pessoa.referencia,
         dica: [feito, ...(pessoa.ajudantes || []).map((ajuda) => helperRole(ajuda.tipo || "") + ": " + (ajuda.descricao || "sem descrição do trabalho"))].filter(Boolean).join("\n") };
     }
     const marcaDele = (entrada, gente) => h("span", { class: "ap-marca" }, cargo(gente.desenho, entrada.face.cor, gente.turno), gente.pede ? h("i", { class: "ap-pausa" }) : null);
-    const quemE = (gente) => h("span", { class: "ap-quem" }, gente.nome, gente.numero ? h("small", {}, " $" + gente.numero) : null, gente.sub ? h("small", { class: "ap-linha" + (gente.pede ? " pede" : "") }, gente.sub) : null,
+    const quemE = (gente) => h("span", { class: "ap-quem" }, gente.nome, gente.codigo ? h("small", {}, " " + gente.codigo) : null, gente.sub ? h("small", { class: "ap-linha" + (gente.pede ? " pede" : "") }, gente.sub) : null,
       h("span", { class: "sr-only" }, gente.turno ? ", trabalhando" : ""));
     const tamanho = (gente) => h("span", { class: "ap-n" }, gente.cards.length, h("span", { class: "ap-nf" }, " na fila"));
     // Quem é: o clique abre os detalhes, e o que ele faz agora e os ajudantes aparecem também com o teclado.
@@ -1020,7 +1020,7 @@
     function detalharPessoa(k) {
       const [chave, referencia] = k.split("|"), { face, item } = modelo.todos.get(chave), pessoa = item.desenvolvedores.find((outra) => outra.referencia === referencia);
       if (!pessoa) return;
-      openTeamPanel({ ...face, nome: teamRole(pessoa), numero: pessoa.numero, papel: "desenvolvedor" }, pessoa, modelo.esperas.filter((espera) => espera.agente === referencia), [], pessoa.fila || [], pessoa.turno ? personWork(pessoa) : null);
+      openTeamPanel({ ...face, nome: teamRole(pessoa), numero: pessoa.numero, chamado: pessoa.chamado, papel: "desenvolvedor" }, pessoa, modelo.esperas.filter((espera) => espera.agente === referencia), [], pessoa.fila || [], pessoa.turno ? personWork(pessoa) : null);
     }
     // A lista de Decisões pode estar atrás da pergunta que acabou de chegar: relê antes de mandar para o chat.
     async function irParaPergunta(k) {

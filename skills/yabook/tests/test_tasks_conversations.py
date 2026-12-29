@@ -181,6 +181,21 @@ class ConversationsTest(unittest.TestCase):
             self.assertEqual(conversations.open_chat("claude", FREE_CHAT)["modo"], "link")
             start.assert_not_called()
 
+    def test_the_yabook_extension_opens_the_chat_where_the_person_prefers(self):
+        self.write(FREE_CHAT, person("oi"), reply("olá"))
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = Path(folder.name)
+        old, new = "vscode://anthropic.claude-code/open?session=" + FREE_CHAT, "vscode://yalabs.yabook/conversa?id=" + FREE_CHAT
+        path = conversations._transcript("claude", FREE_CHAT)
+        with patch.object(conversations.sys, "platform", "win32"), patch.object(conversations, "_transcript", return_value=path), \
+                patch.object(conversations.Path, "home", return_value=home):
+            for folder, link in ((None, old), ("yalabs.yabook-0.9.0", old), ("yalabs.yabook-0.23.1", old),
+                                 ("yalabs.yabook-0.24.0", new)):
+                if folder:
+                    (home / ".vscode/extensions" / folder).mkdir(parents=True)
+                self.assertEqual(conversations.open_chat("claude", FREE_CHAT), dict(modo="link", url=link), folder)
+
     def test_terminal_chat_returns_the_command_to_continue(self):
         self.write(FREE_CHAT, person("oi", entrypoint="cli"), reply("olá", entrypoint="cli"))
         with patch.object(conversations.subprocess, "Popen") as start:

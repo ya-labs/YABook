@@ -549,8 +549,9 @@ def chats(store, now=None, hours=12, *, machine=None):
             recipients.setdefault(data["sobre"], []).append(data.get("destinatario") or DEFAULT_RECIPIENT)
     codex_titles = _codex_titles()
     from collections import Counter
-    from .agents import all_agents, reference
+    from .agents import all_agents, reference, tickets
     agents = all_agents(store)
+    codes = tickets(store, agents, index)
     owners = {(chat.get("provedor"), chat.get("conversa")): agent for agent in agents
               if agent.get("estado") != "mesclado" for chat in agent.get("chats", [])}
     if machine is not None:  # #805: número repetido só em outra máquina não é ambíguo nesta lista
@@ -609,7 +610,7 @@ def chats(store, now=None, hours=12, *, machine=None):
         title = plain_title(titles.get("custom") or titles.get("ai")) or (codex_titles.get(key[1]) if key[0] == "codex" else None)
         owner = owners.get(key, {})
         number = owner.get("numero") or entry.get("agente_id")
-        label = reference(owner) if owner and counts[number] > 1 else None
+        label = owner and codes.get(reference(owner)) or (reference(owner) if owner and counts[number] > 1 else None)
         ambiguous = not owner and counts[number] > 1
         result.append(dict(agente=key[0], conversa=key[1], maquina=entry.get("maquina", ""),
                            agente_id=None if ambiguous else number, agente_chave=owner.get("_arquivo"), agente_rotulo=label,
