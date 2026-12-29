@@ -30,3 +30,5 @@ export DISPLAY=:9; Xvfb :9 -screen 0 1000x700x24 & sleep 2
 
 mkdir -p estados; /usr/bin/python3 "$(dirname "$PICO")/estados.py" "$S" estados
 montage estados/*.png -tile 5x -geometry +8+8 -background "#3a3d46" fotos/estados.png
+
+bash "$(dirname "$PICO")/uso.sh"
