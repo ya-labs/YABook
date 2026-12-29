@@ -2949,7 +2949,7 @@ div.agt-membro { padding: 10px 14px !important; }
 .card-enxuto .card-pe .prioridade-1 { color: var(--tema-card); background: rgb(var(--c-red)); font-weight: 500 !important; }
 .card-enxuto .card-pe .prioridade-2 { color: color-mix(in oklab, rgb(var(--c-atencao)) 72%, var(--tema-texto)); background: color-mix(in oklab, rgb(var(--c-atencao)) 20%, var(--tema-card)); box-shadow: inset 0 0 0 1px rgb(var(--c-atencao)); font-weight: 500 !important; }
 .card-enxuto .card-pe .card-prioridade.pela-regra { background: none; box-shadow: none; }
-.card-enxuto .card-pe.alta-herdada > .card-prioridade.pela-regra { border: 1px solid color-mix(in srgb, currentColor 60%, transparent); }
+.card-enxuto .card-pe.alta-herdada > .card-prioridade.pela-regra { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 60%, transparent); }
 .card-enxuto .card-pe .prioridade-1.pela-regra { color: rgb(var(--c-red)); }
 .card-enxuto .card-pe > .card-prioridade-editar { field-sizing: content; width: auto; min-width: 0; min-height: 0; padding: 0 4px 0 7px; cursor: pointer; }
 .card-enxuto .card-pe > .card-prioridade-editar:not(.prioridade-1, .prioridade-2) { border: 1px solid var(--tema-linha); background: var(--tema-card); }

@@ -116,7 +116,7 @@ class TelasTest(unittest.TestCase):
               const no = card({ ...base, prioridade: herdada ? null : n, prioridade_regra: herdada ? { valor: n, motivo: "herdada do épico" } : null }, { enxuto });
               document.querySelector(".coluna .itens").append(no);
               const selo = no.querySelector(".card-prioridade"), e = getComputedStyle(selo);
-              const visto = { alto: selo.offsetHeight, largo: selo.offsetWidth, borda: e.borderTopWidth === "0px" ? "none" : e.borderTopStyle, contorno: e.outlineStyle, fundo: e.backgroundColor, sombra: e.boxShadow, cor: e.color, espaco: e.paddingLeft, dica: selo.title };
+              const visto = { alto: selo.offsetHeight, largo: selo.getBoundingClientRect().width, borda: e.borderTopWidth === "0px" ? "none" : e.borderTopStyle, contorno: e.outlineStyle, fundo: e.backgroundColor, sombra: e.boxShadow, cor: e.color, espaco: e.paddingLeft, dica: selo.title };
               no.remove(); return visto; });
             return vistos; })()""" % self.base.id["caixa"])
         self.assertEqual(len(medidas), 10)
@@ -124,11 +124,11 @@ class TelasTest(unittest.TestCase):
             with self.subTest(caso):
                 self.assertIn("pela regra: herdada do épico", herdada.pop("dica"))
                 normal.pop("dica")
-                self.assertEqual(normal["alto"], herdada["alto"])
+                self.assertEqual((normal["alto"], normal["largo"]), (herdada["alto"], herdada["largo"]))
                 self.assertNotIn("dashed", (herdada["borda"], herdada["contorno"]))
                 if caso[-1] in "12":
-                    self.assertIn("solid", (herdada["borda"], herdada["contorno"]))
-                    self.assertEqual((herdada["fundo"], herdada["sombra"]), ("rgba(0, 0, 0, 0)", "none"))
+                    self.assertTrue(herdada["contorno"] == "solid" or herdada["sombra"].endswith("0px 0px 0px 1px inset"), herdada)
+                    self.assertEqual(herdada["fundo"], "rgba(0, 0, 0, 0)")
                     self.assertNotEqual(normal["fundo"], herdada["fundo"])
                 else:
                     self.assertEqual(normal, herdada)
