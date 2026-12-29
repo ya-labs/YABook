@@ -789,7 +789,13 @@
         semFila.length ? h("span", { class: "ap-rotulo", "data-chave": "rotulo" }, "Sem fila") : null,
         semFila.map((alguem) => h("span", { class: "ap-sf", "data-chave": alguem.chave }, identidade(entrada, alguem, "ap-eu"), chatDe(alguem.link, alguem.quem))),
         quantos ? h("button", { type: "button", class: "ap-semdono", "data-chave": "semdono", "data-a": "soltos", "data-k": entrada.key, "data-foco": "s" + entrada.key, "aria-expanded": String(abertos) }, "Sem dono", h("small", {}, quantos), seta()) : null) : null;
-      const semDono = abertos && quantos ? h("div", { class: "ap-soltos", "data-chave": "soltos" }, soltos.map((plano, i) => h("section", { "data-chave": i + plano.titulo }, h("h4", {}, plano.titulo, h("small", {}, plano.fila.length)), h("ol", {}, plano.fila.map((card) => h("li", { "data-chave": card.id }, tarefa(card, "", card.fazendo ? "Fazendo" : card.etapa))))))) : null;
+      const semDono = abertos && quantos ? h("div", { class: "ap-soltos", "data-chave": "soltos" }, soltos.map((plano, i) => {
+        const k = entrada.key + ":dono:" + plano.titulo, todos = ui.faixas.has(k), vistos = todos ? plano.fila : plano.fila.slice(0, 6);
+        return h("section", { "data-chave": i + plano.titulo },
+          h("h4", {}, plano.titulo, h("small", {}, plano.fila.length), todos && plano.fila.length > 6 ? h("button", { type: "button", class: "ap-menos", "data-a": "menos", "data-k": k, "data-foco": "f" + k }, "Mostrar menos") : null),
+          h("ol", {}, vistos.map((card) => h("li", { "data-chave": card.id }, tarefa(card, "", card.fazendo ? "Fazendo" : card.etapa)))),
+          plano.fila.length > vistos.length ? h("button", { type: "button", class: "ap-alem", "data-a": "mais", "data-k": k, "data-foco": "g" + k }, "Mais " + (plano.fila.length - vistos.length)) : null);
+      })) : null;
       const linhas = colunas.length > 1 && (desenhada - 40) / colunas.length < 220;
       const corpo = !colunas.length ? null : linhas ? h("div", { class: "ap-linhas", "data-chave": "linhas" }, colunas.map((alguem) => membro(entrada, alguem))) : quadro(entrada, colunas);
       return [alto, semDono, corpo, alto || corpo || face.papel === "orquestrador" ? null : h("p", { class: "ap-nota", "data-chave": "vazia" }, "Sem equipe nem fila.")];
@@ -906,7 +912,9 @@
     // As seções, uma embaixo da outra, na ordem escolhida. O aberto pelo Trocar que não trabalha fica no alto de "Trabalhando".
     function secoes(leitura) {
       const m = modelo;
-      if (ui.auto) ui.abertas = m.trab.filter((entrada) => !m.chefes.includes(entrada)).slice(0, 1).map((entrada) => entrada.key);
+      // Sem escolha da pessoa, abre o primeiro coordenador que trabalha e tem o que mostrar.
+      const coordenam = m.trab.filter((entrada) => !m.chefes.includes(entrada));
+      if (ui.auto) ui.abertas = [coordenam.find((entrada) => equipeDe(entrada).length || looseQueues(entrada.item).length) || coordenam[0]].filter(Boolean).map((entrada) => entrada.key);
       const vistas = ui.abertas.filter((chave) => m.todos.get(chave)?.shown);
       const deFora = vistas.filter((chave) => !m.trab.some((entrada) => entrada.key === chave) && !ui.fechadas.has(chave)).map((chave) => m.todos.get(chave));
       const trabalhando = [...deFora, ...m.trab].map((entrada) => (vistas.includes(entrada.key) && !ui.fechadas.has(entrada.key) ? aberto(entrada) : linha(entrada)));

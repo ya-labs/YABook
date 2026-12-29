@@ -468,6 +468,12 @@ class PaineisTest(unittest.TestCase):
         self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-faixa > h4')].map((item) => item.innerText.replace(/\\s+/g, ' ').trim())"), ["Fazendo 1", "Pronto para dev 1", "Backlog 1"])
         self.assertRegex(self.web.texto(".ap-semdono"), r"Sem dono\s*14")  # o card dividido entre duas filas conta uma vez
         self.web.clicar(".ap-semdono")
+        cards = "[...document.querySelectorAll('.ap-soltos section')].map((item) => item.querySelectorAll('.ap-tarefa').length)"
+        self.assertEqual(self.web.js(cards), [1, 6])
+        self.web.clicar(".ap-soltos .ap-alem", "Mais 7")
+        self.assertEqual(self.web.js(cards), [1, 13])
+        self.web.clicar(".ap-soltos .ap-menos")
+        self.assertEqual(self.web.js(cards), [1, 6])
         self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-soltos h4')].map((item) => item.firstChild.textContent)"), ["Depois", "Ideias"])
         self.assertIn("Backlog", self.web.texto(".ap-soltos .ref"))
 

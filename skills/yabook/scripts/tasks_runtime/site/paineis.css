@@ -248,6 +248,10 @@
 .ap .ap-presa.fora button { display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 8px; border-bottom: 1px solid var(--tema-linha-forte); background: var(--chao); color: var(--tema-texto-2); font-size: 13px; }
 .ap-nomes { flex: 1; min-width: 0; overflow: hidden; color: var(--texto); text-align: right; text-overflow: ellipsis; white-space: nowrap; }
 .ap .ap-espera > a { color: inherit; text-decoration: none; }
+/* Quem espera tem fundo próprio: é o que precisa ser visto primeiro. */
+.ap .ap-espera > :is(button, a) { background: var(--tema-card); --fundo: var(--tema-card); }
+.ap .ap-espera > :is(button, a):hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
+.ap-espera + .ap-espera { margin-top: 4px; }
 .ap-curta { display: -webkit-box; overflow: hidden; color: var(--tema-texto-2); line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* Parados: linha presa embaixo, acima do uso das contas. */
 .ap-paradas { flex: none; border-top: 1px solid var(--tema-linha); }
