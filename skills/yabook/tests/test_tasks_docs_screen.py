@@ -59,6 +59,7 @@ class DocsScreenTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(temporary.cleanup)
         self.addCleanup(docs_screen._cache.clear)
+        self.addCleanup(docs_screen._asked.clear)
         base = Path(temporary.name).resolve()
         self.outside, self.docs = base / "fora", base / "docs"
         self.outside.mkdir()
@@ -106,6 +107,80 @@ class DocsScreenTest(unittest.TestCase):
         self.assertEqual(pages["loja/nova.md"]["alterada"], int((self.docs / "loja/nova.md").stat().st_mtime))
         self.assertEqual((result["frentes"]["loja"]["cor"], result["frentes"]["loja"]["nome"]), ("verde", "Loja"))
         self.assertNotIn("Mais tons", json.dumps(result, ensure_ascii=False))  # só a primeira frase vai na lista
+
+    def restart(self):
+        """Como o quadro ligado de novo; os textos lidos por trás não contam."""
+        docs_screen._cache.clear()
+
+    def opened(self, action):
+        """O que `action` devolve e os arquivos do Docs abertos por ela."""
+        found, read = [], docs_screen._read
+        with patch.object(docs_screen, "_read", lambda root, name, size: found.append(name) or read(root, name, size)), patch.object(docs_screen, "_texts_behind"):
+            return action(), sorted(found)
+
+    def test_after_a_restart_only_the_changed_page_is_opened(self):
+        with patch.object(docs_screen, "_texts_behind"):
+            first = self.ask()
+            self.restart()
+            with patch.object(docs_screen.card_docs, "_git", side_effect=lambda root: self.fail) as git:
+                self.assertEqual(self.opened(self.ask), (first, []))
+            self.assertTrue(git.called)  # e o Git não é perguntado de novo
+            self.restart()
+            self.write("loja/cores.md", "# Cores novas\n")
+            (self.docs / "loja/rascunho.md").unlink()
+            result, read = self.opened(self.ask)
+        self.assertEqual(read, ["loja/cores.md"])
+        self.assertIn("Cores novas", [page["titulo"] for page in result["paginas"]])
+        self.assertNotIn("loja/rascunho.md", [page["caminho"] for page in result["paginas"]])
+
+    def test_the_stored_list_has_no_text_and_opens_only_what_is_asked(self):
+        with patch.object(docs_screen, "_texts_behind"):
+            self.ask()
+        kept = docs_screen._kept(self.store)
+        self.assertEqual(kept.relative_to(self.store.root).parts[0], "local")  # fora do Git
+        self.assertNotIn("Medir a parede", kept.read_text(encoding="utf-8"))
+        self.restart()
+        page, read = self.opened(lambda: self.ask("/api/docs/pagina", caminho="loja/cores.md"))
+        self.assertEqual((page["texto"], read), (PAGES["loja/cores.md"], ["loja/cores.md"]))
+        found, read = self.opened(lambda: self.ask("/api/docs/busca", q="verão"))
+        self.assertEqual([item["caminho"] for item in found["texto"]["itens"]], ["loja/cores.md"])
+        self.assertNotIn("loja/cores.md", read)
+
+    def test_a_term_hidden_after_the_list_was_stored_is_hidden_at_once(self):
+        self.write("cofre/plano-do-cofre.md", "# Plano do cofre\n\n## Em aberto\n\n- Senha do cofre?\n")
+        self.write("loja/plano-da-porta.md", "# Plano da porta\n\nA porta fica ao lado do cofre.\n\n## Em aberto\n\n- Trocar o cofre?\n")
+        self.assertIn("cofre", json.dumps(self.ask()))
+        self.restart()
+        self.cfg["documentos_ocultos"] = ["cofre"]
+        self.assertNotIn("cofre", json.dumps(self.ask()))
+        self.assertNotIn("cofre/plano-do-cofre.md", json.dumps(self.ask("/api/docs/busca", q="plano")))
+        with self.assertRaises(KeyError):
+            self.ask("/api/docs/pagina", caminho="cofre/plano-do-cofre.md")
+
+    def test_a_company_term_added_after_the_list_was_stored_takes_the_sentence_off(self):
+        self.write("loja/porta.md", "# Porta\n\nA porta abre para o galpão.\n")
+        self.assertIn("galpão", json.dumps(self.ask(), ensure_ascii=False))
+        self.restart()
+        self.store.terms = ["galpão"]
+        self.assertNotIn("galpão", json.dumps(self.ask(), ensure_ascii=False))
+
+    def test_a_broken_or_old_stored_list_is_read_again(self):
+        first, kept = self.ask(), docs_screen._kept(self.store)
+        good = json.loads(kept.read_text(encoding="utf-8"))
+        for text in ("{", "[]", json.dumps(dict(good, marca="outra", paginas={})), json.dumps(dict(good, paginas={"loja/cores.md": 3})), json.dumps(dict(good, datas=None))):
+            with self.subTest(guardado=text[:30]):
+                self.restart()
+                kept.write_text(text, encoding="utf-8")
+                self.assertEqual(self.ask(), first)
+
+    def test_preparing_at_start_stores_the_list_and_keeps_nothing_in_memory(self):
+        docs_screen.prepare(self.store, self.cfg)
+        self.assertEqual(docs_screen._cache, {})
+        self.assertEqual(self.opened(self.names)[1], [])
+        docs_screen.prepare(self.store, self.cfg)
+        self.assertEqual(len(docs_screen._cache), 1)  # a tela já está em uso: fica
+        docs_screen.prepare(self.store, dict(machine="casa"))
+        self.assertFalse(docs_screen._kept(self.store).exists())
 
     def test_open_points_come_from_plans_and_drafts(self):
         found = [(item["caminho"], item["secao"], item["texto"]) for item in self.ask()["pendentes"]]

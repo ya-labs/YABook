@@ -83,7 +83,7 @@ class DocumentosTest(unittest.TestCase):
         frentes = self.web.js(mudou)
         self.assertEqual(len(frentes), 5)
         self.assertLessEqual(max(map(frentes.count, frentes)), 2)
-        self.assertEqual(self.web.js("[...document.querySelectorAll('#doc-lado .espera b')].map((no) => no.textContent)"), ["Qual cor usar na entrada? @%d" % self.numero, "Sair antes do almoço?"])
+        self.assertEqual(self.web.js("[...document.querySelectorAll('#doc-lado .espera b')].map((no) => no.textContent)"), ["Qual cor usar na entrada?", "Sair antes do almoço?"])
         self.assertFalse(self.web.js("!!document.querySelector('.barra-filtro .filtro')"))
 
     def test_abre_no_lugar_le_inteiro_e_volta_ao_mesmo_ponto(self):
@@ -123,6 +123,20 @@ class DocumentosTest(unittest.TestCase):
             self.assertFalse(self.web.js("document.getElementById('conteudo').scrollWidth > document.getElementById('conteudo').clientWidth"))
             self.web.clicar(".doc-frente", "Entregas")
             self.web.esperar("!document.querySelector('.doc-painel')", "o painel fechado")
+
+    def test_pastas_sem_frase_comecam_uma_linha_nova(self):
+        self.ligar(120)
+        self.entrar()
+        for tamanho in TAMANHOS:
+            self.web.tamanho(*tamanho)
+            topos = "[...document.querySelectorAll('.doc-frente%s')].map((no) => no.offsetTop)"
+            self.assertLess(max(self.web.js(topos % ":not(.curta)")), min(self.web.js(topos % ".curta")), tamanho)
+            self.assertLess(self.web.js("Math.max(...[...document.querySelectorAll('.doc-frente.curta')].map((no) => no.offsetHeight))"), 80)
+        self.web.tamanho(1920, 1080)
+        for frente in ("Cozinha", "Ideias"):  # a linha de cima fica com um vão: o painel entra depois dela mesmo assim
+            self.web.clicar(".doc-frente", frente)
+            self.web.esperar("""(() => { const c = document.querySelector('.doc-frente[aria-expanded="true"]'), p = document.querySelector('.doc-painel');
+              return c.textContent.startsWith('%s') && p && p.offsetTop > c.offsetTop && p.offsetTop - c.offsetTop - c.offsetHeight < 20; })()""" % frente, "o painel de " + frente)
 
     def test_ver_mais_poe_o_foco_na_primeira_linha_nova(self):
         self.ligar(200)
@@ -189,6 +203,19 @@ class DocumentosTest(unittest.TestCase):
         self.web.clicar(".doc-achada", "Horta")
         self.web.esperar("document.querySelector('.doc-frente[aria-expanded=\"true\"] b')?.textContent === 'Horta'", "a frente aberta")
         self.assertEqual(self.web.js("document.getElementById('filtro').value"), "")
+
+    def test_busca_deixa_o_passado_no_fim_e_folga_antes_da_seta(self):
+        self.ligar()
+        self.entrar()
+        self.web.escrever("#filtro", "vitrine")
+        self.web.ver("Vitrine antiga", "#doc-principal")
+        velhas = self.web.js("[...document.querySelectorAll('.doc-linha')].map((no) => no.textContent.includes('passado'))")
+        self.assertIn(True, velhas)
+        self.assertEqual(velhas, sorted(velhas))
+        for tamanho in TAMANHOS:
+            self.web.tamanho(*tamanho)
+            folga = self.web.js("Math.min(...[...document.querySelectorAll('.doc-linha')].filter((no) => no.querySelector('.doc-sit')).map((no) => no.querySelector('.doc-seta').getBoundingClientRect().left - no.querySelector('.doc-sit').getBoundingClientRect().right))")
+            self.assertGreaterEqual(folga, 12, tamanho)
 
     def test_a_busca_volta_para_as_outras_telas(self):
         self.ligar()
@@ -328,6 +355,10 @@ class DocumentosTest(unittest.TestCase):
     def test_sem_docs_no_computador_e_depois_com_ele(self):
         self.entrar("documentos", "!!document.querySelector('.doc-aviso')")
         self.web.ver("Os documentos não estão neste computador", "#doc-principal")
+        self.web.js("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (texto) => { window.copiado = texto; } } }), 0")
+        self.web.clicar(".doc-aviso .doc-botao", "Copiar o pedido")
+        self.web.ver("Copiado", ".doc-copiado")
+        self.assertIn("pasta do Docs", self.web.js("window.copiado"))
         self.ligar()
         self.web.abrir("about:blank")
         self.entrar()

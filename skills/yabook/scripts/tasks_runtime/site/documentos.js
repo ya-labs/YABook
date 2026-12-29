@@ -369,7 +369,7 @@
     return h("section", { class: "doc-painel" + (lado ? " lado" : ""), "aria-label": l.nome }, planos.length ? h("div", {}, h("h3", {}, "Planos"), lista(planos, { plano: true }, "planos")) : null,
       resto.length ? h("div", {}, h("h3", {}, planos.length ? "Como funciona e o resto" : "Por assunto"), h("div", { class: "doc-assuntos" + (assuntos.length === 1 ? " um" : "") }, assuntos.map(grupo))) : null);
   }
-  const cartao = (l) => botao("doc-frente" + (l.solto ? " curta" : ""), "frente:" + l.id, { "data-frente": l.id, "aria-expanded": String(E.frente === l.id) }, icone(l, 40), h("b", {}, l.nome), l.solto ? null : h("small", {}, l.frase || "Ainda sem frase"));
+  const cartao = (l, n, todos) => botao("doc-frente" + (l.solto ? " curta" + (n && !todos[n - 1].solto ? " nova" : "") : ""), "frente:" + l.id, { "data-frente": l.id, "aria-expanded": String(E.frente === l.id) }, icone(l, 40), h("b", {}, l.nome), l.solto ? null : h("small", {}, l.frase || "Ainda sem frase"));
   const telaFrentes = () => [D.lugares.some((l) => !l.solto) ? null : h("p", { class: "doc-nota" }, "Nenhuma frente criada ainda. Os documentos continuam aqui, por pasta."),
     h("div", { class: "doc-grade" }, D.lugares.filter((l) => !l.oculto).map(cartao))];
   // O painel entra logo abaixo da linha de cartões da frente: a conta depende de quantos cabem na largura.
@@ -377,7 +377,8 @@
     const antes = $(".doc-painel"), cartaoAberto = $('.doc-frente[aria-expanded="true"]');
     if (!cartaoAberto) return antes?.remove();
     const grade = cartaoAberto.parentElement, cartoes = $$(".doc-frente"), colunas = getComputedStyle(grade).gridTemplateColumns.split(" ").length;
-    const ultimo = cartoes[Math.min(cartoes.length, (Math.floor(cartoes.indexOf(cartaoAberto) / colunas) + 1) * colunas) - 1], caixa = antes || painel(lugar(E.frente));
+    const baixo = cartoes.findIndex((no) => no.matches(".nova")), linhaDe = (n) => Math.floor(n / colunas), vez = (n) => baixo < 0 || n < baixo ? linhaDe(n) : linhaDe(baixo - 1) + 1 + linhaDe(n - baixo), aberta = vez(cartoes.indexOf(cartaoAberto));
+    const ultimo = cartoes.filter((_, n) => vez(n) === aberta).at(-1), caixa = antes || painel(lugar(E.frente));
     if (ultimo.nextSibling !== caixa) ultimo.after(caixa);
     caixa.style.setProperty("--x", cartaoAberto.offsetLeft - grade.offsetLeft + 34 + "px");
   }
@@ -399,7 +400,7 @@
     if (!achados) return h("p", { class: "doc-nota" }, "Procurando…");
     if (achados.falhou) return aviso("Não consegui procurar agora", "O programa não respondeu.", botao("doc-botao", "denovo", { "data-denovo": "" }, "Tentar de novo"));
     D.marca = marcaDe(achados.palavras);
-    const itens = [...achados.titulo.itens, ...achados.texto.itens].filter((item) => D.porCaminho.has(item.caminho)).slice(0, ACHADOS), total = achados.titulo.total + achados.texto.total;
+    const velho = ({ caminho }) => sitDe(D.porCaminho.get(caminho)) === PASSADO, itens = [...achados.titulo.itens, ...achados.texto.itens].filter((item) => D.porCaminho.has(item.caminho)).sort((a, b) => velho(a) - velho(b)).slice(0, ACHADOS), total = achados.titulo.total + achados.texto.total;
     const palavras = achados.palavras.map((p) => marcaDe([p])), frentes = palavras.length ? D.lugares.filter((l) => !l.oculto && palavras.every((p) => (l.nome + " " + l.frase).search(p) >= 0)) : [];
     if (!itens.length && !frentes.length) return aviso(`Nada com “${E.busca.trim()}”`, "Tente uma palavra só, ou procure pela frente.", botao("doc-botao", "limpar", { "data-limpar": "" }, "Limpar a busca"));
     return [frentes.length ? h("div", { class: "doc-achadas" }, frentes.map((l) => botao("doc-achada", "irfrente:" + l.id, { "data-irfrente": l.id }, icone(l, 30), h("b", {}, realce(l.nome)), l.frase ? h("small", {}, realce(l.frase)) : null))) : null,
@@ -407,12 +408,15 @@
       total > itens.length ? h("p", { class: "doc-nota fim" }, `Mostrando os ${itens.length} primeiros. Escreva mais uma palavra para achar melhor.`) : null];
   }
 
+  // O número do card no fim não diz nada na lista; na leitura ele vira a etiqueta.
+  const semCard = (texto) => texto.replace(/(?:[\s,;(]*@\d+\)?)+\.?\s*$/, "") || texto;
+
   // Coluna da direita --------------------------------------------------------------
   function telaLado() {
     const presas = fixas(), { alto, resto } = mudancas(D.lista.paginas, presas), nome = (p) => lugar(pasta(p.caminho)).nome;
     const item = (chave) => (p) => h("li", {}, h("a", { "data-k": chave + p.caminho, ...leva(p.caminho) }, icone(lugar(pasta(p.caminho)), 30), h("span", {}, h("b", {}, tituloDe(p)), h("small", {}, `${nome(p)}, ${quando(p.alterada)}`))));
     const perguntas = pendencias(), pergunta = ([p, itens]) => h("li", {}, h("a", { "data-k": "falta:" + p.caminho, ...leva(p.caminho, docSlug(itens[0].secao)) }, icone(lugar(pasta(p.caminho)), 30),
-      h("span", {}, h("b", { class: "duas" }, itens[0].texto), h("small", { class: "uma" }, `${nome(p)}, em ${tituloDe(p)}`))));
+      h("span", {}, h("b", { class: "duas" }, semCard(itens[0].texto)), h("small", { class: "uma" }, `${nome(p)}, em ${tituloDe(p)}`))));
     const fixadas = Object.keys(presas).filter((c) => D.porCaminho.has(c)).sort((a, b) => presas[b] - presas[a]).map((c) => D.porCaminho.get(c));
     return [h("section", {}, h("h2", {}, svg(I.relogio), alto.length ? "Mudou nesta semana" : "Tudo em dia"), alto.length ? [h("ul", {}, alto.map(item("mudou:"))), resto.length ? verMais("mais:mudou", h("ul", {}, resto.map(item("mudou:")))) : null]
       : h("p", { class: "doc-calmo" }, "Nada mudou nos últimos sete dias.")),
@@ -469,7 +473,7 @@
   function conteudo(lendo) {
     if (!D.lista) return D.erro ? aviso("Não consegui ler os documentos", "Nada foi perdido. O programa pode estar atualizando a pasta agora.", botao("doc-botao", "denovo", { "data-denovo": "" }, "Tentar de novo"))
       : [h("p", { class: "doc-nota", role: "status" }, "Lendo os documentos…"), h("div", { class: "doc-grade", "aria-hidden": "true" }, Array.from({ length: 12 }, () => h("div", { class: "doc-osso" })))];
-    if (!D.lista.ligado) return aviso("Os documentos não estão neste computador", "Peça ao agente, em qualquer chat, para trazer a pasta do Docs para cá.");
+    if (!D.lista.ligado) return aviso("Os documentos não estão neste computador", "Copie o pedido e cole em qualquer chat com o agente.", botao("doc-botao", "pedido", { "data-pedido": "" }, "Copiar o pedido"), h("span", { class: "doc-copiado", role: "status" }));
     return lendo ? leitura() : buscando() ? telaBusca() : E.aba === "planos" ? telaPlanos() : E.aba === "estudos" ? telaEstudos() : telaFrentes();
   }
   const chaveDe = (no) => no && tela?.contains(no) ? no.dataset?.k || null : null;
@@ -557,7 +561,14 @@
   }
 
   // Uso --------------------------------------------------------------------------
-  const ACOES = "[data-ler],[data-item],[data-frente],[data-assunto],[data-mais],[data-irfrente],[data-aba],[data-filtro],[data-passo],[data-ir],[data-tarefa],[data-fixar],[data-limpar],[data-procurar],[data-denovo]";
+  const ACOES = "[data-ler],[data-item],[data-frente],[data-assunto],[data-mais],[data-irfrente],[data-aba],[data-filtro],[data-passo],[data-ir],[data-tarefa],[data-fixar],[data-limpar],[data-procurar],[data-denovo],[data-pedido]";
+  const PEDIDO = "Traga a pasta do Docs para este computador e ligue o YABook Tasks a ela, para a tela Documentos abrir.";
+  async function copiar() {
+    let dito = "Copiado";
+    try { await navigator.clipboard.writeText(PEDIDO); } catch (error) { dito = "Não copiou. O pedido é: " + PEDIDO; }
+    const lugarDito = $(".doc-copiado");
+    if (lugarDito) lugarDito.textContent = dito;
+  }
   const LIMPO = { trilha: [], origem: null, busca: "", item: null, assunto: null, mais: null };
   function clicou(ev) {
     const no = ev.target.closest(ACOES);
@@ -581,6 +592,7 @@
     if (d.passo !== undefined) return voltarA(Number(d.passo));
     if (d.tarefa !== undefined) return openTask(d.tarefa);
     if (d.fixar !== undefined) { fixar(d.fixar); return desenhar("fixar"); }
+    if (d.pedido !== undefined) return copiar();
     if (d.limpar !== undefined) { limpar(); return ev.preventDefault(); }
     if (d.procurar !== undefined) { ir({ ...LIMPO, busca: nomeDoPasso(E.trilha.at(-1)) }); return campo().focus(); }
     if (d.denovo !== undefined) { if (E.trilha.length && D.lista) return pedirPagina(E.trilha.at(-1).c, true); if (D.lista) return buscar(E.busca); D.erro = null; lerLista(); desenhar(); }
@@ -681,5 +693,5 @@
     if (!SNAPSHOT && pref("documentos.usa", "")) (window.requestIdleCallback || setTimeout)(() => { if (!D.lista) lerLista(); }, { timeout: 4000 });
   });
 
-  window.Documentos = { render, sair, pronta: () => !!D.lista, rotaDe, assuntoDe, porAssunto, ehPlano, lugaresDe, mudancas, quando, ligacao, fonte, citados, lerTexto };
+  window.Documentos = { render, sair, pronta: () => !!D.lista, rotaDe, semCard, assuntoDe, porAssunto, ehPlano, lugaresDe, mudancas, quando, ligacao, fonte, citados, lerTexto };
 })();

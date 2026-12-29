@@ -2,7 +2,12 @@
 
 A tela recebe a lista sem o texto, e o texto só da página aberta. Vale somente o `.md` que `_files` encontra dentro da
 pasta do Docs: o caminho pedido é procurado nessa lista e nunca vira caminho do disco por conta própria.
+
+Com o computador frio, abrir centenas de arquivos leva segundos. O que a lista usa de cada página fica em `local/telas` dos
+dados do Tasks, fora do Git, e só o arquivo que mudou é aberto de novo. O texto não é guardado, e o que não aparece neste PC
+é tirado a cada resposta, também do que veio do guardado.
 """
+import hashlib
 import json
 import os
 import re
@@ -11,6 +16,7 @@ import threading
 import unicodedata
 from pathlib import Path
 
+import yabook_docs
 from yabook_docs import FENCE, blank
 from . import card_docs
 from .precommit_hook import find_terms
@@ -33,7 +39,7 @@ MAX_NOTE = 280
 INDEX = "docs/indice-da-tela.json"  # opcional: {"paginas": [{"caminho", mais os campos de FIELDS, todos opcionais}]}
 FIELDS = dict(grupo="grupo", resumo="resumo", nome="titulo", tipo="tipo", situacao="situacao", nota="nota", substituido_por="substituido_por")
 AREAS = dict(aprender="Para aprender", desenvolvimento="Projetos", organizacao="Organização")  # pasta com outro nome na tela
-PAST = "passado"  # na busca, vem depois do que vale
+PAST = "passado"  # na busca, vem depois de tudo o que vale
 RECORDS = "registros"  # registro com data guarda o que valia no dia; o ponto em aberto de lá já não conta
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", re.M)
 OPEN = re.compile(r"(?:\d+(?:\.\d+)*[.)]?\s+)?(?:em aberto|falta decidir)\b")
@@ -47,6 +53,7 @@ ACCENT = re.compile("[\u0300-\u036f]+")
 LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 SMALL = set("a o e as os de do da dos das em no na nos nas um uma ao para por com que".split())
 
+_asked = set()  # pastas que a tela já pediu: o preparo de `prepare` não tira o que está em uso
 _cache, _lock = {}, threading.Lock()  # {pasta: dict(paginas={caminho: (chave, dados)}, head=..., datas=...)}
 
 
@@ -161,7 +168,15 @@ def open_items(name, title, text):
 
 def _parse(name, text):
     title = _title(name, text)
-    return dict(titulo=title, texto=text, resumo=summary(text), pendentes=open_items(name, title, text), busca_titulo=_simple(title), busca_texto=_simple(text))
+    return dict(titulo=title, resumo=summary(text), pendentes=open_items(name, title, text), busca_titulo=_simple(title), **_body(text))
+
+
+def _body(text):
+    return dict(texto=text, busca_texto=_simple(text))
+
+
+def _read(root, name, size):
+    return (root / name).read_text(encoding="utf-8-sig", errors="replace") if size <= MAX_BYTES else ""
 
 
 def _git(root):
@@ -240,7 +255,7 @@ def _index(root, saved):
 
 def _edited(git, saved, files):
     """Páginas com edição que ainda não entrou em commit. Só pergunta ao Git quando um arquivo ou o HEAD muda."""
-    key = (saved.get("head"), files)
+    key = [saved.get("head"), hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()]
     if saved.get("head") and saved.get("editadas_de") != key:
         diff = git("--no-optional-locks", "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--relative", "HEAD")
         if diff.returncode:
@@ -249,24 +264,69 @@ def _edited(git, saved, files):
     return saved.get("editadas") or set()
 
 
-def _load(root):
-    """{caminho: dados} e {caminho: (criada, alterada)}, relendo só o arquivo que mudou."""
+def _stamp(root):
+    """Muda com a pasta e com as regras de leitura: o guardado por outra versão do programa não vale."""
+    return hashlib.sha256(b"\0".join([str(root).encode(), Path(__file__).read_bytes(), Path(yabook_docs.__file__).read_bytes()])).hexdigest()
+
+
+def _kept(store):
+    return store.root / "local" / "telas" / "documentos.json"
+
+
+def _recall(store, root):
+    """O guardado da última vez; ausente, de outra versão ou estragado, começa do zero."""
+    try:
+        data = json.loads(_kept(store).read_text(encoding="utf-8"))
+        if data["marca"] == _stamp(root):
+            pages = {name: (tuple(key), {**{field: str(page[field]) for field in ("titulo", "resumo")}, "busca_titulo": _simple(page["titulo"]), "grande": bool(page["grande"]),
+                                         "pendentes": [dict(secao=str(item["secao"]), texto=str(item["texto"])) for item in page["pendentes"]]})
+                     for name, (key, page) in data["paginas"].items()}
+            return dict(paginas=pages, head=data["head"], datas={name: (int(first), int(last)) for name, (first, last) in data["datas"].items()},
+                        editadas_de=data["editadas_de"], editadas=set(data["editadas"]))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        pass
+    return dict(paginas={})
+
+
+def _keep(store, root, saved):
+    data = dict(marca=_stamp(root), head=saved.get("head"), datas=saved.get("datas") or {}, editadas_de=saved.get("editadas_de"), editadas=sorted(saved.get("editadas") or ()),
+                paginas={name: (key, {field: page[field] for field in ("titulo", "resumo", "pendentes", "grande")}) for name, (key, page) in saved["paginas"].items()})
+    path = _kept(store)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".%d.tmp" % os.getpid())
+        temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(path)
+    except (OSError, ValueError):  # sem guardar, a próxima ligada só lê de novo
+        pass
+
+
+def _load(root, store, texts=()):
+    """{caminho: dados} e {caminho: (criada, alterada)}, relendo só o arquivo que mudou.
+
+    `texts`: páginas que precisam do texto; None são todas. Sem ele, a página que veio do guardado sai sem `texto`."""
     with _lock:
-        saved = _cache.setdefault(str(root), dict(paginas={}))
+        saved = _cache.get(str(root))
+        if saved is None:
+            saved = _cache[str(root)] = _recall(store, root)
+        before = {name: key for name, (key, _) in saved["paginas"].items()}, saved.get("head"), saved.get("editadas_de")
         files, pages = _files(root), {}
         for name, key in files.items():
             old = saved["paginas"].get(name)
-            if not old or old[0] != key:
-                try:
-                    text = (root / name).read_text(encoding="utf-8-sig", errors="replace") if key[1] <= MAX_BYTES else ""
-                except OSError:
-                    continue
-                old = (key, dict(_parse(name, text), grande=key[1] > MAX_BYTES))
+            try:
+                if not old or old[0] != key:
+                    old = (key, dict(_parse(name, _read(root, name, key[1])), grande=key[1] > MAX_BYTES))
+                elif "texto" not in old[1] and (texts is None or name in texts):
+                    old[1].update(_body(_read(root, name, key[1])))
+            except OSError:
+                continue
             pages[name] = old
         saved["paginas"] = pages
         git = _git(root)
         _history(root, git, saved)
         commits, edited, dates = saved.get("datas") or {}, _edited(git, saved, files), {}
+        if before != ({name: key for name, (key, _) in pages.items()}, saved.get("head"), saved.get("editadas_de")):
+            _keep(store, root, saved)
         for name, (key, _) in pages.items():  # sem commit, ou com edição depois dele, vale a data do arquivo
             written = key[0] // 10**9
             first, last = commits.get(name) or (written, written)
@@ -275,6 +335,39 @@ def _load(root):
         index = _index(root, saved)
         return {name: {**data, **dict.fromkeys(FIELDS, ""), "resumo": data["resumo"], **{key: value for key, value in index.get(name, {}).items() if value}}
                 for name, (_, data) in pages.items()}, dates
+
+
+def _texts_behind(root):
+    """Lê os textos que faltam para a busca, um por vez, sem segurar quem pede a lista ou uma página."""
+    saved = _cache.get(str(root))
+    if not saved or saved.get("lendo") or all("texto" in data for _, data in saved["paginas"].values()):
+        return
+    saved["lendo"] = True
+
+    def run():
+        try:
+            for name, (key, data) in list(saved["paginas"].items()):
+                with _lock:
+                    if "texto" not in data:
+                        try:
+                            data.update(_body(_read(root, name, key[1])))
+                        except OSError:  # apagado no meio: a próxima lista já não o traz
+                            continue
+        finally:
+            saved["lendo"] = False
+    threading.Thread(target=run, daemon=True).start()
+
+
+def prepare(store, cfg):
+    """Ao ligar o quadro: deixa em dia o guardado da lista, para a tela abrir na hora. Nada fica na memória."""
+    root = card_docs.root_of(cfg)
+    if not root:
+        return _kept(store).unlink(missing_ok=True)
+    root = Path(os.path.realpath(root))
+    _load(root, store)
+    with _lock:
+        if str(root) not in _asked:
+            _cache.pop(str(root), None)
 
 
 class Restricted:
@@ -304,14 +397,14 @@ class Restricted:
         return self.match(name.replace("/", "\n"), data["titulo"], data["nome"])
 
 
-def _visible(root, restricted):
+def _visible(root, store, restricted, texts=()):
     """Páginas da lista. A que só tem o termo no título ou no nome fica fora daqui, mas abre pelo endereço."""
-    pages, dates = _load(root)
+    pages, dates = _load(root, store, texts)
     return {name: data for name, data in pages.items() if not restricted.page(name, data)}, dates
 
 
 def listing(store, root, restricted):
-    pages, dates = _visible(root, restricted)
+    pages, dates = _visible(root, store, restricted)
     clean = restricted.clean
 
     def extra(data):  # só o que a página tem
@@ -359,11 +452,11 @@ def _fronts(store, root, restricted):
     return found
 
 
-def page(root, name, restricted):
+def page(store, root, name, restricted):
     parts = name.split("/") if isinstance(name, str) else [""]
     if any(part.startswith(".") or not part for part in parts) or re.search(r"[\\:\0]", name) or not name.lower().endswith(".md"):
         raise ValueError("Página inválida")
-    pages, dates = _load(root)
+    pages, dates = _load(root, store, (name,))
     if name not in pages or restricted.area(name):  # a mesma resposta: não conta que a página existe
         raise KeyError("Página não encontrada")
     text = pages[name]["texto"]
@@ -412,7 +505,7 @@ def search(store, root, query, restricted):
     if not words:
         return dict(palavras=[], titulo=dict(total=0, itens=[]), texto=dict(total=0, itens=[]))
     rules, phrase, found = [_word(word) for word in words], " ".join(everything), []
-    pages, dates = _visible(root, restricted)
+    pages, dates = _visible(root, store, restricted, None)
     owners = {}  # {pasta: nomes da frente}
     for item, _ in _fronts(store, root, restricted):
         for name in filter(lambda name: not restricted.match(name), fronts.names(item)):
@@ -426,8 +519,7 @@ def search(store, root, query, restricted):
             continue
         score = 10000 if title == phrase else 5000 if title.startswith(phrase) else 3000 if phrase in title else 0
         score += 100 * sum(hits) + 80 * all(close) + 60 * (phrase in text) - 50 * (RECORDS in name.split("/")[:-1]) - len(title) / 10
-        score -= 60 * (_simple(data["situacao"]) == PAST)
-        found.append((-score, -dates[name][1], name, all(hits), close))
+        found.append((_simple(data["situacao"]) == PAST, -score, -dates[name][1], name, all(hits), close))
     found.sort()
 
     def item(name, close):
@@ -435,7 +527,7 @@ def search(store, root, query, restricted):
         return dict(caminho=name, trecho=_excerpt(pages[name]["texto"], away or rules, restricted), perto=not away)
 
     def part(in_title):
-        shown = [(name, close) for _, _, name, hit, close in found if hit == in_title]
+        shown = [(name, close) for _, _, _, name, hit, close in found if hit == in_title]
         return dict(total=len(shown), itens=[item(name, close) for name, close in shown[:SHOWN]])
     return dict(palavras=words, titulo=part(True), texto=part(False))
 
@@ -446,10 +538,13 @@ def answer(store, cfg, path, query):
     if not root:
         return dict(ligado=False)
     root, restricted = Path(os.path.realpath(root)), Restricted(cfg)
+    _asked.add(str(root))
     if path == "/api/docs":
-        return listing(store, root, restricted)
+        result = listing(store, root, restricted)
+        _texts_behind(root)
+        return result
     if path == "/api/docs/pagina":
-        return page(root, query.get("caminho", ""), restricted)
+        return page(store, root, query.get("caminho", ""), restricted)
     if path == "/api/docs/busca":
         return search(store, root, query.get("q", ""), restricted)
     raise KeyError("Não encontrado")

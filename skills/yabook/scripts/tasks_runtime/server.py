@@ -139,6 +139,13 @@ class Board:
                 self.screen(name)
             except Exception as error:  # a tela pede de novo e mostra o erro
                 print("tela %s: %s" % (name, error), file=sys.stderr, flush=True)
+        try:
+            from . import docs_screen
+            docs_screen.prepare(self.store, self.cfg)  # só o que a lista usa, em disco: a memória continua leve
+        except ImportError:  # plugins separados
+            pass
+        except Exception as error:
+            print("tela documentos: %s" % error, file=sys.stderr, flush=True)
 
     # Mudanças ---------------------------------------------------------------
     def fingerprint(self):
