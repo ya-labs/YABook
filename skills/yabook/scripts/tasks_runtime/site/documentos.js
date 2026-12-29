@@ -671,7 +671,7 @@
     document.addEventListener("click", (ev) => {
       const link = ev.target instanceof Element && ev.target.closest('a[href^="#documentos/pagina/"]');
       if (!link || tela?.contains(link)) return;
-      const card = link.closest("#painel") && cardDe(app.painelTarefa), nome = card ? "Tarefa @" + card.numero : link.closest("#pn-decisoes") ? "Decisões" : link.closest("#pn-agentes") ? "Agentes" : null;
+      const card = link.closest("#painel") && cardDe(app.painelTarefa), nome = card ? "Tarefa @" + card.numero : link.closest(".pn")?.querySelector(".pn-nome").textContent.trim();
       marcada = nome ? { nome, tarefa: card?.id, em: Date.now() } : null;
     }, true);
     const virou = () => { if (dentro && !document.hidden) { conferir(); desenhar(); } };  // "hoje" virou "ontem"

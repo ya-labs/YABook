@@ -307,6 +307,18 @@ class DocumentosTest(unittest.TestCase):
         self.web.ver("Trocar a vitrine", "#painel")
         self.web.esperar("document.documentElement.dataset.visao === 'quadro'", "o Quadro")
 
+    def test_origem_num_painel_leva_o_nome_dele(self):
+        self.ligar()
+        self.web.abrir(self.base.url)
+        self.web.ver("Trocar a vitrine")
+        for painel in ("Decisões", "Agentes"):
+            self.web.js("""(() => { const pn = [...document.querySelectorAll('.pn')].find((no) => no.querySelector('.pn-nome').textContent.trim() === '%s');
+              pn.insertAdjacentHTML('beforeend', '<a class="teste" href="#documentos/pagina/%s">Plano</a>'); pn.querySelector('.teste').click(); })()""" % (painel, PLANO.replace("/", "%2F")))
+            self.titulo("Plano da vitrine")
+            self.assertEqual(self.web.texto(".doc-voltar"), painel)
+            self.web.clicar(".doc-voltar")
+            self.web.esperar("document.documentElement.dataset.visao === 'quadro'", "a tela de antes")
+
     def test_endereco_antigo_de_area_abre_a_frente(self):
         self.ligar()
         self.entrar("documentos/area/horta", "document.querySelector('.doc-frente[aria-expanded=\"true\"] b')?.textContent === 'Horta' && !!document.querySelector('.doc-painel')")

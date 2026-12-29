@@ -6,6 +6,7 @@ meio, que rola. Precisa do Tk, que no Linux é o pacote `python3-tk`.
 import contextlib
 import os
 import queue
+import re
 import subprocess
 import threading
 import tkinter as tk
@@ -25,7 +26,7 @@ THEMES = dict(
                texto="#191a1e", texto2="#50525a", apagado="#8b8d95", acento="#525db8", acento_hover="#434da3", acento_texto="#434da3",
                sobre_acento="#ffffff", erro="#b4213e", erro_fundo="#fbebef", aviso="#7d5400", aviso_fundo="#f9f0db",
                plugin="#f6e6f1", memoria="#e2f2ea", tasks="#e4ecfb", docs="#ece7fa"))
-WIDTH, HEIGHT, MIN_WIDTH, MIN_HEIGHT, ROW, TOP, FOOT, LINE = 560, 464, 480, 380, 68, 80, 52, 19
+WIDTH, HEIGHT, MIN_WIDTH, MIN_HEIGHT, ROW, TOP, FOOT, LINE = 560, 520, 480, 380, 68, 80, 52, 19
 THE = dict(memoria="A Memória", tasks="O Tasks", docs="O Docs")
 # O que aparece à direita da linha: ícone, palavra e cor.
 MARKS = dict(em_dia=("ok", "em dia", "texto2"), espera=("relogio", "esperando", "aviso"), nunca=("traco", "nunca", "texto2"),
@@ -46,15 +47,22 @@ def joined(names):
     return " e ".join(filter(None, [", ".join(names[:-1]), names[-1]])) if names else ""
 
 
+# "Darker" é claro com a barra escura; "Nokto" é o escuro do Adapta.
+DARK_NAME = re.compile(r"dark(?!er)|nokto|night|noir|black|dracula|inverse", re.IGNORECASE)
+
+
 def system_theme():
-    """O tema do sistema; sem resposta, escuro."""
+    """O tema do sistema; sem resposta, escuro. No Linux, sem preferência escolhida, vale o nome do tema do GTK."""
     try:
         if os.name == "nt":
             import winreg
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
                 return "claro" if winreg.QueryValueEx(key, "AppsUseLightTheme")[0] else "escuro"
-        answer = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"], capture_output=True, text=True, timeout=5)
-        return "claro" if answer.stdout.strip() in ("'default'", "'prefer-light'") else "escuro"
+        ask = lambda key: subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", key], capture_output=True, text=True, timeout=5).stdout.strip(" '\n")
+        if (chosen := ask("color-scheme")) in ("prefer-light", "prefer-dark"):
+            return "claro" if chosen == "prefer-light" else "escuro"
+        name = ask("gtk-theme")
+        return "claro" if name and not DARK_NAME.search(name) else "escuro"
     except (OSError, subprocess.SubprocessError):
         return "escuro"
 
@@ -63,7 +71,7 @@ def count(number):
     return FEW[number] if number < len(FEW) else str(number)
 
 
-def headline(plugin, items, busy, finished, automatic, ready):
+def headline(plugin, items, busy, finished, ready):
     """(título, apoio) do alto da tela: o que mais precisa da pessoa vem primeiro."""
     if not ready:
         return "YABook", "Lendo a situação deste PC."
@@ -82,7 +90,7 @@ def headline(plugin, items, busy, finished, automatic, ready):
         return ("%s precisa de você" % THE[warned[0]["id"]] if len(warned) == 1 else "%s partes precisam de você" % count(len(warned)).capitalize(),
                 "O resto está em dia." if fine and len(rest) == len(warned) and plugin["estado"] == "em_dia" else "O que fazer está abaixo.")
     if waiting := at.get("espera"):
-        if automatic:
+        if all(item.get("sozinha") for item in waiting):
             return ("%s vai tentar de novo" % THE[waiting[0]["id"]] if len(waiting) == 1 else "%s partes vão tentar de novo" % count(len(waiting)).capitalize(),
                     "Você não precisa fazer nada.")
         return ("%s ainda não sincronizou" % THE[waiting[0]["id"]] if len(waiting) == 1 else "%s partes ainda não sincronizaram" % count(len(waiting)).capitalize(),
@@ -107,7 +115,7 @@ class Window:
                 ctypes.windll.shcore.SetProcessDpiAwareness(1)  # sem isto, o texto fica borrado em tela ampliada
         self.config, self.done, self.found, self.busy, self.note = config, queue.Queue(), None, (), ""
         self.ending, self.used, self.chosen, self.faces, self.drift = False, set(), None, {}, 0
-        self.items, self.last, self.ready, self.screen, self.automatic = [], None, False, "inicio", False
+        self.items, self.last, self.ready, self.screen = [], None, False, "inicio"
         self.alone, self.turning, self.refused, self.foot, self.next = {}, False, "", 0, ""
         self.images, self.buttons, self.focus, self.at, self.span = {}, [], None, 0, (1, 1)
         self.steps, self.began, self.ticks, self.redraw = ({}, None), None, 0, None
@@ -225,7 +233,7 @@ class Window:
                 if error:
                     self.items = [dict(id="", nome="Dados deste PC", estado="erro", rotulo="Não deu para ler", texto=str(error))]
                 else:
-                    self.items, self.last, self.automatic = result["partes"], result["ultima"], result.get("automatico", False)
+                    self.items, self.last = result["partes"], result["ultima"]
                     self.alone = result.get("sozinha") or {}
             elif kind == "versao":
                 self.found = result
@@ -454,7 +462,7 @@ class Window:
             self.button(self.canvas, self.wide - 16, 24, "fechar", "Fechar lista", lambda: self.go("inicio"), "ligacao", self.colors["fundo"])
         else:
             finished = [item["nome"] for item in self.items if item["id"] in self.steps[0] and item["id"] in self.busy]
-            top = self.header(*headline(self.plugin, self.items, self.busy, finished, self.automatic, self.ready))
+            top = self.header(*headline(self.plugin, self.items, self.busy, finished, self.ready))
         total = self.px((self.changes() if changing else self.home()) + 8)
         foot = self.footer()
         room = max(1, self.size[1] - self.px(top) - self.px(foot))
