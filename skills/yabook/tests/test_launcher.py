@@ -83,6 +83,29 @@ class DataTest(Base):
         self.state(docs=(["ocupado"], []), since={"docs:ocupado": (self.now - timedelta(hours=2)).isoformat()})
         self.assertEqual(self.parts()["docs"]["rotulo"], "Pasta em uso")
 
+    def test_docs_outside_the_automatic_round_does_not_promise_to_try_again(self):
+        folders = dict(tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
+        self.write(**folders, pcs_iguais=dict(janela=dict(partes=["tasks"], agendador="cron")))
+        self.state(docs=(["sem_commit"], []), tasks=(["ocupado"], []))
+        found = self.parts()
+        self.assertEqual((found["docs"]["rotulo"], found["docs"]["botao"], found["docs"]["sozinha"]), ("Falta gravar", "pasta", False))
+        self.assertEqual((found["tasks"]["estado"], found["tasks"]["sozinha"]), ("espera", True))
+        self.write(**folders, pcs_iguais=dict(ligado=True))  # aqui a rodada volta a olhar
+        self.assertEqual(self.parts()["docs"]["estado"], "espera")
+
+    @unittest.skipIf(os.name == "nt", "no Windows, o tema vem do registro")
+    def test_dark_theme_is_known_by_its_name_when_nothing_was_chosen(self):
+        try:
+            import yabook_janela
+        except ImportError:
+            self.skipTest("sem o Tk")
+        for scheme, name, expected in (("'default'", "'Adapta-Nokto'", "escuro"), ("'default'", "'Mint-Y-Dark-Aqua'", "escuro"), ("'default'", "'Yaru'", "claro"), ("'default'", "'HighContrastInverse'", "escuro"),
+                                       ("'default'", "'Arc-Darker'", "claro"), ("'prefer-light'", "'Adapta-Nokto'", "claro"),
+                                       ("'prefer-dark'", "'Yaru'", "escuro"), ("", "'Yaru'", "claro"), ("", "", "escuro")):
+            answers = {"color-scheme": scheme, "gtk-theme": name}
+            with patch.object(yabook_janela.subprocess, "run", side_effect=lambda command, **options: unittest.mock.Mock(stdout=answers[command[-1]] + "\n")):
+                self.assertEqual(yabook_janela.system_theme(), expected, (scheme, name))
+
     def test_failure_tells_the_real_reason(self):
         folders = dict(tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
         self.write(**folders)
@@ -167,8 +190,39 @@ class DataTest(Base):
     def test_part_left_out_and_missing_folder(self):
         self.write(memory_root=str(self.base / "sumiu"), tasks=dict(root=self.folder("tasks")), pcs_iguais=dict(repositorios=["memoria"]))
         found = self.parts()
-        self.assertEqual((found["tasks"]["estado"], found["tasks"]["texto"]), ("desligada", "Não sincroniza neste PC"))
+        self.assertEqual((found["tasks"]["estado"], found["tasks"]["texto"]), ("desligada", "Fora da sincronização desta janela"))
         self.assertEqual(found["memoria"]["rotulo"], "Pasta não encontrada")
+
+    def test_choosing_the_parts_changes_only_the_list(self):
+        import yabook_automatic as automatic
+        read = lambda: json.loads(self.config.read_text(encoding="utf-8")).get("pcs_iguais")
+        folders = dict(memory_root=self.folder("memoria"), tasks=dict(root=self.folder("tasks")))
+        self.write(**folders)
+        self.assertIn("fora", launcher.choose(self.config, "tasks", False))  # pelo programa de verdade
+        self.assertEqual(read(), dict(repositorios=["memoria", "docs"]))
+        self.assertEqual([item["id"] for item in launcher.parts(self.config) if item.get("fora")], ["tasks"])
+        automatic.choose(self.config, "tasks", True)
+        self.assertIsNone(read())  # como antes de mexer
+        with self.assertRaisesRegex(ValueError, "Docs não está na configuração"):
+            automatic.choose(self.config, "docs", False)
+        window = dict(partes=["memoria"], agendador="cron")
+        self.write(**folders, pcs_iguais=dict(exigir_termos=True, repositorios=["memoria"], janela=window))
+        automatic.choose(self.config, "memoria", False)
+        self.assertEqual(read(), dict(exigir_termos=True, repositorios=[], janela=window))
+        state = automatic.state(self.config)
+        self.assertEqual((state["ligada"], state["pode"]), (True, True))  # sem parte nenhuma, ainda dá para desligar
+        self.assertTrue(state["manual"])  # e a janela não promete a próxima
+        automatic.choose(self.config, "tasks", True)
+        self.assertEqual((read()["repositorios"], read()["janela"]["partes"]), (["tasks"], ["memoria", "tasks"]))
+        other = dict(ligado=True, repositorios=["memoria"])
+        self.write(**folders, pcs_iguais=other)
+        with self.assertRaisesRegex(ValueError, "outro jeito"):
+            automatic.choose(self.config, "tasks", True)
+        self.assertEqual((read(), automatic.state(self.config)["outra"]), (other, True))
+        self.write(**folders, pcs_iguais=dict(repositorios=["outra"]))
+        with self.assertRaisesRegex(ValueError, "pcs_iguais.repositorios aceita"):
+            automatic.choose(self.config, "tasks", False)
+        self.assertEqual(read(), dict(repositorios=["outra"]))
 
     def test_state_from_an_older_program_counts_as_never(self):
         self.write(tasks=dict(root=self.folder("tasks")))
@@ -243,7 +297,7 @@ class DataTest(Base):
             from yabook_janela import headline
         except ImportError:
             self.skipTest("sem o Tk")
-        part = lambda key, state: dict(id=key, nome=launcher.NAMES[key], estado=state)
+        part = lambda key, state, alone: dict(id=key, nome=launcher.NAMES[key], estado=state, sozinha=alone)
         same, new = dict(estado="em_dia"), dict(estado="novidade")
         for plugin, states, automatic, expected in (
                 (same, ("em_dia", "erro", "em_dia"), False, ("O Tasks não sincronizou", "O resto segue: Plugin, Memória e Docs.")),
@@ -260,7 +314,7 @@ class DataTest(Base):
                 (same, ("em_dia", "em_dia", "em_dia"), False, ("Tudo em dia", "Nada para fazer por aqui.")),
                 (dict(estado="sem_consulta"), ("em_dia", "em_dia", "em_dia"), False, ("Tudo em dia", "Só não deu para ver se há versão nova do Plugin.")),
                 (same, ("desligada", "desligada", "so_neste_pc"), False, ("YABook neste PC", "Nada para sincronizar neste PC."))):
-            self.assertEqual(headline(plugin, [part(key, state) for key, state in zip(launcher.NAMES, states)], (), [], automatic, True), expected)
+            self.assertEqual(headline(plugin, [part(key, state, automatic) for key, state in zip(launcher.NAMES, states)], (), [], True), expected)
 
 
 @unittest.skipUnless(os.environ.get("YABOOK_TESTE_JANELA"), "abre janela na tela: roda no CI, com tela virtual")
@@ -286,7 +340,7 @@ class WindowTest(Base):
         return [canvas.itemcget(item, "text") for canvas in (window.canvas, window.body) for item in canvas.find_all() if canvas.type(item) == "text"]
 
     def labels(self, window):
-        return [key for _, key, *_ in window.buttons if key != "automatica"]  # existe só no Linux e tem o teste dela
+        return [key for _, key, *_ in window.buttons if key != "configurar"]  # está sempre lá, no canto de cima
 
     def news(self, window, found):
         window.done.put(("versao", found, None))
@@ -299,7 +353,7 @@ class WindowTest(Base):
         self.assertEqual(self.labels(window), ["tentar:tasks", "sincronizar"])
         self.assertIn("O Tasks não sincronizou", self.texts(window))
         with patch.object(launcher, "sync", side_effect=lambda config, chosen: asked.append(chosen) or []):
-            window.walk(1)
+            window.keep("tentar:tasks")
             window.press()
             self.assertEqual(self.labels(window), [])  # um segundo clique no meio não abre outra rodada
             window.start()
@@ -307,29 +361,92 @@ class WindowTest(Base):
         self.assertEqual(asked, [["tasks"]])
 
     @unittest.skipIf(os.name == "nt", "a automática é do Linux")
-    def test_the_automatic_round_is_turned_on_and_off_in_the_footer(self):
+    def test_the_automatic_round_is_turned_on_and_off_in_the_settings(self):
         self.write(memory_root=self.folder("memoria"))
         window, asked = self.open(), []
-        self.assertIn("Sincronizar sozinho", self.texts(window))
-        height = window.foot
+        window.go("sincronizacao")
+        self.assertIn("Só manual", self.texts(window))
+        said = lambda: " ".join(self.texts(window))
+        self.assertIn("Memória, a cada 2 horas e quando o PC liga.", said())
         with patch.object(launcher, "switch", side_effect=lambda config, wanted: asked.append(wanted)):
-            window.switch()
-            window.switch()  # um segundo clique no meio não pede de novo
+            window.switch(False)  # já é o que vale
+            window.switch(True)
+            window.switch(True)  # um segundo clique no meio não pede de novo
+            self.assertIn("Um instante.", self.texts(window))
             self.wait(window, lambda: not window.turning)
-            window.alone = dict(ligada=True, pode=True, texto="Memória, sozinha a cada 2 horas.", horas=2)
+            window.alone = dict(window.alone, ligada=True, manual=False)
             window.show()
-            self.assertIn("Desligar", self.texts(window))
-            self.assertRegex(" ".join(self.texts(window)), r"Próxima às \d\dh00\.")
-            self.assertEqual(window.foot, height)
-            window.switch()
+            self.assertRegex(said(), r"Próxima às \d\dh00\.")
+            window.switch(False)
             self.wait(window, lambda: not window.turning)
         self.assertEqual(asked, [True, False])
-        window.alone = dict(ligada=False, pode=True, texto="Só sincroniza quando você pedir.")
         with patch.object(launcher, "switch", side_effect=ValueError("sem agendador")):
-            window.switch()
-            self.wait(window, lambda: window.refused)
-        self.assertRegex(" ".join(self.texts(window)), "Não consegui ligar\\. .*sem +agendador")
-        self.assertIn("Tentar de novo", self.texts(window))
+            window.switch(True)
+            self.wait(window, lambda: window.refused and not window.turning)
+        self.assertIn("Não consegui ligar. sem agendador", said())
+        window.go("inicio")
+        window.go("sincronizacao")
+        self.assertNotIn("Não consegui", said())
+
+    def test_a_part_is_turned_off_in_the_settings_and_leaves_the_round(self):
+        self.write(memory_root=self.folder("memoria"), tasks=dict(root=self.folder("tasks")))
+        window = self.open()
+        window.go("partes")
+        keys = [button[1] for button in window.buttons]
+        self.assertEqual(keys, ["voltar", *("aba:" + tab for tab in ("partes", "sincronizacao", "atualizacao", "cargos")), "parte:memoria", "parte:tasks", "sincronizar"])
+        self.assertIn("não configurado", self.texts(window))  # o Docs
+        window.keep("parte:tasks")
+        window.press()
+        window.press()  # um segundo clique no meio não desfaz
+        with patch.object(window, "work") as work:
+            window.switch(True)  # nem a sincronização sozinha grava ao mesmo tempo
+        work.assert_not_called()
+        self.wait(window, lambda: not window.saving)
+        self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["pcs_iguais"], dict(repositorios=["memoria", "docs"]))
+        self.assertEqual((window.active(), window.buttons[window.focus][1]), (("memoria",), "parte:tasks"))
+        with patch.object(launcher, "choose", side_effect=ValueError("o disco está cheio")):
+            window.press()
+            window.tab("cargos")  # quem saiu da aba vê o motivo quando volta
+            self.wait(window, lambda: window.unsaved[0] and not window.saving)
+        window.tab("partes")
+        self.assertIn("Não consegui salvar. o disco está cheio", " ".join(self.texts(window)))
+        window.keep("parte:tasks")
+        window.press()
+        self.wait(window, lambda: not window.saving)
+        self.assertEqual((window.active(), window.unsaved[0]), (("memoria", "tasks"), ""))
+
+    def test_parts_of_the_other_round_are_only_shown(self):
+        self.write(memory_root=self.folder("memoria"), tasks=dict(root=self.folder("tasks")), pcs_iguais=dict(ligado=True, repositorios=["memoria"]))
+        window = self.open()
+        window.go("partes")
+        self.assertFalse([button for button in window.buttons if button[1].startswith("parte:")])
+        self.assertTrue({"ligada", "desligado"} <= set(self.texts(window)))
+        self.assertIn("Quem escolhe as partes é ela.", " ".join(self.texts(window)))
+
+    def test_settings_fit_and_open_and_close_with_the_keyboard(self):
+        from yabook_janela_config import TABS
+        self.write(memory_root=self.folder("memoria"), tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
+        for scale in (1, 1.5):
+            window = self.open(scale)
+            window.keep("configurar")
+            window.press()
+            self.assertEqual(window.screen, "partes")
+            for size in ((560, 532), (480, 380)):
+                window.size = width, height = tuple(int(value * scale) for value in size)
+                for tab in TABS:
+                    window.tab(tab)
+                    window.unsaved, window.refused = ("tasks", "motivo comprido " * 9), "motivo comprido " * 9
+                    window.show()
+                    room, where = 2 * scale + 1, (scale, size, tab)
+                    self.assertEqual((window.screen, window.chosen), (tab, "aba:" + tab))
+                    left, top, right, bottom = window.canvas.bbox("all")
+                    self.assertTrue(left >= -room and top >= 0 and right <= width + room and bottom <= height + room, (where, window.canvas.bbox("all")))
+                    left, top, right, bottom = window.body.bbox("all")
+                    self.assertTrue(left >= 0 and top >= -room and right <= width and bottom <= window.span[1] + room, (where, window.body.bbox("all"), window.span))
+                    self.assertGreater(window.span[0], 150 * scale, where)
+            window.keep("voltar")
+            window.press()
+            self.assertEqual(window.screen, "inicio")
 
     def test_situation_that_cannot_be_read_is_told(self):
         self.write(pcs_iguais=dict(repositorios=["outra"]))
@@ -377,7 +494,7 @@ class WindowTest(Base):
                             for (key, name), state in zip(launcher.NAMES.items(), ("erro", "aviso", "erro"))]
             window.items += [dict(id="nova", nome="Parte nova", estado=state, texto=long, dica=long) for state in ("em_dia", "espera", "desligada")]
             self.news(window, [("0.2.0", ["Título comprido " * 20])])
-            for size in ((560, 464), (480, 380), (1100, 900)):
+            for size in ((560, 532), (480, 380), (1100, 900)):
                 window.size = width, height = tuple(int(value * scale) for value in size)
                 for note in ("", "Não deu certo porque " + "o motivo é comprido " * 6):
                     window.note = note
@@ -393,6 +510,7 @@ class WindowTest(Base):
 
     def test_resizing_redraws_once_and_keeps_the_place(self):
         window = self.open()
+        window.size = 500, 400
         self.failing(window, "memoria", "tasks", "docs")
         window.move(30)
         self.assertEqual(window.at, 30)
@@ -407,7 +525,7 @@ class WindowTest(Base):
         window = self.open()
         window.size = window.px(480), window.px(380)
         self.failing(window, "memoria", "tasks", "docs")
-        for _ in range(3):
+        for _ in range(4):
             window.walk(1)
         self.assertEqual(window.chosen, "tentar:docs")
         y = window.buttons[window.focus][4]
@@ -455,7 +573,7 @@ class WindowTest(Base):
         window.items = [dict(id="docs", nome="Docs", estado="aviso", rotulo="Falta enviar", botao="pasta", pasta="p", texto="Abra a pasta.")]
         window.show()
         with patch.object(launcher, "open_folder", side_effect=OSError("sumiu")) as opened:
-            window.walk(1)
+            window.keep("pasta:docs")
             window.press()
         opened.assert_called_once_with("p")
         self.assertIn("Não deu para abrir a pasta: sumiu", " ".join(self.texts(window)))
@@ -467,10 +585,19 @@ class WindowTest(Base):
         window.done.put(("situacao", dict(partes=parts, ultima=None), None))
         self.wait(window, lambda: window.items)
 
+    def test_one_warning_fits_without_scrolling(self):
+        self.write(memory_root=self.folder("memoria"), tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
+        self.state(memoria=([], []), tasks=([], []), docs=(["sem_commit"], []))
+        window = self.open(1)
+        window.size = window.px(560), window.px(532)
+        window.show()
+        self.assertIn("Falta gravar", self.texts(window))
+        self.assertFalse(window.body.find_withtag("barra"))
+
     def test_keyboard_stays_on_the_same_part_when_the_screen_changes(self):
         window, asked = self.open(), []
         self.failing(window, "tasks", "docs")
-        window.walk(1)
+        window.keep("tentar:tasks")
         self.assertEqual(window.buttons[window.focus][1], "tentar:tasks")
         self.failing(window, "memoria", "tasks", "docs")
         self.assertEqual(window.buttons[window.focus][1], "tentar:tasks")

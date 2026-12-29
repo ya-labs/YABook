@@ -6,6 +6,7 @@ meio, que rola. Precisa do Tk, que no Linux é o pacote `python3-tk`.
 import contextlib
 import os
 import queue
+import re
 import subprocess
 import threading
 import tkinter as tk
@@ -14,18 +15,19 @@ from pathlib import Path
 from tkinter import font as tkfont
 
 import yabook_launcher as data
+from yabook_janela_config import TABS, Settings
 
 ICONS = Path(__file__).resolve().parents[1] / "assets/janela"
 THEMES = dict(
     escuro=dict(fundo="#131520", cartao="#191b26", hover="#232631", linha="#282b37", borda="#666a7c", borda_cartao="#2e313e",
                 texto="#eaebf0", texto2="#a9acb8", apagado="#6f7280", acento="#9a9ed8", acento_hover="#adb1e4", acento_texto="#adb1e4",
                 sobre_acento="#0d0f12", erro="#f08a9c", erro_fundo="#241b27", aviso="#e8c46a", aviso_fundo="#242127",
-                plugin="#342c3b", memoria="#1f3234", tasks="#232d43", docs="#2a2942"),
+                plugin="#342c3b", memoria="#1f3234", tasks="#232d43", docs="#2a2942", vscode="#223240", design="#342b2e", agentes="#33302e"),
     claro=dict(fundo="#f2f4fb", cartao="#fdfdff", hover="#e4e6ec", linha="#dfe1e7", borda="#84868c", borda_cartao="#cfd1d9",
                texto="#191a1e", texto2="#50525a", apagado="#8b8d95", acento="#525db8", acento_hover="#434da3", acento_texto="#434da3",
                sobre_acento="#ffffff", erro="#b4213e", erro_fundo="#fbebef", aviso="#7d5400", aviso_fundo="#f9f0db",
-               plugin="#f6e6f1", memoria="#e2f2ea", tasks="#e4ecfb", docs="#ece7fa"))
-WIDTH, HEIGHT, MIN_WIDTH, MIN_HEIGHT, ROW, TOP, FOOT, LINE = 560, 464, 480, 380, 68, 80, 52, 19
+               plugin="#f6e6f1", memoria="#e2f2ea", tasks="#e4ecfb", docs="#ece7fa", vscode="#e0f1f3", design="#fbebdf", agentes="#f7efd9"))
+WIDTH, HEIGHT, MIN_WIDTH, MIN_HEIGHT, ROW, TOP, FOOT, LINE = 560, 532, 480, 380, 68, 80, 52, 19
 THE = dict(memoria="A Memória", tasks="O Tasks", docs="O Docs")
 # O que aparece à direita da linha: ícone, palavra e cor.
 MARKS = dict(em_dia=("ok", "em dia", "texto2"), espera=("relogio", "esperando", "aviso"), nunca=("traco", "nunca", "texto2"),
@@ -46,15 +48,22 @@ def joined(names):
     return " e ".join(filter(None, [", ".join(names[:-1]), names[-1]])) if names else ""
 
 
+# "Darker" é claro com a barra escura; "Nokto" é o escuro do Adapta.
+DARK_NAME = re.compile(r"dark(?!er)|nokto|night|noir|black|dracula|inverse", re.IGNORECASE)
+
+
 def system_theme():
-    """O tema do sistema; sem resposta, escuro."""
+    """O tema do sistema; sem resposta, escuro. No Linux, sem preferência escolhida, vale o nome do tema do GTK."""
     try:
         if os.name == "nt":
             import winreg
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
                 return "claro" if winreg.QueryValueEx(key, "AppsUseLightTheme")[0] else "escuro"
-        answer = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"], capture_output=True, text=True, timeout=5)
-        return "claro" if answer.stdout.strip() in ("'default'", "'prefer-light'") else "escuro"
+        ask = lambda key: subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", key], capture_output=True, text=True, timeout=5).stdout.strip(" '\n")
+        if (chosen := ask("color-scheme")) in ("prefer-light", "prefer-dark"):
+            return "claro" if chosen == "prefer-light" else "escuro"
+        name = ask("gtk-theme")
+        return "claro" if name and not DARK_NAME.search(name) else "escuro"
     except (OSError, subprocess.SubprocessError):
         return "escuro"
 
@@ -63,7 +72,7 @@ def count(number):
     return FEW[number] if number < len(FEW) else str(number)
 
 
-def headline(plugin, items, busy, finished, automatic, ready):
+def headline(plugin, items, busy, finished, ready):
     """(título, apoio) do alto da tela: o que mais precisa da pessoa vem primeiro."""
     if not ready:
         return "YABook", "Lendo a situação deste PC."
@@ -82,7 +91,7 @@ def headline(plugin, items, busy, finished, automatic, ready):
         return ("%s precisa de você" % THE[warned[0]["id"]] if len(warned) == 1 else "%s partes precisam de você" % count(len(warned)).capitalize(),
                 "O resto está em dia." if fine and len(rest) == len(warned) and plugin["estado"] == "em_dia" else "O que fazer está abaixo.")
     if waiting := at.get("espera"):
-        if automatic:
+        if all(item.get("sozinha") for item in waiting):
             return ("%s vai tentar de novo" % THE[waiting[0]["id"]] if len(waiting) == 1 else "%s partes vão tentar de novo" % count(len(waiting)).capitalize(),
                     "Você não precisa fazer nada.")
         return ("%s ainda não sincronizou" % THE[waiting[0]["id"]] if len(waiting) == 1 else "%s partes ainda não sincronizaram" % count(len(waiting)).capitalize(),
@@ -99,7 +108,7 @@ def headline(plugin, items, busy, finished, automatic, ready):
     return "Tudo em dia", "Nada para fazer por aqui." if len(fine) == len(items) else "O que está ligado está sincronizado."
 
 
-class Window:
+class Window(Settings):
     def __init__(self, config, check=True, scale=None, theme=None):
         if os.name == "nt":
             import ctypes
@@ -107,8 +116,9 @@ class Window:
                 ctypes.windll.shcore.SetProcessDpiAwareness(1)  # sem isto, o texto fica borrado em tela ampliada
         self.config, self.done, self.found, self.busy, self.note = config, queue.Queue(), None, (), ""
         self.ending, self.used, self.chosen, self.faces, self.drift = False, set(), None, {}, 0
-        self.items, self.last, self.ready, self.screen, self.automatic = [], None, False, "inicio", False
+        self.items, self.last, self.ready, self.screen = [], None, False, "inicio"
         self.alone, self.turning, self.refused, self.foot, self.next = {}, False, "", 0, ""
+        self.saving, self.settling, self.unsaved = "", False, ("", "")  # a parte que está sendo salva; a que não deu para salvar, e o motivo
         self.images, self.buttons, self.focus, self.at, self.span = {}, [], None, 0, (1, 1)
         self.steps, self.began, self.ticks, self.redraw = ({}, None), None, 0, None
         self.fixed, self.theme = bool(theme), theme or (system_theme() if os.name == "nt" else "escuro")
@@ -193,20 +203,13 @@ class Window:
         self.show()
         self.work("sincronizar", data.sync, self.config, chosen)
 
-    def switch(self):
-        """Liga ou desliga a rodada automática."""
-        if not self.turning and not self.busy:
-            self.turning, self.refused = True, ""
-            self.show()
-            self.work("automatica", data.switch, self.config, not self.alone["ligada"])
-
     def listen(self):
         changed, self.ticks = False, self.ticks + 1
         if self.busy and not self.ending and self.ticks % 3 == 0:
             steps = data.progress(self.config, self.began)
             if steps[1] and steps != self.steps:  # sem parte atual, a rodada ainda não começou ou acabou de terminar
                 self.steps, changed = steps, True
-        if self.ticks % 100 == 0 and self.ready and self.alone.get("ligada") and not self.busy:  # a rodada automática não passa por esta janela
+        if self.ticks % 100 == 0 and self.ready and self.alone.get("ligada") and not self.alone.get("manual") and not self.busy:  # a rodada automática não passa por esta janela
             changed = changed or self.next != data.next_round(self.alone["horas"])
             if data.last_round(self.config) != self.last:
                 self.read()
@@ -220,12 +223,14 @@ class Window:
             changed = True
             if kind == "situacao":
                 self.ready = True
+                if self.settling:  # só a leitura que vem depois de gravar: antes, o controle mostraria o valor antigo
+                    self.saving, self.turning, self.settling = "", False, False
                 if self.ending:  # só agora: antes, o erro antigo piscaria depois de uma rodada que deu certo
                     self.busy, self.ending = (), False
                 if error:
                     self.items = [dict(id="", nome="Dados deste PC", estado="erro", rotulo="Não deu para ler", texto=str(error))]
                 else:
-                    self.items, self.last, self.automatic = result["partes"], result["ultima"], result.get("automatico", False)
+                    self.items, self.last = result["partes"], result["ultima"]
                     self.alone = result.get("sozinha") or {}
             elif kind == "versao":
                 self.found = result
@@ -238,7 +243,12 @@ class Window:
                 else:
                     self.plugin.update(estado="em_dia", texto="%s, a mais nova" % self.mine())
             elif kind == "automatica":
-                self.turning, self.refused = False, "Não consegui %s. %s" % ("desligar" if self.alone["ligada"] else "ligar", error) if error else ""
+                self.refused = "Não consegui %s. %s" % ("desligar" if self.alone["ligada"] else "ligar", error) if error else ""
+                self.settling = True
+                self.read()
+            elif kind.startswith("parte:"):
+                self.unsaved = (kind.partition(":")[2], str(error)) if error else ("", "")
+                self.settling = True
                 self.read()
             else:
                 self.ending = True
@@ -289,6 +299,7 @@ class Window:
 
     def rounded(self, width, height, radius, inside, outside, border=None):
         """Imagem de um retângulo pequeno de canto arredondado sobre a cor de trás; o Tk não tem um pronto."""
+        radius = min(radius, width // 2, height // 2)  # o arredondamento da escala passaria da metade e cortaria a borda
         key = (width, height, radius, inside, outside, border)
         self.used.add(key)
         if key not in self.images:
@@ -362,29 +373,38 @@ class Window:
         return round(self.width(label, "botao")) + (16 if kind == "ligacao" else 28)
 
     def button(self, on, right, y, key, label, action, kind, behind):
-        """`kind`: principal (preenchido), comum (contorno), ligacao (só texto) ou parado (sem clique).
+        """`kind`: principal (preenchido), comum (contorno), marcado (a opção escolhida), ligacao (só texto) ou parado (sem clique).
 
         `key` identifica o botão: duas partes com erro têm o mesmo rótulo."""
         width, color = self.button_width(label, kind), self.colors
-        tag = "parado" if kind == "parado" else "botao%d" % len(self.buttons)  # o Tk guarda os cliques pelo nome, mesmo depois de apagar
         x = right - width
         normal, over, border, ink = dict(principal=(color["acento"], color["acento_hover"], None, "sobre_acento"),
                                          comum=(color["cartao"], color["hover"], color["borda"], "texto"),
+                                         marcado=(color["hover"], color["hover"], color["acento"], "acento_texto"),
                                          ligacao=(behind, color["hover"], None, "acento_texto"),
                                          parado=(color["cartao"], color["cartao"], color["borda_cartao"], "apagado"))[kind]
-        if kind != "parado":
-            on.itemconfigure(self.box(on, x - 3, y - 3, width + 6, 38, 10, behind, behind, color["acento"], tags=(tag + "-anel",)), state="hidden")
-        looks = [self.rounded(self.px(width), self.px(32), self.px(7), look, behind, border) for look in (normal, over)]
-        base = on.create_image(self.px(x), self.px(y), anchor="nw", image=looks[0], tags=(tag,))
+        if kind == "parado":
+            tag = "parado"
+            self.box(on, x, y, width, 32, 7, normal, behind, border)
+        else:
+            tag = self.clickable(on, x, y, width, 32, 7, (normal, over), behind, border, key, action)
         self.text(on, x + width / 2, y + 15.5, label, "botao", ink, "center", tags=(tag,))
-        if kind != "parado":
-            if (on, tag) not in self.faces:  # uma vez só: até o Python 3.14, religar deixaria o anterior na memória
-                on.tag_bind(tag, "<Enter>", lambda event: self.hover(on, tag, True))
-                on.tag_bind(tag, "<Leave>", lambda event: self.hover(on, tag, False))
-                on.tag_bind(tag, "<ButtonRelease-1>", lambda event: self.inside(on, tag, event) and self.faces[on, tag][2]())
-            self.faces[on, tag] = base, looks, action
-            self.buttons.append((tag, key, action, on, y))
         return x
+
+    def clickable(self, on, x, y, width, height, radius, colors, behind, border, key, action):
+        """Fundo que responde ao mouse e ao teclado, com a cor normal e a de quando o mouse está em cima. Devolve a etiqueta dele."""
+        tag = "botao%d" % len(self.buttons)  # o Tk guarda os cliques pelo nome, mesmo depois de apagar
+        ring = self.box(on, x - 3, y - 3, width + 6, height + 6, radius + 3, behind, behind, self.colors["acento"], tags=(tag + "-anel",))
+        on.itemconfigure(ring, state="hidden")
+        looks = [self.rounded(self.px(width), self.px(height), self.px(radius), look, behind, border) for look in colors]
+        base = on.create_image(self.px(x), self.px(y), anchor="nw", image=looks[0], tags=(tag,))
+        if (on, tag) not in self.faces:  # uma vez só: até o Python 3.14, religar deixaria o anterior na memória
+            on.tag_bind(tag, "<Enter>", lambda event: self.hover(on, tag, True))
+            on.tag_bind(tag, "<Leave>", lambda event: self.hover(on, tag, False))
+            on.tag_bind(tag, "<ButtonRelease-1>", lambda event: self.inside(on, tag, event) and self.faces[on, tag][2]())
+        self.faces[on, tag] = base, looks, action
+        self.buttons.append((tag, key, action, on, y))
+        return tag
 
     def hover(self, on, tag, over):
         base, looks, _ = self.faces[on, tag]
@@ -437,7 +457,17 @@ class Window:
     def go(self, screen):
         if screen != self.screen:
             self.screen, self.focus, self.chosen, self.at = screen, None, None, 0
+            if screen == "inicio":  # entre as abas, o motivo da falha espera a pessoa voltar
+                self.refused, self.unsaved = "", ("", "")
             self.show()
+
+    def keep(self, key):
+        """Põe o foco do teclado no botão `key`."""
+        for index, button in enumerate(self.buttons):
+            if button[1] == key:
+                self.focus = index - 1
+                self.walk(1)
+                break
 
     def show(self):
         """Refaz a tela. O foco do teclado e a rolagem continuam onde a pessoa deixou."""
@@ -452,10 +482,15 @@ class Window:
         if changing:
             top = self.header("O que muda no Plugin", "É uma versão desde a sua." if len(self.found) == 1 else "São %s versões desde a sua." % count(len(self.found)))
             self.button(self.canvas, self.wide - 16, 24, "fechar", "Fechar lista", lambda: self.go("inicio"), "ligacao", self.colors["fundo"])
+        elif self.screen in TABS:
+            top = self.header("Configurações", "Algumas opções chegam depois.")
+            self.button(self.canvas, self.wide - 16, 24, "voltar", "Voltar", lambda: self.go("inicio"), "ligacao", self.colors["fundo"])
+            top = self.tabs(top - 2)
         else:
             finished = [item["nome"] for item in self.items if item["id"] in self.steps[0] and item["id"] in self.busy]
-            top = self.header(*headline(self.plugin, self.items, self.busy, finished, self.automatic, self.ready))
-        total = self.px((self.changes() if changing else self.home()) + 8)
+            top = self.header(*headline(self.plugin, self.items, self.busy, finished, self.ready))
+            self.button(self.canvas, self.wide - 16, 24, "configurar", "Configurações", lambda: self.go("partes"), "ligacao", self.colors["fundo"])
+        total = self.px((self.changes() if changing else getattr(self, self.screen)() if self.screen in TABS else self.home()) + 8)
         foot = self.footer()
         room = max(1, self.size[1] - self.px(top) - self.px(foot))
         self.body.place(x=0, y=self.px(top), width=self.size[0], height=room)
@@ -469,15 +504,11 @@ class Window:
             self.faces[key] = None, (None, None), lambda: None
         for key in set(self.images) - self.used:  # sem isto, cada tela nova somaria memória até fechar
             del self.images[key]
-        for index, button in enumerate(self.buttons):
-            if button[1] == self.chosen:
-                self.focus = index - 1
-                self.walk(1)
-                break
+        self.keep(self.chosen)
 
     def header(self, title, below):
         self.icon(self.canvas, 40, 40, "livro")
-        room = self.wide - 72 - (130 if self.screen == "mudancas" else 24)
+        room = self.wide - 72 - 130
         self.text(self.canvas, 72, 31, self.cut(title, room, "titulo"), "titulo")
         lines = self.lines(below, room)
         for index, line in enumerate(lines):
@@ -605,30 +636,21 @@ class Window:
         if self.busy:
             note = "Sincronizando: %d de %d" % (len(set(self.steps[0]) & set(self.busy)), len(self.busy))
         else:
-            self.next = data.next_round(self.alone["horas"]) if self.alone.get("ligada") else ""
-            last = "Última %s%%s." % ("" if self.next else "sincronização ") % data.when(self.last) if self.last else "Ainda não houve sincronização."
-            note = self.note or (last + (" Próxima %s." % self.next if self.next else "") if self.ready else "")
+            self.next = data.next_round(self.alone["horas"]) if self.alone.get("ligada") and not self.alone.get("manual") else ""
+            last = "Última sincronização %s." % data.when(self.last) if self.last else "Ainda não houve sincronização."
+            tail = " Próxima %s." % self.next if self.next else " Só quando você pedir." if self.last and self.alone.get("manual") else ""
+            note = self.note or (last + tail if self.ready else "")
         lines = self.lines(note, room, "apoio")
-        alone = self.alone.get("texto") if self.ready and not self.busy else ""
-        shown = len(lines)
-        if alone:
-            lines += self.lines("Um instante." if self.turning else self.refused or alone, room, "apoio")
-        action = ("Tentar de novo" if self.refused else "Desligar" if self.alone["ligada"] else "Sincronizar sozinho") if alone and self.alone.get("pode") else ""
-        tall = len(lines) * 17 + (38 if action else 0)
-        height = max(FOOT, tall + 24)
-        if action:
-            self.foot = height
-        elif self.busy:  # a altura não muda durante a rodada
+        height = max(FOOT, len(lines) * 17 + 24)
+        if self.busy:  # a altura não muda durante a rodada
             height = max(height, self.foot)
+        self.foot = height
         top = self.tall - height
         self.rule(self.canvas, 0, self.wide, top)
         self.button(self.canvas, self.wide - 16, top + height / 2 - 16, "sincronizar", "Sincronizar agora", self.start, kind, self.colors["fundo"])
-        first = top + height / 2 - tall / 2 + 8 - (8 if self.busy else 0)
-        if action:
-            wide = self.button_width(action, "ligacao")
-            self.button(self.canvas, 24 + wide - 8, first + len(lines) * 17 - 2, "automatica", action, self.switch, "ligacao", self.colors["fundo"])
+        first = top + height / 2 - len(lines) * 8.5 + 8 - (8 if self.busy else 0)
         for index, line in enumerate(lines):
-            self.text(self.canvas, 24, first + index * 17, line, "apoio", "erro" if (self.note if index < shown else self.refused) else "texto2")
+            self.text(self.canvas, 24, first + index * 17, line, "apoio", "erro" if self.note and not self.busy else "texto2")
         if self.busy:
             long, part = min(280, room), len(set(self.steps[0]) & set(self.busy)) / len(self.busy)
             for size, color in ((long, "linha"), (long * part, "acento")):
