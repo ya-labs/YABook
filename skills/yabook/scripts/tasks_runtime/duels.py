@@ -157,8 +157,9 @@ def _gain(score, names):
         said.sort(key=lambda item: item[2])  # o que ele ganhou vem antes do que ele gastou a mais
         near = [field for key, field in (("equivalente_usd", "custo"), ("api_seg", "tempo"))
                 if (dif := (score["medidas"].get(key) or {}).get("dif")) is not None and not round(dif * 100)]
-        # venceu sem ganho a mostrar: a diferença some no arredondamento, só há piora ou não dá para dividir por zero
-        plain = ("Diferença abaixo de 1%", near[0], False) if near else ("Sem medida do ganho", None, False)
+        # venceu sem ganho a mostrar: a diferença some no arredondamento, só há piora ou não há medida (sem dado, ou custo zero, que não dá razão)
+        plain = (("Diferença abaixo de 1%", near[0], False) if near else ("Sem ganho de custo ou tempo", said[0][1], False) if said
+                 else ("Sem medida do ganho", None, False))
         (headline, measure, _), *rest = said if said and not said[0][2] else [plain, *said]
     better, worse = ([item for item in rest if item[2] is kind] for kind in (False, True))
     join = lambda items: " e ".join(item[0] for item in items)
@@ -319,11 +320,12 @@ def _fill(waiting, target):
     """Calcula por trás o que faltava e guarda; a próxima leitura já encontra pronto."""
     try:
         for root, path in waiting:
+            mark = _mark(path)  # antes da conta: resultado gravado no meio dela não pode guardar o placar velho como atual
             score = _score(root, path)
             if score is None:
                 continue
             saved = _json(target)
-            saved[str(path)] = dict(marca=_mark(path), placar=score)
+            saved[str(path)] = dict(marca=mark, placar=score)
             target.parent.mkdir(parents=True, exist_ok=True)
             temporary = target.with_name(target.name + ".novo")
             temporary.write_text(json.dumps(saved), encoding="utf-8")
