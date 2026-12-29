@@ -4555,8 +4555,17 @@ function boardEdge(board) {
     else if (e.clientX < bounds.left + FADE) board.scrollLeft -= 20;
   };
   board.addEventListener("dragover", pull);
-  // O foco do teclado não pode ficar sob o esmaecido: o navegador não rola o que já está à vista, o `scrollIntoView` sim.
-  const reveal = (e) => { if (e.target.matches(":focus-visible")) e.target.scrollIntoView({ block: "nearest", inline: "nearest" }); };
+  board.addEventListener("dragenter", pull);  // oscilando entre dois cards, o `dragover` não chega a vir
+  // O foco que vem do Tab não pode ficar sob o esmaecido: o navegador não rola o que já está à vista, o `scrollIntoView` sim.
+  // O foco que o código devolve (atualização, Esc) não rola: a pessoa fica onde deixou o Quadro.
+  let tabbing = false;
+  const tab = (e) => {
+    if (e.key !== "Tab") return;
+    tabbing = true;
+    setTimeout(() => { tabbing = false; });  // o foco muda ainda dentro da tecla
+  };
+  document.addEventListener("keydown", tab, true);
+  const reveal = (e) => { if (tabbing) e.target.scrollIntoView({ block: "nearest", inline: "nearest" }); };
   board.addEventListener("focusin", reveal);
   let frame = 0;
   const ask = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; measure(); }); };
@@ -4570,6 +4579,8 @@ function boardEdge(board) {
     cancelAnimationFrame(frame);
     board.removeEventListener("scroll", ask);
     board.removeEventListener("dragover", pull);
+    board.removeEventListener("dragenter", pull);
+    document.removeEventListener("keydown", tab, true);
     board.removeEventListener("focusin", reveal);
     release();
     nav.remove();
