@@ -48,7 +48,7 @@ class EquipeTest(unittest.TestCase):
         team.give(self.store, person, "desenhista", "coordenador", title="Conversa", front_name="+Horta")
         with patch.object(role_sheet, "catalogo", None, create=True):
             del role_sheet.catalogo
-            self.assertEqual(self.read(), dict(catalogo="ausente", cargos=[], pessoas={"$1@casa": dict(cargo="Desenhista", frente="+Horta")}))
+            self.assertEqual(self.read(), dict(catalogo="ausente", cargos=[], pessoas={"$1@casa": dict(cargo="Desenhista de telas", frente="+Horta")}))
             self.assertIs(server.Board(self.store, self.cfg).state()["tela_equipe"], False)
             role_sheet.catalogo = None
         self.catalog(role("Desenhista de telas"), role("Desenhista ajudante", "descartável", state="previsto"))

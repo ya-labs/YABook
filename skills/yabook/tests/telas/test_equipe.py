@@ -427,7 +427,7 @@ class TelaEquipeTest(unittest.TestCase):
         self.web.ver("O catálogo de cargos ainda não está nesta versão do YABook.", ".eq-cargos")
         self.assertEqual(self.web.js("[document.querySelectorAll('.eq-co').length, document.querySelectorAll('.eq-ca').length, document.querySelectorAll('.eq button').length]"), [13, 0, 0])
         self.assertEqual(self.web.texto(".eq-conta"), "12 coordenadores 13 na equipe deles")
-        self.assertIn("Desenhista", self.web.texto(".eq-grade"))
+        self.assertIn("Desenhista de telas", self.web.texto(".eq-grade"))
         self.foto("1650-escuro-sem-catalogo")
         self.assertTrue(self.web.js("app.menu.buttons.equipe.checkVisibility()"))  # aberta pelo endereço, continua no menu
         self.web.js("location.hash = 'quadro'")
