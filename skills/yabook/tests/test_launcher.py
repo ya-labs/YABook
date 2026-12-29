@@ -83,6 +83,29 @@ class DataTest(Base):
         self.state(docs=(["ocupado"], []), since={"docs:ocupado": (self.now - timedelta(hours=2)).isoformat()})
         self.assertEqual(self.parts()["docs"]["rotulo"], "Pasta em uso")
 
+    def test_docs_outside_the_automatic_round_does_not_promise_to_try_again(self):
+        folders = dict(tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
+        self.write(**folders, pcs_iguais=dict(janela=dict(partes=["tasks"], agendador="cron")))
+        self.state(docs=(["sem_commit"], []), tasks=(["ocupado"], []))
+        found = self.parts()
+        self.assertEqual((found["docs"]["rotulo"], found["docs"]["botao"], found["docs"]["sozinha"]), ("Falta gravar", "pasta", False))
+        self.assertEqual((found["tasks"]["estado"], found["tasks"]["sozinha"]), ("espera", True))
+        self.write(**folders, pcs_iguais=dict(ligado=True))  # aqui a rodada volta a olhar
+        self.assertEqual(self.parts()["docs"]["estado"], "espera")
+
+    @unittest.skipIf(os.name == "nt", "no Windows, o tema vem do registro")
+    def test_dark_theme_is_known_by_its_name_when_nothing_was_chosen(self):
+        try:
+            import yabook_janela
+        except ImportError:
+            self.skipTest("sem o Tk")
+        for scheme, name, expected in (("'default'", "'Adapta-Nokto'", "escuro"), ("'default'", "'Mint-Y-Dark-Aqua'", "escuro"), ("'default'", "'Yaru'", "claro"), ("'default'", "'HighContrastInverse'", "escuro"),
+                                       ("'default'", "'Arc-Darker'", "claro"), ("'prefer-light'", "'Adapta-Nokto'", "claro"),
+                                       ("'prefer-dark'", "'Yaru'", "escuro"), ("", "'Yaru'", "claro"), ("", "", "escuro")):
+            answers = {"color-scheme": scheme, "gtk-theme": name}
+            with patch.object(yabook_janela.subprocess, "run", side_effect=lambda command, **options: unittest.mock.Mock(stdout=answers[command[-1]] + "\n")):
+                self.assertEqual(yabook_janela.system_theme(), expected, (scheme, name))
+
     def test_failure_tells_the_real_reason(self):
         folders = dict(tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
         self.write(**folders)
@@ -243,7 +266,7 @@ class DataTest(Base):
             from yabook_janela import headline
         except ImportError:
             self.skipTest("sem o Tk")
-        part = lambda key, state: dict(id=key, nome=launcher.NAMES[key], estado=state)
+        part = lambda key, state, alone: dict(id=key, nome=launcher.NAMES[key], estado=state, sozinha=alone)
         same, new = dict(estado="em_dia"), dict(estado="novidade")
         for plugin, states, automatic, expected in (
                 (same, ("em_dia", "erro", "em_dia"), False, ("O Tasks não sincronizou", "O resto segue: Plugin, Memória e Docs.")),
@@ -260,7 +283,7 @@ class DataTest(Base):
                 (same, ("em_dia", "em_dia", "em_dia"), False, ("Tudo em dia", "Nada para fazer por aqui.")),
                 (dict(estado="sem_consulta"), ("em_dia", "em_dia", "em_dia"), False, ("Tudo em dia", "Só não deu para ver se há versão nova do Plugin.")),
                 (same, ("desligada", "desligada", "so_neste_pc"), False, ("YABook neste PC", "Nada para sincronizar neste PC."))):
-            self.assertEqual(headline(plugin, [part(key, state) for key, state in zip(launcher.NAMES, states)], (), [], automatic, True), expected)
+            self.assertEqual(headline(plugin, [part(key, state, automatic) for key, state in zip(launcher.NAMES, states)], (), [], True), expected)
 
 
 @unittest.skipUnless(os.environ.get("YABOOK_TESTE_JANELA"), "abre janela na tela: roda no CI, com tela virtual")
@@ -377,7 +400,7 @@ class WindowTest(Base):
                             for (key, name), state in zip(launcher.NAMES.items(), ("erro", "aviso", "erro"))]
             window.items += [dict(id="nova", nome="Parte nova", estado=state, texto=long, dica=long) for state in ("em_dia", "espera", "desligada")]
             self.news(window, [("0.2.0", ["Título comprido " * 20])])
-            for size in ((560, 464), (480, 380), (1100, 900)):
+            for size in ((560, 520), (480, 380), (1100, 900)):
                 window.size = width, height = tuple(int(value * scale) for value in size)
                 for note in ("", "Não deu certo porque " + "o motivo é comprido " * 6):
                     window.note = note
@@ -393,6 +416,7 @@ class WindowTest(Base):
 
     def test_resizing_redraws_once_and_keeps_the_place(self):
         window = self.open()
+        window.size = 500, 400
         self.failing(window, "memoria", "tasks", "docs")
         window.move(30)
         self.assertEqual(window.at, 30)
@@ -466,6 +490,15 @@ class WindowTest(Base):
         window.items = []
         window.done.put(("situacao", dict(partes=parts, ultima=None), None))
         self.wait(window, lambda: window.items)
+
+    def test_one_warning_fits_without_scrolling(self):
+        self.write(memory_root=self.folder("memoria"), tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
+        self.state(memoria=([], []), tasks=([], []), docs=(["sem_commit"], []))
+        window = self.open(1)
+        window.size = window.px(560), window.px(520)
+        window.show()
+        self.assertIn("Falta gravar", self.texts(window))
+        self.assertFalse(window.body.find_withtag("barra"))
 
     def test_keyboard_stays_on_the_same_part_when_the_screen_changes(self):
         window, asked = self.open(), []
