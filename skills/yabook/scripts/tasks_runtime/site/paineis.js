@@ -352,7 +352,10 @@
           item("Levar para o meio", mover({ x: Math.round((win.innerWidth - caixa.l) / 2), y: Math.round((win.innerHeight - caixa.a) / 2) })),
           item("Ocupar a altura toda", mover({ x: caixa.x, y: 0, a: win.innerHeight })),
         ] : vizinhos.map((outro) => item(`Trocar de lugar com ${pecas.get(outro).nome}`, () => { [p.doca, P(outro).doca] = [P(outro).doca, p.doca]; aplicar(); }));
-        menu.replaceChildren(rotulo, ...larguras, el("hr"), ...lugares, item("Voltar tudo ao padrão", padrao));
+        const mini = window.Paineis?.mini, ligada = mini?.ligada();  // a faixa mini liga e desliga aqui
+        const faixa = !mini ? [] : [item("Faixa mini no Quadro", () => mini.ligar(!ligada), ligada),
+          ...(ligada ? [item("Encolher para a faixa", () => { fechar(id); window.dispatchEvent(new CustomEvent("mesa:encolheu", { detail: { id } })); })] : [])];
+        menu.replaceChildren(rotulo, ...larguras, el("hr"), ...lugares, ...faixa, item("Voltar tudo ao padrão", padrao));
         menu.hidden = false;
         mais.setAttribute("aria-expanded", "true");
         menu.querySelector("button").focus();
@@ -1197,7 +1200,7 @@
     return mesa;
   }
 
-  window.Paineis = { Mesa, criarTroca, painelAgentes, conteudos, forma, svg, colunasPara, grau, tempo, ligar };
+  window.Paineis = { Mesa, criarTroca, icone, cargo, painelAgentes, conteudos, forma, svg, colunasPara, grau, tempo, ligar };
   if (SNAPSHOT) return;  // a cópia estática não lê agentes
   document.addEventListener("DOMContentLoaded", () => {
     const pedido = new URL(location.href), escolha = pedido.searchParams.get("paineis");
