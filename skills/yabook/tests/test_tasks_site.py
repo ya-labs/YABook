@@ -871,20 +871,10 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
         self.assertEqual(result, [[["span", "Projeto 2468"]], [], [], [],
                                   [["button", "Projeto 2468 · Abrir epico"]], []])
 
-    def test_tests_screen_groups_by_result_and_names_the_winner(self):
-        found = self.evaluate("""
-            const duel = (id, judged, winner, situacao = "terminado") => ({ id, situacao, concluido: id,
-              lados: [{ nome: "Puro", julgadas: judged }, { nome: "Novo", julgadas: judged }],
-              ganho: situacao === "terminado" ? { vencedor: winner, destaque: "x" } : null });
-            const g = groupDuels([duel("1", 8, "Novo"), duel("2", 8, null), duel("3", 1, "Novo"), duel("4", 0, null, "parado"), duel("5", 8, null, "rodando")]);
-            const ids = (list) => list.map((item) => item.id);
-            const named = { ...duel("6", 8, "Novo"), texto: { nome: "Curto", contra: "Claude puro" } };
-            ({ groups: [ids(g.running), ids(g.won), ids(g.tied), ids(g.small), ids(g.rest)],
-               won: duelWinner(named), lost: duelWinner({ ...named, ganho: { vencedor: "Puro" } }) })
-        """, [])
-        self.assertEqual(found["groups"], [["5"], ["1"], ["2"], ["3"], ["4"]])
-        self.assertEqual(found["won"], {"nome": "Curto", "contra": "Claude puro"})
-        self.assertEqual(found["lost"], {"nome": "Claude puro", "contra": "Curto"})
+    def test_the_reading_note_of_decisions_keeps_its_style(self):
+        """A tela usa a classe, e a limpeza do CSS de outra tela já a levou junto."""
+        self.assertIn('"decisoes-lido"', SITE.with_name("app.js").read_text(encoding="utf-8"))
+        self.assertIn("\n.decisoes-lido {", SITE.with_name("app.css").read_text(encoding="utf-8").replace("\r\n", "\n"))
 
     def test_screens_being_reread_are_asked_again_with_a_growing_wait(self):
         waits = self.evaluate("""
@@ -1861,7 +1851,7 @@ vm.runInContext(`const answers = {}; const later = (path) => new Promise((done) 
     def test_a_drawn_screen_never_goes_back_to_loading_and_draws_before_the_board_state(self):
         loads = self.draft_page(r"""
 vm.runInContext(`globalThis.location = {hash: "#testes"}; app.estado = null; let loads = 0; loadingState = () => { loads++; return h("p", {}); };
-  VIEWS.testes.render = () => new Promise(done => setTimeout(() => done(h("div", {})), 200));
+  VIEWS.testes.esperando = null; VIEWS.testes.render = () => new Promise(done => setTimeout(() => done(h("div", {})), 200));
   const box = () => Object.assign(h("div", {}), { dataset: {}, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, remove() {}, querySelector: () => null, querySelectorAll: () => [], childNodes: [], replaceChildren(...all) { this.textContent = all.map(n => n.textContent || "").join(""); } });
   const nodes = {}; document.getElementById = id => (id === "filtros-salvos" || id === "contexto" || id === "filtros-ativos" || id === "alternar-filtros" || id === "limpar-filtros") ? null : (nodes[id] = nodes[id] || box());
   document.querySelector = () => box(); document.documentElement = box(); requestAnimationFrame = () => {};

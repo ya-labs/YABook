@@ -3422,11 +3422,6 @@ async function renderReviews() {
     linkTaskMentions(h("article", { class: "metrica-cartao markdown revisao-documento" }, markdown(review.documento))));
 }
 
-// Aba Testes: os duelos deste computador, ao vivo. Só leitura; quem roda, julga e faz a conta é o programa dos duelos.
-const DUEL_STATES = { rodando: ["Rodando", "blue"], parado: ["Parado", "yellow"], interrompido: ["Parou no meio", "yellow"], pronto: ["Não começou", "gray"],
-  "inválido": ["Não vale", "red"], terminado: ["Terminado", "green"] };
-const dollars = (value) => value == null ? "—" : "US$ " + value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
 // Um pedido por vez, com espera que cresce (2, 4, 8, 16 e 30 s) enquanto o servidor ainda relê.
 const retries = {};
 function retryLater(key, pending, again) {
@@ -3441,95 +3436,6 @@ function retryLater(key, pending, again) {
 function readNote(data, kind) {
   if (!data.atualizando && !data.falhou) return null;
   return h("small", { class: kind, role: "status" }, data.falhou ? `Não foi possível atualizar. Lido ${when(data.lido_em)}` : `Lido ${when(data.lido_em)}; atualizando`);
-}
-
-const duelSize = (duel) => Math.max(0, ...duel.lados.map((side) => side.julgadas || 0));
-const duelName = (duel) => duel.texto?.nome || duel.nome;
-const sentence = (text) => text[0].toUpperCase() + text.slice(1) + ".";
-
-// Quem rodou, quem terminou com vencedor e o resto, que fica recolhido no fim.
-function groupDuels(duels) {
-  const running = duels.filter((duel) => duel.situacao === "rodando");
-  const done = duels.filter((duel) => duel.situacao === "terminado" && duel.ganho && duelSize(duel))
-    .sort((a, b) => String(b.concluido).localeCompare(String(a.concluido)));
-  const won = done.filter((duel) => duel.ganho.vencedor && duelSize(duel) > 1);
-  return { running, won, tied: done.filter((duel) => !duel.ganho.vencedor && duelSize(duel) > 1),
-    small: done.filter((duel) => duelSize(duel) === 1), rest: duels.filter((duel) => !running.includes(duel) && !done.includes(duel)) };
-}
-
-// O primeiro lado é o de comparação. O nome curto do arquivo é do que se testa; se venceu o outro lado, trocam de lugar.
-function duelWinner(duel) {
-  const [base, tried] = duel.lados, other = duel.texto?.contra || base.nome, name = duel.texto?.nome || tried.nome;
-  return duel.ganho.vencedor === tried.nome ? { nome: name, contra: other } : { nome: other, contra: name };
-}
-
-// O que só aparece ao abrir o cartão: placar, gasto, data e os números de cada lado.
-function duelDetails(duel) {
-  const row = (name, value) => h("tr", {}, h("th", { scope: "row" }, name), duel.lados.map((side) => h("td", {}, value(side))));
-  const measured = duel.lados.some((side) => side.custo != null);
-  return [h("p", {}, duel.pergunta),
-    h("div", { class: "teste-tabela" }, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", { scope: "col" }, ""), duel.lados.map((side) => h("th", { scope: "col" }, side.nome)))),
-      h("tbody", {}, row("Entregas aprovadas", (side) => `${side.aprovadas} de ${side.julgadas}`),
-        measured ? row("Custo médio por entrega", (side) => dollars(side.custo)) : null,
-        measured ? row("Tempo médio do modelo", (side) => side.tempo == null ? "—" : `${Math.round(side.tempo)} s`) : null))),
-    [duel.resultado, ...duel.porque, duel.aviso].filter(Boolean).map((text) => h("p", {}, sentence(text.replace(/\.$/, "")))),
-    h("small", {}, [dollars(duel.gasto) + " gastos", duel.concluido ? `terminou em ${when(duel.concluido)}` : null,
-      duel.falta_gastar != null && duel.prontos < duel.pares ? `faltam cerca de ${dollars(duel.falta_gastar)}` : null,
-      `nome no programa: ${duel.id}`].filter(Boolean).join(" · "))];
-}
-
-// O cartão abre no lugar: a face resume.
-function duelCard(duel, kind) {
-  const opened = app.duelosAbertos = app.duelosAbertos || new Set();
-  const [label] = DUEL_STATES[duel.situacao], phrase = duel.texto?.frase;
-  const face = kind === "rodando" ? [h("span", { class: "teste-pulso" }, h("i", { "aria-hidden": "true" }), "Rodando"),
-      h("strong", {}, duelName(duel)), h("span", {}, phrase || duel.pergunta),
-      h("span", { class: "duelo-blocos", role: "img", "aria-label": `${duel.prontos} de ${duel.pares} pares` },
-        Array.from({ length: duel.pares }, (_, n) => h("i", { "data-bloco": n < duel.prontos ? "pronto" : n === duel.prontos ? "agora" : null }))),
-      h("span", {}, h("b", {}, `${duel.prontos} de ${duel.pares} pares`), duel.prontos < duel.pares ? `, fazendo o ${duel.prontos + 1}º` : ""),
-      duel.criado ? h("small", {}, "começou " + when(duel.criado)) : null]
-    : kind === "ganhou" ? [h("small", { class: "teste-selo" }, "Ganhou"), h("strong", {}, duelWinner(duel).nome),
-      h("span", { class: "duelo-ganho" }, duel.ganho.destaque), duel.ganho.tambem ? h("span", {}, duel.ganho.tambem) : null,
-      h("small", {}, "contra " + duelWinner(duel).contra)]
-    : [h("small", { class: "teste-selo" }, kind === "resto" ? label : duel.ganho?.vencedor ? "Ganhou: " + duelWinner(duel).nome : duel.ganho.destaque),
-      h("strong", {}, duelName(duel)), phrase ? h("span", {}, phrase) : null,
-      h("small", {}, kind === "resto" ? [`${duel.prontos} de ${duel.pares} pares`, duel.motivo ? sentence(duel.motivo) : null].filter(Boolean).join(" · ")
-        : duel.lados.map((side) => `${side.nome} ${side.aprovadas} de ${side.julgadas}`).join(" · "))];
-  return h("li", { class: "teste" }, h("details", { open: opened.has(duel.id),
-      ontoggle: (event) => { if (event.target.open) opened.add(duel.id); else opened.delete(duel.id); } },
-    h("summary", {}, face), h("div", { class: "teste-mais" }, duelDetails(duel))));
-}
-
-async function renderTests() {
-  if (SNAPSHOT) return emptyState("Testes indisponíveis", "Os testes aparecem só no painel local do Tasks.");
-  let data;
-  try {
-    data = await chatRequest("/api/testes");
-  } catch (error) {
-    return emptyState("Testes indisponíveis", error.message);
-  }
-  // o placar é calculado por trás; a tela busca de novo até ele chegar
-  retryLater("testes", data.calculando || data.atualizando || data.falhou, () => { if (location.hash === "#testes") render(); });
-  const next = data.a_seguir || [];
-  if (!data.duelos.length && !data.ilegiveis?.length && !next.length) return emptyState("Nenhum teste neste computador", "Quando um teste for preparado, ele aparece aqui.");
-  const { running, won, tied, small, rest } = groupDuels(data.duelos);
-  const grid = (duels, kind) => h("ul", { class: "testes-grade", "data-grade": kind }, duels.map((duel) => duelCard(duel, kind)));
-  const section = (title, content) => h("section", { "aria-label": title }, h("h2", {}, title), content);
-  const folded = [["Sem diferença clara", tied, "empate"], ["Provas pequenas", small, "empate"], ["Parados e sem resultado", rest, "resto"]]
-    .filter(([, list]) => list.length);
-  return h("div", { class: "testes" },
-    readNote(data, "testes-lido"),
-    h("p", { class: "testes-alvo" }, "Todos comparam um jeito de trabalhar contra o Claude puro, nas mesmas tarefas, com um juiz conferindo. Quando não, o cartão diz."),
-    data.ilegiveis?.length ? h("p", { class: "aviso", role: "status" }, "Não foi possível ler: " + data.ilegiveis.join(", ")) : null,
-    running.length ? section("Rodando", grid(running, "rodando")) : null,
-    next.length ? section("A seguir, na ordem", h("ol", { class: "testes-grade", "data-grade": "a-seguir" }, next.map((item, at) =>
-      h("li", { class: "teste" + (at ? "" : " proximo") }, h("div", { class: "teste-face" },
-        h("small", { class: "teste-selo" }, at ? `${at + 1}º` : "Próximo · 1º"), h("strong", {}, item.nome), h("span", {}, item.frase)))))) : null,
-    won.length ? section("Terminados · quem ganhou e por quanto", grid(won, "ganhou")) : null,
-    folded.length ? h("details", { class: "recolhivel testes-resto" },
-      h("summary", {}, folded.map(([title, list]) => `${title} (${list.length})`).join(" · ")),
-      folded.map(([title, list, kind]) => section(title, grid(list, kind)))) : null);
 }
 
 // Caixa de decisões: o que espera pela pessoa em todos os chats, nos cards e na fila. "Já resolvi" vale neste navegador.
@@ -5899,10 +5805,11 @@ const VIEWS = {
   },
   testes: {
     titulo: "Testes",
-    descricao: "Duelos entre jeitos de trabalhar: quem entrega certo gastando menos.",
+    descricao: "O que está sendo testado, o que o último teste concluiu, quem testa e o que vem depois.",
     icone: "alvo",
     semEstado: true,
-    render: () => renderTests(),
+    esperando: () => Testes.lendo(),
+    render: () => (SNAPSHOT ? emptyState("Testes indisponíveis", "Os testes aparecem só no painel local do Tasks.") : Testes.render()),
   },
   metricas: {
     titulo: "Análises",
@@ -7980,7 +7887,7 @@ function renderToolbar() {
     h("span", { class: "selo cor-orange" }, count ? `${count} ${count === 1 ? "alteração" : "alterações"} no rascunho` : "Modo Editar"),
     draftExitButton({ id: "descartar" }, count),
     h("button", { id: "salvar", class: "botao primario", type: "button", disabled: !count || !!app.salvando, onclick: saveDraft }, icon("salvar"), app.salvando ? "Salvando…" : "Salvar"),
-  ] : ["anotacoes", "agentes", "documentos", "mapa"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
+  ] : ["anotacoes", "agentes", "documentos", "mapa", "testes"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
   bar.replaceChildren(...items.filter(Boolean));
 }
 

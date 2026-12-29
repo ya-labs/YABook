@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import duels
+from tasks_runtime import duels, fronts, routines, server
+from tasks_runtime.store import TaskStore, scaffold
 
 # Devolve o placar guardado e conta as chamadas fora da pasta dos duelos.
 PROGRAM = '''import json, os, pathlib, sys
@@ -91,7 +92,7 @@ class DuelsTest(unittest.TestCase):
             grown = duels.signature(self.cfg)
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-        self.assertEqual((item["id"], item["situacao"], item["prontos"], item["pares"], item["atual"]), ("um", "rodando", 1, 3, dict(tarefa="p/2", rodada=1)))
+        self.assertEqual((item["id"], item["situacao"], item["prontos"], item["pares"], item["atual"]), ("um", "rodando", 1, 3, dict(tarefa="p/2", rodada=1, nome=None)))
         self.assertEqual((item["gasto"], item["falta_gastar"], item["resultado"]), (1.5, 1.5, None))
         self.assertEqual([(side["nome"], side["aprovadas"], side["julgadas"]) for side in item["lados"]], [("Atual", 1, 1), ("Novo", 0, 1)])
         self.assertNotEqual(before, started)
@@ -129,7 +130,7 @@ class DuelsTest(unittest.TestCase):
         duels._scores.clear()  # outra abertura do Tasks: vale o que está no disco
         second = duels.overview(cfg, wait=False)
         self.assertEqual((second["calculando"], second["duelos"][0]["ganho"]),
-                         (0, dict(vencedor="Atual", contra="Novo", destaque="12% mais barato", tambem=None)))
+                         (0, dict(vencedor="Atual", contra="Novo", destaque="12% mais barato", tambem=None, mas=None, medida="custo")))
         self.assertEqual((self.root.parent / "chamadas").read_text(), "x")
 
     def test_no_clear_difference_is_never_a_victory(self):
@@ -144,7 +145,7 @@ class DuelsTest(unittest.TestCase):
         self.assertEqual(self.only()["ganho"]["destaque"], "Empate")
         self.write("placar.json", score("venceu", -0.34, []))
         duels._scores.clear()
-        self.assertEqual(self.only()["ganho"], dict(vencedor="Novo", contra="Atual", destaque="34% mais barato", tambem=None))
+        self.assertEqual(self.only()["ganho"], dict(vencedor="Novo", contra="Atual", destaque="34% mais barato", tambem=None, mas=None, medida="custo"))
 
     def test_winning_by_approving_more_never_shows_the_extra_cost_as_the_gain(self):
         def card(verdict, cost, approved):
@@ -152,8 +153,59 @@ class DuelsTest(unittest.TestCase):
             return duels._gain(dict(veredito=verdict, base="A", des="B", lados=sides, medidas=dict(equivalente_usd=dict(dif=cost))),
                                dict(A="Puro", B="Novo"))
         gain = card("perdeu", -0.2, (8, 3))  # o Puro venceu o Novo custando 25% mais
-        self.assertEqual((gain["vencedor"], gain["destaque"], gain["tambem"]), ("Puro", "Aprovou mais (8 de 8 contra 3 de 8)", "e 25% mais caro"))
+        self.assertEqual((gain["vencedor"], gain["destaque"], gain["mas"]), ("Puro", "Aprovou mais (8 de 8 contra 3 de 8)", "saiu 25% mais caro"))
         self.assertEqual(card("perdeu", -1, (8, 3))["destaque"], "Aprovou mais (8 de 8 contra 3 de 8)")  # o outro lado custou zero
+
+    def test_the_gain_says_which_measure_gave_the_headline(self):
+        def gain(verdict, cost, time, approved=(8, 8)):
+            sides = dict(A=dict(aprovadas=approved[0], julgadas=8), B=dict(aprovadas=approved[1], julgadas=8))
+            measures = dict(equivalente_usd=dict(dif=cost), api_seg=dict(dif=time))
+            found = duels._gain(dict(veredito=verdict, base="A", des="B", lados=sides, medidas=measures), dict(A="Puro", B="Novo"))
+            return found["destaque"], found["medida"], found["tambem"], found["mas"]
+        self.assertEqual(gain("venceu", -0.3, -0.12), ("30% mais barato", "custo", "12% mais rápido", None))
+        self.assertEqual(gain("venceu", 0, -0.4), ("40% mais rápido", "tempo", None, None))
+        self.assertEqual(gain("venceu", 0.1, -0.4), ("40% mais rápido", "tempo", None, "saiu 10% mais caro"))  # o ganho vem antes do que custou a mais
+        self.assertEqual(gain("venceu", 0.2, 0, (3, 8))[1:], ("aprovadas", None, "saiu 20% mais caro"))
+        self.assertEqual(gain("venceu", 0.2, 0.1, (3, 8))[1:], ("aprovadas", None, "saiu 20% mais caro e 10% mais lento"))
+        self.assertEqual(gain("venceu", 0.2, -0.1, (3, 8))[1:], ("aprovadas", "10% mais rápido", "saiu 20% mais caro"))
+        self.assertEqual(gain("venceu", 0, 0.1, (3, 8))[1:], ("aprovadas", None, "foi 10% mais lento"))
+        self.assertEqual(gain("venceu", -0.3, 0.1), ("30% mais barato", "custo", None, "foi 10% mais lento"))
+        self.assertEqual(gain("inconclusivo", -0.04, 0)[1], "custo")
+        self.assertEqual(gain("inconclusivo", None, 0)[1], "aprovadas")
+
+    def test_a_win_without_a_number_never_says_it_approved_more(self):
+        def gain(verdict, cost, time):
+            sides = dict(A=dict(aprovadas=8, julgadas=8), B=dict(aprovadas=8, julgadas=8))
+            measures = dict(equivalente_usd=dict(dif=cost), api_seg=dict(dif=time))
+            found = duels._gain(dict(veredito=verdict, base="A", des="B", lados=sides, medidas=measures), dict(A="Puro", B="Novo"))
+            return found["vencedor"], found["destaque"], found["medida"], found["tambem"], found["mas"]
+        self.assertEqual(gain("venceu", 0, 0), ("Novo", "Diferença abaixo de 1%", "custo", None, None))
+        self.assertEqual(gain("perdeu", 0.004, None), ("Puro", "Diferença abaixo de 1%", "custo", None, None))
+        self.assertEqual(gain("venceu", None, -0.001), ("Novo", "Diferença abaixo de 1%", "tempo", None, None))
+        self.assertEqual(gain("perdeu", -1, None), ("Puro", "Sem medida do ganho", None, None, None))
+
+    def test_the_effect_is_only_read_and_only_when_it_is_text(self):
+        for value, expected in ((None, None), ("", None), ("  ", None), (7, None), (["x"], None), ("Nada muda.", "Nada muda."), ("x" * 300, "x" * 300)):
+            self.duel("um", **({} if value is None else dict(efeito=value)))
+            self.assertEqual(self.only()["efeito"], expected)
+
+    def test_the_task_being_done_has_the_title_of_its_request(self):
+        self.write("projetos/p/projeto.json", dict(tarefas={"1": dict(issue="1.md"), "2": dict(issue="sem.md"), "3": {}}))
+        (self.root / "projetos/p/1.md").write_text("# Achar a regra de commit (#12)\n\nTexto.", encoding="utf-8")
+        self.assertEqual([duels._task_name(self.root, ref) for ref in ("p/1", "p/2", "p/3", "outro/1", "solta")],
+                         ["Achar a regra de commit", None, None, None, None])
+
+    def test_who_tests_brings_the_observer_only_when_its_routine_exists(self):
+        scaffold(self.root / "dados")
+        store = TaskStore(self.root / "dados")
+        self.assertEqual(server.testers(store, {}), [dict(chave="metricas", cor=None)])
+        fronts.define(store, "Métricas", color="marrom")
+        routines.define(store, "casa", "Observador da semana", "qua 20:00", "agente")
+        metrics, observer = server.testers(store, {})
+        self.assertEqual((metrics["cor"], observer["rotina"], observer["pausado"], observer["ultima"]), ("marrom", "Observador da semana", False, None))
+        self.assertRegex(observer["proxima"], r"^\d{4}-\d\d-\d\d 20:00")
+        routines.define(store, "casa", "Observador da semana", situation="desligada")
+        self.assertTrue(server.testers(store, {})[1]["pausado"])
 
     def test_missing_folder_and_unreadable_duel_do_not_break_the_screen(self):
         self.assertEqual(duels.overview(dict(duelos=str(self.root / "nada"))), dict(disponivel=False, duelos=[]))
@@ -161,6 +213,11 @@ class DuelsTest(unittest.TestCase):
         self.write("duelos/outro/duelo.json", dict(jeitos=["A", "B"], grupos=[dict(x=1)]))
         found = duels.overview(self.cfg)
         self.assertEqual(([item["id"] for item in found["duelos"]], found["ilegiveis"]), (["um"], ["outro"]))
+        for broken in ('{"titulo": "Cortado no me', "", "[]"):
+            (self.root / "duelos/outro/duelo.json").write_text(broken, encoding="utf-8")
+            for wait in (True, False):
+                found = duels.overview(dict(self.cfg, placar_duelos=str(self.root.parent / "guardado.json")), wait=wait)
+                self.assertEqual(([item["id"] for item in found["duelos"]], found["ilegiveis"]), (["um"], ["outro"]), broken)
         self.write("duelos/um/duelo.json", dict(jeitos=["A", "B"], titulo="Nome próprio", pergunta="Vale a pena?"))
         self.assertEqual((found := duels.overview(self.cfg)["duelos"][0])["nome"] + found["pergunta"], "Nome próprioVale a pena?")
 
