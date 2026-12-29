@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import CHATS, Exemplo, dia
+from tasks_runtime import routines
 from navegador import Navegador, encontrar
 
 ABERTO = "!document.getElementById('painel').hidden && !document.querySelector('#painel.fechando')"
@@ -421,24 +422,53 @@ class TelasTest(unittest.TestCase):
         self.web.esperar("['/api/semana?', '/api/ficha?semana=1', '/api/rotinas?'].every((t) =>"
                          " [...screens].some(([p, e]) => p.includes(t) && e.data !== undefined))", "as abas lidas por trás")
 
-    def test_aba_lida_antes_de_o_estado_mudar_nao_abre_com_dado_velho(self):
-        self.ir("Semana")
-        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
-        self.esperar_leitura_por_tras()
-        self.atrasar("/api/rotinas", 2)
-        self.web.js("generation += 1")  # o que um estado novo faz
-        self.web.clicar(".semana-abas button", "Rotinas")
-        self.web.esperar(self.CARREGANDO, "o Carregando no lugar do dado velho", 1)
-        self.web.ver("Testar a vitrine azul?")
+    ROTINAS = ".semana-abas button", "Rotinas"
+    NOVA = "Pintar o balcão?"
 
-    def test_estado_novo_faz_reler_por_tras_dentro_do_limite_guardado(self):
+    def decidir_por_fora(self):
+        routines.register(self.base.base, "casa", "Ideias do dia", "Mais uma ideia", decision=self.NOVA)
+
+    def test_decisao_gravada_por_fora_aparece_sozinha_na_aba_ja_lida(self):
+        self.ir("Semana")
+        self.web.clicar(*self.ROTINAS)
+        self.web.ver("Testar a vitrine azul?")
+        self.web.clicar(".semana-abas button", "Limites")
+        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
+        self.esperar_leitura_por_tras()
+        self.atrasar("/api/rotinas", 1.5)
+        antes = self.web.js("app.estado.revisao")
+        self.decidir_por_fora()
+        self.web.esperar("app.estado.revisao !== %r" % antes, "o estado novo chegar")
+        time.sleep(0.3)  # a leitura da aba está no ar
+        self.web.clicar(*self.ROTINAS)
+        self.web.ver(self.NOVA)
+
+    def test_dois_cliques_na_aba_enquanto_carrega_mostram_o_dado_novo(self):
+        self.atrasar("/api/rotinas", 1.5)
+        self.ir("Semana")
+        self.web.clicar(*self.ROTINAS)
+        self.web.esperar(self.CARREGANDO, "o Carregando")
+        self.decidir_por_fora()
+        self.web.clicar(*self.ROTINAS)
+        self.web.ver(self.NOVA)
+
+    def test_releitura_que_falha_avisa_e_se_recupera(self):
+        self.ir("Semana")
+        self.web.clicar(*self.ROTINAS)
+        self.web.ver("Testar a vitrine azul?")
+        self.web.js("""(() => { const original = window.fetch; window.__falhar = true;
+            window.fetch = (url, opcoes) => String(url).includes('/api/rotinas') && window.__falhar
+              ? Promise.reject(new TypeError('sem rede')) : original(url, opcoes); })()""")
+        self.decidir_por_fora()
+        self.web.esperar("!!document.getElementById('leitura-falhou')", "o aviso da releitura")
+        self.web.js("window.__falhar = false")
+        self.web.ver(self.NOVA)
+        self.web.esperar("!document.getElementById('leitura-falhou')", "o aviso sair")
+
+    def test_a_leitura_por_tras_respeita_o_limite_guardado(self):
         self.ir("Semana")
         self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
         self.esperar_leitura_por_tras()
-        self.atrasar("nada", 0)
-        self.web.js("generation += 1; render()")
-        self.web.esperar("['/api/semana?', '/api/rotinas?'].every((t) => window.__pedidos.some((p) => p.includes(t)))", "a releitura por trás")
-        time.sleep(1)
         self.web.js("screens.delete([...screens.keys()].find((k) => k.includes('rotinas'))); for (let i = 0; screens.size < 40; i++) screens.set('/api/historico?' + i, {}); render()")
         self.web.esperar("[...screens.keys()].some((k) => k.includes('rotinas'))", "as Rotinas lidas de novo")
         time.sleep(0.5)

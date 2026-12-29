@@ -98,10 +98,8 @@ async function readAhead(view, paths) {
   try {
     for (const path of paths) {
       if (document.hidden || currentView() !== view) return;
-      const entry = keptEntry(path), unseen = entry.data === undefined;
-      // O lido antes de o estado mudar ficou velho: lê de novo por trás.
-      if (unseen || entry.mark !== generation) await readScreen(path, entry);
-      if (unseen) entry.ahead = true;  // ainda não apareceu na tela
+      const entry = keptEntry(path);
+      if (entry.data === undefined) await readScreen(path, entry);
     }
   } catch (error) { /* o clique na aba mostra o erro */ } finally { ahead = null; }
 }
@@ -149,11 +147,6 @@ async function api(path) {
     const entry = keptEntry(path);
     screenReads.add(path);
     if (entry.data === undefined) return (await readScreen(path, entry)).data;
-    if (entry.ahead) {
-      entry.ahead = false;
-      // Lido só por trás e o estado já mudou: a primeira vez na tela não mostra o velho. Se falhar, vale o guardado.
-      if (entry.mark !== generation) try { return (await readScreen(path, entry)).data; } catch (error) { /* avisa abaixo */ }
-    }
     if (!reading(entry) && (entry.error || entry.mark !== generation || Date.now() - entry.at > KEPT_AGE)) rereadScreen(path, entry);
     return entry.data;
   }
