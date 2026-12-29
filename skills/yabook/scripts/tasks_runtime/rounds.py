@@ -137,7 +137,7 @@ def _text(content, kinds):
         return content
     if isinstance(content, list):
         return "\n".join(part.get("text", "") for part in content
-                         if isinstance(part, dict) and part.get("type") in kinds and part.get("text"))
+                         if isinstance(part, dict) and part.get("type") in kinds and isinstance(part.get("text"), str) and part["text"])
     return ""
 
 
@@ -391,7 +391,11 @@ RUNNING_SILENCE = 600  # segundos sem escrever em que um histórico sem fim de t
 RUNNING_TAIL = 512 * 1024
 
 
-LEFT_BEHIND = re.compile(r"\A\s*<task-notification>(?:(?!</?summary>).)*<summary>[^<]*didn't finish before the previous session ended</summary>", re.S)
+# Um aviso por tarefa que ficou, ou um só para várias, com os ids ou os nomes delas depois da frase. O nome pode citar a frase.
+LEFT_BEHIND = re.compile(
+    r"\A\s*<task-notification>(?:(?!<status>).)*<status>stopped</status>\s*<summary>"
+    r"(?:Background (?:shell command|agent \".*?\") didn't finish before the previous session ended</summary>"
+    r"|\d+ background (?:shell command tasks|agents) didn't finish before the previous session ended[.:])", re.S)
 NO_REPLY = "No response requested."
 
 
@@ -444,7 +448,7 @@ def _turn_of(path):
             if step or item["type"] != "assistant" or not isinstance(block, dict):
                 continue
             # Só o que o agente escreveu: a descrição do comando sai em qualquer língua e não diz o que ele faz.
-            step = (block.get("text") or "").strip() if block.get("type") == "text" else ""
+            step = _text([block], ("text",)).strip()
         if item["type"] == "user" and not any(isinstance(block, dict) and block.get("type") == "tool_result" for block in blocks):
             since = item.get("timestamp") or since
     return last == "aberto", since, step, before

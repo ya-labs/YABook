@@ -272,6 +272,11 @@ class AgentsScreenTest(unittest.TestCase):
         return self.row("user", "<task-notification>\n<task-id>b1</task-id>\n<status>%s</status>\n<summary>%s</summary>\n</task-notification>" % (status, summary),
                         minutes, origin=dict(kind="task-notification"), promptSource="system")
 
+    def many(self):
+        """Com mais de um que ficou, o Claude grava um aviso só, e o texto continua depois da frase."""
+        return (self.notice("3 background shell command tasks didn't finish before the previous session ended. Task ids: a1, b2, c3."),
+                self.notice('2 background agents didn\'t finish before the previous session ended: "Revisar" (a1), "Ler <guia>" (b2).'))
+
     def row(self, role, text, minutes=0, stop=None, **extra):
         message = dict(role=role, content=text if role == "user" else [dict(type="text", text=text)], **(dict(stop_reason=stop) if stop else {}))
         return dict(extra, type=role, timestamp=(NOW - datetime.timedelta(minutes=minutes)).isoformat(), message=message)
@@ -292,7 +297,8 @@ class AgentsScreenTest(unittest.TestCase):
         caveat = self.row("user", "<local-command-caveat>x</local-command-caveat>", isMeta=True)
         automatic = self.row("assistant", "No response requested.", stop="stop_sequence", isApiErrorMessage=False)
         automatic["message"]["model"] = "<synthetic>"
-        for name, rows in dict(comando=[self.notice()], ajudante=[agent], varios=[self.notice(), agent, self.notice()], local=[caveat, *local],
+        for name, rows in dict(comando=[self.notice()], ajudante=[agent], ajudante_com_sinal=[self.notice("Background agent \"Ler <b> & \"guia\"\" didn't finish before the previous session ended")],
+                               comandos=self.many()[:1], ajudantes=self.many()[1:], varios=[self.notice(), agent, self.notice()], local=[caveat, *local],
                                automatica=[automatic], automatica_e_aviso=[automatic, self.notice()]).items():
             with self.subTest(name):
                 self.assertIsNone(self.reopened(*self.ended(), *rows))
@@ -312,7 +318,10 @@ class AgentsScreenTest(unittest.TestCase):
         self.assertEqual(self.reopened(*self.ended(), self.notice(minutes=180), asked)["desde"], asked["timestamp"])
 
     def test_a_common_notice_still_opens_a_turn(self):
-        for notice in (self.notice("Background command completed", "completed"), self.notice("Background command was stopped"),
+        phrase = "didn't finish before the previous session ended"
+        for notice in (self.notice('Background command "Achar %s" completed (exit code 0)' % phrase, "completed"), self.notice('Background agent "Achar" %s" was stopped' % phrase),
+                       self.notice('Background command "2 background agents %s: a" was stopped' % phrase), self.notice(status="completed"),
+                       self.notice("Background command completed", "completed"), self.notice("Background command was stopped"),
                        dict(self.notice(), origin=dict(kind="human"))):  # a pessoa pode colar o mesmo texto
             self.assertTrue(self.reopened(*self.ended(), notice)["proprio"])
 
@@ -321,6 +330,7 @@ class AgentsScreenTest(unittest.TestCase):
         answer = self.row("assistant", "Vou refazer o comando.", stop="tool_use")
         peer = self.row("user", "Siga com o guia", origin=dict(kind="peer"), isMeta=True)  # é assim que o Claude grava
         for name, rows, waits in (("nada depois", [], True), ("aviso de sessão anterior", [self.notice()], True), ("vários avisos", [self.notice(), self.notice()], True),
+                                  ("comandos num aviso só", self.many()[:1], True), ("ajudantes num aviso só", self.many()[1:], True),
                                   ("aviso e resposta do agente", [self.notice(), answer], False),
                                   ("comando que terminou", [self.notice("Background command completed", "completed")], False),
                                   ("recado de outro chat, ainda sem resposta", [peer], True), ("recado de outro chat e resposta", [peer, answer], False),
@@ -330,6 +340,16 @@ class AgentsScreenTest(unittest.TestCase):
                 decisions._found.clear()
                 left = decisions._chat(self.home / ".claude/projects/p" / (CHAT % 2 + ".jsonl")) or {}
                 self.assertEqual(left.get("espera") == "interrompido", waits)
+
+    def test_a_text_block_that_is_not_text_does_not_break_the_reading(self):
+        for strange in (5, dict(a=1), ["x"], True):
+            for role, extra in (("user", dict(origin=dict(kind="task-notification"))), ("user", {}), ("assistant", {})):
+                odd = self.row(role, "", **extra)
+                odd["message"].update(content=[dict(type="text", text=strange)], **(dict(stop_reason="end_turn") if role == "assistant" else {}))
+                with self.subTest(strange=strange, role=role, extra=extra):
+                    self.reopened(*self.ended(), odd)
+                    decisions._found.clear()
+                    self.assertIsNone(decisions._chat(self.home / ".claude/projects/p" / (CHAT % 2 + ".jsonl")))
 
     def test_the_notice_keeps_the_question_and_the_conversation_closed(self):
         path = self.home / ".claude/projects/p" / (CHAT % 2 + ".jsonl")

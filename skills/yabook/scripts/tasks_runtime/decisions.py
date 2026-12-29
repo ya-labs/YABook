@@ -191,7 +191,7 @@ def _chat(path):
                 asking = question.get("id")
                 found = dict(texto=_clip(_clean(conversations._question(question))), recomendacao="", ts=item.get("timestamp"))
             elif message.get("stop_reason") in ("end_turn", "stop_sequence"):
-                text = "\n\n".join(block["text"].strip() for block in blocks if block.get("type") == "text" and block.get("text"))
+                text = "\n\n".join(block["text"].strip() for block in blocks if block.get("type") == "text" and block.get("text") and isinstance(block["text"], str))
                 left = decision(text)
                 if text:  # o raciocínio da mesma resposta vem em outra linha, sem texto
                     found = dict(left, ts=item.get("timestamp"), de=turn) if left else None if FIELD.search(text) else found
