@@ -301,7 +301,7 @@ def _round_step(value, step):
 
 
 
-def day_sheet(store, day, complement=None):
+def day_sheet(store, day, complement=None, listed=None):
     cfg = store.config()
     ficha = cfg.get("ficha", {})
     machine = ficha.get("maquina")
@@ -309,7 +309,7 @@ def day_sheet(store, day, complement=None):
     per_day, step = float(ficha.get("horas_dia", 8)), float(ficha.get("arredondamento", 1))
     windows, manual, notes, intervals = window_records(store.root, day, machine)
     captured, informed, hours, timed = activity_totals(windows, manual, intervals)
-    tasks = {t["data"]["id"]: t for t in store.list()}
+    tasks = {t["data"]["id"]: t for t in (store.list() if listed is None else listed)}
     index = {k: t["data"] for k, t in tasks.items()}
     for entry in windows + intervals:
         entry["titulo"] = index.get(entry["tarefa"], {}).get("titulo", entry["tarefa"])
@@ -392,7 +392,8 @@ def day_sheet(store, day, complement=None):
 def week_sheet(store, day, complement=None):
     date = datetime.date.fromisoformat(day)
     monday = date - datetime.timedelta(days=date.weekday())
-    days = [day_sheet(store, (monday + datetime.timedelta(days=i)).isoformat(), complement) for i in range(7)]
+    listed = store.list()  # uma leitura para os sete dias
+    days = [day_sheet(store, (monday + datetime.timedelta(days=i)).isoformat(), complement, listed) for i in range(7)]
     days = [d for d in days if d["linhas"] or d["extras"]]
     summary = {}
     for sheet in days:
