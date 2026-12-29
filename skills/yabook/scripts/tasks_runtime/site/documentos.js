@@ -239,7 +239,7 @@
   // Estado e histórico -----------------------------------------------------------
   // Cada passo é uma entrada do histórico, com o estado inteiro: o Voltar do navegador e o da tela fazem a mesma coisa.
   // `trilha` guarda os documentos do caminho ({c: caminho, p: posição em que abriu}); `origem`, a tela de onde a pessoa veio.
-  let E = null, dentro = false, tela = null, marcada = null, aoVoltar = null, relogioRolagem = 0, porChegar = false, desenhado = "", pedida = "";
+  let E = null, dentro = false, tela = null, marcada = null, aoVoltar = null, relogioRolagem = 0, porChegar = false, desenhado = "", pedida = "", apertado = false, adiado = null;
   const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const inicio = () => ({ id: novoId(), pos: 0, aba: "frentes", frente: null, item: null, assunto: null, mais: null, filtro: "", busca: "", origem: null, trilha: [], parte: "", y: 0, foco: null });
   const buscando = () => palavrasDe(E.busca).length > 1;
@@ -487,6 +487,7 @@
 
   // `foco`: a chave de quem recebe o foco; sem ela, quem tinha continua com ele.
   function desenhar(foco) {
+    if (apertado) { adiado = { foco: foco || adiado?.foco }; return; }  // trocar o botão entre apertar e soltar perderia o clique
     if (D.comQuadro !== !!app.estado) { D.comQuadro = !!app.estado; for (const pagina of D.paginas.values()) pagina.corpo = pagina.partes = null; }
     const lendo = E.trilha.length > 0 && !semLista(), { y, foco: _, ...visivel } = E;
     const pagina = lendo ? D.paginas.get(E.trilha.at(-1).c) : D.paginas.get(E.item), chave = JSON.stringify([visivel, D.versao, !!app.estado, !!D.erro, new Date().toDateString(), pref("documentos.uso", ""), pagina && [pagina.lida, pagina.falha], !lendo && buscando() && D.achados]);
@@ -649,6 +650,9 @@
     tela = h("div", { class: "doc-tela" }, h("div", { class: "doc-alto" }, h("nav", { class: "doc-abas", "aria-label": "Jeitos de achar" })), h("div", { id: "doc-principal" }), h("aside", { id: "doc-lado", "aria-label": "O que mudou e o que falta decidir" }), h("p", { class: "doc-velha", role: "status", hidden: true }));
     tela.limpa = limpa;
     tela.addEventListener("click", clicou);
+    tela.addEventListener("pointerdown", (ev) => { apertado = ev.button === 0; });
+    const soltou = () => { apertado = false; if (adiado) setTimeout(() => { const { foco } = adiado || {}; if (adiado && dentro && !apertado) { adiado = null; desenhar(foco); } }); };
+    for (const nome of ["pointerup", "pointercancel", "blur"]) window.addEventListener(nome, soltou);
     rolo().addEventListener("scroll", () => { if (!dentro) return; espiar(); clearTimeout(relogioRolagem); relogioRolagem = setTimeout(guardar, 150); }, { passive: true });
     new ResizeObserver(() => { if (!dentro) return; if ($(".doc-painel")) porPainel(); espiar(); }).observe(tela);
   }
@@ -671,7 +675,8 @@
   // Chamada pelo `app.js` antes de desenhar outra tela.
   function sair() {
     if (!dentro) return;
-    dentro = false;
+    dentro = apertado = false;
+    adiado = null;
     clearTimeout(relogioRolagem);
     tela.limpa.remove();
     const filtro = document.querySelector(".filtro");

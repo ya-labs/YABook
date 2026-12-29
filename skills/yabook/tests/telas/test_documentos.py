@@ -364,6 +364,35 @@ class DocumentosTest(unittest.TestCase):
         self.web.clicar(".doc-voltar", "Mapa")
         self.web.esperar("document.documentElement.dataset.visao === 'mapa'", "a volta ao Mapa")
 
+    def test_texto_que_chega_com_o_botao_apertado_nao_perde_o_clique(self):
+        self.ligar()
+        self.web.abrir(self.base.url + "#mapa")
+        self.web.esperar("document.documentElement.dataset.visao === 'mapa'", "o Mapa")
+        self.web.js("""window.pedido = window.fetch, window.fetch = (url, ...resto) => String(url).startsWith('/api/docs/pagina') ? new Promise((ok) => { window.responder = () => pedido(url, ...resto).then((r) => { ok(r); setTimeout(() => { window.chegou = true; }, 300); }); }) : pedido(url, ...resto), 0""")
+        self.web.js("location.hash = 'documentos/pagina/%s'" % PLANO.replace("/", "%2F"))
+        self.titulo("Plano da vitrine")
+        self.web.esperar("!!window.responder && !!app.estado", "o pedido do texto")
+        onde = self.web.js("(() => { const r = document.querySelector('.doc-voltar').getBoundingClientRect(); return { x: r.x + 20, y: r.y + 15 }; })()")
+        rato = lambda tipo: self.web.chamar("Input.dispatchMouseEvent", type=tipo, button="left", clickCount=1, **onde)
+        rato("mousePressed")
+        self.web.js("responder(), 0")
+        self.web.esperar("window.chegou", "a resposta")
+        rato("mouseReleased")
+        self.web.esperar("document.documentElement.dataset.visao === 'mapa'", "a volta ao Mapa")
+
+    def test_soltar_fora_do_botao_mostra_o_texto_que_chegou(self):
+        self.ligar()
+        self.web.abrir(self.base.url + "#mapa")
+        self.web.js("""window.pedido = window.fetch, window.fetch = (url, ...resto) => String(url).startsWith('/api/docs/pagina') ? new Promise((ok) => { window.responder = () => ok(pedido(url, ...resto)); }) : pedido(url, ...resto), 0""")
+        self.web.js("location.hash = 'documentos/pagina/%s'" % PLANO.replace("/", "%2F"))
+        self.titulo("Plano da vitrine")
+        self.web.esperar("!!window.responder", "o pedido do texto")
+        onde = self.web.js("(() => { const r = document.querySelector('#doc-titulo').getBoundingClientRect(); return { x: r.x + 20, y: r.y + 15 }; })()")
+        self.web.chamar("Input.dispatchMouseEvent", type="mousePressed", button="left", clickCount=1, **onde)
+        self.web.js("responder(), 0")
+        self.web.chamar("Input.dispatchMouseEvent", type="mouseReleased", button="left", clickCount=1, x=5, y=5)
+        self.web.esperar("!!document.querySelector('.doc-doc .doc-texto')", "o texto")
+
     def test_origem_no_card_reabre_o_card(self):
         self.ligar()
         self.base.tarefas().edit(self.base.id["caixa"], dict(proximo_passo="Ler o plano"))
