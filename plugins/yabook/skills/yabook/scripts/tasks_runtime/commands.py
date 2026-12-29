@@ -458,9 +458,10 @@ class Tasks:
             dict(id=epic["id"], numero=epic.get("numero"), titulo=epic["titulo"], **status)
             for epic, status in epic_context.audit(index, roles, day, epic_context.days_limit(self.cfg))
         ]
+        story_parents = {d.get("pai") for d in index.values() if d.get("nivel") == "historia"}  # uma volta só, e não uma por história
         result["historias_candidatas_a_epico"] = [
-            self.brief(task, index) for task in tasks if task["data"].get("nivel") == "historia"
-            and any(d.get("pai") == task["data"]["id"] and d.get("nivel") == "historia" for d in index.values())
+            self.brief(task, index) for task in tasks
+            if task["data"].get("nivel") == "historia" and task["data"]["id"] in story_parents
         ]
         if duplicates:  # compara textos aos pares: caro para quem não usa
             result["possiveis_duplicatas"] = self.suspected_duplicates(tasks, roles)
