@@ -6,7 +6,14 @@
   if (window.parent === window || !dono.startsWith("vscode-webview://")) return;
   const enviar = (dados) => window.parent.postMessage({ yabook: 1, ...dados }, dono);
   const copias = new Map();
-  let pedido = 0, confirmando = "", ate = 0;
+  let pedido = 0, confirmando = {};
+
+  // O que se perde ao recarregar: o texto não aplicado do card e o que a própria página avisa ao sair.
+  const pendente = () => {
+    const saida = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(saida);
+    return Boolean(saida.defaultPrevented || unapplied());
+  };
 
   const copiar = (texto) => new Promise((certo, falha) => {
     const id = ++pedido;
@@ -17,12 +24,16 @@
   if (navigator.clipboard) Object.defineProperty(navigator.clipboard, "writeText", { configurable: true, value: copiar });
   else Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copiar } });
 
-  // Sem a caixa de confirmação, repetir o clique em até 8 segundos é o sim.
+  // Sem a caixa de confirmação, o sim é clicar de novo no mesmo lugar, depois de dar tempo de ler: nunca o clique duplo, o Esc nem outro botão.
+  let gesto = {};
+  const lugar = (no) => no instanceof Element ? [no.tagName, no.id, no.getAttribute("class"), no.getAttribute("aria-label"), no.textContent.slice(0, 80)].join("|") : "";
+  for (const nome of ["click", "keydown", "change", "submit"]) window.addEventListener(nome, (ev) => { gesto = { nome, onde: lugar(ev.target) }; }, true);
+  window.addEventListener("input", () => { confirmando = {}; }, true);
   window.confirm = (texto) => {
-    const sim = confirmando === texto && Date.now() < ate;
-    confirmando = sim ? "" : texto;
-    ate = Date.now() + 8000;
-    if (!sim) enviar({ tipo: "aviso", texto: `${texto} Para confirmar, repita o clique.` });
+    const agora = Date.now(), passou = agora - confirmando.quando, clique = gesto.nome === "click";
+    const sim = clique && confirmando.texto === texto && confirmando.onde === gesto.onde && passou >= 700 && passou < 10000;
+    confirmando = sim ? {} : { texto, onde: clique ? gesto.onde : null, quando: agora };
+    if (!sim) enviar({ tipo: "aviso", texto: `${texto} ${clique ? "Para confirmar, clique de novo no mesmo lugar." : "Nada mudou. Para confirmar, use o botão, com o mouse."}` });
     return sim;
   };
   window.alert = (texto) => enviar({ tipo: "aviso", texto: String(texto) });
@@ -44,6 +55,10 @@
     if (ev.defaultPrevented || ev.isComposing || !funcao && !junto || ev.getModifierState("AltGraph") || EDICAO.has(ev.key.toLowerCase())) return;
     if (["Control", "Alt", "Shift", "Meta"].includes(ev.key)) return;
     ev.preventDefault();
+    if (ev.ctrlKey && ["w", "f4"].includes(ev.key.toLowerCase()) && pendente()) {
+      enviar({ tipo: "aviso", texto: "Há texto não salvo. Salve antes de fechar a aba." });
+      return;
+    }
     const { key, code, keyCode, ctrlKey, shiftKey, altKey, metaKey } = ev;
     enviar({ tipo: "tecla", tecla: { key, code, keyCode, ctrlKey, shiftKey, altKey, metaKey } });
   });
@@ -51,9 +66,12 @@
   window.addEventListener("message", (ev) => {
     if (ev.source !== window.parent || ev.origin !== dono || ev.data?.yabook !== 1) return;
     if (ev.data.tipo === "copiado") copias.get(ev.data.id)?.(ev.data.ok);
+    if (ev.data.tipo === "pendente") enviar({ tipo: "pendente", id: ev.data.id, sim: pendente() });
     if (ev.data.tipo === "abrir") {
       const caminho = String(ev.data.caminho), id = new URLSearchParams(caminho.split("#")[0]).get("tarefa");
-      if (id) openTask(id);
+      if (id) {
+        if (!cardOpen(id)) openTask(id);  // pedir de novo o card aberto o fecharia
+      } else if (pendente()) enviar({ tipo: "aviso", texto: "Há texto não salvo. Salve antes de trocar de tela." });
       else if (/^[?#]/.test(caminho)) location.href = location.origin + "/" + caminho;
     }
   });

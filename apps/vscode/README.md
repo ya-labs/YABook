@@ -118,7 +118,8 @@ paralelo, com tema e preferências próprios.
   viva, para não perder o texto em edição.
 - Com a aba aberta, os atalhos de card da extensão abrem nela.
 - O VS Code não mostra as caixas de confirmação da página: um aviso aparece, e
-  repetir o clique em até 8 segundos confirma.
+  clicar de novo no mesmo lugar confirma.
+- Antes de recarregar com texto não salvo, a extensão pergunta.
 - **YABook: Recarregar o Tasks** (ícone no topo da aba) faz o papel do F5.
 
 ## Conversas no painel Agora
