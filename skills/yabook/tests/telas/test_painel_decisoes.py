@@ -33,7 +33,7 @@ DECISOES = """(() => {
     { ...chat("fila", obra, 3, "Item da fila", ""), origem: "fila" }, { ...chat("adiada", obra, 3, "Adiada", ""), marca: "depois" },
   ];
   window.abertos = []; window.pedidos = []; window.copiado = null; window.chega = {}; window.falha = {};
-  window.reler = (itens) => { if (itens) window.lidas = itens; app.decisoes = { itens: window.lidas }; };
+  window.reler = (itens) => { if (itens) window.lidas = itens; app.decisoes = { itens: window.lidas, ...window.queda }; };
   window.loadDecisions = async () => { window.reler(); };
   window.chatRequest = (caminho, corpo) => new Promise((sim, nao) => { window.pedidos.push([caminho, corpo ?? null]); const chave = decodeURIComponent(caminho.split("/").pop()); window.chega[chave] = (texto) => sim({ chave, texto }); window.falha[chave] = (erro) => nao(new Error(erro)); });
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (texto) => { if (window.semCopia) throw new Error("negado"); window.copiado = texto; } } });
@@ -439,12 +439,13 @@ class PainelDecisoesTest(unittest.TestCase):
 
     def test_falha_de_leitura_com_lista_avisa(self):
         self.assertTrue(self.web.js("document.querySelector('.dc-velha').hidden"))
-        self.web.js("app.decisoes = { itens: window.lidas, erro: 'sem rede' }")
+        self.web.js("window.queda = { erro: 'sem rede' }; window.reler()")  # vale também para a releitura que a página já tinha marcado
         self.web.ver("Lista desatualizada: a leitura falhou.", ".dc-velha")
         self.assertEqual(self.web.js("document.querySelectorAll('.dc-item').length"), 5)
+        self.web.js("window.queda = null")
         self.web.clicar(".dc-velha button", "Tentar de novo")
         self.web.esperar("document.querySelector('.dc-velha').hidden", "o aviso sair")
-        self.web.js("app.decisoes = { itens: window.lidas, falhou: true }")
+        self.web.js("window.queda = { falhou: true }; window.reler()")
         self.web.ver("Lista desatualizada", ".dc-velha")
 
     def test_toque_mostra_antes_de_copiar(self):

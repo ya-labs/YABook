@@ -82,7 +82,7 @@
     function colar(item, naAberta) {
       const { abrindo, chat } = estadoDe(item);
       if (abrindo) return "Abrindo o chat";
-      if (chat?.modo === "comando") return naAberta ? "Cole no chat do terminal" : "O chat está no terminal: abra a decisão para ver o comando.";
+      if (chat?.modo === "comando") return naAberta ? "Cole no chat do terminal" : "O chat está no terminal: abra e veja.";
       if (chat?.modo === "longe") return "O chat está em outro computador" + (naAberta ? "" : ".");
       return `Cole no ${destino(item) || "chat"} com Ctrl+V` + (naAberta ? "" : ".");
     }
