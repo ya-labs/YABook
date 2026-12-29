@@ -197,7 +197,7 @@ class Tasks:
         return ids[0]
 
     def next_order(self, column, tasks=None):
-        orders = [t["data"].get("ordem", 0) for t in (tasks or self.store.list()) if t["data"].get("coluna") == column]
+        orders = [t["data"].get("ordem", 0) for t in (tasks or self.store.view()) if t["data"].get("coluna") == column]
         return max(orders, default=0) + 1
 
     def brief(self, task, index=None):

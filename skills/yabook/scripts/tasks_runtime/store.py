@@ -348,7 +348,7 @@ class TaskStore:
         return identifier
 
     def next_number(self):
-        return max((t["data"].get("numero") or 0 for t in self.list()), default=0) + 1
+        return max((t["data"].get("numero") or 0 for t in self.view()), default=0) + 1
 
     def number_all(self, fix_duplicates=False, cfg=None):
         """Numera as tarefas sem número pela ordem de criação; com `fix_duplicates`, renumera as repetidas
