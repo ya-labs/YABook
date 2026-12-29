@@ -225,7 +225,7 @@ class PaineisTest(unittest.TestCase):
 
     def test_atalhos_mostram_as_teclas_dos_paineis(self):
         self.web.js("showShortcuts()")
-        self.web.ver("Fechar os painéis abertos ou trazê-los de volta", "#painel .atalhos")
+        self.web.ver("Ocultar os painéis abertos ou mostrá-los de novo", "#painel .atalhos")
         self.web.ver("F6", "#painel .atalhos")
 
     def test_barra_invertida_nao_age_com_algo_aberto_por_cima(self):
