@@ -294,6 +294,7 @@ class WindowTest(Base):
             self.assertFalse(isinstance(getattr(item, "__self__", None), yabook_janela.Window) or getattr(item, "__closure__", None), item)
 
     def test_failure_and_round_in_progress_are_shown(self):
+        self.write(tasks=dict(root=self.folder("tasks")))
         window = self.open()
         for answer, text in ((ValueError("quebrou"), "quebrou"), ([[launcher.BUSY]], "Já há uma sincronização")):
             with patch.object(launcher, "sync", side_effect=answer):
@@ -302,6 +303,7 @@ class WindowTest(Base):
             self.assertIn(text, " ".join(self.texts(window)))
 
     def test_list_of_changes_opens_scrolls_and_closes(self):
+        self.write(tasks=dict(root=self.folder("tasks")))
         window = self.open()
         self.news(window, [("0.%d.0" % number, ["Mudança %d" % number]) for number in range(30, 0, -1)])
         self.assertEqual(self.labels(window), ["mudancas", "sincronizar"])
@@ -499,6 +501,7 @@ class WindowTest(Base):
         self.assertEqual((window.found, window.plugin["estado"]), (None, "lendo"))
 
     def test_click_released_outside_the_button_does_nothing(self):
+        self.write(tasks=dict(root=self.folder("tasks")))
         window = self.open()
         tag = window.buttons[-1][0]
         left, top, right, bottom = window.canvas.bbox(tag)
