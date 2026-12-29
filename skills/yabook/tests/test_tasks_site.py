@@ -1808,6 +1808,17 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
             ["Desenhista de telas", "Desenhista de telas", "Desenhista de telas · vitrine", "Desenhista de telas", "Desenhista · telas",
              "Desenvolvedor · telas", "Especialista em testes", "Desenvolvedor · telas"])
 
+    def test_the_agents_search_uses_the_area_and_only_a_different_role(self):
+        found = self.evaluate("""
+            const person = (numero, extra) => ({ numero, referencia: "$" + numero, abertos: [], fila: [], ...extra });
+            const front = (frente, numero, crew) => ({ frente, numero, cor: "azul", fila: [], agente: person(numero), desenvolvedores: crew });
+            const data = { orquestradores: [], outros: [], coordenadores: [front("+Loja", 1, [person(2, { area: "telas", cargo: "Desenhista de telas" })]),
+              front("+Jardim", 3, [person(4, { area: "vitrine", cargo: "Desenvolvedor" }), person(5, { area: "", cargo: null })])] };
+            ["desenvolvedor", "desenhista", "vitrine", "telas", ""].map((text) => { app.busca = text;
+              const model = teamModel(data, [], {}); return model.parado.filter((entry) => entry.shown).map((entry) => entry.face.nome); });
+        """, [])
+        self.assertEqual(found, [[], ["+Loja"], ["+Jardim"], ["+Loja"], ["+Loja", "+Jardim"]])
+
     def test_the_working_card_names_the_card_or_the_helper_and_never_a_message(self):
         shown = self.evaluate("""
             const person = (extra) => ({ turno: true, abertos: [], frase: "Sim", passo: "Peça pro time", ...extra });
