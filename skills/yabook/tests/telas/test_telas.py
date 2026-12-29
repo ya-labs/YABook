@@ -302,6 +302,62 @@ class TelasTest(unittest.TestCase):
         self.ir("Semana")
         self.web.esperar("!document.querySelector('.borda-aviso') && !document.getElementById('conteudo').classList.contains('borda')", "a borda sair")
 
+    # Abas: o que não é outra aba não some enquanto lê
+    CARREGANDO = "!!document.querySelector('#conteudo .carregando')"
+
+    def test_trocar_de_secao_e_voltar_nao_tira_a_pagina_da_tela(self):
+        pagina = self.base.casa / "docs" / "loja" / "guia.md"
+        pagina.parent.mkdir(parents=True, exist_ok=True)
+        pagina.write_text("# Guia\n\n## Primeira\n\nTexto um.\n\n## Segunda\n\nTexto dois.\n", encoding="utf-8")
+        self.base.cfg["plano"] = dict(docs=str(self.base.casa / "docs"))
+        self.web.js("location.hash = 'documentos/pagina/loja%2Fguia.md'")
+        self.web.ver("Texto um.", ".doc-texto")
+        self.atrasar("/api/docs", 2)
+        for troca in ("location.hash = 'documentos/pagina/loja%2Fguia.md/segunda'", "history.back()"):
+            self.web.js(troca)
+            time.sleep(0.4)
+            self.assertFalse(self.web.js(self.CARREGANDO), troca)
+            self.assertTrue(self.web.js("!!document.querySelector('.doc-texto')"), troca)
+            time.sleep(2)
+
+    def test_trocar_o_periodo_das_metricas_mantem_a_lista_para_o_teclado(self):
+        self.web.js("location.hash = 'metricas'")
+        self.web.ver("Análises", "#visao-titulo")
+        self.web.esperar("!!document.querySelector('#conteudo select')", "as Métricas")
+        self.atrasar("/api/metricas", 2)
+        self.web.js("""(() => { const s = document.querySelector('#conteudo select'); s.focus(); s.value = '30';
+            s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+        time.sleep(0.4)
+        self.assertFalse(self.web.js(self.CARREGANDO))
+        self.assertEqual(self.web.js("document.activeElement.tagName"), "SELECT")
+
+    def esperar_leitura_por_tras(self):
+        self.web.esperar("['/api/semana?', '/api/ficha?semana=1', '/api/rotinas?'].every((t) =>"
+                         " [...screens].some(([p, e]) => p.includes(t) && e.data !== undefined))", "as abas lidas por trás")
+
+    def test_aba_lida_antes_de_o_estado_mudar_nao_abre_com_dado_velho(self):
+        self.ir("Semana")
+        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
+        self.esperar_leitura_por_tras()
+        self.atrasar("/api/rotinas", 2)
+        self.web.js("generation += 1")  # o que um estado novo faz
+        self.web.clicar(".semana-abas button", "Rotinas")
+        self.web.esperar(self.CARREGANDO, "o Carregando no lugar do dado velho", 1)
+        self.web.ver("Testar a vitrine azul?")
+
+    def test_estado_novo_faz_reler_por_tras_dentro_do_limite_guardado(self):
+        self.ir("Semana")
+        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
+        self.esperar_leitura_por_tras()
+        self.atrasar("nada", 0)
+        self.web.js("generation += 1; render()")
+        self.web.esperar("['/api/semana?', '/api/rotinas?'].every((t) => window.__pedidos.some((p) => p.includes(t)))", "a releitura por trás")
+        time.sleep(1)
+        self.web.js("screens.delete([...screens.keys()].find((k) => k.includes('rotinas'))); for (let i = 0; screens.size < 40; i++) screens.set('/api/historico?' + i, {}); render()")
+        self.web.esperar("[...screens.keys()].some((k) => k.includes('rotinas'))", "as Rotinas lidas de novo")
+        time.sleep(0.5)
+        self.assertLessEqual(self.web.js("screens.size"), 40)
+
     # Semana e ficha
     def test_semana_mostra_limites_atividade_e_rotinas(self):
         self.ir("Semana")
