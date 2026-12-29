@@ -20,31 +20,53 @@ HOURS = 2
 PARTS = ("memoria", "tasks")
 NOTIFY = ["notify-send"]
 ICON = Path(__file__).resolve().parents[1] / "assets/janela/aplicativo.png"
-ASKED = "Só sincroniza quando você pedir."
 OTHER = "Já há uma rodada automática neste PC, ligada de outro jeito"
-
-
-def _mine(config):
-    return launcher._read(config).get("pcs_iguais") or {}
 
 
 def names(parts):
     return " e ".join(launcher.NAMES[part] for part in parts)
 
 
-def alone(parts):
-    word = "sozinhos" if len(parts) > 1 else "sozinha" if parts[0] == "memoria" else "sozinho"
-    return "%s, %s a cada %d horas." % (names(parts), word, HOURS)
-
-
 def state(config):
-    """{ligada, pode, texto, horas} para o rodapé da janela."""
-    mine = _mine(config)
+    """{ligada, pode, manual, texto, horas} para a janela. `manual` diz que nada sincroniza sem a pessoa pedir."""
+    import yabook_pcs
+    cfg = launcher._read(config)
+    mine = cfg.get("pcs_iguais") or {}
     if mine.get("ligado"):
-        return dict(ligada=False, pode=False, texto="" if launcher.automatic_round(dict(pcs_iguais=mine)) else ASKED)
-    if mine.get("janela"):
-        return dict(ligada=True, pode=True, texto=alone(mine["janela"]["partes"]), horas=HOURS)
-    return dict(ligada=False, pode=os.name != "nt", texto=ASKED)
+        return dict(ligada=False, pode=False, manual=not launcher.automatic_round(cfg), texto=OTHER + ".", horas=HOURS)
+    window, active = mine.get("janela"), yabook_pcs.folders(cfg)
+    parts = [part for part in (window["partes"] if window else PARTS) if part in active]
+    if os.name == "nt":
+        text = "Por enquanto, só no Linux."
+    elif parts:
+        text = "%s, a cada %d horas e quando o PC liga. O Docs só sincroniza quando você pedir." % (names(parts), HOURS)
+    else:
+        text = "Só Memória e Tasks sincronizam sozinhos, e nenhum dos dois está ligado em Partes."
+    # ligada sem nenhuma parte, ainda dá para desligar
+    return dict(ligada=bool(window), pode=bool(window) or bool(parts) and os.name != "nt", manual=not window, texto=text, horas=HOURS)
+
+
+def choose(config, part, wanted):
+    """Põe ou tira uma parte da lista que a janela sincroniza. Vale também para a rodada a cada 5 minutos, se ela estiver ligada."""
+    import yabook_pcs
+    cfg = yabook_pcs.task_init.read_config(config)
+    mine = dict(cfg.get("pcs_iguais") or {})
+    if part not in yabook_pcs.folders(dict(cfg, pcs_iguais={})):
+        raise ValueError("%s não está na configuração deste PC" % launcher.NAMES[part])
+    yabook_pcs.folders(cfg)  # lista inválida: não troca por cima
+    listed = mine.get("repositorios", list(launcher.NAMES))
+    chosen = [name for name in launcher.NAMES if (wanted if name == part else name in listed)]
+    mine.pop("repositorios", None)
+    if len(chosen) < len(launcher.NAMES):
+        mine["repositorios"] = chosen
+    window = mine.get("janela")
+    if wanted and window and part in PARTS:  # a sincronização sozinha guarda as partes de quando foi ligada
+        mine["janela"] = dict(window, partes=[name for name in PARTS if name == part or name in window["partes"]])
+    cfg["pcs_iguais"] = mine
+    if not mine:
+        del cfg["pcs_iguais"]
+    yabook_pcs.task_init.write_config(config, cfg)
+    return "%s: %s da sincronização da janela." % (launcher.NAMES[part], "dentro" if wanted else "fora")
 
 
 def on(config):
@@ -57,7 +79,7 @@ def on(config):
         raise ValueError(OTHER)
     parts = [part for part in PARTS if part in yabook_pcs.folders(cfg)]
     if not parts:
-        raise ValueError("A Memória e o Tasks não estão na configuração deste PC")
+        raise ValueError("A Memória e o Tasks estão desligados ou fora da configuração deste PC")
     try:
         yabook_pcs.turn_on(config, window=parts, minutes=HOURS * 60)
     except (OSError, ValueError):
@@ -116,8 +138,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", type=Path, default=launcher.default_config())
     parser.add_argument("acao", choices=("ligar", "desligar"))
+    parser.add_argument("--parte", choices=tuple(launcher.NAMES), help="Só põe ou tira esta parte da sincronização da janela")
     args = parser.parse_args(argv)
     try:
+        if args.parte:
+            print(choose(args.config, args.parte, args.acao == "ligar"))
+            return 0
         print(on(args.config) if args.acao == "ligar" else off(args.config))
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
