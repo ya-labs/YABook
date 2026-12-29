@@ -218,7 +218,7 @@
 
     let entregas = null, erro = false, atual = null, modo = "", nadaNovo = false, aviso = null, mostradas = [], cena = null, figuraDe = "", tentativa = 0, grande = null, pedida = null, alturaFixa = {};
     let visivel = false, relogio = 0, pedido = 0, naLista = false, apertou = false;
-    const conhecidas = new Set(), vistas = new Set(), enviando = new Set(), tirados = new Set();
+    const chegadas = new Map(), conhecidas = new Set(), vistas = new Set(), enviando = new Set(), tirados = new Set();
 
     const novo = (item) => !item.visto && !vistas.has(item.id);
     const achar = (id) => entregas?.find((item) => item.id === id);
@@ -256,8 +256,8 @@
         destacar();
       } else atual = agora;
       if (!primeira) {
-        const chegada = entregas.find((item) => !conhecidas.has(item.id) && novo(item) && item !== atual);
-        if (chegada) { aviso = chegada; nadaNovo = false; dizer(`${chegada.agente} mostrou: ${chegada.titulo}`); }
+        const outrasNovas = entregas.filter((item) => !conhecidas.has(item.id) && novo(item) && item !== atual), chegada = outrasNovas[0];
+        if (chegada) { if (lado()) outrasNovas.forEach(({ id }) => chegadas.set(id, 0)); else aviso = chegada; nadaNovo = false; dizer(`${chegada.agente} mostrou: ${chegada.titulo}`); }
       }
       if (aviso && !achar(aviso.id)) aviso = null;
       for (const item of entregas) {
@@ -296,7 +296,7 @@
     }
     function linha({ item, total }) {
       const pedacos = [item.agente, ha(item.hora), total > 1 ? "mais " + (total - 1) : "", falhaCurta(item)].filter(Boolean);
-      return h("button", { type: "button", class: "mp-linha" + (novo(item) ? "" : " visto"), "data-chave": item.id, "data-a": "escolher", "data-k": item.id }, folha(item, 36), h("b", {}, item.titulo),
+      return h("button", { type: "button", class: "mp-linha" + (novo(item) ? "" : " visto") + (chegadas.has(item.id) ? " chegada" : ""), "data-chave": item.id, "data-a": "escolher", "data-k": item.id }, folha(item, 36), h("b", {}, item.titulo),
         h("small", {}, pedacos.flatMap((pedaco, i) => (i ? [" · ", pedaco] : [pedaco])), novo(item) ? escondido(" · novo") : null), miniatura(item));
     }
     function grupo(nome, itens) {
@@ -375,8 +375,15 @@
       raiz.classList.toggle("avisada", !velha.hidden);
       const novas = mostradas.filter(({ item }) => novo(item));
       patchChildren(lista, h("div", {}, grupo("Novos", novas), grupo("Já vistos", mostradas.filter((entrada) => !novas.includes(entrada)))));
+      // Com a lista ao lado, a que chegou fica 4 segundos com outro fundo. O tempo conta de quando ela aparece: a lista pode estar parada.
+      for (const [id, conta] of chegadas) {
+        const cartao = lista.querySelector(`[data-chave="${CSS.escape(id)}"]`);
+        if (!cartao) chegadas.delete(id);
+        else if (!conta) chegadas.set(id, setTimeout(() => { chegadas.delete(id); cartao.classList.remove("chegada"); }, 4000));
+      }
     }
     function desenharAviso() {
+      if (lado()) aviso = null;  // cobriria a própria lista
       chegou.hidden = !aviso;
       if (!aviso) return;
       patchChildren(chegou, h("div", {}, folha(aviso, 36), h("div", {}, h("b", {}, `${aviso.agente} mostrou ${ha(aviso.hora)}`), h("small", {}, aviso.titulo)), acao("ver", "Ver"),

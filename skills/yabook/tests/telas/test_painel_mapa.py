@@ -340,7 +340,10 @@ class PainelMapaTest(unittest.TestCase):
                         self.mostras.por("n1", "design", 0)
                         self.mostras.por("n2", "fluxo", 0)
                     self.reler()
-                    self.web.ver("Mapa desatualizado" if caso == "falha" else "mostrou agora", "#pn-mapa")
+                    if caso == "falha" or largura < 960:
+                        self.web.ver("Mapa desatualizado" if caso == "falha" else "mostrou agora", "#pn-mapa")
+                    else:
+                        self.assertFalse(self.existe(".mp-chegou"))
                     self.assertEqual(self.lugar(), antes[0])
                     if caso != "chega a segunda":
                         self.assertEqual(self.web.js(cartao), antes[1])
@@ -361,6 +364,47 @@ class PainelMapaTest(unittest.TestCase):
         self.web.clicar(".mp-chegou button", "Ver")
         self.web.esperar("document.querySelector('.mp-quem h3').textContent === 'Desenho que chegou'", "a que chegou abrir")
         self.assertFalse(self.existe(".mp-chegou"))
+
+    def test_com_a_lista_ao_lado_a_que_chegou_fica_destacada_sem_aviso(self):
+        fundos = "[...document.querySelectorAll('.mp-linha')].map((n) => [n.dataset.k, n.classList.contains('chegada'), getComputedStyle(n).backgroundColor])"
+        self.addCleanup(self.web.chamar, "Emulation.setEmulatedMedia", features=[])
+        for calmo in (False, True):
+            with self.subTest(menos_animacao=calmo):
+                self.web.chamar("Emulation.setEmulatedMedia", features=[dict(name="prefers-reduced-motion", value="reduce" if calmo else "no-preference")])
+                self.mostras.entregas.clear()
+                self.mostras.por("a", "memoria", 9)
+                self.mostras.por("b", "docs", 10)
+                self.abrir(1100)
+                self.web._mouse("mouseMoved", *self.web._ponto(".mp-linha", None))
+                self.mostras.por("c", "design", 0, titulo="Desenho que chegou")
+                self.mostras.por("d", "fluxo", 0)
+                self.reler()
+                self.assertEqual((self.existe(".mp-chegou"), self.linhas()), (False, ["b"]))  # a lista espera o ponteiro sair
+                self.web.js("new Promise((fim) => setTimeout(fim, 4200))")
+                self.web._mouse("mouseMoved", 300, 500)
+                self.web.esperar("document.querySelectorAll('.mp-linha').length === 3", "a que chegou entrar")
+                self.assertEqual(self.web.js("getComputedStyle(document.querySelector('.mp-linha')).transitionDuration"), "0s" if calmo else "0.3s")
+                self.web.js("new Promise((fim) => setTimeout(fim, 400))")
+                antes = self.web.js(fundos)
+                self.assertEqual(sorted(linha[0] for linha in antes if linha[1]), ["c", "d"])  # os 4 segundos contam de quando ela aparece
+                self.assertNotEqual(antes[0][2], antes[2][2])
+                self.reler()
+                self.assertEqual(self.web.js(fundos), antes)
+                self.web.js("new Promise((fim) => setTimeout(fim, 4000))")
+                depois = self.web.js(fundos)
+                self.assertEqual([linha[1] for linha in depois], [False] * 3)
+                self.assertEqual(depois[0][2], depois[2][2])
+
+    def test_aviso_sai_quando_a_lista_vai_para_o_lado(self):
+        self.mostras.por("a", "memoria", 9)
+        self.abrir()
+        self.mostras.por("b", "design", 0)
+        self.reler()
+        self.web.ver("Design mostrou", ".mp-chegou")
+        self.web.js("Object.assign(document.getElementById('pn-mapa').style, { left: '100px', width: '1100px' })")
+        self.web.esperar("document.querySelector('.mp.lado')", "a lista ir para o lado")
+        self.assertFalse(self.existe(".mp-chegou"))
+        self.assertEqual(self.linhas(), ["b"])
 
     def test_chegou_outra_nao_cobre_o_botao_do_pr(self):
         self.mostras.por("l", "fluxo", 5, "link", "Um PR", fonte="https://github.com/exemplo/loja/pull/912")

@@ -63,6 +63,7 @@
 .mp-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 6px; }
 .dc .mp-linha { display: grid; grid-template: "ag titulo mini" "ag quando mini" / auto minmax(0, 1fr) auto; gap: 0 11px; align-items: center; min-height: 50px; padding: 5px 7px 5px 11px; border-radius: 12px; background: var(--peca); box-shadow: var(--peca-fio); }
 .dc button.mp-linha:hover { background: var(--peca-h); } .mp-linha:focus-visible { outline-offset: -2px; } .mp-linha .dc-ag { grid-area: ag; }
+.dc button.mp-linha { transition: background .3s; } .dc button.mp-linha.chegada { background: color-mix(in oklab, var(--tema-acento) 30%, var(--peca)); }
 .mp-linha b { grid-area: titulo; align-self: end; overflow: hidden; font-size: 13.5px; font-weight: 500 !important; letter-spacing: -.01em; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; } .mp-linha.visto b { color: var(--t2); font-weight: 400 !important; }
 .mp-linha small { grid-area: quando; align-self: start; overflow: hidden; color: var(--t3); font-size: 12px; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; } .mp-linha:hover small { color: var(--t2); } .mp-linha em { color: var(--pede); font-style: normal; }
 .mp-mini { --em: var(--peca); position: relative; display: grid; grid-area: mini; place-items: center; width: 58px; height: 40px; border-radius: 7px; background: var(--tema-pagina); box-shadow: 0 0 0 1px var(--fio-f); font-size: 12.5px; font-weight: 500 !important; font-variant-numeric: tabular-nums; }
