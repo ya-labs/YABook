@@ -21,8 +21,10 @@
   // A conversa só tem a resposta pronta quando o agente parou para perguntar: com permissão ou interrupção, a rodada não terminou.
   const temResposta = (item) => Boolean(item.origem === "chat" && item.chat && item.espera_desde && !item.espera);
   const destino = (item) => (item.link || item.chat ? "chat" : item.tarefa ? "card" : "");
-  const nomeDe = (item) => (item.frente?.nome ? teamBoss(shortFront(item.frente.nome)) : item.nome || "Conversa sem nome");
-  const donoDe = (item) => (item.frente?.nome ? "f" + item.frente.nome : item.chat ? "c" + item.chat.conversa : "d" + item.chave);
+  // Chat avulso não é da frente do card: aparece com o próprio nome e não se junta às perguntas do coordenador.
+  const frenteDe = (item) => (fromTeam(item) && item.frente?.nome ? item.frente : null);
+  const nomeDe = (item) => (frenteDe(item) ? teamBoss(shortFront(item.frente.nome)) : item.nome || "Conversa sem nome");
+  const donoDe = (item) => (frenteDe(item) ? "f" + item.frente.nome : item.chat ? "c" + item.chat.conversa : "d" + item.chave);
   // A mesma chave volta quando o chat repete a pergunta: quem diz que é outra é a hora, o texto e a recomendação.
   const marcaDe = (item) => JSON.stringify([item.chave, item.espera_desde || "", pergunta(item), item.texto || "", item.recomendacao || ""]);
   // O que vai para a área de transferência: uma linha só, sem caractere de controle nem de inversão de direção.
@@ -37,16 +39,15 @@
     return "até " + (dia === hoje ? "hoje" : dia === amanha ? "amanhã" : fmtDate(dia));
   }
 
-  // As que esperam a pessoa, uma entrada por coordenador. Tarefa confidencial bloqueada neste computador fica de fora.
+  // As que esperam a pessoa, uma entrada por coordenador; no fim, as dos outros chats (`fora`).
   function agrupar() {
-    const bloqueadas = new Set([...(app.estado?.mapa_ocultos || []), ...(app.estado?.tarefas || []).filter((card) => card.confidencial === "bloqueado").map((card) => card.id)]);
     const grupos = new Map();
-    for (const item of (app.decisoes?.itens || []).filter((item) => ["chat", "card"].includes(item.origem) && !item.marca && !bloqueadas.has(item.tarefa)).sort(prazoPrimeiro)) {
+    for (const item of openDecisions().sort(prazoPrimeiro)) {
       const dono = donoDe(item);
-      if (!grupos.has(dono)) grupos.set(dono, { dono, itens: [] });
+      if (!grupos.has(dono)) grupos.set(dono, { dono, fora: !fromTeam(item), itens: [] });
       grupos.get(dono).itens.push(item);
     }
-    return [...grupos.values()];
+    return [...grupos.values()].sort((a, b) => a.fora - b.fora);
   }
 
   function painelDecisoes(no, { dizer, contar }) {
@@ -59,6 +60,7 @@
     const troca = criarTroca(raiz);
     // `aberta` guarda a decisão que a pessoa abriu, e não o lugar dela: se sair da lista, continua na tela, com o aviso.
     let visivel = false, vigia = 0, grupos = [], aberta = null, tocada = "", visto = {}, fechando = null;
+    let outros = false, pedida = "", buscando = false;  // "Outros chats" aberta; a decisão pedida de fora, ainda por abrir
     let naLista = false, apertou = 0, pendente = false;  // o mouse na lista, a hora em que apertou nela e se há novidade esperando
     const estados = new Map();  // por decisão: copia, copiando, abrindo, chat, busca, texto, erro, inteira
     // Pergunta nova com a mesma chave começa do zero, e o pedido que ainda volta grava no estado antigo, que ninguém lê.
@@ -70,12 +72,14 @@
     const viva = (item) => { const marca = marcaDe(item); return agrupar().some((grupo) => grupo.itens.some((outro) => marcaDe(outro) === marca)); };
     const achar = (chave) => grupos.flatMap((grupo) => grupo.itens).find((item) => item.chave === chave);
     const grupoDe = (item) => grupos.find((grupo) => grupo.dono === donoDe(item));
+    // O Trocar de quem é da equipe não mistura os outros chats.
+    const vizinhos = (item) => grupos.filter((grupo) => !grupo.fora || !fromTeam(item));
     const faixa = () => (raiz.clientWidth < 500 ? 0 : raiz.clientWidth < 680 ? 1 : 2);
 
     // Peças
     const desenho = (nome) => { const marca = h("span", { class: "dc-i", "aria-hidden": "true" }); marca.innerHTML = svg(nome); return marca; };
     function balao(item, lado) {
-      const face = item.frente?.nome ? { ...item.frente, papel: item.frente.papel === "orquestrador" ? "orquestrador" : "coordenador" } : { nome: "" };
+      const frente = frenteDe(item), face = frente ? { ...frente, papel: frente.papel === "orquestrador" ? "orquestrador" : "coordenador" } : { nome: "" };
       return h("span", { class: "dc-ag", "data-chave": "ag" }, forma("balao", face, lado), permissao(item) ? h("i", { class: "ap-pausa" }) : null);
     }
     const certo = (texto) => h("span", { class: "dc-ok", "data-chave": "ok" }, desenho(CERTO), texto);
@@ -90,7 +94,7 @@
     }
 
     function cartao(grupo, i) {
-      const { saiu } = grupo, item = saiu ? { ...grupo.itens[0], recomendacao: "" } : grupo.itens[0], { copia, alto } = saiu ? {} : estadoDe(item), quando = prazoDe(item) || tempo(item.em), primeira = !i && grupos.length > 1, frase = longa(item) ? assunto(item) : pergunta(item);
+      const { saiu } = grupo, item = saiu ? { ...grupo.itens[0], recomendacao: "" } : grupo.itens[0], { copia, alto } = saiu ? {} : estadoDe(item), quando = prazoDe(item) || tempo(item.em), primeira = !grupo.fora && !i && grupos.length > 1, frase = longa(item) ? assunto(item) : pergunta(item);
       const texto = saiu ? "Já não espera por você." : copia === "ok" ? colar(item) : copia ? "Não copiou. Abra a decisão e copie a resposta." : frase;
       return h("div", { class: "dc-item" + (tocada === item.chave ? " ve" : ""), "data-chave": item.chave },
         h("button", { type: "button", class: "dc-alvo", "data-a": "abrir", "data-k": item.chave, "data-foco": "a" + item.chave, "aria-label": `${nomeDe(item)}, ${permissao(item) ? "pede permissão" : quando}: ${frase}` }), balao(item, 40),
@@ -100,6 +104,15 @@
           ? h("button", { type: "button", class: "dc-bt", "data-a": "responder", "data-k": item.chave, "data-foco": "r" + item.chave, "aria-label": "Responder com o recomendado: " + item.recomendacao }, tocada === item.chave ? "Copiar" : "Responder") : desenho(SETA)),
         h("p", { class: "dc-q", style: copia && alto ? `min-height:${alto}px` : null }, texto),  // copiar não encolhe o cartão
         copia || !item.recomendacao ? null : h("p", { class: "dc-rec" }, h("span", {}, "Resposta: "), item.recomendacao));
+    }
+
+    // Na lista: os coordenadores e, no fim, a linha recolhida dos outros chats.
+    function linhas() {
+      const dentro = grupos.filter((grupo) => !grupo.fora), fora = grupos.filter((grupo) => grupo.fora);
+      const quantas = fora.reduce((soma, grupo) => soma + grupo.itens.length - (grupo.saiu ? 1 : 0), 0);
+      return [dentro.length ? dentro.map(cartao) : h("p", { class: "dc-nenhuma", "data-chave": "nenhuma" }, "Nenhuma decisão esperando você"),
+        fora.length ? h("button", { type: "button", class: "dc-outros", "data-chave": "outros", "data-a": "outros", "data-foco": "outros", "aria-expanded": String(outros) }, h("span", {}, "Outros chats"), h("b", {}, quantas), desenho(DESCE)) : null,
+        outros ? fora.map(cartao) : null];
     }
 
     function motivo(item) {
@@ -134,9 +147,9 @@
       const outras = (grupoDe(item)?.itens || []).filter((outra) => outra.chave !== item.chave);
       const fim = [largo ? null : porque, item.tarefa && item.tarefa_titulo ? h("button", { type: "button", class: "dc-card", "data-a": "card", "data-k": item.tarefa, "data-foco": "card" }, h("b", {}, item.tarefa_titulo), item.numero ? h("span", {}, "@" + item.numero) : null) : null,
         outras.length ? h("div", { class: "dc-tambem" }, h("p", {}, nomeDe(item) + " também pergunta"), outras.map((outra) => h("button", { type: "button", "data-chave": outra.chave, "data-a": "outra", "data-k": outra.chave, "data-foco": "o" + outra.chave }, desenho(SETA), h("span", {}, longa(outra) ? assunto(outra) : pergunta(outra))))) : null].filter(Boolean);
-      const voltar = grupos.length > 1 || saiu;
+      const voltar = grupos.length > 1 || saiu || !fromTeam(item);
       return [h("header", { class: "dc-cab" }, balao(item, 42), h("div", { class: "dc-cab-t" }, h("b", {}, item.frente?.nome || !item.numero || !item.tarefa_titulo ? nomeDe(item) : "@" + item.numero), motivo(item)),  // sem coordenador, o título já está embaixo
-        grupos.length > 1 ? h("button", { type: "button", class: "dc-trocar", "data-a": "trocar", "data-trocar": true, "data-foco": "trocar", "aria-haspopup": "menu", "aria-expanded": String(troca.aberta()) }, h("span", { class: "dc-quadros", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i")), "Trocar") : null,
+        vizinhos(item).length > 1 ? h("button", { type: "button", class: "dc-trocar", "data-a": "trocar", "data-trocar": true, "data-foco": "trocar", "aria-haspopup": "menu", "aria-expanded": String(troca.aberta()) }, h("span", { class: "dc-quadros", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i")), "Trocar") : null,
         voltar ? h("button", { type: "button", class: "dc-recolhe", "data-a": "recolher", "data-foco": "recolher", "aria-label": "Fechar a decisão e ver todas" }, desenho(SETA)) : null),
       h("div", { class: "dc-rola" }, h("div", { class: "dc-pg" },
         h("div", { class: "dc-principal" + (lado.length ? "" : " so") }, h("h2", { tabindex: "-1", class: longa(item) ? "longa" : null, "data-foco": "q", style: `--fq:${corpo}px` },
@@ -218,11 +231,11 @@
       const antes = grupos;
       pendente = false;
       if (!app.decisoes || !app.estado || !segura()) return novos;
-      const ficam = antes.map(({ dono, itens: [frente, ...resto] }) => {
+      const ficam = antes.map(({ dono, fora, itens: [frente, ...resto] }) => {
         const vivos = novos.find((grupo) => grupo.dono === dono)?.itens || [], acha = (item) => vivos.find((outro) => outro.chave === item.chave), agora = acha(frente), outros = resto.map(acha).filter(Boolean);
-        if (agora) return { dono, itens: [marcaDe(agora) === marcaDe(frente) ? agora : frente, ...outros] };
+        if (agora) return { dono, fora, itens: [marcaDe(agora) === marcaDe(frente) ? agora : frente, ...outros] };
         if (app.decisoes.itens.some((item) => item.chave === frente.chave)) return null;  // bloqueada ou marcada: sai já
-        return { dono, itens: [frente, ...outros], saiu: true };
+        return { dono, fora, itens: [frente, ...outros], saiu: true };
       }).filter(Boolean);
       const ordem = (lista) => lista.map((grupo) => grupo.itens.map(marcaDe) + (grupo.saiu || "")).join();
       pendente = ordem(ficam) !== ordem(novos);
@@ -248,7 +261,7 @@
         const estado = estadoDe(aberta.item);
         if (agora && temResposta(agora) && !estado.busca) { estado.busca = "lendo"; pede = estado; }
       }
-      contar(grupos.reduce((soma, grupo) => soma + grupo.itens.length - (grupo.saiu ? 1 : 0), 0));  // junto com a lista
+      contar(grupos.filter((grupo) => !grupo.fora).reduce((soma, grupo) => soma + grupo.itens.length - (grupo.saiu ? 1 : 0), 0));  // junto com a lista
       velha.hidden = !(app.decisoes?.erro || app.decisoes?.falhou) || !(grupos.length || aberta) || Boolean(aberta && estadoDe(aberta.item).velha);  // a decisão aberta já avisa
       patchChildren(velha, h("div", {}, velha.hidden ? null : [h("span", {}, "Lista desatualizada: a leitura falhou."), h("button", { type: "button", class: "botao discreto", "data-a": "reler", "data-foco": "reler" }, "Tentar de novo")]));
       ["est", "med", "amp"].forEach((nome, i) => raiz.classList.toggle(nome, i === largo));
@@ -256,14 +269,14 @@
       nota.hidden = Boolean(grupos.length || aberta);
       if (!nota.hidden) patchChildren(nota, h("div", {}, vazio()));
       lista.hidden = !grupos.length;
-      patchChildren(lista, h("div", {}, grupos.map(cartao)));
+      patchChildren(lista, h("div", {}, grupos.length ? linhas() : null));
       for (const nivel of largo ? ["nv-rec", "nv-duas", "nv-uma"] : ["nv-duas", "nv-uma"]) {
         lista.classList.remove("nv-rec", "nv-duas", "nv-uma");
         lista.classList.add(nivel);
         medirCartoes(nivel);
         if (lista.scrollHeight <= lista.clientHeight + 1) break;
       }
-      lista.classList.toggle("sobra-um", colunas(lista) === 2 && grupos.length % 2 === 1);
+      lista.classList.toggle("sobra-um", colunas(lista) === 2 && grupos.length % 2 === 1 && !grupos.some((grupo) => grupo.fora));
       lista.inert = Boolean(aberta);
       if (aberta) {
         uma.hidden = false;
@@ -317,6 +330,7 @@
       troca.fechar();
       if (grupos.length === 1 && grupos[0].itens[0].chave !== item.chave) return abrir(grupos[0].itens[0], { cresce: false });
       aberta = null;
+      outros ||= !fromTeam(item);  // volta para o cartão de onde veio
       desenhar(grupos.length ? "a" + volta : "");
       lista.querySelector(`[data-chave="${CSS.escape(volta)}"]`)?.scrollIntoView({ block: "nearest" });
       uma.hidden = false;
@@ -326,9 +340,10 @@
     }
     // Cada entrada é a decisão que o texto diz: a leitura que chega com o menu aberto não troca uma pela outra.
     function abrirTroca(botao, opcoes) {
-      const atual = aberta && !aberta.saiu && donoDe(aberta.item), itens = grupos.map((grupo) => (grupo.dono === atual ? aberta.item : grupo.itens[0]));
+      const atual = aberta && !aberta.saiu && donoDe(aberta.item), itens = vizinhos(aberta.item).map((grupo) => (grupo.dono === atual ? aberta.item : grupo.itens[0]));
       troca.trocar(botao, itens.map((item, i) => ({ chave: String(i), atual: donoDe(item) === atual, nome: nomeDe(item), icone: balao(item, 36), marca: permissao(item) ? "pede permissão" : "", detalhe: assunto(item) })), (i) => {
         const item = itens[i];
+        pedida = "";
         if (aberta && !aberta.saiu && marcaDe(item) === marcaDe(aberta.item)) return botao.focus({ preventScroll: true });
         if (viva(item)) return abrir(item, { foco: "trocar", cresce: false });
         desenhar("trocar");
@@ -393,8 +408,8 @@
     }
 
     const ACOES = {
-      abrir: (k) => { const item = achar(k); if (item) abrir(item); },
-      outra: (k) => { const item = achar(k); if (item) abrir(item, { cresce: false }); },
+      abrir: (k) => { const item = achar(k); pedida = ""; if (item) abrir(item); },  // quem escolheu outra não é mais levado à pedida
+      outra: (k) => { const item = achar(k); pedida = ""; if (item) abrir(item, { cresce: false }); },
       recolher,
       responder(k, botao, e) {
         const item = achar(k);
@@ -420,6 +435,7 @@
       },
       mais() { const quem = rolando(); quem?.scrollBy({ top: quem.clientHeight * 0.7, behavior: calmo.matches ? "auto" : "smooth" }); },
       reler: () => ler(true),
+      outros() { outros = !outros; desenhar("outros"); },
     };
     const UMA_VEZ = ["abrir", "outra", "responder", "ir", "comando"];
     raiz.addEventListener("click", (e) => {
@@ -448,16 +464,45 @@
     });
 
     // Leitura: a do app.js, que o servidor avisa quando muda. Aqui só se confere se o que está guardado é outro.
-    const sozinha = () => { if (!aberta && grupos.length === 1) abrir(grupos[0].itens[0], { foco: raiz.contains(doc.activeElement) ? "q" : "", cresce: false }); };
+    const sozinha = () => { if (!aberta && grupos.length === 1 && !grupos[0].fora) abrir(grupos[0].itens[0], { foco: raiz.contains(doc.activeElement) ? "q" : "", cresce: false }); };
     async function ler(foi) {
       if (!app.decisoes || app.decisoes.erro || app.decisoes.falhou) await loadDecisions();
       if (!visivel) return;
       desenhar(foi ? "a" : "");
       sozinha();
+      atender();
     }
-    const conferir = () => { if (!doc.hidden && Date.now() - apertou > 5000 && (pendente && !segura() || visto.decisoes !== app.decisoes || visto.estado !== app.estado || Date.now() - visto.em > 60000)) desenhar(); };
+    // Abre a decisão pedida de fora ("Ver em Decisões"), assim que há lista; a que já saiu, diz.
+    async function atender() {
+      if (!pedida || buscando || !visivel || !raiz.clientWidth || !app.decisoes || !app.estado) return;
+      const chave = pedida, procurar = () => agrupar().flatMap((grupo) => grupo.itens).find((item) => item.chave === chave);
+      let item = procurar();
+      if (!item && !app.decisoes.atualizando) {  // pode ser mais nova que a última leitura
+        buscando = true;
+        await loadDecisions();
+        buscando = false;
+        if (pedida !== chave) return atender();
+        item = procurar();
+      }
+      if (!visivel) return;
+      const leitura = app.decisoes, falhou = leitura.erro || leitura.falhou;
+      // O servidor devolveu a lista guardada e ainda lê: o pedido fica, e conferir() o traz quando ela chegar.
+      if (!item && leitura.atualizando && !falhou) return;
+      pedida = "";
+      if (!item) {
+        desenhar();
+        const marcada = leitura.itens.find((outra) => outra.chave === chave)?.marca;
+        return dizer(marcada === "depois" ? "Essa decisão foi deixada para depois: está na tela Decisões, em “Deixadas para depois”."
+          : marcada ? "Essa decisão já foi marcada como resolvida: está na tela Decisões, em “Já resolvi”."
+            : falhou ? "Não consegui ler as decisões. Tente de novo." : "Essa decisão já não espera por você.", true);
+      }
+      grupos = agrupar();
+      outros ||= !fromTeam(item);
+      abrir(item, { cresce: false });
+    }
+    const conferir = () => { atender(); if (!doc.hidden && Date.now() - apertou > 5000 && (pendente && !segura() || visto.decisoes !== app.decisoes || visto.estado !== app.estado || Date.now() - visto.em > 60000)) desenhar(); };
     let medida = "";
-    new win.ResizeObserver(() => { const agora = raiz.clientWidth + "x" + raiz.clientHeight; if (visivel && agora !== medida) { medida = agora; desenhar(); } }).observe(raiz);
+    new win.ResizeObserver(() => { const agora = raiz.clientWidth + "x" + raiz.clientHeight; if (visivel && agora !== medida) { medida = agora; desenhar(); atender(); } }).observe(raiz);
 
     return {
       acoes: [],
@@ -465,7 +510,8 @@
         clearInterval(vigia);
         visivel = sim;
         naLista = false;
-        if (!sim) { troca.fechar(); return parar(); }
+        if (!sim) { troca.fechar(); pedida = ""; return parar(); }
+        outros = false;  // sempre fechada ao abrir
         grupos = agrupar();
         if (aberta && !achar(aberta.item.chave)) aberta = null;  // saiu da lista com o painel fechado: não há o que avisar
         vigia = setInterval(conferir, 1000);
@@ -474,11 +520,11 @@
       },
       aoEsc() {
         if (troca.fechar(true)) return true;
-        if (!aberta || grupos.length < 2 && !aberta.saiu) return false;
+        if (!aberta || grupos.length < 2 && !aberta.saiu && fromTeam(aberta.item)) return false;
         recolher();
         return true;
       },
-      aoFocar(chave) { const item = achar(chave); if (item) abrir(item, { cresce: false }); },
+      aoFocar(chave) { pedida = chave; atender(); },
       padrao() { aberta = null; estados.clear(); desenhar(); },
     };
   }

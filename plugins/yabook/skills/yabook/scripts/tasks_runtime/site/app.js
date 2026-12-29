@@ -4181,6 +4181,16 @@ function teamDevelopers(face, developers) {
 
 const personState = (person) => (person?.turno ? "trabalhando " + agentAgo(person.desde) : person?.ultimo ? (person.fora ? "visto " : "parado ") + agentAgo(person.ultimo) : "sem chat neste PC").trim();
 
+// Com os painéis ligados, a decisão abre no painel Decisões, sem trocar de tela; sem eles, na tela.
+function showDecision(key) {
+  if (window.Paineis?.mesa && window.Paineis.conteudos.some((panel) => panel.id === "decisoes")) {
+    return window.dispatchEvent(new CustomEvent("mesa:abrir", { detail: { id: "decisoes", foco: key } }));
+  }
+  (app.decisoesTexto = app.decisoesTexto || new Set()).add(key);
+  app.decisoesAbrir = key;
+  location.hash = "perguntas";
+}
+
 function openTeamPanel(face, person, waits, developers = [], queue = [], work = null) {
   if (!startPanel(["agente", face.papel, face.numero || face.nome, person?.fora ? "fora" : ""].join(":"))) return;
   const name = shortFront(face.nome), boss = face.papel === "orquestrador", said = h("div", {});
@@ -4194,7 +4204,7 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
   const asks = waits.map((wait) => h("section", { class: "agt-parte pede" }, h("p", { class: "agt-fala" }, wait.texto || teamAsked(wait)),
     wait.recomendacao ? h("p", { class: "agt-nota" }, "Recomendação: " + wait.recomendacao.replace(/^recomendo[\s:,]*/i, "").replace(/\.$/, "")) : null,
     h("div", { class: "agt-pe" }, teamChat(wait.link, name), h("button", { type: "button", class: "botao discreto",
-      onclick: () => { (app.decisoesTexto = app.decisoesTexto || new Set()).add(wait.chave); closePanel(false); location.hash = "perguntas"; } }, "Ver em Decisões"))));
+      onclick: () => { closePanel(false); showDecision(wait.chave); } }, "Ver em Decisões"))));
   const chat = person?.link && !waits.length ? h("div", { class: "agt-pe" }, teamChat(person.link, name)) : null;
   const mixed = developers.some((item) => otherRole(item.person)), hands = developers.filter((item) => item.person.turno).length, helpers = (person?.abertos || []).filter((text) => text && text !== work?.texto);
   const doing = work ? teamPart("Fazendo agora", "", h("p", { class: "agt-fala" }, work.texto || "Sem descrição do trabalho"),
@@ -4255,8 +4265,18 @@ function openTalk(talk) {
   }, () => fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a conversa.")));
 }
 
+// O que espera uma resposta: pergunta de chat ou card sem marca. Tarefa confidencial bloqueada neste computador fica de fora.
+function openDecisions() {
+  const blocked = new Set([...(app.estado?.mapa_ocultos || []), ...(app.estado?.tarefas || []).filter((card) => card.confidencial === "bloqueado").map((card) => card.id)]);
+  return (app.decisoes?.itens || []).filter((item) => ["chat", "card"].includes(item.origem) && !item.marca && !blocked.has(item.tarefa));
+}
+
+// Da equipe (coordenador, desenvolvedor de uma frente ou Orquestrador). O resto fica em "Outros chats".
+const fromTeam = (item) => item.equipe !== false;
+
+// O contador do menu e o do painel contam o mesmo: as perguntas da equipe.
 function decisionsWaiting() {
-  return app.decisoes ? app.decisoes.itens.filter((item) => ["chat", "card"].includes(item.origem) && !item.marca).length : SNAPSHOT ? app.estado.perguntas.length : 0;
+  return app.decisoes ? openDecisions().filter(fromTeam).length : SNAPSHOT ? app.estado.perguntas.length : 0;
 }
 
 // A cor é da frente; o CSS a lê pelo nome. `-quadrado` é só a cor repetida, da décima frente em diante: o ícone e o nome dizem de quem é.
@@ -4311,6 +4331,10 @@ function openLinkedDecision() {
   if (!key) return;
   if (!app.decisoes.itens.some((item) => item.chave === key)) { announce("Essa decisão já não espera por você."); return; }
   (app.decisoesTexto = app.decisoesTexto || new Set()).add(key);
+  app.decisoesAbrir = key;
+}
+
+function focusDecision(key) {
   setTimeout(() => {
     const card = document.querySelector(`[data-focus="decisao${key}"]`);
     card?.scrollIntoView({ block: "center" });
@@ -4321,11 +4345,19 @@ function openLinkedDecision() {
 async function renderDecisions() {
   if (!app.decisoes) await loadDecisions();
   openLinkedDecision();
-  const { itens, erro } = app.decisoes, text = (app.busca || "").trim().toLowerCase();
-  const items = itens.filter((item) => !text || [item.nome, item.texto, item.recomendacao, item.tarefa_titulo, item.numero ? "@" + item.numero : ""].join(" ").toLowerCase().includes(text));
+  const { itens, erro } = app.decisoes;
+  const found = (item, text) => !text || [item.nome, item.texto, item.recomendacao, item.tarefa_titulo, item.numero ? "@" + item.numero : ""].join(" ").toLowerCase().includes(text);
+  const wanted = itens.find((item) => item.chave === app.decisoesAbrir);
+  // A busca ligada não esconde a decisão pedida.
+  if (wanted && !found(wanted, (app.busca || "").trim().toLowerCase())) app.busca = document.getElementById("filtro").value = "";
+  const text = (app.busca || "").trim().toLowerCase(), items = itens.filter((item) => found(item, text));
+  // A que veio por "Ver em Decisões" ou pelo aviso, se for de outro chat, abre com a linha deles.
+  if (wanted && !fromTeam(wanted)) app.decisoesGrupo = "outros";
+  if (wanted) focusDecision(wanted.chave);
+  app.decisoesAbrir = null;
   const open = items.filter((item) => !item.marca), from = (origin) => open.filter((item) => item.origem === origin);
-  const now = open.filter((item) => ["chat", "card"].includes(item.origem)), local = from("entrega"), later = items.filter((item) => item.marca === "depois");
-  const groups = [["fila", "Da fila", from("fila")], ["resolvidas", "Já resolvi", items.filter((item) => item.marca === "resolvida")]].filter(([, , list]) => list.length);
+  const asked = openDecisions().filter((item) => items.includes(item)), now = asked.filter(fromTeam), others = asked.filter((item) => !fromTeam(item)), local = from("entrega"), later = items.filter((item) => item.marca === "depois");
+  const groups = [["fila", "Da fila", from("fila")], ["resolvidas", "Já resolvi", items.filter((item) => item.marca === "resolvida")], ["outros", "Outros chats", others]].filter(([, , list]) => list.length);
   const cards = (list) => h("ul", { class: "decisoes" }, list.map(decisionCard));
   const section = (title, note, list) => list.length ? h("section", { class: "decisoes-secao", "aria-label": title },
     h("header", {}, h("h2", {}, title), h("span", { class: "contador" }, list.length), note ? h("p", {}, note) : null), cards(list)) : null;
@@ -4333,7 +4365,7 @@ async function renderDecisions() {
   return h("section", { "aria-label": "Decisões" },
     erro ? h("p", { class: "aviso erro", role: "alert" }, "Não foi possível atualizar: " + erro) : null,
     readNote(app.decisoes, "decisoes-lido"),
-    now.length ? cards(now) : emptyState(text ? "Nenhuma decisão com esse filtro" : "Nada espera por você", "Quando um chat ou card precisar de uma decisão sua, ela aparece aqui."),
+    now.length ? cards(now) : emptyState(text ? "Nenhuma decisão com esse filtro" : others.length ? "Nenhuma decisão esperando você" : "Nada espera por você", "Quando um chat ou card precisar de uma decisão sua, ela aparece aqui."),
     section("Deixadas para depois", null, later),
     app.decisoes.conferindo ? h("p", { class: "vazio", role: "status" }, "Conferindo entregas") : null,
     section("Trabalhos locais", "Código que um agente terminou e que ainda não entrou na branch principal.", local),
@@ -7272,6 +7304,7 @@ async function render(updating) {
   warnStale();
   document.documentElement.dataset.visao = name;
   if (changedView) renderNavigation();
+  if (changedView && app.decisoesGrupo === "outros") app.decisoesGrupo = null;  // "Outros chats" abre sempre fechada
   if (changedView && app.docs) Object.assign(app.docs, { rota: null, endereco: null, aberta: null });  // vir de outra tela é entrada nova
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
