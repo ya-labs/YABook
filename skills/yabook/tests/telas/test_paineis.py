@@ -549,6 +549,13 @@ class PaineisTest(unittest.TestCase):
         self.web.clicar(".ap-espera button")
         self.web.esperar("!document.getElementById('painel').hidden", "os detalhes")
 
+    def test_pergunta_antes_de_a_lista_chegar_abre_o_chat(self):
+        self.web.js(self.SEGUIDO)
+        self.web.js("app.decisoes = null; window.loadDecisions = async () => { app.decisoes = { itens: [] }; }; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.esperar("document.querySelector('.ap-espera button')?.dataset.a === 'espera'", "a linha sem a lista")
+        self.web.clicar(".ap-espera button")
+        self.web.esperar("window.seguido === 'claude://exemplo/56'", "o chat")
+
     def test_pergunta_mais_nova_que_a_lista_vai_para_decisoes(self):
         self.web.js(self.SEGUIDO)
         self.web.js("""app.decisoes = { itens: [] }; app.equipe.esperas[0].chave = 'nova';
