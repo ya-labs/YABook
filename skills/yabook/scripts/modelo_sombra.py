@@ -536,7 +536,7 @@ def medir(transcricao, dados, parou=False):
     """Modelo, esforço, tokens, custo, começo e como terminou, do registro do ajudante e da ficha dele. Sem texto."""
     item = dict(modelo=familia(dados.get("model")) if dados.get("model") else None, modelo_completo=dados.get("model"),
                 esforco=None, respostas=None, entrada=None, saida=None, cache_leitura=None, cache_escrita=None,
-                custo_usd=None, transcricao_grande=False, comeco=None, como_terminou=None)
+                custo_usd=None, transcricao_grande=False, comeco=None, como_terminou=None, leitura_falhou=True)
     try:  # caminho vazio ou que não é arquivo: a linha sai com os campos nulos
         grande = transcricao.stat().st_size > TRANSCRICAO_MAX if transcricao.is_file() else None
     except OSError:
@@ -544,7 +544,7 @@ def medir(transcricao, dados, parou=False):
     item["transcricao_grande"] = bool(grande)
     if grande is False:
         try:
-            item.update(_ler(transcricao, parou))
+            item.update(_ler(transcricao, parou), leitura_falhou=False)
         except (OSError, ValueError, TypeError, AttributeError):  # registro ilegível: o ajudante continua, sem os números
             pass
     return item

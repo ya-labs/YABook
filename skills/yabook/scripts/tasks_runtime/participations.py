@@ -25,6 +25,7 @@ ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhis
          "yabook:conferente-de-docs": "Conferente de documentação", "yabook:analista-de-gravacoes": "Analista de gravações"}
 OPENING = ("tarefa", "sessao", "tool_use_id_pai", "frente", "cargo", "agent_type", "tipo_tarefa", "size", "comeco")
 COUNTS = ("entrada", "cache_leitura", "cache_escrita", "saida")
+MEASURED = COUNTS + ("modelo", "esforco")
 APPROVAL_DAYS = 7
 UNKNOWN = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)  # horário que não se conhece vem antes
 STAGES = ("ativo", "validacao", "concluido")  # papéis que contam: trabalho, revisão e conclusão
@@ -79,7 +80,7 @@ def build(store, tool_use_id, session, agent_type, parent, opening, measured, en
         agent_type=None if store.terms and find_terms(agent_type or "", store.terms) else agent_type,
         tipo_tarefa=opening.get("tipo_tarefa"), size=opening.get("size"), modelo=measured.get("modelo_completo"),
         esforco=measured.get("esforco") or opening.get("esforco_real"), comeco=began, fim=end,
-        como_terminou=measured.get("como_terminou"), fork=fork,
+        como_terminou=measured.get("como_terminou"), fork=fork, leitura_falhou=bool(measured.get("leitura_falhou")),
         **{field: measured.get(field) if measured.get("respostas") and not fork else None for field in COUNTS}, versao=_version())
 
 
@@ -99,10 +100,19 @@ def drain(store, machine):
             path.unlink()
 
 
-def newer(left, right):
-    """A linha de fim mais recente das duas do mesmo ajudante; no empate, a segunda."""
+def _unread(row):
+    """O registro do ajudante não abriu nesse fim. Fork não conta: os tokens dele ficam vazios de propósito."""
+    return not row.get("fork") and row.get("leitura_falhou", all(row.get(field) is None for field in COUNTS))
+
+
+def joined(left, right):
+    """Das duas linhas do mesmo ajudante, a de fim mais recente; no empate, a segunda. Se a leitura dela falhou, ficam os
+    números da outra."""
     at = lambda row: instant(row["fim"]) or UNKNOWN
-    return right if at(right) >= at(left) else left
+    old, new = (left, right) if at(right) >= at(left) else (right, left)
+    if _unread(new) and any(old.get(field) is not None for field in COUNTS):
+        return dict(new, **{field: old.get(field) for field in MEASURED})
+    return new
 
 
 def _put(root, machine, row):
@@ -115,7 +125,7 @@ def _put(root, machine, row):
     for index, line in enumerate(lines):
         old = _parsed(line)
         if old and old.get("tool_use_id") == key:
-            chosen = newer(old, row)
+            chosen = joined(old, row)
             lines[index], found = _dump(dict(chosen, **{field: old.get(field) for field in OPENING})), True
     if not found:
         lines.append(_dump(row))
@@ -148,7 +158,7 @@ def _recorded(store, machine):
             key = row.get("tool_use_id")
             if key and row.get("fim"):
                 old = found.get(key)
-                merged = dict(newer(old, row), **{field: old.get(field) for field in OPENING}) if old else row
+                merged = dict(joined(old, row), **{field: old.get(field) for field in OPENING}) if old else row
                 found[key] = dict(merged, maquina=origin)
     return found
 
@@ -157,7 +167,8 @@ def of_task(store, task, machine=None):
     """Participações do card, da mais antiga à mais nova.
 
     O ajudante sem fim gravado (parado, com falha ou ainda trabalhando) aparece com `fim` null e os tokens lidos agora do
-    registro dele. Isso só existe no PC em que ele rodou; o que já tem linha gravada não é lido de novo."""
+    registro dele. Isso só existe no PC em que ele rodou. O que já tem linha gravada só é lido de novo se aquela leitura
+    falhou."""
     recorded = _recorded(store, machine)
     rows = [row for row in recorded.values() if row.get("tarefa") == task]
     try:
@@ -168,14 +179,19 @@ def of_task(store, task, machine=None):
         from .conversations import _homes
         projects = _homes()
         for key, opening in modelo_sombra.aberturas().items():
-            if opening.get("tarefa") != task or key in recorded:
+            known = recorded.get(key)
+            if (known or opening).get("tarefa") != task or known and not _unread(known):
                 continue
             # Sem registro do ajudante, nada prova que ele abriu: a chamada pode ter sido recusada.
-            if transcript := modelo_sombra.registro_do_ajudante(projects, opening.get("sessao"), key):
-                meta = modelo_sombra.ficha(transcript)
-                rows.append(dict(build(store, key, opening.get("sessao"), meta.get("agentType"),
-                                       modelo_sombra.chamada_do_pai(transcript, meta, opening), opening,
-                                       modelo_sombra.medir(transcript, meta)), maquina=events._machine(machine)))
+            with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):  # ficha estragada só esconde o próprio
+                if transcript := modelo_sombra.registro_do_ajudante(projects, opening.get("sessao"), key):
+                    meta = modelo_sombra.ficha(transcript)
+                    row = build(store, key, opening.get("sessao"), meta.get("agentType"),
+                                modelo_sombra.chamada_do_pai(transcript, meta, opening), opening, modelo_sombra.medir(transcript, meta))
+                    if not known:
+                        rows.append(dict(row, maquina=events._machine(machine)))
+                    elif not _unread(row):
+                        known.update({field: row[field] for field in (*MEASURED, "como_terminou", "leitura_falhou")})
     return sorted(rows, key=lambda row: instant(row.get("comeco")) or instant(row.get("fim")) or UNKNOWN)
 
 
@@ -185,12 +201,14 @@ def _order(event):
     return instant(event.get("ts")) or UNKNOWN, prefix, int(number) if number.isdecimal() else 0
 
 
-def _reason(store, task):
-    """Motivo da conclusão gravado no card; sem o campo, `entregue`, como no resto do Tasks. None sem o card."""
+def _reason(store, task, roles):
+    """Motivo da conclusão gravado no card; sem o campo, `entregue`, como no resto do Tasks. None quando o card não está
+    mais em concluído: o motivo saiu dele, e o histórico não registrou a saída."""
     try:
-        return store.get(task)["data"].get("motivo_conclusao", "entregue")
+        data = store.get(task)["data"]
     except (KeyError, ValueError, OSError):
         return None
+    return data.get("motivo_conclusao", "entregue") if roles.get(data.get("coluna")) == "concluido" else None
 
 
 def outcome(store, task, now=None):
@@ -215,7 +233,7 @@ def outcome(store, task, now=None):
             returns.append(at)
         if after == "concluido":
             done, since = True, since if before == "concluido" else at
-            reason = _reason(store, task)
+            reason = _reason(store, task, roles)
         elif after == "arquivado":
             done = True if before == "concluido" else done if before else None
             reason = event.get("motivo_conclusao") if before == "concluido" else reason
