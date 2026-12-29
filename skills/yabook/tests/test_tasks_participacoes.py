@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import modelo_sombra as sombra
 from memory_runtime.file_lock import file_lock
 from tasks_runtime import capture, events, fronts, participations, sync_data
+from tasks_runtime.batch import Capture
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -230,12 +231,102 @@ class ParticipacoesTest(unittest.TestCase):
         rows = {row["tool_use_id"]: row["entrada"] for row in participations.of_task(self.store, self.card, "casa")}
         self.assertEqual(rows, {"t0": 10, "t1": 10, "t2": 10, "t9": 20})
 
-    def test_registro_ilegivel_nao_esconde_os_outros(self):
-        for numero in (1, 2):
+    def test_registro_ilegivel_aparece_com_tokens_vazios(self):
+        for numero in (1, 2, 3):
             self.abrir("t%d" % numero); self.registro("a%d" % numero, "t%d" % numero, 1)
-        medir = sombra.medir
-        with patch.object(sombra, "medir", side_effect=lambda path, *resto: medir(path, *resto) if "a2" in path.name else open(self.home)):
-            self.assertEqual([row["tool_use_id"] for row in participations.of_task(self.store, self.card, "casa")], ["t2"])
+        aberto = Path.open
+
+        def preso(path, *args, **kwargs):
+            if path.name in ("agent-a1.jsonl", "agent-a3.jsonl"):
+                raise PermissionError("em uso por outro programa")
+            return aberto(path, *args, **kwargs)
+        with patch.object(Path, "open", preso):
+            self.terminar("a3")
+            rows = {row["tool_use_id"]: row for row in participations.of_task(self.store, self.card, "casa")}
+        self.assertEqual({key: (row["entrada"], row["saida"], bool(row["fim"])) for key, row in rows.items()},
+                         {"t1": (None, None, False), "t2": (10, 5, False), "t3": (None, None, True)})
+        self.assertEqual([(row["tool_use_id"], row["cargo"], row["entrada"]) for row in self.gravadas()], [("t3", "Crítico", None)])
+
+    def test_fork_fica_marcado_e_sem_tokens(self):
+        self.abrir("t1", "fork"); self.registro("a1", "t1", 2, comeco="2020-06-15T12:00:00.000Z", tipo="fork"); self.terminar("a1", "fork")
+        self.abrir("t2"); self.registro("a2", "t2", 2); self.terminar("a2")
+        rows = {row["tool_use_id"]: row for row in self.gravadas()}
+        self.assertEqual((rows["t1"]["fork"], rows["t2"]["fork"], rows["t2"]["entrada"]), (True, False, 20))
+        self.assertEqual([rows["t1"][campo] for campo in participations.COUNTS], [None] * 4)
+        self.assertNotIn("2020", rows["t1"]["comeco"])  # o começo do pai também não vale
+
+    def preso(self, *agentes):
+        """O registro desses ajudantes não abre, como quando outro programa o segura."""
+        aberto = Path.open
+
+        def abrir(path, *args, **kwargs):
+            if path.name in ["agent-%s.jsonl" % agente for agente in agentes]:
+                raise PermissionError("em uso por outro programa")
+            return aberto(path, *args, **kwargs)
+        return patch.object(Path, "open", abrir)
+
+    def test_retomado_ilegivel_mantem_os_numeros(self):
+        self.abrir("t1"); self.registro("a1", "t1", 2); self.terminar("a1")
+        [antes] = self.gravadas()
+        with self.preso("a1"):
+            self.terminar("a1")
+        [row] = self.gravadas()
+        for campo in participations.MEASURED:
+            self.assertEqual(row[campo], antes[campo], campo)
+        self.assertEqual((row["entrada"], row["saida"], row["como_terminou"], row["leitura_falhou"]), (20, 10, None, True))
+        self.assertGreater(row["fim"], antes["fim"])
+        self.registro("a1", "t1", 3)
+        self.assertEqual([row["entrada"] for row in participations.of_task(self.store, self.card, "casa")], [30])
+        self.terminar("a1")
+        self.assertEqual([(row["entrada"], row["leitura_falhou"]) for row in self.gravadas()], [(30, False)])
+
+    def test_juncao_mantem_os_numeros_quando_a_leitura_mais_nova_falhou(self):
+        antiga = dict(tool_use_id="t1", fim="2026-12-10T10:00:00+00:00", entrada=20, saida=10, leitura_falhou=False)
+        nova = dict(tool_use_id="t1", fim="2026-12-10T11:00:00+00:00", entrada=None, saida=None, leitura_falhou=True)
+        for ours, theirs in ((antiga, nova), (nova, antiga)):
+            [row] = map(json.loads, sync_data._merge_participations(None, json.dumps(ours) + "\n", json.dumps(theirs) + "\n").splitlines())
+            self.assertEqual((row["entrada"], row["saida"], row["fim"]), (20, 10, nova["fim"]))
+
+    def test_juncao_nao_troca_o_total_guardado_por_um_mais_antigo(self):
+        antiga = dict(tool_use_id="t1", fim="2026-12-10T10:00:00+00:00", entrada=10, leitura_falhou=False)
+        nova = dict(tool_use_id="t1", fim="2026-12-10T12:00:00+00:00", entrada=30, leitura_falhou=True)
+        for ours, theirs in ((antiga, nova), (nova, antiga)):
+            [row] = map(json.loads, sync_data._merge_participations(None, json.dumps(ours) + "\n", json.dumps(theirs) + "\n").splitlines())
+            self.assertEqual((row["entrada"], row["fim"]), (30, nova["fim"]))
+
+    def test_registro_acima_do_limite_nao_mantem_o_total_antigo(self):
+        self.abrir("t1"); self.registro("a1", "t1", 2); self.terminar("a1")
+        self.registro("a1", "t1", 5)
+        with patch.object(sombra, "TRANSCRICAO_MAX", 10):
+            self.terminar("a1")
+        [row] = self.gravadas()
+        self.assertEqual([row[campo] for campo in participations.COUNTS], [None] * 4)
+        self.assertIs(row["leitura_falhou"], False)
+
+    def test_leitura_que_falhou_e_refeita_quando_o_registro_abre(self):
+        self.abrir("t1"); self.registro("a1", "t1", 2)
+        self.abrir("t2", "fork"); self.registro("a2", "t2", 2, tipo="fork")
+        with self.preso("a1", "a2"):
+            self.terminar("a1"); self.terminar("a2", "fork")
+        self.assertEqual([row["entrada"] for row in self.gravadas()], [None, None])
+        rows = {row["tool_use_id"]: row for row in participations.of_task(self.store, self.card, "casa")}
+        self.assertEqual((rows["t1"]["entrada"], rows["t1"]["saida"], rows["t1"]["como_terminou"], bool(rows["t1"]["fim"])), (20, 10, "ok", True))
+        self.assertIsNone(rows["t2"]["entrada"])
+
+    def test_ficha_estragada_so_esconde_o_proprio_ajudante(self):
+        for estrago in ({"parentAgentId": "a/b"}, {"agentType": ["x"]}):
+            with self.subTest(estrago):
+                self.abrir("t1"); ficha = self.registro("a1", "t1", 1).with_name("agent-a1.meta.json")
+                ficha.write_text(json.dumps(dict(json.loads(ficha.read_text(encoding="utf-8")), **estrago)), encoding="utf-8")
+                self.abrir("t2"); self.registro("a2", "t2", 1)
+                self.assertEqual([row["tool_use_id"] for row in participations.of_task(self.store, self.card, "casa")], ["t2"])
+
+    def test_juncao_aceita_fim_invalido_sem_ajudante_repetido(self):
+        linha = lambda chamada, fim, entrada=1: json.dumps(dict(tool_use_id=chamada, fim=fim, entrada=entrada)) + "\n"
+        junto = sync_data._merge_participations(linha("t0", "ontem"), linha("t0", "ontem") + linha("t1", "x"), linha("t0", "ontem") + linha("t2", None))
+        self.assertEqual([row["tool_use_id"] for row in map(json.loads, junto.splitlines())], ["t0", "t1", "t2"])
+        with self.assertRaises(ValueError):  # o mesmo ajudante com horário inválido continua com a pessoa
+            sync_data._merge_participations(None, linha("t1", "x"), linha("t1", "2026-12-10T10:00:00+00:00", 2))
 
     def test_juncao_de_duas_maquinas_mantem_uma_linha_por_ajudante(self):
         linha = lambda chamada, fim, entrada: json.dumps(dict(tool_use_id=chamada, fim=fim, entrada=entrada)) + "\n"
@@ -244,14 +335,22 @@ class ParticipacoesTest(unittest.TestCase):
         junto = sync_data._merge_participations(base, linha("t1", depois, 9) + linha("t2", antes, 2), base + linha("t3", antes, 3))
         self.assertEqual([(row["tool_use_id"], row["entrada"]) for row in map(json.loads, junto.splitlines())], [("t1", 9), ("t2", 2), ("t3", 3)])
 
+    def colocar(self, etapa):
+        """O card na etapa em que o histórico o deixou, sem registrar outro movimento."""
+        if etapa in self.store.column_ids():
+            task = self.store.get(self.card)
+            self.store.save(dict(task["data"], coluna=etapa), task["body"], task["revision"])
+
     def historico(self, *etapas):
         """[(etapa, dia)]: cada passo sai da etapa anterior."""
         antes = "backlog"
         for etapa, dia in etapas:
             events._append(self.root / "eventos/2026-12-casa.jsonl", dict(
-                id=str(dia), ts="2026-12-%02dT10:00:00-03:00" % dia, acao="mover", tarefa="c", de=antes, para=etapa))
+                id=str(dia), ts="2026-12-%02dT10:00:00-03:00" % dia, acao="mover", tarefa=self.card, de=antes, para=etapa,
+                **({"motivo_conclusao": "entregue"} if (antes, etapa) == ("concluido", "arquivado") else {})))
             antes = etapa
-        return participations.outcome(self.store, "c", datetime.datetime.fromisoformat("2026-12-20T10:00:00-03:00"))
+        self.colocar(antes)
+        return participations.outcome(self.store, self.card, datetime.datetime.fromisoformat("2026-12-20T10:00:00-03:00"))
 
     def voltas(self, *etapas):
         """Dias das voltas, num quadro com nomes próprios: só o papel decide."""
@@ -282,7 +381,7 @@ class ParticipacoesTest(unittest.TestCase):
 
     def test_aprovado_depois_de_sete_dias_em_concluido(self):
         self.assertIs(self.historico(("andamento", 1), ("concluido", 14))["aprovado"], False)
-        self.assertIs(participations.outcome(self.store, "c", datetime.datetime.fromisoformat("2026-12-21T10:00:00-03:00"))["aprovado"], True)
+        self.assertIs(participations.outcome(self.store, self.card, datetime.datetime.fromisoformat("2026-12-21T10:00:00-03:00"))["aprovado"], True)
 
     def test_aprovado_continua_arquivado_e_cai_se_voltar(self):
         self.assertIs(self.historico(("andamento", 1), ("concluido", 13), ("arquivado", 14))["aprovado"], True)
@@ -294,10 +393,11 @@ class ParticipacoesTest(unittest.TestCase):
                                               + "  - {id: qa, nome: QA, papel: validacao}\n", encoding="utf-8")
         for numero, (de, para) in enumerate(zip(etapas, etapas[1:]), 5):  # do 5 ao 13: como texto, o 10 viria antes do 5
             events._append(self.root / "eventos/2026-12-casa.jsonl", dict(
-                id="ev-20261201-100000-casa-%d" % numero, ts="2026-12-01T10:00:00-03:00", acao="mover", tarefa="c", de=de, para=para))
-        antes = [item["id"] for item in events.read_all(self.root) if item.get("tarefa") == "c"]
+                id="ev-20261201-100000-casa-%d" % numero, ts="2026-12-01T10:00:00-03:00", acao="mover", tarefa=self.card, de=de, para=para))
+        antes = [item["id"] for item in events.read_all(self.root) if item.get("tarefa") == self.card and item["acao"] == "mover"]
         self.assertEqual(antes, sorted(antes))  # os outros leitores continuam com a ordem de sempre
-        found = self.historico()
+        self.colocar("concluido")
+        found = participations.outcome(self.store, self.card, datetime.datetime.fromisoformat("2026-12-20T10:00:00-03:00"))
         self.assertEqual((len(found["voltas"]), found["aprovado"]), (2, True))
 
     def test_etapa_que_saiu_do_quadro_fica_vazia(self):
@@ -307,6 +407,85 @@ class ParticipacoesTest(unittest.TestCase):
     def test_etapa_extinta_no_meio_nao_apaga_o_que_se_sabe(self):
         found = self.historico(("andamento", 1), ("testes", 2), ("andamento", 3), ("extinta", 4), ("concluido", 5))
         self.assertEqual((found["refeito"], found["aprovado"]), (True, True))
+
+    def depois(self, dias):
+        return participations.outcome(self.store, self.card, datetime.datetime.now().astimezone() + datetime.timedelta(days=dias))
+
+    def test_cancelado_nao_conta_como_aprovado_nem_depois_de_arquivar(self):
+        tasks = Tasks(self.store, self.cfg["tasks"])
+        tasks.edit(self.card, dict(coluna="concluido", motivo_conclusao="cancelada"))
+        self.assertIs(self.depois(8)["aprovado"], False)
+        tasks.forget(self.card)
+        self.assertNotIn("motivo_conclusao", self.store.get(self.card)["data"])  # some do card; o histórico guarda
+        self.assertIs(self.depois(8)["aprovado"], False)
+
+    def test_cancelado_reaberto_e_entregue_volta_a_contar(self):
+        tasks = Tasks(self.store, self.cfg["tasks"])
+        for passo in (dict(coluna="concluido", motivo_conclusao="cancelada"), dict(coluna="andamento"), dict(coluna="concluido")):
+            tasks.edit(self.card, passo)
+        self.assertIs(self.depois(8)["aprovado"], True)
+        tasks.forget(self.card)
+        self.assertIs(self.depois(8)["aprovado"], True)
+
+    def test_repassado_continua_contando(self):
+        tasks = Tasks(self.store, self.cfg["tasks"])
+        tasks.edit(self.card, dict(coluna="concluido", motivo_conclusao="repassada", repassada_para="outra equipe"))
+        self.assertIs(self.depois(8)["aprovado"], True)
+        tasks.forget(self.card)
+        self.assertIs(self.depois(8)["aprovado"], True)
+
+    def capturar(self, estado, **campos):
+        Capture(self.store, self.cfg["tasks"]).apply(dict(itens=[dict(id=self.card, tipo="tarefa", estado=estado, **campos)]))
+        return [(item["de"], item["para"], item.get("motivo_conclusao")) for item in events.read_all(self.root) if item["acao"] == "mover"]
+
+    def test_captura_registra_o_movimento_uma_vez_com_o_motivo(self):
+        tasks = Tasks(self.store, self.cfg["tasks"])
+        tasks.edit(self.card, dict(coluna="concluido", motivo_conclusao="cancelada"))
+        self.assertEqual(len(self.capturar("concluido", prioridade=2)), 1)  # o card mudou, a coluna não
+        self.assertEqual(self.store.get(self.card)["data"]["prioridade"], 2)
+        self.assertEqual(self.capturar("arquivado")[1:], [("concluido", "arquivado", "cancelada")])
+        self.assertIs(self.depois(8)["aprovado"], False)
+
+    def test_captura_que_reabre_tira_o_aprovado(self):
+        Tasks(self.store, self.cfg["tasks"]).edit(self.card, dict(coluna="concluido"))
+        self.assertIs(self.depois(8)["aprovado"], True)
+        self.assertEqual(self.capturar("ativo")[1:], [("concluido", "andamento", None)])
+        found = self.depois(8)
+        self.assertEqual((found["aprovado"], found["refeito"]), (False, True))
+
+    def test_card_que_saiu_de_concluido_sem_historico_fica_vazio(self):
+        Tasks(self.store, self.cfg["tasks"]).edit(self.card, dict(coluna="concluido", motivo_conclusao="cancelada"))
+        self.colocar("arquivado")  # como a captura das versões antigas
+        self.assertIsNone(self.depois(8)["aprovado"])
+
+    def movimentos(self, *passos):
+        for numero, (ts, de, para) in enumerate(passos, 1):
+            events._append(self.root / "eventos/2026-12-casa.jsonl", dict(
+                id="ev-x-casa-%d" % numero, ts=ts, acao="mover", tarefa=self.card, de=de, para=para))
+        return participations.outcome(self.store, self.card, datetime.datetime.fromisoformat("2026-12-20T10:00:00-03:00"))
+
+    def test_arquivado_antigo_sem_motivo_no_historico_fica_vazio(self):
+        found = self.movimentos(("2026-12-01T10:00:00-03:00", "andamento", "concluido"), ("2026-12-02T10:00:00-03:00", "concluido", "arquivado"))
+        self.assertIsNone(found["aprovado"])
+
+    def test_ordem_pelo_instante_com_fusos_diferentes(self):
+        # como texto, a volta ao trabalho (11h em -03:00, 14h UTC) viria antes da conclusão (13h UTC)
+        found = self.movimentos(("2026-12-01T13:00:00+00:00", "andamento", "concluido"), ("2026-12-01T11:00:00-03:00", "concluido", "andamento"))
+        self.assertEqual((len(found["voltas"]), found["aprovado"]), (1, False))
+
+    def test_horario_invalido_ou_sem_fuso_nao_derruba_a_leitura(self):
+        for ruim in ("ontem", "2026-12-01T10:00:00", None, 5):
+            with self.subTest(ruim), patch.object(self, "card", "card-%s" % str(ruim)[:4].lower()):
+                found = self.movimentos((ruim, "testes", "andamento"), ("2026-12-02T10:00:00-03:00", "andamento", "concluido"))
+                self.assertEqual((found["refeito"], found["voltas"], found["aprovado"]), (True, [None], None))
+
+    def test_linha_com_horario_invalido_nao_derruba_as_outras(self):
+        self.abrir("t1"); self.registro("a1", "t1", 1); self.terminar("a1")
+        with open(next((self.root / "participacoes").glob("*.jsonl")), "a", encoding="utf-8") as stream:
+            for fim in ("ontem", "2026-12-01T10:00:00"):
+                stream.write(json.dumps(dict(self.gravadas()[0], tool_use_id=fim, comeco=None, fim=fim)) + "\n" + json.dumps(
+                    dict(self.gravadas()[0], tool_use_id=fim, comeco=None, fim=fim)) + "\n")
+        self.assertEqual(len(participations.of_task(self.store, self.card, "casa")), 3)
 
     def test_sem_historico_fica_vazio(self):
         self.assertEqual(self.historico(), dict(refeito=None, voltas=[], concluido_em=None, aprovado=None))
