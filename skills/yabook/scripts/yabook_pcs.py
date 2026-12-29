@@ -8,7 +8,8 @@ Desligado por padrão. Opções em `pcs_iguais`, no config do YABook:
   ligado        true faz a rodada agendada valer
   olhar         true só registra o que faria
   repositorios  quais acompanhar: tasks, memoria e docs; sem a opção, os três
-  exigir_termos true só envia o Docs com a lista de termos restritos (`tasks.terms`); sem a opção, avisa e envia
+  exigir_termos true só envia o Docs com a lista de termos restritos (`tasks.terms`); sem a opção, avisa e envia.
+                No pedido à mão, a lista é sempre exigida
 """
 import argparse
 import contextlib
@@ -367,7 +368,8 @@ def round_once(config, only_look=False, now=None, asked=None):
         if cfg.get("tasks"):  # quem desligou o envio automático conta com o pedido à mão
             cfg["tasks"] = dict(cfg["tasks"], sync_automatico=True)
         chosen = [name for name in folders(cfg) if not asked or name in asked]
-        cfg["pcs_iguais"] = mine = dict(mine, ligado=True, olhar=False, repositorios=chosen)
+        cfg["pcs_iguais"] = mine = dict(mine, ligado=True, olhar=False, repositorios=chosen,
+                                         exigir_termos=True)  # quem clica pode nem saber que o Docs vai junto
     if only_look or mine.get("olhar"):
         results = _each(cfg, lambda name, root, found: look(cfg, name, root, found, lines.append), lines.append)
         return lines + [describe(dict(repositorio=name, codigo=problem, desde=now.isoformat(), quantidade=number), now)
