@@ -73,8 +73,10 @@ def _forward(git, target):
 # Dados -----------------------------------------------------------------------
 def tasks(cfg, root, found, say):
     data = cfg["tasks"]
-    if not data.get("repository") or data.get("sync_automatico") is False:
-        return
+    if not data.get("repository"):
+        return "falta dizer na configuração para qual repositório enviar"
+    if data.get("sync_automatico") is False:
+        return "o envio automático do Tasks está desligado"
     store, git = TaskStore(root, data.get("terms")), _git(root)
     with data_lock(store.root, timeout=LOCK_WAIT):
         if _halted(git, root):
@@ -112,20 +114,20 @@ def _manual(git, vault):
 def memory(cfg, root, found, say):
     vault, git = Vault(root), _git(root)
     if not (vault.root / ".git").exists():
-        return
+        return "a base fica só neste PC"
     vault.local.mkdir(exist_ok=True)
     with contextlib.ExitStack() as stack:
         stream = stack.enter_context((vault.local / "publish-worker.lock").open("a+", encoding="utf-8"))
         try:
             stack.enter_context(file_lock(stream, blocking=False))
         except BlockingIOError:
-            return  # o envio da própria memória está rodando
+            return "o envio da própria memória está rodando"
         with vault.lock():
             if _halted(git, root):
                 found["interrompido"] = 1
                 return
         if not _upstream(git):
-            return  # base só neste PC, ou à espera do primeiro envio, que é da própria memória
+            return "falta o primeiro envio, que é feito pela própria memória"  # ou a base é só deste PC
         if number := _manual(git, vault):
             found["manual"] = number
             return
@@ -316,23 +318,26 @@ def _folder(config):
     return Path(config).expanduser().parent / "pcs-iguais"
 
 
-def _each(cfg, action, say):
-    """Cada repositório por si: a falha de um vira o motivo dele e não para os outros."""
-    results = {}
+def _each(cfg, action, say, skipped=None):
+    """Cada repositório por si: a falha de um vira o motivo dele e não para os outros.
+
+    `skipped` recebe o motivo de quem saiu sem sincronizar. Não é problema, mas também não é estar em dia."""
+    results, skipped = {}, {} if skipped is None else skipped
     for name, root in folders(cfg).items():
         found = results[name] = {}
         try:
-            action(name, root, found)
+            if reason := action(name, root, found):
+                skipped[name] = reason
         except Exception as error:  # noqa: BLE001
             found["parado"] = 1
             say("%s: %s" % (NAMES[name], error))
     return results
 
 
-def _record(state, results, lines, now):
+def _record(state, results, skipped, lines, now):
     """O que aconteceu com cada repositório na última rodada, para a janela do YABook. Fica só neste PC."""
     state["partes"] = {**(state.get("partes") or {}), **{name: dict(
-        em=now.isoformat(timespec="seconds"), codigos=sorted(found),
+        em=now.isoformat(timespec="seconds"), codigos=sorted(found), pulou=skipped.get(name),
         linhas=[line.partition(": ")[2] for line in lines if line.startswith(NAMES[name] + ": ")])
         for name, found in results.items()}}
 
@@ -344,7 +349,10 @@ def round_once(config, only_look=False, now=None, asked=None):
     os.environ.update(QUIET_GIT)
     cfg, now, lines = task_init.read_config(config), now or datetime.now().astimezone(), []
     mine = cfg.get("pcs_iguais") or {}
+    shared = mine.get("ligado") is True and not mine.get("olhar")
     if asked is not None:
+        if cfg.get("tasks"):  # quem desligou o envio automático conta com o pedido à mão
+            cfg["tasks"] = dict(cfg["tasks"], sync_automatico=True)
         chosen = [name for name in folders(cfg) if not asked or name in asked]
         cfg["pcs_iguais"] = mine = dict(mine, ligado=True, olhar=False, repositorios=chosen)
     if only_look or mine.get("olhar"):
@@ -366,12 +374,17 @@ def round_once(config, only_look=False, now=None, asked=None):
             state = json.loads(path.read_text(encoding="utf-8"))
         except (FileNotFoundError, json.JSONDecodeError):
             state = {}
-        results = _each(cfg, lambda name, root, found: STEPS[name](cfg, root, found, lines.append), lines.append)
-        _record(state, results, lines, now)
-        kept = {key: since for key, since in (state.get("desde") or {}).items() if key.partition(":")[0] not in results}
+        skipped = {}
+        results = _each(cfg, lambda name, root, found: STEPS[name](cfg, root, found, lines.append), lines.append, skipped)
+        # a rodada agendada que pula uma parte não apaga o resultado que a pessoa viu ao pedir à mão
+        before = state.get("partes") or {}
+        held = {name for name in skipped if asked is None and name in before and not before[name].get("pulou")}
+        _record(state, {name: found for name, found in results.items() if name not in held}, skipped, lines, now)
+        keep = held | ((set(NAMES) - set(results)) if asked else set())
+        kept = {key: since for key, since in (state.get("desde") or {}).items() if key.partition(":")[0] in keep}
         notices = _notices(state, results, now)
+        state["desde"].update(kept)
         if asked:  # rodada de uma parte só: não apaga os avisos das outras nem diz que o PC inteiro está em dia
-            state["desde"].update(kept)
             atomic_write(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
             return lines + [describe(item, now) for item in notices]
         if not any(set(found) - {"sem_termos"} for found in results.values()):
@@ -380,7 +393,8 @@ def round_once(config, only_look=False, now=None, asked=None):
             state["em_dia"] = None
         atomic_write(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
         data = cfg.get("tasks") or {}
-        if data.get("root"):
+        # sem a rodada agendada, a situação envelheceria e os outros PCs veriam este como "sem notícia"
+        if shared and data.get("root"):
             try:
                 store = TaskStore(data["root"], data.get("terms"))
                 if publish(store, data.get("machine"), notices, state.get("em_dia"), now) and results.get("tasks") == {}:

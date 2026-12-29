@@ -170,7 +170,7 @@ class PcsTest(unittest.TestCase):
         self.assertEqual(self.head(self.home, "docs"), head)
         self.round(self.work, minutes=5)
         line = "Casa em dia às {0} · Trabalho em dia às {0}".format(self.now.strftime("%Hh%M"))
-        self.assertEqual(self.situation(self.work, 5), [line])
+        self.assertEqual(self.situation(self.work), [line])  # sem avançar o relógio: perto da meia-noite viraria "de ontem"
         self.assertEqual(self.round(self.home, minutes=10), [])  # sem novidade, nada é feito nem gravado
 
     def test_both_machines_write_memory_and_situation_without_conflict(self):
@@ -528,6 +528,38 @@ class PcsTest(unittest.TestCase):
             self.assertEqual(self.head(self.home, "docs"), head)
             saved = json.loads(self.config(self.home).read_text(encoding="utf-8"))["pcs_iguais"]
             self.assertEqual({key: saved[key] for key in options}, options)  # o pedido não liga a rodada agendada
+
+    def test_part_that_leaves_without_syncing_is_recorded_as_skipped(self):
+        self.use("memoria", "tasks")
+        git(self.home / "memoria", "branch", "--unset-upstream")
+        config = self.config(self.home)
+        value = json.loads(config.read_text(encoding="utf-8"))
+        value["tasks"]["sync_automatico"] = False
+        config.write_text(json.dumps(value), encoding="utf-8")
+        parts = lambda: json.loads((self.home / "config/pcs-iguais/estado.json").read_text(encoding="utf-8"))["partes"]
+        self.assertEqual(self.round(self.home), [])
+        self.assertIn("primeiro envio", parts()["memoria"]["pulou"])
+        self.assertIn("desligado", parts()["tasks"]["pulou"])
+        Tasks(TaskStore(self.home / "tasks"), dict(machine="casa")).add("tarefa", "De casa", size=1)
+        self.assertEqual(self.round(self.home, asked=["tasks"]), ["Tasks: atualizado"])  # o pedido à mão vale
+        self.assertIsNone(parts()["tasks"]["pulou"])
+        with patch("yabook_pcs.commands.sync", side_effect=pcs.commands.SyncConflict("conflito de teste", "conflito")):
+            self.round(self.home, minutes=5, asked=["tasks"])
+        seen = parts()["tasks"]
+        self.assertEqual(self.round(self.home, minutes=10), [])  # a agendada pula o Tasks e mantém o que a pessoa viu
+        self.assertEqual((parts()["tasks"], seen["codigos"]), (seen, ["conflito"]))
+        state = json.loads((self.home / "config/pcs-iguais/estado.json").read_text(encoding="utf-8"))
+        self.assertIn("tasks:conflito", state["desde"])
+
+    def test_round_asked_with_the_schedule_off_does_not_announce_this_pc(self):
+        self.use("tasks")
+        for options in (dict(ligado=False), dict(olhar=True)):
+            self.configure(self.home, **options)
+            self.round(self.home, asked=[])
+            self.assertFalse((self.home / "tasks/situacao/casa.json").exists(), options)
+        self.configure(self.home)
+        self.round(self.home, asked=[])
+        self.assertTrue((self.home / "tasks/situacao/casa.json").exists())
 
     def test_asking_for_one_part_keeps_the_warning_of_the_others(self):
         self.use("docs", "memoria")
