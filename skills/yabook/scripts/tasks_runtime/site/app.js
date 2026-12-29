@@ -7132,6 +7132,8 @@ async function render(updating) {
     if (asynchronous && !quiet) loading = setTimeout(() => {
       if (request !== app.renderRequest) return;
       app.viewPronta = null;
+      boardEdgeHandle?.disconnect();  // a tela anterior sai agora, não quando a resposta chegar
+      boardEdgeHandle = null;
       main.replaceChildren(VIEWS[name].esperando?.() || loadingState());
       restoreControl(savedFocus);
     }, changedView ? 120 : 30);  // o que já foi lido aparece antes disso, sem piscar

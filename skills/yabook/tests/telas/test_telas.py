@@ -327,7 +327,7 @@ class TelasTest(unittest.TestCase):
         self.web.esperar("document.querySelector('.borda-seg:last-child').getAttribute('aria-current') === 'true'", "a última coluna à vista")
         self.web.esperar("document.querySelector('.quadro').style.getPropertyValue('--esm-d') === '0px'", "o fim sem esmaecer")
         self.ir("Semana")
-        self.assertFalse(self.web.js("!!document.querySelector('.borda-aviso') || document.getElementById('conteudo').classList.contains('borda')"))
+        self.web.esperar("!document.querySelector('.borda-aviso') && !document.getElementById('conteudo').classList.contains('borda')", "a borda sair")
 
     # Semana e ficha
     def test_semana_mostra_limites_atividade_e_rotinas(self):
