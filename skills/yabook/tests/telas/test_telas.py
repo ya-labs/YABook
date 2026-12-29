@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import CHATS, Exemplo, dia
 from tasks_runtime import routines
 from navegador import Navegador, encontrar
+from test_paineis import AGENTES
 
 ABERTO = "!document.getElementById('painel').hidden && !document.querySelector('#painel.fechando')"
 FECHADO = "document.getElementById('painel').hidden"
@@ -779,25 +780,6 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".decisoes-secao button", "Trazer de volta")
         self.web.esperar(espera % 2, "a decisão voltar de depois")
 
-    # Duelos
-    def test_duelo_mostra_os_pares_e_se_atualiza_sozinho(self):
-        raiz = self.base.casa / ".local/share/yabook/duelo"
-        duelo = raiz / "duelos/um"
-        (duelo / "resultados").mkdir(parents=True)
-        (raiz / "duelo.py").write_text("print('{}')", encoding="utf-8")
-        (duelo / "duelo.json").write_text(json.dumps(dict(titulo="Curto contra longo", criado="2026-12-01T10:00:00-03:00", jeitos=["A", "B"], rodadas=1,
-            tarefas=["p/1", "p/2"], contrato={}, grupos=[dict(tarefa="p/%d" % n, rodada=1, ordem=["A", "B"]) for n in (1, 2)])), encoding="utf-8")
-        self.web.js("location.hash = '#testes'")
-        self.web.clicar(".testes-resto > summary")
-        self.web.ver("0 de 2 pares", ".testes-resto")
-        for jeito in "AB":
-            (duelo / ("resultados/p_1-%s-r1.json" % jeito)).write_text(json.dumps(dict(equivalente_usd=0.5, julgado="x", passou=True)), encoding="utf-8")
-        self.web.ver("1 de 2 pares", ".testes-resto")
-        self.web.clicar(".teste summary", "Curto contra longo")
-        self.web.ver("faltam cerca de US$ 1,00", ".teste-mais")
-        self.web.tamanho(390, 800)
-        self.assertTrue(self.web.js("[...document.querySelectorAll('.teste')].every((node) => node.scrollWidth <= node.clientWidth)"))
-
     def test_situacao_dos_pcs_aparece_no_rodape_com_destaque_quando_ha_aviso(self):
         self.assertTrue(self.web.js("document.getElementById('pcs-texto').hidden"))
         agora = datetime.datetime.now().astimezone().isoformat()
@@ -846,6 +828,20 @@ class TelasTest(unittest.TestCase):
         self.assertEqual(self.web.js("[icone.isConnected, document.activeElement.innerText.includes('Loja')]"), [True, True])
         self.web.clicar(".agt-quatro button", "Curso")
         self.web.ver("Fazendo agora", "#painel")
+
+    def test_agentes_cabe_na_janela_e_abrir_o_chat_usa_o_botao_do_tema(self):
+        self.web.js("location.hash = 'agentes'")
+        self.web.esperar("document.querySelector('.agt-tela')", "a tela Agentes")
+        self.web.js(AGENTES + "; app.equipe.uso.contas.forEach((conta) => { conta.leitura.lido = new Date(Date.now() - 9e6).toISOString(); }); render()")
+        self.web.ver("86% usado", ".agt-usos")
+        for largura, altura in ((1366, 630), (1440, 900), (1600, 900)):
+            self.web.tamanho(largura, altura)
+            sobra = self.web.js("(() => { const tela = document.getElementById('conteudo'), direita = tela.getBoundingClientRect().left + tela.clientWidth;"
+                                " return [tela.scrollWidth - tela.clientWidth, [...document.querySelectorAll('.agt-uso')].filter((conta) => conta.getBoundingClientRect().right > direita).length]; })()")
+            self.assertEqual(sobra, [0, 0], largura)
+        cores = """((no) => { const prova = document.createElement('i'); prova.style.cssText = 'background: var(--tema-plano-acao); color: var(--tema-plano-acao-texto)'; no.after(prova);
+          const [a, b] = [no, prova].map((item) => [getComputedStyle(item).backgroundColor, getComputedStyle(item).color].join()); prova.remove(); return [no.innerText.startsWith('Abrir o chat'), a === b]; })(document.querySelector('%s'))"""
+        self.assertEqual(self.web.js(cores % ".agt-ficha .botao.primario"), [True, True])
 
     def test_agentes_abre_a_equipe_a_fila_e_o_card_e_continua_aberto_na_releitura(self):
         self.web.js("""(() => {

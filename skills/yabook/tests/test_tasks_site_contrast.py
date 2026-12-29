@@ -136,6 +136,13 @@ class FrontColourTest(unittest.TestCase):
         self.assertEqual(len(tones) * 2, len(fronts.COLORS))
         self.assertEqual(re.findall(r"[^-\w]color:\s*var\(--frente", CSS), [])
 
+    def test_the_front_icon_has_one_color_rule_behind_a_support_check(self):
+        """Uma regra só para todas as telas, e o navegador que não faz as contas fica com as cores de antes."""
+        self.assertEqual((CSS.count("color: var(--traco)"), CSS.count("background: var(--pastilha)")), (1, 1))
+        guarded = CSS.split("@supports (color: light-dark(red, red)) and (color: oklch(from red l c h)) {\n", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("color: var(--traco); background: var(--pastilha);", guarded)
+        self.assertNotIn("--traco", CSS.replace(guarded, ""))
+
 
 if __name__ == "__main__":
     unittest.main()

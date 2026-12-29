@@ -43,7 +43,7 @@ ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do qua
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
 PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js", "painel-mapa.css", "painel-mapa.js",
-          "documentos.css", "documentos.js")
+          "documentos.css", "documentos.js", "testes.css", "testes.js")
 SHELL = ("index.html", "app.css", "app.js", *PANELS, "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
@@ -59,6 +59,25 @@ def duel_texts(cfg):
         return {item["id"]: item for item in found if isinstance(item, dict) and item.get("id")}
     except (ImportError, OSError, ValueError, KeyError, TypeError):
         return {}
+
+
+# Quem testa e já deixa registro: a frente que cuida e a rotina que marca as vezes, quando há.
+TESTERS = (("metricas", "metricas", None), ("observador", "rotinas", "observador-da-semana"))
+
+
+def testers(store, cfg):
+    """Quem aparece em "Quem testa". Com rotina, só entra se ela estiver cadastrada, com a última e a próxima vez."""
+    from . import routines
+    from .store import slug
+    try:
+        from . import fronts
+        colors = {slug(front["nome"].lstrip("+")): front.get("cor") for front in fronts.listing(store)}
+    except ImportError:  # plugins separados: sem a parte de Agentes
+        colors = {}
+    known = {item["id"]: item for item in routines.listing(store, cfg)["rotinas"] if item["situacao"] in ("ativa", "desligada")}
+    return [dict(chave=key, cor=colors.get(front), **(dict(rotina=known[routine]["nome"], pausado=known[routine]["situacao"] == "desligada",
+                 ultima=(known[routine]["ultima"] or {}).get("data"), proxima=known[routine]["proxima"]) if routine else {}))
+            for key, front, routine in TESTERS if not routine or routine in known]
 
 
 class Board:
@@ -97,7 +116,7 @@ class Board:
             def tests():
                 data = duels.overview(cfg, wait=False)
                 authors.sign(store, data["duelos"])
-                return data
+                return dict(data, quem=testers(store, cfg))
             return tests
         if name == "agentes-conversas":
             from . import agents_talks
