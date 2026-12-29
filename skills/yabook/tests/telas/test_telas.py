@@ -1080,6 +1080,30 @@ class TelasTest(unittest.TestCase):
         self.web.esperar(FECHADO, "o painel fechado")
         self.assertEqual(self.web.js(aviso), 0)
 
+    def test_aviso_de_lembrete_nao_cobre_painel(self):
+        self.web.tamanho(1440)
+        self.web.js("showReminderToast('Regar as plantas', 2); 0")
+        lugar = """(() => { const no = document.querySelector('.aviso-lembrete'), r = no.getBoundingClientRect(), p = [...document.querySelectorAll('.pn:not([hidden])')].map((pn) => pn.getBoundingClientRect());
+          return [no.checkVisibility(), Math.round(innerWidth - r.right), p.some((b) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top)]; })()"""
+        canto = self.web.js(lugar)
+        self.assertEqual([canto[0], canto[2]], [True, False])
+        por = "(() => { const mesa = Paineis.mesa; mesa.fechar('agentes'); mesa.fechar('decisoes'); %s })()"
+        for modo in ("livre", "dir"):
+            with self.subTest(modo=modo):
+                self.web.js(por % "mesa.abrir('agentes')")
+                self.web.clicar("#pn-agentes .pn-onde button[data-modo=%s]" % modo)
+                self.web.js("""(() => { const pn = document.getElementById('pn-agentes'); if ('%s' !== 'livre') return;
+                  Object.assign(pn.style, { left: innerWidth - pn.offsetWidth - 8 + 'px', top: innerHeight - pn.offsetHeight - 8 + 'px' }); window.dispatchEvent(new Event('mesa:mudou')); })()""" % modo)
+                visivel, direita, cobre = self.web.js(lugar)
+                self.assertEqual([visivel, cobre], [True, False])
+                self.assertGreater(direita, canto[1] + 300)
+        self.web.tamanho(700)  # sem espaço ao lado do painel, espera
+        self.web.esperar("!document.querySelector('.aviso-lembrete').checkVisibility()", "o aviso esperar o painel sair")
+        self.web.js("Paineis.mesa.fechar('agentes')")
+        self.assertEqual(self.web.js(lugar)[::2], [True, False])
+        self.web.tamanho(1440)
+        self.web.esperar("%s[1] === %d" % (lugar, canto[1]), "o aviso voltar ao canto")
+
     # Conteúdo guardado
     def esconder(self, escondida):
         self.web.js("Object.defineProperty(document, 'hidden', { configurable: true, get: () => %s });"

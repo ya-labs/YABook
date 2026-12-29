@@ -2293,8 +2293,28 @@ function showReminderToast(message, count) {
     h("button", { class: "botao-icone discreto", type: "button", "aria-label": "Dispensar aviso", title: "Dispensar",
       onclick: () => toast.remove() }, icon("fechar")));
   document.body.append(toast);
+  placeReminderToast();
   return toast;
 }
+
+// Com um painel no canto do aviso, ele fica ao lado (#1202); sem espaço ao lado, espera o painel sair.
+function placeReminderToast() {
+  const toast = document.querySelector(".aviso-lembrete");
+  if (!toast) return;
+  toast.style.display = toast.style.right = "";
+  const nav = document.querySelector(".navegacao").getBoundingClientRect(), start = nav.width < innerWidth / 2 ? nav.right : 0;
+  const panels = [...document.querySelectorAll(".pn:not([hidden])")].map((panel) => panel.getBoundingClientRect());
+  for (;;) {
+    const box = toast.getBoundingClientRect();
+    const under = panels.filter((panel) => panel.left < box.right && panel.right > box.left && panel.top < box.bottom && panel.bottom > box.top);
+    if (!under.length) return;
+    const right = Math.min(...under.map((panel) => panel.left)) - 16;
+    if (right - box.width < start + 8) { toast.style.display = "none"; return; }
+    toast.style.right = document.documentElement.clientWidth - right + "px";
+  }
+}
+window.addEventListener("mesa:mudou", placeReminderToast);
+window.addEventListener("resize", placeReminderToast);
 
 function reminderTarget(item) {
   const target = item.destino || {};
