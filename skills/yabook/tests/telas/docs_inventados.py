@@ -77,7 +77,7 @@ def criar(raiz, card=1, total=60):
     pagina("README.md", "# Mapa\n\nComece por aqui.", 40)
     pagina("loja/plano-da-vitrine.md", PLANO.format(card=card, linhas=linhas), 0, tipo="Plano", situacao="em planejamento")
     pagina("loja/cores-da-vitrine.md", "# Cores da vitrine\n\nTons de verão na entrada.\n\n## Tons frios\n\nAzul claro no fundo.\n\nVeja o [plano](plano-da-vitrine.md).", 2, tipo="Regra", situacao="vale hoje")
-    pagina("loja/vitrine-antiga.md", "# Vitrine antiga\n\nEra de madeira.\n\n## Em aberto\n\n- Pergunta que não vale mais?", 1, tipo="Plano", situacao="passado",
+    pagina("loja/vitrine-antiga.md", "# Vitrine antiga\n\nEra de madeira.\n\n## Como era\n\nAs portas corriam num trilho, e a luz vinha só da rua. Quando chovia, a madeira inchava e a porta emperrava.\n\n- Duas prateleiras fixas.\n- Um pano verde no fundo.\n\n## Por que saiu\n\nO vidro deixa ver a loja inteira e não pede pintura todo ano.\n\n## Em aberto\n\n- Pergunta que não vale mais?", 1, tipo="Plano", situacao="passado",
            nota="A madeira deu lugar ao vidro.", substituido_por="loja/plano-da-vitrine.md")
     pagina("entregas/rota-curta.md", "# Rota curta\n\nO caminho mais curto passa pela praça.\n\nVolte ao [plano](../loja/plano-da-vitrine.md).", 3, tipo="Como funciona")
     pagina("entregas/plano-de-rotas.md", "# Plano de rotas\n\nTrês saídas por dia.\n\n## Falta decidir\n\n- Sair antes do almoço?\n- Levar gelo?", 6, tipo="Plano", situacao="vale em parte")
