@@ -107,7 +107,7 @@ class EquipeTest(unittest.TestCase):
         for person in people:
             team.give(self.store, person, "desenvolvedor", "coordenador", title="Conversa", front_name="+Horta")
         self.assertEqual(sorted(self.read()["pessoas"]), ["$1@casa", "$2@casa"])
-        agents.merge(self.store, 2, 1)
+        agents.merge(self.store, 2, 1, working=True)
         self.assertEqual(self.read()["pessoas"], {"$1@casa": dict(cargo="Desenvolvedor", frente="+Horta")})
         self.store.terms = ["horta"]
         self.assertEqual(self.read()["pessoas"], {"$1@casa": dict(cargo="Desenvolvedor", frente=None)})

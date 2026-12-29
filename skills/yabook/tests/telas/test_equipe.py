@@ -347,7 +347,7 @@ class TelaEquipeTest(unittest.TestCase):
     def test_cargo_dado_com_a_tela_aberta_aparece(self):
         self.abrir()
         self.web.js(self.DEPRESSA)
-        antigo = next(item for item in agents.all_agents(self.base.base) if not item.get("equipe") and not item.get("frente"))
+        antigo = max(agents.all_agents(self.base.base), key=lambda item: item["numero"])  # o último, sem cargo
         team.give(self.base.base, antigo, "desenhista", "coordenador", title="Conversa", front_name="+Memória")
         self.web.esperar("[...document.querySelectorAll('.eq-co')].find((no) => no.querySelector('.eq-nome').textContent === 'Memória').querySelectorAll('.eq-pe').length === 3", "o cargo novo chegar", 30)
 
