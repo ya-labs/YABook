@@ -82,8 +82,9 @@ Trecho de fase pulada fica fora da amostra.
 A tela Decisões reúne o "Você decide" e a pergunta final dos chats desta máquina, os
 cards com `aguardando` Você e as perguntas da fila. A recomendação é lida da frase
 `Recomendo …` junto da pergunta. Dá para deixar uma decisão para depois; a
-escolha vale nesta máquina. Trabalhos locais, em seção própria, são as branches prontas
-que nenhum remoto tem. Com o quadro ligado, cada decisão nova dá um aviso do sistema, uma vez só;
+escolha vale nesta máquina. Descartar tira a decisão da lista, do número e do aviso, sem responder ao chat nem mexer no card;
+vale em todas as máquinas (`decisoes/<máquina>.jsonl` no Tasks, só com a chave e a hora) e tem volta em "Descartadas".
+"Entregas sem PR", no fim e fora do número, são as branches prontas que nenhum remoto tem. Com o quadro ligado, cada decisão nova dá um aviso do sistema, uma vez só;
 o sino no topo da tela e do painel Decisões liga e desliga esse aviso neste PC, sem reiniciar o quadro
 (`tasks.avisar_decisoes` na configuração), e o número no menu continua. O agente também pode
 [gravar a decisão](decisoes.md) em campos curtos.
