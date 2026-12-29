@@ -148,7 +148,7 @@ class Settings:
             "Por enquanto, só no Linux, junto com a sincronização sozinha.", "texto2")], soon=True)[0]
 
     def atualizacao(self):
-        end, _ = self.option(12, "Atualizar sozinho", [("Por enquanto, peça ao agente. Quando há versão nova, a tela principal mostra o que muda.", "texto2")], soon=True)
+        end, _ = self.option(12, "Atualizar sozinho", [("Por enquanto, quando há versão nova, atualize em Ver mudanças, na tela principal.", "texto2")], soon=True)
         return self.option(end + 8, "Voltar para a anterior", [("Plugin: %s." % self.mine().lower(), "texto2")], soon=True)[0]
 
     def cargos(self):

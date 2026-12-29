@@ -117,6 +117,12 @@ def own_front(data, items):
         or (data.get("equipe") or {}).get("frente")
 
 
+def shown(data, front):
+    """Nome do cargo gravado, para as telas; None sem cargo ou quando ele foi dado em outra frente. `front`: o id dela."""
+    given = data.get("equipe") or {}
+    return NAMES[given["cargo"]] if given.get("cargo") in ROLES and given.get("frente") in (None, "", front) else None
+
+
 def _front(store, data, name=None):
     """Id fixo da frente do cargo: a dita no pedido, que precisa existir; senão a do dono ou do segundo papel, a que a
     equipe já tem e só então a do card em que o chat trabalha."""

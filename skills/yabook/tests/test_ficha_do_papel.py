@@ -115,8 +115,18 @@ class FichaTest(unittest.TestCase):
 
     def test_generic_sheets_are_short(self):
         for role, lines in role_sheet.SHEETS.items():
-            self.assertLessEqual(len(lines) + 1, 7, role)
+            self.assertLessEqual(len(lines) + 1, 8, role)
             self.assertLess(len("\n".join(lines + (role_sheet.CLOSING,))), 800, role)
+
+    def test_designer_draws_first_and_codes_the_look_after_approval(self):
+        sheet, _ = role_sheet.render(dict(papel="desenhista"))
+        does = next(line for line in sheet.splitlines() if line.startswith("- Faz:"))
+        steps = [does.index(word) for word in ("desenho", "aprovado", "tela inteira", "dados e lógica simples", "commit", "PR")]
+        self.assertEqual(steps, sorted(steps))
+        self.assertIn("- Chama o desenvolvedor só para a parte pesada", sheet)
+        developer, _ = role_sheet.render(dict(papel="desenvolvedor"))
+        self.assertIn("é do desenhista, que a programa inteira", developer)
+        self.assertNotIn("commit", next(line for line in sheet.splitlines() if line.startswith("- Não faz:")))
 
 
 class HookTest(unittest.TestCase):

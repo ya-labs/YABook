@@ -238,5 +238,12 @@ if __name__ == '__main__':
         parser.error('--versao espera o formato 0.82.5')
     try:
         print(json.dumps(update(apply=args.apply, version=args.versao), ensure_ascii=False))
-    except DownloadError as error:
+    except FileNotFoundError as error:
+        parser.exit(1, f'Não achei neste PC: {error.filename}\n')
+    except subprocess.TimeoutExpired:
+        parser.exit(1, 'Um dos programas da atualização não respondeu a tempo\n')
+    except subprocess.CalledProcessError as error:
+        detail = error.stderr.decode('utf-8', 'replace') if isinstance(error.stderr, bytes) else error.stderr or ''
+        parser.exit(1, f'O programa {error.cmd[0]} falhou: {" ".join(detail.split())[-250:] or "sem dizer o motivo"}\n')
+    except (OSError, ValueError, RuntimeError) as error:
         parser.exit(1, f'{error}\n')
