@@ -550,6 +550,57 @@ class TelasTest(unittest.TestCase):
         self.assertLess(self.web.js(self.ROLAGEM), 2)
         self.web._mouse("mouseReleased", x, y, button="left", clickCount=1)
 
+    MAXIMO = "(() => { const q = document.querySelector('.quadro'); return q.scrollWidth - q.clientWidth; })()"
+    # A atividade chega no meio da rolagem, com algo novo; o Quadro só pode ser trocado depois.
+    LEITURA = """new Promise((fim, erro) => { const q = window.__q = document.querySelector('.quadro'), inicio = q.scrollLeft, ate = performance.now() + 5000;
+        q.addEventListener('scroll', () => { window.__ultima = q.scrollLeft; });
+        const pedir = window.__pedir = window.__pedir || api; api = (rota, ...resto) => rota === '/api/conversas' ? Promise.resolve({ conversas: { ['n' + performance.now()]: { ultimo: '2026-01-01' } } }) : pedir(rota, ...resto);
+        activityKey = (dados) => JSON.stringify(dados);
+        const passo = () => { if (Math.abs(q.scrollLeft - inicio) > 20) loadActivity().then(() => fim([q.isConnected, app.renderHeld])); else if (performance.now() > ate) erro(new Error('não rolou')); else requestAnimationFrame(passo); };
+        %s; passo(); })"""
+
+    def test_leitura_no_meio_da_rolagem_nao_a_interrompe(self):
+        self.estreitar()
+        self.esperar_quadro_parado()
+        maximo = self.web.js(self.MAXIMO)
+        self.assertGreater(maximo, 200)
+        for nome, iniciar, fim in (("clique", "document.querySelector('.borda-seg:last-child').click()", maximo),
+                                   ("teclado", "document.querySelector('.borda-seg').focus()", 0)):
+            with self.subTest(nome):
+                if nome == "teclado":
+                    self.web.js("window.__meio = null; (%s).then((r) => { window.__meio = r; }); 0" % (self.LEITURA % iniciar))
+                    self.web.tecla("Enter")
+                    self.web.esperar("window.__meio", "a leitura no meio da rolagem")
+                    meio = self.web.js("window.__meio")
+                else:
+                    meio = self.web.js(self.LEITURA % iniciar)
+                self.assertEqual(meio, [True, True], "o Quadro continua, com a atualização guardada")
+                self.web.esperar("!window.__q.isConnected", "a atualização entrar depois da rolagem")
+                self.assertAlmostEqual(self.web.js("window.__ultima"), fim, delta=2)
+                self.assertAlmostEqual(self.web.js(self.ROLAGEM), fim, delta=2)
+                self.esperar_quadro_parado()
+
+    def test_roda_do_mouse_no_meio_da_rolagem_solta_a_atualizacao(self):
+        self.estreitar()
+        self.esperar_quadro_parado()
+        x, y = self.web.js("(() => { const b = document.querySelector('.quadro').getBoundingClientRect(); return [b.left + b.width / 2, b.top + 12]; })()")
+        self.assertEqual(self.web.js(self.LEITURA % "document.querySelector('.borda-seg:last-child').click()"), [True, True])
+        self.web.chamar("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=-200, deltaY=0)
+        self.web.esperar("!window.__q.isConnected && !app.boardScrolling && !app.renderHeld", "a atualização entrar")
+
+    def test_sem_o_aviso_de_fim_a_atualizacao_entra_pelo_tempo_maximo(self):
+        self.estreitar()
+        self.esperar_quadro_parado()
+        self.web.js("window.addEventListener('scrollend', (e) => e.stopImmediatePropagation(), true)")
+        self.assertEqual(self.web.js(self.LEITURA % "document.querySelector('.borda-seg:last-child').click()"), [True, True])
+        self.web.esperar("!window.__q.isConnected", "o tempo máximo")
+
+    def test_o_que_a_pessoa_pede_nao_espera_a_rolagem(self):
+        self.estreitar()
+        self.esperar_quadro_parado()
+        self.assertEqual(self.web.js(self.LEITURA % "document.querySelector('.borda-seg:last-child').click()"), [True, True])
+        self.assertFalse(self.web.js("render(); [window.__q.isConnected, app.boardScrolling, app.renderHeld].some(Boolean)"))
+
     def test_trilho_mostra_as_colunas_e_leva_ate_elas_pelo_clique_e_pelo_teclado(self):
         self.estreitar()
         colunas = self.web.js("document.querySelectorAll('.quadro > .coluna').length")
@@ -1107,6 +1158,14 @@ class TelasTest(unittest.TestCase):
         self.abrir_card("Trocar a vitrine")
         self.web.tecla("Escape")
         self.web.ver("Regar as plantas", ".aviso-lembrete")
+
+    def test_leitura_nova_que_falha_nao_descarta_a_antiga_boa(self):
+        self.web.js("""(() => { postReminder = async () => ({}); const pedir = api, espera = []; window.soltar = (n, lista) => espera[n][lista ? 0 : 1](lista ? { lembretes: lista } : new Error('sem rede'));
+          api = (rota, ...resto) => rota === "/api/lembretes" ? new Promise((...fim) => espera.push(fim)) : pedir(rota, ...resto); loadReminders(); loadReminders(); })()""")
+        self.web.js("soltar(1, null)")
+        self.web.js("soltar(0, [{ id: 'a', texto: 'Regar as plantas', destino: { tipo: 'maquina', valor: 'qualquer' } }])")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
+        self.assertEqual(self.web.js("document.getElementById('sino-contador').textContent"), "1")
 
     # Conteúdo guardado
     def esconder(self, escondida):
