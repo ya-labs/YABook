@@ -2,9 +2,10 @@
 """Rodada automática da janela do YABook (#1135): a cada 2 horas e ao ligar o PC, só Memória e Tasks. Vem desligada.
 
 Quem chama é o agendador da pessoa: abre, sincroniza e fecha. Percorre só o que o Sincronizar da extensão já percorre, com
-a mesma trava do botão da janela. Desligar devolve a configuração ao que era. Problema novo vira um aviso do sistema.
+a mesma trava do botão da janela. Desligar tira da configuração só o que ligar pôs. Problema novo vira um aviso do sistema.
 """
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -33,35 +34,43 @@ def names(parts):
 def state(config):
     """{ligada, pode, texto} para o rodapé da janela."""
     mine = _mine(config)
-    if mine.get("ligado") and mine.get("janela"):
+    if mine.get("ligado"):
+        return dict(ligada=False, pode=False, texto="" if launcher.automatic_round(dict(pcs_iguais=mine)) else "Só quando você pedir.")
+    if mine.get("janela"):
         return dict(ligada=True, pode=True, texto="Sozinha a cada %d horas: %s." % (HOURS, names(mine["janela"]["partes"])))
-    if launcher.automatic_round(dict(pcs_iguais=mine)):
-        return dict(ligada=False, pode=False, texto="")
-    return dict(ligada=False, pode=os.name != "nt" and not mine.get("ligado"), texto="Só quando você pedir.")
+    return dict(ligada=False, pode=os.name != "nt", texto="Só quando você pedir.")
 
 
 def on(config):
     import yabook_pcs
-    mine = _mine(config)
-    window = mine.get("janela")
-    if mine.get("ligado") and not window:
+    if os.name == "nt":
+        raise ValueError("Por enquanto, só no Linux")
+    cfg = yabook_pcs.task_init.read_config(config)
+    mine = cfg.get("pcs_iguais") or {}
+    if mine.get("ligado"):
         raise ValueError(OTHER)
-    parts = [part for part in PARTS if part in yabook_pcs.folders(launcher._read(config))]
+    parts = [part for part in PARTS if part in yabook_pcs.folders(cfg)]
     if not parts:
         raise ValueError("A Memória e o Tasks não estão na configuração deste PC")
-    yabook_pcs.turn_on(config, minutes=HOURS * 60, window=dict(partes=parts, antes=window["antes"] if window else mine or None))
+    try:
+        yabook_pcs.turn_on(config, window=parts, minutes=HOURS * 60)
+    except (OSError, ValueError):
+        if not mine.get("janela"):  # nada pela metade: sem registro na configuração, ninguém tiraria o agendamento depois
+            with contextlib.suppress(OSError, ValueError):
+                yabook_pcs.scheduler.off()
+            (yabook_pcs._folder(config) / "iniciar.py").unlink(missing_ok=True)
+        raise
     return "Ligada: %s, a cada %d horas e ao ligar o PC." % (names(parts), HOURS)
 
 
 def off(config):
     import yabook_pcs
-    window = _mine(config).get("janela")
+    cfg = yabook_pcs.task_init.read_config(config)
+    window = (cfg.get("pcs_iguais") or {}).pop("janela", None)
     if not window:
         return "A automática já estava desligada."
-    yabook_pcs.turn_off(config)
-    cfg = yabook_pcs.task_init.read_config(config)
-    cfg["pcs_iguais"] = window["antes"]
-    if not window["antes"]:
+    yabook_pcs.scheduler.off(window["agendador"])  # primeiro o agendador: se ele falhar, ainda consta como ligada e dá para repetir
+    if not cfg["pcs_iguais"]:
         del cfg["pcs_iguais"]
     yabook_pcs.task_init.write_config(config, cfg)
     for name in ("iniciar.py", "avisados.json"):

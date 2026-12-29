@@ -53,12 +53,12 @@ class InstallTest(Base):
         self.assertIn("Memória e Tasks", text)
         menu, folder = installer.places()
         self.assertIn("Exec=", menu.read_text(encoding="utf-8"))
-        self.assertEqual(self.settings()["pcs_iguais"]["janela"], dict(partes=["memoria", "tasks"], antes=None))
+        self.assertEqual(self.settings()["pcs_iguais"]["janela"], dict(partes=["memoria", "tasks"], agendador="systemd"))
+        self.assertFalse(self.settings()["pcs_iguais"].get("ligado"))  # uma versão anterior leria isto como a rodada das três partes
         timer = (self.base / "xdg/systemd/user" / (scheduler.NAME + ".timer")).read_text(encoding="utf-8")
         self.assertIn("OnCalendar=0/2:00\n", timer)
         self.assertIn("OnStartupSec=2min\n", timer)
-        self.run_quiet("instalar", True, True)  # de novo não muda o que havia antes
-        self.assertIsNone(self.settings()["pcs_iguais"]["janela"]["antes"])
+        self.assertEqual(self.run_quiet("instalar", True, True)[0], 0)  # de novo não atrapalha a volta
         code, text = self.run_quiet("desinstalar", True)
         self.assertEqual((code, self.settings()), (0, self.before), text)
         self.calls.unlink()
@@ -99,11 +99,41 @@ class InstallTest(Base):
         self.write(**dict(self.before, pcs_iguais=old))
         self.assertIn("Ligada: Memória,", automatic.on(self.config))
         self.assertEqual(automatic.state(self.config)["texto"], "Sozinha a cada 2 horas: Memória.")
+        self.write(**dict(self.settings(), pcs_iguais=dict(self.settings()["pcs_iguais"], exigir_termos=False)))  # mudou depois de ligar
         automatic.off(self.config)
-        self.assertEqual(self.settings()["pcs_iguais"], old)
+        self.assertEqual(self.settings()["pcs_iguais"], dict(old, exigir_termos=False))
+
+    @unittest.skipIf(os.name == "nt", "o instalador é do Linux")
+    def test_uninstall_keeps_the_other_round_turned_on_later(self):
+        self.run_quiet("instalar", True, True)
+        pcs.turn_on(self.config)
+        self.assertNotIn("janela", self.settings()["pcs_iguais"])
+        self.said()
+        self.assertEqual(self.run_quiet("desinstalar", True)[0], 0)
+        self.assertTrue((self.config.parent / "pcs-iguais/iniciar.py").exists())
+        self.assertEqual((self.settings()["pcs_iguais"]["ligado"], self.said()), (True, []))
+
+    @unittest.skipIf(os.name == "nt", "o instalador é do Linux")
+    def test_uninstall_stops_when_the_configuration_cannot_be_read(self):
+        self.run_quiet("instalar", True, True)
+        self.config.write_text("{", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.run_quiet("desinstalar", True)
+        self.assertTrue((self.config.parent / "pcs-iguais/iniciar.py").exists())
+
+    @unittest.skipIf(os.name == "nt", "a automática é do Linux")
+    def test_a_refused_schedule_leaves_nothing_and_can_be_repeated(self):
+        broken = [sys.executable, "-c", "import sys; sys.exit('recusou')"]
+        with patch.object(scheduler, "SYSTEMCTL", broken), self.assertRaisesRegex(ValueError, "recusou"):
+            automatic.on(self.config)
+        self.assertEqual((self.settings(), (self.config.parent / "pcs-iguais/iniciar.py").exists()), (self.before, False))
+        automatic.on(self.config)
+        with patch.object(scheduler, "SYSTEMCTL", broken), self.assertRaisesRegex(ValueError, "recusou"):
+            automatic.off(self.config)
+        self.assertTrue(automatic.state(self.config)["ligada"])
 
     def test_the_automatic_round_only_touches_its_parts(self):
-        self.write(**dict(self.before, pcs_iguais=dict(ligado=True, olhar=False, janela=dict(partes=["memoria", "tasks"], antes=None))))
+        self.write(**dict(self.before, pcs_iguais=dict(janela=dict(partes=["memoria", "tasks"], agendador="systemd"))))
         done = []
         steps = {name: (lambda cfg, root, found, say, name=name: done.append(name)) for name in pcs.STEPS}
         with patch.object(pcs, "STEPS", steps), patch.object(pcs, "publish") as publish:
@@ -115,7 +145,7 @@ class InstallTest(Base):
         self.assertEqual(sorted(done), ["docs", "memoria", "tasks"])  # o botão continua com as três
 
     def test_each_new_problem_warns_once(self):
-        self.write(**dict(self.before, pcs_iguais=dict(ligado=True, olhar=False, janela=dict(partes=["memoria", "tasks"], antes=None))))
+        self.write(**dict(self.before, pcs_iguais=dict(janela=dict(partes=["memoria", "tasks"], agendador="systemd"))))
         self.state(tasks=(["conflito"], []), docs=(["conflito"], []))
         automatic.warn(self.config, False)
         automatic.warn(self.config, False)
@@ -130,7 +160,7 @@ class InstallTest(Base):
         self.assertIn("parou no meio", call[-1])
 
     def test_without_the_system_warning_it_tries_again(self):
-        self.write(**dict(self.before, pcs_iguais=dict(ligado=True, olhar=False, janela=dict(partes=["tasks"], antes=None))))
+        self.write(**dict(self.before, pcs_iguais=dict(janela=dict(partes=["tasks"], agendador="systemd"))))
         self.state(tasks=(["conflito"], []))
         with patch.object(automatic, "NOTIFY", [str(self.base / "nao-existe")]):
             automatic.warn(self.config, False)

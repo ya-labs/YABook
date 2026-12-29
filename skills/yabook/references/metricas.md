@@ -3,7 +3,7 @@
 `metricas [dias] [máquina]` mostra o painel das métricas, somente leitura:
 
 ```text
-python <skill>/scripts/yabook_metricas.py [--dias 7] [--maquina M] [--atualizar] [--json]
+python3 <skill>/scripts/yabook_metricas.py [--dias 7] [--maquina M] [--atualizar] [--json]
 ```
 
 - Lê os resumos diários de `metricas/` no repositório do Tasks, de todas as
@@ -18,7 +18,7 @@ python <skill>/scripts/yabook_metricas.py [--dias 7] [--maquina M] [--atualizar]
 
 ## Métrica da memória
 
-`python scripts/yabook_memory_metric.py {escondido|conversas|inicio} --codigo <repositório> --saida <arquivo>`
+`python3 scripts/yabook_memory_metric.py {escondido|conversas|inicio} --codigo <repositório> --saida <arquivo>`
 roda o hook dessa pasta, sem modelo e num estado isolado, e imprime só contagens:
 `escondido` (pedido gerado do registro sem as palavras do título, mais pedidos sem registro),
 `conversas` (replay das mensagens e dos fontes abertos de conversas reais) e `inicio` (memória do início por
@@ -32,8 +32,8 @@ entre pedido e registro é por palavras; o que depende de julgamento fica para r
 Ao decidir o conserto de um apontamento de revisão de PR, o coordenador anota o desfecho; nada é gravado sozinho:
 
 ```text
-python <skill>/scripts/yabook_revisao.py anotar --pr N --item K --gravidade grave|menor|estilo --desfecho confirmado|falso|sem-prova|passou [--prova teste|conserto|depois] [--sha X] [--substituir]
-python <skill>/scripts/yabook_revisao.py nota [--dias 30 | --tudo] [--pr N]
+python3 <skill>/scripts/yabook_revisao.py anotar --pr N --item K --gravidade grave|menor|estilo --desfecho confirmado|falso|sem-prova|passou [--prova teste|conserto|depois] [--sha X] [--substituir]
+python3 <skill>/scripts/yabook_revisao.py nota [--dias 30 | --tudo] [--pr N]
 ```
 
 - Grava só os campos em `revisao.jsonl`, ao lado do `config.json`; `--arquivo` (antes do subcomando) vence
