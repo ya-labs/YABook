@@ -702,7 +702,7 @@ class LugarDoCardTest(unittest.TestCase):
     def test_esc_com_o_menu_do_painel_aberto_fecha_so_o_menu(self):
         self.carregar()
         self.detalhes()
-        for botao, menu in (("[data-mais]", ".pn-menu"), (".ap-trocar", ".pn-troca")):
+        for botao, menu in (("[data-mais]", ".pn-menu"),):
             with self.subTest(menu):
                 self.web.clicar("#pn-agentes " + botao)
                 self.web.esperar("document.querySelector('#pn-agentes %s:not([hidden])')" % menu, "o menu abrir")

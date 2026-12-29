@@ -112,9 +112,10 @@
 .ap-rola { flex: 1; min-height: 0; padding: 0 10px 8px; overflow: hidden auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
 
 /* O título é a alça da seção: mãozinha no mouse e, na calha à esquerda, os seis pontos. */
-.ap-cab { position: relative; margin: 6px 0 2px; border-radius: 9px; cursor: grab; user-select: none; }
-.ap-rola > .ap-bloco:first-of-type > .ap-cab { margin-top: 0; }
+.ap-cab { position: relative; margin: 0 0 6px; border-radius: 9px; background: var(--tema-sutil); cursor: grab; user-select: none; }
+.ap-bloco ~ .ap-bloco { margin-top: 22px; }
 .ap-cab:hover { background: var(--tema-hover); }
+.ap-paradas .ap-sec { flex: 0 0 100%; margin-bottom: 2px; border-radius: 9px; background: var(--tema-sutil); }
 .ap .ap-cab button { cursor: inherit; }
 .ap .ap-sec { display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 0 8px; color: var(--tema-texto-2); font-size: 13px; font-weight: 500 !important; line-height: 1.4; }
 .ap .ap-sec > button { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; min-height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: 9px; }
@@ -167,10 +168,6 @@
 .ap-aberto { container: ap-aberto / inline-size; margin: 4px 0 8px; padding: 0 6px 8px; border-radius: 12px; background: var(--tema-card); --fundo: var(--tema-card); }
 .ap-aberto > header { position: sticky; z-index: 3; top: var(--presa, 0px); display: flex; align-items: center; gap: 6px; margin: 0 -6px; padding: 8px 8px 8px 10px; border-radius: 12px 12px 0 0; background: var(--tema-card); }
 .ap .ap-titulo { display: flex; flex: 1; align-items: center; gap: 14px; min-width: 0; border-radius: 9px; }
-.ap .ap-trocar { position: relative; display: flex; flex: none; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px; border-radius: 9px; background: light-dark(var(--tema-hover), var(--tema-linha-forte)); color: var(--texto); font-size: 13px; }
-.ap .ap-trocar:is(:hover, [aria-expanded="true"]) { background: color-mix(in oklab, var(--tema-texto) 14%, var(--tema-hover)); }
-.ap-trocar::after { content: ""; position: absolute; inset: 100% -20px auto; height: 14px; } /* folga para o ponteiro chegar aos ícones */
-.ap-quadros { display: grid; grid-template-columns: 5px 5px; gap: 2px; } .ap-quadros i { width: 5px; height: 5px; border-radius: 1.5px; background: currentColor; }
 .ap .ap-titulo:hover .ap-nome { text-decoration: underline; text-underline-offset: 3px; }
 .ap .ap-recolher { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 9px; background: light-dark(var(--tema-hover), var(--tema-linha-forte)); }
 .ap .ap-recolher:hover { background: color-mix(in oklab, var(--tema-texto) 14%, var(--tema-hover)); }
@@ -258,12 +255,10 @@
 .ap .ap-co > .ap-recolher { flex: none; width: 36px; min-height: 36px; padding: 0; justify-content: center; }
 .ap-curta { display: -webkit-box; overflow: hidden; color: var(--tema-texto-2); line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* Parados: linha presa embaixo, acima do uso das contas. */
-.ap-paradas { flex: none; border-top: 1px solid var(--tema-linha); }
+.ap-paradas { flex: none; padding: 6px 10px 0; overflow: hidden; scrollbar-gutter: stable; scrollbar-width: thin; }  /* as mesmas bordas das seções que rolam */
 .ap-paradas:empty { display: none; }
-.ap-linha-parados { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 10px; }
-.ap-linha-parados h3 { flex: 1; }
-.ap-linha-parados.todos { flex-wrap: wrap; max-height: 40vh; padding-block: 4px; overflow: auto; }
-.ap-linha-parados.todos h3 { flex-basis: 100%; }
+.ap-linha-parados { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 44px; }
+.ap-linha-parados.todos { max-height: 40vh; padding-block: 4px; overflow: auto; }
 .ap .ap-linha-parados button { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 9px; }
 .ap .ap-linha-parados .ap-mais { width: auto; min-width: 34px; padding: 0 6px; color: var(--tema-texto-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .ap .ap-linha-parados button[hidden] { display: none; }
@@ -305,7 +300,7 @@
 
 /* Dedo: alvos maiores, e os seis pontos sempre à vista, porque só eles arrastam. */
 @media (pointer: coarse) {
-  .ap :is(.ap-tarefa, .ap-parado, .ap-outro, .ap-orq, .ap-trocar, .ap-contas, .ap-titulo, .botao), .ap .ap-mcab, .ap .ap-sec > button, .ap-chat, .ap-alem, .ap-semdono { min-height: 44px; }
+  .ap :is(.ap-tarefa, .ap-parado, .ap-outro, .ap-orq, .ap-contas, .ap-titulo, .botao), .ap .ap-mcab, .ap .ap-sec > button, .ap-chat, .ap-alem, .ap-semdono { min-height: 44px; }
   .ap .ap-recolher { width: 44px; height: 44px; }
   .ap-cab { padding-left: 24px; cursor: default; }
   .ap .ap-puxa { justify-content: center; width: 34px; height: 44px; padding: 0; opacity: .6; touch-action: none; }

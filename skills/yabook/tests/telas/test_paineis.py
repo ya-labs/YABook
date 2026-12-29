@@ -39,6 +39,7 @@ AGENTES = """(() => {
         frente(98, "+Pintura", "laranja", pessoa(98, true, 1), [pessoa(11, true, 7, { area: "desenhista" })]),
         frente(56, "+Jardim", "verde", pessoa(56, false, 25)), frente(59, "+Telhado", "roxo", pessoa(59, false, 12)), frente(60, "+Garagem", "cinza", pessoa(60, false, 4320))] } };
 })()"""
+ABRIR_OBRA = "[...document.querySelectorAll('.ap-co')].find((no) => no.textContent.includes('Obra'))?.querySelector('[data-a=abrir]').click()"
 # O trilho de colunas do Quadro, embaixo, com 34 px de altura. Como o de verdade, volta a cada desenho do Quadro.
 TRILHO = """(() => { const no = document.createElement('nav'), casa = document.querySelector('.conteudo'); no.className = 'borda-aviso';
   no.style.cssText = 'position: fixed; left: 248px; right: 0; bottom: 8px; height: 34px';
@@ -66,6 +67,8 @@ class PaineisTest(unittest.TestCase):
             self.recarregar()
             self.web.clicar(".pn-atalho")
             self.web.ver("Obra", "#pn-agentes")
+            if "sem_escolha" not in self._testMethodName and "abre_sozinho" not in self._testMethodName:
+                self.web.js(ABRIR_OBRA)  # com mais de um trabalhando, nenhum abre sozinho
 
     def tearDown(self):
         if not self._outcome.success:
@@ -586,8 +589,7 @@ class PaineisTest(unittest.TestCase):
 
     def test_parado_aberto_e_recolhido_volta_para_parados(self):
         self.largura(700)
-        self.web.clicar(".ap-trocar")
-        self.web.clicar(".pn-troca button", "Telhado")
+        self.web.js("Paineis.mesa.abrir('agentes', { foco: [...document.querySelectorAll('.ap-parado')].find((no) => no.getAttribute('aria-label').startsWith('Telhado')).dataset.k })")
         self.assertIn("interrompido", self.web.texto(".ap-aberto .ap-parou"))
         self.web.clicar(".ap-aberto .ap-recolher")
         self.assertEqual(self.web.js("[[...document.querySelectorAll('.ap-co')].filter((no) => no.textContent.includes('Telhado')).length, !!document.querySelector('.ap-parado[aria-label^=Telhado]')]"), [0, True])
@@ -626,9 +628,38 @@ class PaineisTest(unittest.TestCase):
                 self.web.js("document.querySelector('.ap-co [data-a=abrir][data-k=%s]').click()" % chave)
                 self.assertEqual(self.web.js(self.LUGARES), antes)
 
-    def test_sem_escolha_abre_so_o_primeiro_que_trabalha(self):
-        abertos = "[...document.querySelectorAll('.ap-aberto .ap-titulo .ap-nome')].map((no) => no.textContent)"
-        self.assertEqual(self.web.js(abertos), ["Obra"])
+    ABERTOS = "[...document.querySelectorAll('.ap-aberto .ap-nome')].map((no) => no.textContent)"
+
+    def test_sem_escolha_com_dois_trabalhando_nenhum_abre(self):
+        self.assertEqual(self.web.js(self.ABERTOS), [])
+        self.web.js(ABRIR_OBRA)
+        self.assertEqual(self.web.js(self.ABERTOS), ["Obra"])
+        self.recarregar()
+        self.web.ver("Obra", "#pn-agentes")
+        self.assertEqual(self.web.js(self.ABERTOS), ["Obra"])  # o que a pessoa abriu é lembrado
+        self.web.clicar(".ap-aberto .ap-recolher")
+        self.recarregar()
+        self.web.ver("Obra", "#pn-agentes")
+        self.assertEqual(self.web.js(self.ABERTOS), [])
+
+    def test_um_so_trabalhando_abre_sozinho(self):
+        self.web.js("app.equipe.dados.coordenadores.find((item) => item.frente === '+Pintura').agente.turno = false; app.equipe.dados.coordenadores.find((item) => item.frente === '+Pintura').desenvolvedores = []; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.esperar("document.querySelectorAll('.ap-aberto').length === 1", "o único abrir")
+        self.assertEqual(self.web.js(self.ABERTOS), ["Obra"])
+
+    SECOES = """(() => {
+      const faixas = [...document.querySelectorAll('.ap .ap-cab, .ap-paradas .ap-sec')].map((no) => no.getBoundingClientRect());
+      const blocos = [...document.querySelectorAll('.ap-rola > .ap-bloco')].map((no) => no.getBoundingClientRect());
+      return [new Set(faixas.map((r) => Math.round(r.left) + ':' + Math.round(r.right))).size, blocos.every((r, i) => !i || r.top >= blocos[i - 1].bottom + 20), faixas.length >= 4];
+    })()"""
+
+    def test_secoes_empilhadas_com_as_mesmas_bordas_em_toda_largura(self):
+        self.web.js(ABRIR_OBRA)
+        for largura in (354, 740, 1000, 1044, 1100):
+            with self.subTest(largura=largura):
+                self.largura(largura, (1366, 768))
+                self.assertEqual(self.web.js(self.SECOES), [1, True, True])
+                self.assertEqual(self.web.js("document.querySelector('.ap-trocar')"), None)
 
     def test_precisam_de_voce_vira_linha_presa_ao_sair_da_vista(self):
         self.largura(700, (1366, 630))
