@@ -4108,6 +4108,9 @@ function openLinkedDecision() {
   if (!app.decisoes.itens.some((item) => item.chave === key)) { announce("Essa decisão já não espera por você."); return; }
   (app.decisoesTexto = app.decisoesTexto || new Set()).add(key);
   app.decisoesAbrir = key;
+}
+
+function focusDecision(key) {
   setTimeout(() => {
     const card = document.querySelector(`[data-focus="decisao${key}"]`);
     card?.scrollIntoView({ block: "center" });
@@ -4118,13 +4121,18 @@ function openLinkedDecision() {
 async function renderDecisions() {
   if (!app.decisoes) await loadDecisions();
   openLinkedDecision();
-  const { itens, erro } = app.decisoes, text = (app.busca || "").trim().toLowerCase();
-  const items = itens.filter((item) => !text || [item.nome, item.texto, item.recomendacao, item.tarefa_titulo, item.numero ? "@" + item.numero : ""].join(" ").toLowerCase().includes(text));
+  const { itens, erro } = app.decisoes;
+  const found = (item, text) => !text || [item.nome, item.texto, item.recomendacao, item.tarefa_titulo, item.numero ? "@" + item.numero : ""].join(" ").toLowerCase().includes(text);
+  const wanted = itens.find((item) => item.chave === app.decisoesAbrir);
+  // A busca ligada não esconde a decisão pedida.
+  if (wanted && !found(wanted, (app.busca || "").trim().toLowerCase())) app.busca = document.getElementById("filtro").value = "";
+  const text = (app.busca || "").trim().toLowerCase(), items = itens.filter((item) => found(item, text));
   // A que veio por "Ver em Decisões" ou pelo aviso, se for de outro chat, abre com a linha deles.
-  if (app.decisoesAbrir && itens.some((item) => item.chave === app.decisoesAbrir && !fromTeam(item))) app.decisoesGrupo = "outros";
+  if (wanted && !fromTeam(wanted)) app.decisoesGrupo = "outros";
+  if (wanted) focusDecision(wanted.chave);
   app.decisoesAbrir = null;
   const open = items.filter((item) => !item.marca), from = (origin) => open.filter((item) => item.origem === origin);
-  const asked = open.filter((item) => ["chat", "card"].includes(item.origem)), now = asked.filter(fromTeam), others = asked.filter((item) => !fromTeam(item)), local = from("entrega"), later = items.filter((item) => item.marca === "depois");
+  const asked = openDecisions().filter((item) => items.includes(item)), now = asked.filter(fromTeam), others = asked.filter((item) => !fromTeam(item)), local = from("entrega"), later = items.filter((item) => item.marca === "depois");
   const groups = [["fila", "Da fila", from("fila")], ["resolvidas", "Já resolvi", items.filter((item) => item.marca === "resolvida")], ["outros", "Outros chats", others]].filter(([, , list]) => list.length);
   const cards = (list) => h("ul", { class: "decisoes" }, list.map(decisionCard));
   const section = (title, note, list) => list.length ? h("section", { class: "decisoes-secao", "aria-label": title },

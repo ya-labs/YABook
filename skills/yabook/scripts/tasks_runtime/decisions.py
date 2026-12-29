@@ -584,7 +584,7 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
     from . import waiting
     now = now or datetime.datetime.now().astimezone()
     index = tree.index_of(store.view())
-    found, seen = [], {}
+    found, seen, kept, texts = [], {}, {}, []
     since, app, owners = now - datetime.timedelta(days=DAYS), app_chats(), _owners(store)
     people, cards = fronts.identities(store) if fronts else ({}, {})
     files = conversations._files()
@@ -602,19 +602,28 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
     for item in [*shown, *chats, *_waiting(store, index, app, files, since, owners), *_cards(index, app), *ready, *_queue(cfg, index)]:
         same = item["tarefa"], item.get("repositorio"), re.sub(r"\W+", " ", item["texto"]).lower()
         conversation = (item["chat"] or {}).get("conversa")
-        # Perguntas iguais de chats diferentes são duas; só repete quem é do mesmo chat ou não diz de qual é. Espera não some.
-        if item["tarefa"] and same in seen and not item.get("espera") and (not conversation or {conversation, None} & seen[same]):
-            continue
-        seen.setdefault(same, set()).add(conversation)
         task = index.get(item["tarefa"]) or {}
         agent = owners.get((item["chat"]["agente"], item["chat"]["conversa"])) if item["chat"] else None
+        if item["chat"] and not agent and item["chat"]["agente"] == "claude":  # id novo que ainda não foi ligado ao agente
+            texts = texts or [conversations.agents._app_texts()]  # os registros do aplicativo, lidos uma vez só
+            earlier = conversations.agents._earlier_conversations(conversation, texts[0])
+            agent = next(filter(None, (owners.get(("claude", old)) for old in earlier)), None)
         # Sem agente, o título do chat ainda diz se é o Orquestrador; chat com agente não herda a frente do card.
         # `nome` ainda é o título inteiro, do aplicativo ou do histórico (terminal e VS Code não têm registro no aplicativo).
         who = authors.identity(people, agent, dict(titulo=item["nome"])) if item["chat"] else None
-        # Da equipe: o chat de um agente ligado a uma frente, ou o Orquestrador; sem chat, o card de uma frente. O chat
-        # avulso não entra, mesmo que o card dele seja de uma frente.
-        team = bool(who) if item["chat"] else bool(cards.get(item["tarefa"]))
-        front = who or (None if agent else cards.get(item["tarefa"]))  # com autor sem frente, não empresta a do card
+        # Da equipe: o chat de um agente ligado a uma frente, ou o Orquestrador; e o que veio de card de uma frente (a
+        # pergunta vale a frente do card de que trata), seja quem for que perguntou. O chat avulso não entra por causa do
+        # card em que trabalha.
+        card_front = cards.get(item["tarefa"]) or cards.get(task.get("sobre"))
+        of_card = item["origem"] == "card" or not item["chat"]
+        team = bool(who) or of_card and bool(card_front)
+        # Perguntas iguais de chats diferentes são duas; só repete quem é do mesmo chat ou não diz de qual é. Espera não some.
+        if item["tarefa"] and same in seen and not item.get("espera") and (not conversation or {conversation, None} & seen[same]):
+            if team:  # a repetida que sai era da equipe: a que fica também é
+                kept[same].update(equipe=True, frente=kept[same]["frente"] or who or card_front)
+            continue
+        seen.setdefault(same, set()).add(conversation)
+        front = who or (card_front if of_card or not agent else None)  # com autor sem frente, não empresta a do card
         if item["origem"] == "chat" and not item.get("coordenador") and item["chat"] and "campos" not in item:  # quem responde a pergunta do chat; a gravada é da pessoa
             item["coordenador"] = coordinator(conversation, item["tarefa"])
         item["nome"] = plain_title(item["nome"])
@@ -626,7 +635,8 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
             entry = {}
         # O horário do card muda a cada edição: vale a primeira vez em que a decisão foi vista.
         item["em"] = min(filter(None, (item["em"], entry.get("visto"))), key=lambda ts: rounds._moment(ts) or now, default=None)
-        found.append(dict(item, prazo=item.get("prazo") or task.get("prazo"), marca=entry.get("marca"), frente=front, equipe=team, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
+        kept[same] = dict(item, prazo=item.get("prazo") or task.get("prazo"), marca=entry.get("marca"), frente=front, equipe=team, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo"))
+        found.append(kept[same])
     found.sort(key=lambda item: str(item["em"] or ""), reverse=True)
     return dict(decisoes=[item for item in found if "mensagem_em" not in item],
                 talvez_resolvidas=[item for item in found if "mensagem_em" in item and item["marca"] != "resolvida"],
