@@ -469,6 +469,7 @@ class PaineisTest(unittest.TestCase):
         self.assertRegex(self.web.texto(".ap-semdono"), r"Sem dono\s*14")  # o card dividido entre duas filas conta uma vez
         self.web.clicar(".ap-semdono")
         self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-soltos h4')].map((item) => item.firstChild.textContent)"), ["Depois", "Ideias"])
+        self.assertIn("Backlog", self.web.texto(".ap-soltos .ref"))
 
     def test_atualizar_e_fechar_nao_perdem_texto_equipe_nem_rolagem(self):
         self.web.clicar(".ap-semdono")

@@ -784,6 +784,14 @@ class TelasTest(unittest.TestCase):
         self.assertEqual(self.web.js(caixa + ".scrollTop"), antes)
 
     # Decisões
+    def test_decisao_pedida_de_card_escondido_diz_que_esta_escondida(self):
+        self.web.clicar(".nav-mais")
+        self.ir("Decisões")
+        self.web.ver("Qual cor usar na vitrine?", ".decisoes")
+        self.web.js("""(() => { const item = app.decisoes.itens.find((outra) => outra.origem === 'card');
+          app.estado.mapa_ocultos = [...(app.estado.mapa_ocultos || []), item.tarefa]; app.decisoesAbrir = item.chave; renderDecisions(); })()""")
+        self.web.ver("card escondido neste PC", "#feedback")
+
     def test_decisao_abre_o_card_e_sai_da_lista_quando_resolvida(self):
         # As duas perguntas vêm do coordenador de uma frente; a vitrine sai do plano, que neste PC a esconderia.
         base, chat = self.base.base, CHATS["pedido"]

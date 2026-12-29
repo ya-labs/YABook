@@ -4354,6 +4354,8 @@ async function renderDecisions() {
   // A que veio por "Ver em Decisões" ou pelo aviso, se for de outro chat, abre com a linha deles.
   if (wanted && !fromTeam(wanted)) app.decisoesGrupo = "outros";
   if (wanted) focusDecision(wanted.chave);
+  // A de um card escondido neste PC não é desenhada: sem o aviso, o pedido não faria nada.
+  if (wanted && !wanted.marca && ["chat", "card"].includes(wanted.origem) && !openDecisions().includes(wanted)) announce("Essa decisão é de um card escondido neste PC.");
   app.decisoesAbrir = null;
   const open = items.filter((item) => !item.marca), from = (origin) => open.filter((item) => item.origem === origin);
   const asked = openDecisions().filter((item) => items.includes(item)), now = asked.filter(fromTeam), others = asked.filter((item) => !fromTeam(item)), local = from("entrega"), later = items.filter((item) => item.marca === "depois");

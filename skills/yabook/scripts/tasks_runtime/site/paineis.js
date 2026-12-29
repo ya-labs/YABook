@@ -713,8 +713,8 @@
       const { total, etapas } = teamTotal(item);
       return total ? `${total} ${total === 1 ? "tarefa" : "tarefas"}: ${etapas.map(([, texto]) => texto).join(", ")}` : "";
     }
-    const tarefa = (card, dono) => h("button", { type: "button", class: "ap-tarefa", "data-a": "card", "data-k": card.id, "data-foco": "card" + card.id },
-      h("span", { class: "ref" }, card.numero ? "@" + card.numero : ""), h("span", {}, card.titulo), dono ? h("span", { class: "sr-only" }, ", de " + dono) : null);
+    const tarefa = (card, dono, etapa) => h("button", { type: "button", class: "ap-tarefa", "data-a": "card", "data-k": card.id, "data-foco": "card" + card.id },
+      h("span", { class: "ref" }, [card.numero ? "@" + card.numero : "", etapa].filter(Boolean).join(" · ")), h("span", {}, card.titulo), dono ? h("span", { class: "sr-only" }, ", de " + dono) : null);
     const itens = (cards, dono) => cards.map((card) => h("li", { "data-chave": card.id }, tarefa(card, dono)));
     const filaDe = (cards) => h("div", { class: "ap-fila" }, queueGroups(cards).map(([nome, lista]) => h("section", { class: "ap-etapa", "data-chave": "e" + nome, "data-etapa": situacao(nome) },
       h("h4", {}, ponto(situacao(nome)), nome, h("small", {}, lista.length)), h("ol", {}, itens(lista)))));
@@ -781,7 +781,7 @@
       const alto = semFila.length || soltos.length ? h("div", { class: "ap-topo", "data-chave": "topo" },
         semFila.map((alguem) => h("span", { class: "ap-sf", "data-chave": alguem.chave, "data-dica": alguem.dica || null, tabindex: alguem.dica ? "0" : null }, marcaDele(entrada, alguem), quemE(alguem), chatDe(alguem.link, alguem.quem))),
         quantos ? h("button", { type: "button", class: "ap-semdono", "data-chave": "semdono", "data-a": "soltos", "data-k": entrada.key, "data-foco": "s" + entrada.key, "aria-expanded": String(abertos) }, "Sem dono", h("small", {}, quantos), seta()) : null) : null;
-      const semDono = abertos && quantos ? h("div", { class: "ap-soltos", "data-chave": "soltos" }, soltos.map((plano, i) => h("section", { "data-chave": i + plano.titulo }, h("h4", {}, plano.titulo, h("small", {}, plano.fila.length)), h("ol", {}, itens(plano.fila))))) : null;
+      const semDono = abertos && quantos ? h("div", { class: "ap-soltos", "data-chave": "soltos" }, soltos.map((plano, i) => h("section", { "data-chave": i + plano.titulo }, h("h4", {}, plano.titulo, h("small", {}, plano.fila.length)), h("ol", {}, plano.fila.map((card) => h("li", { "data-chave": card.id }, tarefa(card, "", card.fazendo ? "Fazendo" : card.etapa))))))) : null;
       const linhas = colunas.length > 1 && (desenhada - 40) / colunas.length < 220;
       const corpo = !colunas.length ? null : linhas ? h("div", { class: "ap-linhas", "data-chave": "linhas" }, colunas.map((alguem) => membro(entrada, alguem))) : quadro(entrada, colunas);
       return [alto, semDono, corpo, alto || corpo || face.papel === "orquestrador" ? null : h("p", { class: "ap-nota", "data-chave": "vazia" }, "Sem equipe nem fila.")];

@@ -231,16 +231,20 @@ _records = {}  # {caminho: último registro lido}
 _app_folders = conversations.agents.app_folders
 
 
-def app_chats():
+def app_chats(texts=None):
     """{conversa: registro} dos chats do aplicativo Claude: título, id que abre o chat e se fica de fora.
 
     Fica de fora o arquivado, o fork, que repete as perguntas do original, e o histórico que o chat já deixou para trás.
+    Em `texts`, se vier, ficam os textos lidos, para quem ainda precisa procurar neles.
     """
     found = {}
     for folder in _app_folders():
         for path in folder.glob("claude-code-sessions/*/*/local_*.json"):
             try:
-                data = _records[path] = json.loads(path.read_text(encoding="utf-8"))
+                raw = path.read_text(encoding="utf-8")
+                if texts is not None:
+                    texts.append(raw)
+                data = _records[path] = json.loads(raw)
             except (OSError, ValueError):
                 data = _records.get(path)  # o aplicativo regravando o registro: o chat não some da tela
             if isinstance(data, dict) and data.get("cliSessionId"):
@@ -584,8 +588,8 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
     from . import waiting
     now = now or datetime.datetime.now().astimezone()
     index = tree.index_of(store.view())
-    found, seen, kept, texts = [], {}, {}, []
-    since, app, owners = now - datetime.timedelta(days=DAYS), app_chats(), _owners(store)
+    found, seen, kept, texts = [], {}, {}, []  # texts: os registros do aplicativo, como app_chats leu
+    since, app, owners = now - datetime.timedelta(days=DAYS), app_chats(texts), _owners(store)
     people, cards = fronts.identities(store) if fronts else ({}, {})
     files = conversations._files()
     written, shown = _recorded(store, cfg, index, now, since, app, owners, files, people)
@@ -605,8 +609,7 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
         task = index.get(item["tarefa"]) or {}
         agent = owners.get((item["chat"]["agente"], item["chat"]["conversa"])) if item["chat"] else None
         if item["chat"] and not agent and item["chat"]["agente"] == "claude":  # id novo que ainda não foi ligado ao agente
-            texts = texts or [conversations.agents._app_texts()]  # os registros do aplicativo, lidos uma vez só
-            earlier = conversations.agents._earlier_conversations(conversation, texts[0])
+            earlier = conversations.agents._earlier_conversations(conversation, texts)
             agent = next(filter(None, (owners.get(("claude", old)) for old in earlier)), None)
         # Sem agente, o título do chat ainda diz se é o Orquestrador; chat com agente não herda a frente do card.
         # `nome` ainda é o título inteiro, do aplicativo ou do histórico (terminal e VS Code não têm registro no aplicativo).
