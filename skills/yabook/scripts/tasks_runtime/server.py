@@ -42,7 +42,8 @@ STATE_SOURCES = (*(name + "/*" for name in WATCHED_DIRS), "frentes/planos/*", *W
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
-PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js", "painel-mapa.css", "painel-mapa.js", "testes.css", "testes.js", "equipe.css", "equipe.js")
+PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js", "painel-mapa.css", "painel-mapa.js",
+          "documentos.css", "documentos.js", "testes.css", "testes.js", "equipe.css", "equipe.js")
 SHELL = ("index.html", "app.css", "app.js", *PANELS, "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
@@ -783,6 +784,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.NOT_FOUND, str(error).strip("'\""))
         except ValueError as error:
             return self._error(HTTPStatus.BAD_REQUEST, str(error))
+        except PermissionError:
+            if not url.path.startswith("/api/mostras"):
+                raise
+            return self._error(HTTPStatus.SERVICE_UNAVAILABLE, "O registro do Mapa está em uso; tente de novo")
         return self._static(url.path)
 
     def _valid_token(self):
