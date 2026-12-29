@@ -169,11 +169,25 @@ class AberturaTest(unittest.TestCase):
         self.assertIn("agora é desenvolvedor", text)
         self.assertNotIn(hook.LATE_ROLE, text)
 
+    def test_role_saved_after_the_deadline_never_reads_as_refused(self):
+        """O cargo pode ter sido gravado e só a resposta ter atrasado: o aviso não nega, e repetir dá no mesmo."""
+        with patch.object(hook, "within", return_value={}):
+            output, _ = hook.answer_prompt(self.event("UserPromptSubmit", prompt="YABook assume desenvolvedor"), 0)
+        self.assertIn(hook.LATE_ROLE, output["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn("não foi", hook.LATE_ROLE)
+        first, again = (self.text(self.event("UserPromptSubmit", prompt="YABook assume desenvolvedor")) for _ in range(2))
+        self.assertIn("desenvolvedor", first)
+        self.assertNotIn("não mudou", again)
+        agents = [data for data in (json.loads(path.read_text(encoding="utf-8")) for path in self.store.root.rglob("*.json")
+                                    if "agentes" in path.parts) if isinstance(data, dict) and data.get("equipe")]
+        self.assertEqual([len(agent.get("historico_equipe", [])) for agent in agents], [1])
+
     def test_late_notice_recognizes_the_same_command(self):
         from tasks_runtime import team
         for prompt in ("YABook assume desenvolvedor", "$yabook assuma coordenador do +X", "  yabook ASSUME", "YABook assume\ndetalhe",
+                       "YABook\nassume desenvolvedor", "YABook assumé x", "yabook ássume x", "ＹＡＢｏｏｋ assume x", "yabook\u00a0assume x",
                        "YABook assumido", "o YABook assume isso", "YABook, assume", "corrija o texto", ""):
-            self.assertEqual(bool(hook.ROLE_COMMAND.match(prompt)), team.command(prompt) is not None, prompt)
+            self.assertEqual(hook.asks_role(prompt), team.command(prompt) is not None, prompt)
 
     def late(self, session="s1"):
         return capture._late_file(self.store, self.stem(session))
