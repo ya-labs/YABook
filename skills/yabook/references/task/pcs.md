@@ -11,6 +11,7 @@ chama a cada 5 minutos, sem modelo. Vem desligado.
 | abrir a janela | `python3 scripts/yabook_launcher.py janela`: situação, sincronizar agora e mudanças da versão nova; sem o Tk (`python3-tk`), diz a situação em texto |
 | instalar a janela no Linux | `python3 scripts/yabook_launcher.py instalar`: atalho no menu, sem administrador; diz o que muda e pergunta. `desinstalar` desfaz |
 | sincronizar sozinho a cada 2 horas | opção da janela e do `instalar`: só Memória e Tasks, também ao ligar o PC; `yabook_automatic.py ligar` ou `desligar` |
+| tirar uma parte da sincronização da janela | aba Partes das Configurações, ou `yabook_automatic.py desligar --parte docs`; `ligar --parte docs` devolve; com a rodada a cada 5 minutos ligada, use `ligar --so`. O Tasks e a Memória continuam com o envio próprio deles |
 | voltar a uma versão do plugin | `python3 scripts/yabook_remote_update.py --versao <X.Y.Z> --apply`; a próxima atualização traz a mais nova |
 | ligar neste PC | `ligar [--olhar] [--so docs tasks memoria]` |
 | liberar um commit do Docs retido por engano | `liberar <commit>` |
