@@ -61,7 +61,10 @@
     const zonas = ["esq", "dir"].map((lado) => el("div", { class: "pn-zona", "data-lado": lado, "aria-hidden": "true", hidden: "" }, svg(GLIFOS[lado]) + `<span>${NOMES[lado]}</span>`));
     const previa = el("div", { class: "pn-previa", "aria-hidden": "true", hidden: "" });
     const recado = el("div", { class: "pn-recado", "aria-hidden": "true" }), aviso = el("p", { class: "sr-only", role: "status" });
-    camada.append(previa, ...zonas, recado, aviso);
+    // Os painéis ficam numa camada só, acima das colunas e abaixo de menus, avisos e do detalhe do card.
+    const andar = el("div", { class: "pn-andar" });
+    andar.append(previa, ...zonas);
+    camada.append(andar, recado, aviso);
 
     // Para quem usa leitor de tela; com `visivel`, aparece embaixo por alguns segundos.
     function dizer(texto, visivel) {
@@ -175,7 +178,7 @@
             caixas[id] = caixaLivre({ ...p, x: lugar.x, y: lugar.y });
           }
           por(pn, caixas[id]);
-          pn.style.zIndex = Math.min(onde === "fixo" ? 19 : 28, (onde === "fixo" ? 12 : 21) + vistos.indexOf(id));  // abaixo do detalhe do card (30)
+          pn.style.zIndex = Math.min(onde === "fixo" ? 19 : 28, (onde === "fixo" ? 12 : 21) + vistos.indexOf(id));  // a ordem entre os painéis, dentro da camada
           for (const botao of peca.modos) {
             const modo = botao.dataset.modo, cabe = modo === "livre" || cabeFixar();
             botao.setAttribute("aria-pressed", String(modo === p.modo));
@@ -302,7 +305,7 @@
       const bordas = ["o", "l", "n", "s", "no", "nl", "so", "sl"].map((b) => el("div", { class: "pn-borda", "data-b": b, ...("ols".includes(b)
         ? { role: "separator", tabindex: "0", "aria-orientation": b === "s" ? "horizontal" : "vertical", "aria-label": `${b === "s" ? "Altura" : "Largura"} de ${nome}: use as setas` } : { "aria-hidden": "true" }) }));
       pn.append(...bordas);
-      camada.append(pn);
+      andar.append(pn);
 
       const fecharMenu = () => { menu.hidden = true; mais.setAttribute("aria-expanded", "false"); };
       const peca = { id, nome, largura, pn, corpo, alca, modos, bordas, fecharMenu };
@@ -478,7 +481,8 @@
     // "\" fecha tudo ou traz de volta; F6 passa o foco entre os painéis e o Quadro.
     doc.addEventListener("keydown", (e) => {
       if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
-      if (e.key === "\\" && !porCima() && !e.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) { e.preventDefault(); return tudo(); }
+      if (porCima() || e.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
+      if (e.key === "\\") { e.preventDefault(); return tudo(); }
       const ids = [...pecas.keys()].filter((id) => aVista().includes(id));
       if (e.key !== "F6" || !ids.length) return;
       e.preventDefault();
@@ -1078,7 +1082,7 @@
       acoes: [lupa],
       aoMostrar(sim) {
         visivel = sim;
-        if (sim) ler(); else { largar(false); troca.fechar(); esconderDica(); clearTimeout(relogio); }
+        if (sim) ler(); else { largar(false); troca.fechar(); esconderDica(); clearTimeout(relogio); espera = 1000; }
       },
       aoEsc() {
         if (troca.fechar(true)) return true;
@@ -1102,11 +1106,11 @@
   function ligar() {
     const topo = document.querySelector(".projeto"), botao = h("button", { type: "button", class: "botao pn-atalho", "aria-pressed": "false", "aria-controls": "pn-agentes", title: "Painel Agentes" });
     botao.innerHTML = svg('<circle cx="8" cy="5" r="2.5"/><path d="M3 14v-1a5 5 0 0 1 10 0v1"/>');
-    botao.append("Agentes");
+    botao.append(h("span", {}, "Agentes"));
     const mesa = Mesa({ camada: document.body, nav: document.querySelector(".navegacao"), area: document.querySelector(".area-trabalho"), rolagem: () => document.querySelector(".quadro"),
       alto: () => Math.max(...[topo, document.querySelector(".barra-filtro")].map((barra) => barra.getBoundingClientRect().bottom)),
       trilho: () => document.querySelector(".borda-aviso:not([hidden])"),
-      porCima: () => !document.getElementById("painel").hidden || Boolean(app.visualizador || document.querySelector("dialog[open]")),
+      porCima: () => !document.getElementById("painel").hidden || Boolean(app.visualizador || document.querySelector("dialog[open], :popover-open")),
       aoMudar: ([agentes]) => { if (agentes) botao.setAttribute("aria-pressed", String(agentes.visivel)); } });
     mesa.painel({ id: "agentes", nome: "Agentes", montar: painelAgentes });
     botao.addEventListener("click", () => mesa.alternar("agentes", botao));
