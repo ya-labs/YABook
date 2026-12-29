@@ -101,7 +101,7 @@
     palco.append(caixa);
 
     function some(lado, sim) {
-      const tinha = sim && document.activeElement === abas[lado];
+      const tinha = sim && no.ownerDocument.activeElement === abas[lado];
       abas[lado].hidden = sim;
       if (tinha) abas[{ e: "d", d: "e", c: "b", b: "c" }[lado]].focus();
     }
@@ -177,7 +177,7 @@
 
   // Painel --------------------------------------------------------------------------------------------------------------
   function painelMapa(no, { dizer }) {
-    const doc = no.ownerDocument, win = doc.defaultView, calmo = win.matchMedia("(prefers-reduced-motion: reduce)");
+    const doc = () => no.ownerDocument, win = () => doc().defaultView;  // sempre na hora: o painel pode mudar de janela
     const quem = h("div", { class: "mp-quem" }), dica = h("p", { class: "mp-dica", "aria-hidden": "true" }), faixa = h("p", { class: "mp-faixa", hidden: true }), figura = h("div", { class: "mp-figura" }), acoes = h("div", { class: "mp-acoes" });
     const foco = h("section", { class: "mp-foco", "aria-label": "Em destaque", "data-troca-largura": true }, quem, faixa, figura, acoes), lista = h("div", { class: "mp-outros", role: "group", "aria-label": "O que os outros mostraram" });
     const corpo = h("div", { class: "mp-corpo" }, foco, lista), vazio = h("div", { class: "mp-vazio", hidden: true }), velha = h("div", { class: "dc-velha", role: "status", hidden: true }), chegou = h("div", { class: "mp-chegou", hidden: true });
@@ -245,7 +245,7 @@
       enviando.delete(id);
     }
     function marcarVisto() {
-      if (!atual || doc.hidden) return;
+      if (!atual || doc().hidden) return;
       if (pref("mapa.ultima", "") !== atual.id) setPref("mapa.ultima", atual.id);
       if (!novo(atual)) return;
       vistas.add(atual.id);
@@ -383,12 +383,12 @@
       grandeCena.palco.setAttribute("aria-label", item.titulo + ". Enter alterna entre inteiro e de perto.");
       grande = h("dialog", { class: "dc mp-grande", "aria-label": item.titulo }, h("header", { class: "mp-topo" }, folha(item, 40), h("div", {}, h("h2", {}, item.titulo), h("p", { class: "mp-quando" }, `${item.agente} mostrou ${ha(item.hora)}`), dicaGrande),
         h("div", { class: "mp-fim" }, url ? abrirFora(url, "Abrir a prévia") : null, h("button", { type: "button", class: "botao", autofocus: true, onclick: () => voltar() }, "Voltar", h("span", { class: "mp-esc" }, "Esc")))), grandeCena.no);
-      doc.body.append(grande);
+      doc().body.append(grande);
       grande.showModal();
       arrumar();
-      const olho = new win.ResizeObserver(arrumar);
+      const olho = new (win().ResizeObserver)(arrumar);
       olho.observe(grandeCena.no);
-      const quadro = () => { const de = origem.isConnected && origem.getBoundingClientRect(), a = grande.getBoundingClientRect(); return !calmo.matches && de?.width && { transformOrigin: "0 0", transform: `translate(${de.left - a.left}px, ${de.top - a.top}px) scale(${de.width / a.width}, ${de.height / a.height})`, opacity: 0.3 }; };
+      const quadro = () => { const de = origem.isConnected && origem.getBoundingClientRect(), a = grande.getBoundingClientRect(); return !win().matchMedia("(prefers-reduced-motion: reduce)").matches && de?.width && { transformOrigin: "0 0", transform: `translate(${de.left - a.left}px, ${de.top - a.top}px) scale(${de.width / a.width}, ${de.height / a.height})`, opacity: 0.3 }; };
       const cheio = { transformOrigin: "0 0", transform: "none", opacity: 1 };
       if (quadro()) grande.animate([quadro(), cheio], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
       let voltando = false;
@@ -423,7 +423,7 @@
       troca.trocar(botao, itens.map((item) => ({ chave: item.id, atual: item.id === atual.id, nome: item.agente, marca: novo(item) ? "novo" : "", detalhe: item.titulo, icone: h("span", { class: "mp-marca" }, folha(item, 36), novo(item) ? ponto() : null) })), escolher, opcoes);
     }
     async function copiar(texto) {
-      try { await win.navigator.clipboard.writeText(texto); } catch (falha) { return dizer("Não copiou. Selecione o texto na tela.", true); }
+      try { await win().navigator.clipboard.writeText(texto); } catch (falha) { return dizer("Não copiou. Selecione o texto na tela.", true); }
       dizer("Copiado.", true);
     }
     const ACOES = {
@@ -467,11 +467,15 @@
     lista.addEventListener("pointerenter", (e) => { naLista = e.pointerType !== "touch"; });
     lista.addEventListener("pointerleave", () => { naLista = false; soltar(); });
     lista.addEventListener("pointerdown", () => { apertou = true; });
-    for (const fim of ["pointerup", "pointercancel"]) win.addEventListener(fim, () => { if (apertou) setTimeout(() => { apertou = false; soltar(); }); }, true);
     lista.addEventListener("focusout", () => setTimeout(soltar));
+    // Só aqui se escuta o documento e a janela, e se mede o painel: trocar de janela é chamar de novo.
     let medido = "";
-    new win.ResizeObserver(() => { const agora = raiz.clientWidth + "x" + raiz.clientHeight; if (visivel && agora !== medido) { medido = agora; troca.fechar(); desenhar(); } }).observe(raiz);
-    doc.addEventListener("visibilitychange", () => { if (visivel && !doc.hidden) ler(); });
+    function escutar() {
+      for (const fim of ["pointerup", "pointercancel"]) win().addEventListener(fim, () => { if (apertou) setTimeout(() => { apertou = false; soltar(); }); }, true);
+      doc().addEventListener("visibilitychange", () => { if (visivel && !doc().hidden) ler(); });
+      new (win().ResizeObserver)(() => { const agora = raiz.clientWidth + "x" + raiz.clientHeight; if (visivel && agora !== medido) { medido = agora; troca.fechar(); desenhar(); } }).observe(raiz);
+    }
+    escutar();
 
     return {
       acoes: [],
