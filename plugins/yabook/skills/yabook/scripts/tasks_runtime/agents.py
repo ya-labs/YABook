@@ -28,6 +28,8 @@ _SAFE = re.compile(r"[^a-z0-9-]+")
 # Sinal do papel: `$n` desenvolvedor, `%n` coordenador e `>n` Orquestrador; o número é o mesmo agente. Na frente pode
 # vir o símbolo colorido do nome do chat.
 SIGNS = "$%>"
+# O Orquestrador não tem frente nem dono gravado: é o chat com a bússola no começo do nome.
+ORCHESTRATOR_MARK = "\U0001F9ED"
 # Inclui ℹ️ e 1️⃣, feitos de letra ou dígito. As alternativas não se sobrepõem: repetição ambígua trava o nome longo.
 _SYMBOL = r"(?:[^\w$%>@]|\u2139|\d\uFE0F?\u20E3)*"
 # Símbolo na frente só vale junto do sinal: "#12", "+2" e "-2" não são agente.
@@ -40,6 +42,23 @@ def is_ref(text):
     """`$3`, `%3`, `>3` (com ou sem `@máquina`), e não o nome de uma frente."""
     value = str(text or "").strip().partition("@")[0]
     return any(sign in value for sign in SIGNS) and bool(_NUMBER.match(value))
+
+
+def orchestrates(title):
+    """O nome do chat é o do Orquestrador."""
+    return str(title or "").startswith(ORCHESTRATOR_MARK)
+
+
+def chat_identity(people, agent, title):
+    """Papel e frente de um chat, regra única da tela Agentes e da ficha do chat (#1103).
+
+    O Orquestrador não tem frente nem cor: o chat dele leva a bússola no nome. Os demais vêm de `people`, o primeiro
+    retorno de `fronts.identities`: o dono da frente é o coordenador, mesmo sem desenvolvedor."""
+    if orchestrates(title):
+        number = re.search(r"[%s](\d+)" % re.escape(SIGNS), str(title))
+        return dict(nome="Orquestrador", cor=None, numero=agent["numero"] if agent else int(number.group(1)) if number else None,
+                    papel="orquestrador")
+    return people.get(reference(agent)) if agent else None
 
 
 def _now(when=None):
