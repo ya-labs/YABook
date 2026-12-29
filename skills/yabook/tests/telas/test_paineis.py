@@ -330,6 +330,16 @@ class PaineisTest(unittest.TestCase):
             self.assertEqual(self.web.js("[document.querySelector('.ap').dataset.col, document.querySelectorAll('.ap-aberto').length]"), [str(colunas), abertos])
             self.assertEqual(self.web.js("(() => { const lista = document.querySelector('.ap-rola'); return lista.scrollWidth - lista.clientWidth; })()"), 0)
 
+    def test_pesos_de_letra_valem_sobre_a_regra_geral(self):
+        self.web.clicar(".ap-espera button", "Jardim")
+        pesos = {".pn-nome": "600", ".ap-nome": "600", ".ap-dono b": "600", ".ap-pe .botao.primario": "600", ".ap-sec > button": "500", ".ap-nome small, .ap-sec small": "400", ".ap-janela b": "400"}
+        self.assertEqual(self.web.js("Object.fromEntries(%s.map((alvo) => [alvo, getComputedStyle(document.querySelector('#pn-agentes ' + alvo.replace(', ', ', #pn-agentes '))).fontWeight]))" % json.dumps(list(pesos))), pesos)
+
+    def test_projetos_tem_o_desenho_dele(self):
+        self.web.js("app.equipe.dados.coordenadores.at(-1).frente = '+Projetos'; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.ver("Projetos", ".ap-parados")
+        self.assertTrue(self.web.js("[...document.querySelectorAll('.ap-parado')].find((item) => item.innerText.includes('Projetos')).querySelector('path').getAttribute('d').startsWith('M7 7l-4 5')"))
+
     def test_card_e_detalhe_abrem_por_cima_e_esc_fecha_primeiro_o_detalhe(self):
         self.web.clicar(".ap-co button", "Obra")
         self.web.clicar(".ap-titulo")

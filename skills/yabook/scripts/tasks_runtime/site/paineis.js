@@ -563,7 +563,10 @@
     ["coordenador", '<path d="M4 5h16v16H4z"/><path class="cheio" d="M8.5 2.5h7V7h-7z"/><path d="M8 17.5l7.8-7.2M10.8 10h5.2v5.2"/>'],
     ["desenvolvedor", '<path d="M5 16V5h14v11M2.5 16h19l-1 3.5h-17z"/>'],
   ];
-  const COMITE = "M12 3.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM4.5 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM19.5 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM3 13h18v3.5H3zM6 16.5V21M18 16.5V21";
+  const FRENTES = {  // frentes com desenho próprio aqui; as outras usam o da tela Agentes
+    comite: "M12 3.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM4.5 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM19.5 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM3 13h18v3.5H3zM6 16.5V21M18 16.5V21",
+    projetos: "M7 7l-4 5 4 5M17 7l4 5-4 5M14 5l-4 14",
+  };
   const semAcento = (texto) => texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
   function cargo(nome, cor, vivo) {
@@ -575,7 +578,8 @@
   function icone(entrada, lado, { luz = true } = {}) {
     const espera = entrada.waits.length > 0, estado = espera ? "acesa" : luz && itself(entrada.person) ? "gira" : "";
     const marca = agentIcon(entrada.face, lado, estado);
-    if (docSlug(shortFront(entrada.face.nome)) === "comite") marca.querySelector("svg").innerHTML = `<path d="${COMITE}"/>`;
+    const desenho = FRENTES[docSlug(shortFront(entrada.face.nome))];
+    if (desenho) marca.querySelector("svg").innerHTML = `<path d="${desenho}"/>`;
     return h("span", { class: "ap-ic" }, marca, espera ? h("i", { class: "ap-pausa" }) : null);
   }
   const seta = () => h("span", { class: "ap-seta", "aria-hidden": "true" });

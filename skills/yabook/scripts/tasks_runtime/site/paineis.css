@@ -15,7 +15,7 @@
 /* Cabeçalho: a mesma ordem em todo painel. */
 .pn-cab { display: flex; flex: none; align-items: center; gap: 2px; height: 42px; padding: 0 6px; cursor: grab; touch-action: none; user-select: none; }
 .pn.arrastando .pn-cab { cursor: grabbing; }
-.pn-nome { flex: 1; min-width: 0; margin: 0 0 0 2px; overflow: hidden; font-size: 13.5px; font-weight: 600; line-height: 1.4; letter-spacing: normal; white-space: nowrap; text-overflow: ellipsis; }
+.pn-nome { flex: 1; min-width: 0; margin: 0 0 0 2px; overflow: hidden; font-size: 13.5px; font-weight: 600 !important; line-height: 1.4; letter-spacing: normal; white-space: nowrap; text-overflow: ellipsis; }
 .pn-bt { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--tema-texto-2); cursor: pointer; }
 .pn-bt:hover, .pn-bt[aria-expanded="true"] { background: var(--tema-hover); color: var(--texto); }
 :is(.pn-bt, .pn-onde, .pn-zona, .pn-atalho, .ap-puxa, .ap-ficha, .ap-perigo) svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -83,15 +83,15 @@
 
 /* ---------- Agentes ---------- */
 .ap { container: ap / inline-size; position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.ap :where(h3, h4, p, ol) { margin: 0; padding: 0; font-weight: 400; letter-spacing: normal; list-style: none; }
+.ap :where(h3, h4, p, ol) { margin: 0; padding: 0; letter-spacing: normal; list-style: none; }
 .ap :where(button:not(.botao, .pn-bt)) { padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
 .ap :is(button, [tabindex]):focus-visible { outline: 2px solid var(--tema-marca); outline-offset: -2px; }
 .ap .botao:focus-visible { outline-color: var(--texto); outline-offset: 1px; }
 .ap-rola:focus { outline: none; }
 .ap :is(b, span, p) { overflow-wrap: anywhere; }
-.ap small { color: var(--tema-texto-2); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.ap small { color: var(--tema-texto-2); font-size: 12px; font-weight: 400 !important; font-variant-numeric: tabular-nums; }
 .pn .botao { border-radius: 9px; text-decoration: none; }
-.pn .botao.primario { background: var(--tema-plano-acao); box-shadow: inset 0 0 0 1px var(--tema-plano-acao-fio, transparent); color: var(--tema-plano-acao-texto); font-weight: 600; }
+.pn .botao.primario { background: var(--tema-plano-acao); box-shadow: inset 0 0 0 1px var(--tema-plano-acao-fio, transparent); color: var(--tema-plano-acao-texto); font-weight: 600 !important; }
 .pn .botao.primario:hover { background: var(--tema-plano-acao-hover); }
 .ap-seta { flex: none; width: 6px; height: 6px; margin: 0 4px; border: solid var(--tema-texto-2); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
 .ap [aria-expanded="true"] > .ap-seta { transform: rotate(45deg); }
@@ -108,7 +108,7 @@
 .ap-rola > .ap-grade:first-child > .ap-coluna > .ap-bloco:first-child > .ap-cab, .ap-rola > .ap-bloco:first-child > .ap-cab { margin-top: 0; }
 .ap-cab:hover { background: var(--tema-hover); }
 .ap .ap-cab button { cursor: inherit; }
-.ap .ap-sec { display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 0 8px; color: var(--tema-texto-2); font-size: 13px; font-weight: 500; line-height: 1.4; }
+.ap .ap-sec { display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 0 8px; color: var(--tema-texto-2); font-size: 13px; font-weight: 500 !important; line-height: 1.4; }
 .ap .ap-sec > button { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; min-height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: 9px; }
 .ap-sec .ap-seta { margin-left: auto; }
 .ap .ap-puxa { position: absolute; z-index: 1; top: 50%; left: -10px; display: inline-flex; align-items: center; width: 24px; height: 30px; padding-left: 1px; border-radius: 6px; color: var(--tema-texto-2); opacity: 0; transform: translateY(-50%); }
@@ -138,7 +138,7 @@
 .ap :is(.ap-co, .ap-espera) > button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 6px 10px; border-radius: 12px; }
 .ap :is(.ap-co, .ap-espera) > button:hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
 .ap-txt { display: grid; flex: 1; min-width: 0; }
-.ap-nome { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; color: var(--texto); font-size: 15px; font-weight: 600; line-height: 1.35; }
+.ap-nome { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; color: var(--texto); font-size: 15px; font-weight: 600 !important; line-height: 1.35; }
 .ap-oque { display: none; overflow: hidden; color: var(--tema-texto-2); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .ap-ativos { display: flex; flex: none; align-items: center; gap: 3px; }
 .ap-ativos .ap-cargo { width: 22px; height: 22px; } .ap-ativos svg { width: 14px; height: 14px; stroke-width: 2; }
@@ -179,7 +179,7 @@
 .ap .ap-dentro > .ap-nota { padding: 0 6px; } .ap-dentro > .botao { justify-self: start; }
 .ap-fila { column-gap: 10px; }
 .ap-etapa + .ap-etapa { margin-top: 8px; }
-.ap .ap-etapa h4 { display: flex; align-items: center; gap: 9px; padding: 0 6px 6px; break-after: avoid; color: var(--tema-texto-2); font-size: 13px; font-weight: 500; }
+.ap .ap-etapa h4 { display: flex; align-items: center; gap: 9px; padding: 0 6px 6px; break-after: avoid; color: var(--tema-texto-2); font-size: 13px; font-weight: 500 !important; }
 .ap .ap-etapa[data-etapa="faz"] h4 { color: light-dark(color-mix(in oklab, rgb(var(--c-blue)) 85%, var(--tema-texto)), rgb(var(--c-blue))); }
 .ap-etapa li { padding-bottom: 6px; break-inside: avoid; }
 .ap .ap-tarefa { display: grid; grid-template-columns: minmax(48px, max-content) minmax(0, 1fr); align-items: baseline; gap: 8px; width: 100%; padding: 9px 10px; border: 1px solid var(--tema-linha-forte); border-radius: 9px; background: light-dark(var(--tema-card), var(--tema-hover)); color: var(--texto); line-height: 1.4; }
@@ -215,7 +215,7 @@
 .ap :is(.ap-parado, .ap-outro, .ap-conversa):hover, .ap button.ap-orq:hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
 .ap .ap-inter { display: block; color: light-dark(color-mix(in oklab, rgb(var(--c-orange)) 55%, var(--tema-texto)), rgb(var(--c-orange))); line-height: 1.3; overflow-wrap: normal; }
 .ap .ap-conversa { display: grid; width: 100%; padding: 6px 8px; border-radius: 9px; }
-.ap-par { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; } .ap-par b { font-weight: 500; } .ap-par .seta svg { width: 12px; height: 12px; }
+.ap-par { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; } .ap-par b { font-weight: 500 !important; } .ap-par .seta svg { width: 12px; height: 12px; }
 .ap-orqs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 6px; }
 .ap .ap-orqs .ap-cab { flex: 1; margin: 0; }
 .ap .ap-orq { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 8px; border-radius: 9px; color: var(--tema-texto-2); font-size: 13px; }
@@ -226,12 +226,12 @@
 .ap .ap-contas { display: grid; gap: 1px; width: 100%; padding: 4px 6px; border-radius: 9px; color: var(--tema-texto-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .ap button.ap-contas:hover { background: var(--tema-hover); }
 .ap-conta { display: grid; grid-template-columns: 66px minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 0 12px; min-height: 22px; }
-.ap-dono { display: grid; min-width: 0; line-height: 1.3; } .ap-dono b { color: var(--texto); font-weight: 600; }
+.ap-dono { display: grid; min-width: 0; line-height: 1.3; } .ap-dono b { color: var(--texto); font-weight: 600 !important; }
 .ap-dono > * { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .ap-janela { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; min-width: 0; }
 .ap-janela > span:first-child { flex: none; min-width: 18px; white-space: nowrap; }
 .ap-janela .agt-barra { flex: 1; min-width: 20px; max-width: 120px; }
-.ap-janela b { display: inline-flex; flex: none; align-items: center; justify-content: flex-end; gap: 3px; min-width: 30px; color: var(--texto); font-weight: 400; }
+.ap-janela b { display: inline-flex; flex: none; align-items: center; justify-content: flex-end; gap: 3px; min-width: 30px; color: var(--texto); font-weight: 400 !important; }
 .ap-conta.velha .agt-barra { opacity: .6; }
 .ap-renova { display: none; }
 :is(.ap-contas.aberto, .critico) .ap-renova { display: block; flex-basis: 100%; }
@@ -255,3 +255,6 @@
   .ap .ap-puxa { justify-content: center; width: 34px; height: 44px; padding: 0; opacity: .6; touch-action: none; }
 }
 @media (prefers-reduced-motion: reduce) { .pn *, .pn-recado { transition: none !important; } .ap-carrega > div { animation: none; } }
+
+/* O app.css obriga 400 em tudo: o peso do título da seção precisa valer também no botão dentro dele. */
+.ap .ap-sec > button { font-weight: 500 !important; }
