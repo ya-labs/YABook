@@ -532,7 +532,9 @@ class Window:
 
     def changes(self):
         """A linha do Plugin não sai do lugar: o que muda é o que vem abaixo dela."""
-        room, y, rows = self.wide - 32 - 92, ROW + 21, []
+        how = self.lines("Atualizar por aqui: em breve. Por enquanto, peça ao agente.", self.wide - 32 - 84)
+        top = ROW + LINE * (len(how) - 1)
+        room, y, rows = self.wide - 32 - 92, top + 21, []
         for value, titles in self.found:
             rows.append((36, y, value, "botao", "acento_texto"))
             for title in titles or ["Sem descrição"]:
@@ -545,8 +547,9 @@ class Window:
         self.card(self.body, 16, 0, self.wide - 32, height, 14, self.colors["cartao"], self.colors["fundo"], self.colors["borda_cartao"])
         self.tile(self.plugin, 0, self.colors["cartao"])
         self.text(self.body, 84, 24, "Plugin", "nome")
-        self.text(self.body, 84, 45, "Atualizar por aqui: em breve. Por enquanto, peça ao agente.", color="texto2")
-        self.rule(self.body, 84, self.wide - 32, ROW)
+        for index, line in enumerate(how):
+            self.text(self.body, 84, 45 + index * LINE, line, color="texto2")
+        self.rule(self.body, 84, self.wide - 32, top)
         for row in rows:
             self.text(self.body, *row)
         return height
