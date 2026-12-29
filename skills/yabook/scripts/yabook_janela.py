@@ -179,11 +179,15 @@ class Window:
         if not self.fixed:
             self.work("tema", system_theme)
 
+    def active(self):
+        """As partes que a rodada percorre; sem a situação lida, todas, para o pedido poder dizer o motivo."""
+        known = [item for item in self.items if item["id"]]
+        return tuple(item["id"] for item in known if item.get("roda") and item["estado"] != "so_neste_pc") if known else tuple(data.NAMES)
+
     def start(self, chosen=()):
-        if self.busy:
+        if self.busy or not (chosen or self.active()):
             return
-        active = [item["id"] for item in self.items if item.get("roda") and item["estado"] != "so_neste_pc"]
-        self.busy, self.note = tuple(chosen) or tuple(active) or tuple(data.NAMES), ""
+        self.busy, self.note = tuple(chosen) or self.active(), ""
         self.steps, self.began = ({}, None), datetime.now().astimezone()
         self.show()
         self.work("sincronizar", data.sync, self.config, chosen)
@@ -485,7 +489,8 @@ class Window:
     def home(self):
         items = [self.looks(item) for item in (self.plugin, *self.items)]
         wrong = [item["id"] for state in ("erro", "aviso") for item in items if item["estado"] == state]
-        first = wrong[0] if wrong else "plugin"  # um botão preenchido por tela
+        helped = [item["id"] for state in ("erro", "aviso") for item in items if item["estado"] == state and item.get("botao")]
+        first = helped[0] if helped else "" if wrong else "plugin"  # um botão preenchido por tela
         heights = [self.part(item, 0, first, draw=False) for item in items]
         self.card(self.body, 16, 0, self.wide - 32, sum(heights), 14, self.colors["cartao"], self.colors["fundo"], self.colors["borda_cartao"])
         y = 0
@@ -579,7 +584,7 @@ class Window:
 
     def footer(self):
         """Desenha o rodapé e devolve a altura dele."""
-        kind = "parado" if self.busy or not self.ready else "comum"
+        kind = "parado" if self.busy or not self.ready or not self.active() else "comum"
         room = self.wide - 16 - self.button_width("Sincronizar agora", kind) - 40
         if self.busy:
             note = "Sincronizando: %d de %d" % (len(set(self.steps[0]) & set(self.busy)), len(self.busy))

@@ -381,6 +381,20 @@ class WindowTest(Base):
             self.assertIn(piece, text)
         self.assertEqual(self.labels(window), [])
 
+    def test_nothing_to_sync_stops_the_button(self):
+        window = self.open()  # nada configurado
+        self.assertEqual(self.labels(window), [])
+        window.start()
+        self.assertEqual(window.busy, ())
+
+    def test_filled_button_goes_to_the_first_part_that_has_one(self):
+        window = self.open()
+        self.failing(window, "memoria", "tasks")
+        window.items[0].update(botao="")
+        with patch.object(window, "button", side_effect=window.button) as drawn:
+            window.show()
+        self.assertEqual([call.args[3] for call in drawn.call_args_list if call.args[6] == "principal"], ["tentar:tasks"])
+
     def test_folder_that_does_not_open_is_told(self):
         window = self.open()
         window.items = [dict(id="docs", nome="Docs", estado="aviso", rotulo="Falta enviar", botao="pasta", pasta="p", texto="Abra a pasta.")]

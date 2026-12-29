@@ -98,8 +98,8 @@ def _advice(code, late, automatic, reason, since, now):
         divergiu=("erro", "Falta juntar desde " + _since(since, now), "", "Os dois PCs têm mudanças. Peça ao agente para juntar. Nada se perde."),
         interrompido=("erro", "Ficou pela metade", "", "Uma operação do Git parou no meio. Peça ao agente."),
         ignorado=("erro", "Precisa de conferência", "", "Um arquivo deste PC seria trocado. Peça ao agente."),
-        revisao=("erro", "Envio recusado", "", reason) if reason else
-                ("erro", "Repositório mal configurado", "", "A pasta não está ligada ao GitHub. Peça ao agente para arrumar."),
+        revisao=("erro", "Não consegui sincronizar", "", reason.rstrip(". ") + ". Peça ao agente.") if reason else
+                ("erro", "Repositório mal configurado", "", "A pasta não está ligada a uma branch do GitHub. Peça ao agente para arrumar."),
     ).get(code, ("erro", "Precisa de conferência", "", ask))
     return dict(estado=state, rotulo=label, botao=button, texto=text)
 
