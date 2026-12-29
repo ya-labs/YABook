@@ -2629,6 +2629,9 @@ def run(event, ready=None):
         notice = account_usage(event)  # antes do `stop`, para ir no mesmo commit
         tasks_capture("stop", config_path(), True, lock_wait())
         tasks_schedule_moves()
+        if not by_subagent(event):
+            tasks_capture("shown", path.stem, host(event), event.get("session_id", ""), event.get("transcript_path", ""),
+                          message, event.get("cwd", ""), event.get("session_title") or "", lock_wait())
         return dict(notice, **asks)
     return {}
 
