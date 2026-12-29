@@ -65,40 +65,42 @@ def _remote(root):
     return bool(result.stdout.strip())
 
 
-OFFLINE = re.compile(r"could not resolve|unable to access|timed? ?out|connection|failed to connect|authentication failed|could not read|"
-                     r"permission denied|repository not found|sem acesso ao repositório", re.IGNORECASE)
+# Só o que vem do acesso ao GitHub: "Permission denied" sozinho também é arquivo aberto em outro programa.
+OFFLINE = re.compile(r"could not resolve host|unable to access 'http|failed to connect|connection (was )?(timed out|reset|refused|closed)|"
+                     r"operation timed out|authentication failed|could not read (username|password|from remote)|permission denied \(publickey|"
+                     r"repository not found|sem acesso ao repositório", re.IGNORECASE)
 
 
 def _since(value, now):
     return re.sub("^(às|em) ", "", when(value, now))
 
 
-def _advice(key, code, late, automatic, reason, since, last, now):
-    """O que a janela diz de um problema: `espera` cabe na linha; `aviso` e `erro` têm rótulo e botão."""
-    soon = "Tento de novo sozinho." if automatic else "Use Sincronizar agora daqui a pouco."
-    if code == "ocupado":
-        return dict(estado="aviso", rotulo="Pasta em uso", botao="tentar", texto="Os arquivos desta pasta estão sendo alterados desde %s. "
-                    "Feche o que estiver aberto e tente de novo." % _since(since, now)) if late else dict(estado="espera", texto="A pasta está em uso. " + soon)
-    if code == "sem_commit":
-        return dict(estado="aviso", rotulo="Falta gravar", botao="pasta", texto="Uma alteração sem commit impede de baixar as novidades. "
-                    "Abra a pasta e grave, ou peça ao agente.") if late else dict(estado="espera", texto="Há uma alteração ainda sendo gravada. " + soon)
-    if code == "parado":
-        text = "O GitHub não respondeu. Veja a internet e a conta do GitHub, e tente de novo." if OFFLINE.search(reason) else reason or "Peça ao agente para conferir esta parte."
-        if automatic and not late:
-            return dict(estado="espera", texto="Não consegui sincronizar. " + soon)
-        return dict(estado="erro", rotulo="Falhou " + when(last, now), botao="tentar", texto=text)
+def _advice(code, late, automatic, reason, since, now):
+    """O que a janela diz de um problema: `espera` cabe na linha; `aviso` e `erro` têm rótulo, e botão quando ele ajuda."""
+    soon = "Tento de novo sozinho." if automatic else "Use Sincronizar agora."
+    if code == "ocupado" and not late:
+        return dict(estado="espera", texto="A pasta está em uso. " + soon)
+    if code == "sem_commit" and not late:
+        return dict(estado="espera", texto="Há uma alteração ainda sendo gravada. " + soon)
+    if code == "parado" and automatic and not late:
+        return dict(estado="espera", texto="Não consegui sincronizar. " + soon)
+    ask = "Peça ao agente para conferir esta parte."
+    failed = "O GitHub não respondeu. Veja a internet e a conta do GitHub, e tente de novo." if OFFLINE.search(reason) else reason or ask
     state, label, button, text = dict(
+        ocupado=("aviso", "Pasta em uso", "tentar", "A pasta continua em uso. Feche o que estiver usando e tente de novo."),
+        sem_commit=("aviso", "Falta gravar", "pasta", "Há uma alteração sem commit que impede baixar as novidades. Grave, ou peça ao agente."),
+        parado=("erro", "Não consegui sincronizar", "tentar", failed),
         manual=("aviso", "Falta enviar", "pasta", "Há uma mudança gravada que não foi enviada. Abra a pasta e envie, ou peça ao agente."),
         retido=("aviso", "Esperando revisão", "pasta", "Há uma possível senha, chave ou termo restrito que não foi enviado. Revise antes de enviar."),
-        falta_termos=("aviso", "Envio parado", "tentar", "Falta a lista de termos restritos neste PC, e sem ela nada é enviado. Peça ao agente para configurar."),
-        destino=("aviso", "Envio parado", "tentar", "Não deu para confirmar que o repositório é privado, e por isso nada foi enviado. Veja a internet e a conta do GitHub."),
-        conflito=("erro", "Conflito desde " + _since(since, now), "tentar", "A mesma coisa mudou aqui e em outro PC. Peça ao agente para resolver. Nada se perde."),
-        divergiu=("erro", "Falta juntar", "tentar", "Este PC e o outro têm mudanças que falta juntar. Peça ao agente. Nada se perde."),
-        interrompido=("erro", "Precisa de conferência", "pasta", "Uma operação do Git ficou pela metade nesta pasta. Peça ao agente para resolver."),
-        ignorado=("erro", "Precisa de conferência", "pasta", "Baixar trocaria um arquivo que só existe neste PC. Peça ao agente para resolver."),
-        revisao=("erro", "Precisa de conferência", "tentar", reason) if reason else
-                ("erro", "Repositório mal configurado", "tentar", "Peça ao agente para arrumar o repositório desta parte."),
-    ).get(code, ("erro", "Precisa de conferência", "tentar", "Peça ao agente para conferir esta parte."))
+        falta_termos=("aviso", "Envio parado", "", "Falta neste PC a lista de termos que não podem sair. Peça ao agente para criar."),
+        destino=("aviso", "Nada foi enviado", "tentar", "Não deu para confirmar que o repositório é privado. Confira no GitHub, ou peça ao agente."),
+        conflito=("erro", "Conflito desde " + _since(since, now), "", "A mesma coisa mudou aqui e em outro PC. Peça ao agente para resolver. Nada se perde."),
+        divergiu=("erro", "Falta juntar desde " + _since(since, now), "", "Os dois PCs têm mudanças. Peça ao agente para juntar. Nada se perde."),
+        interrompido=("erro", "Ficou pela metade", "", "Uma operação do Git parou no meio. Peça ao agente."),
+        ignorado=("erro", "Precisa de conferência", "", "Um arquivo deste PC seria trocado. Peça ao agente."),
+        revisao=("erro", "Envio recusado", "", reason) if reason else
+                ("erro", "Repositório mal configurado", "", "A pasta não está ligada ao GitHub. Peça ao agente para arrumar."),
+    ).get(code, ("erro", "Precisa de conferência", "", ask))
     return dict(estado=state, rotulo=label, botao=button, texto=text)
 
 
@@ -121,14 +123,18 @@ def _part(key, root, last, state, automatic, now):
         return dict(estado="desligada", texto="O envio automático está desligado")
     if skipped:
         text = skipped[:1].upper() + skipped[1:] + "."
-        return dict(estado="espera", texto=text) if skipped in (yabook_pcs.SENDING, yabook_pcs.FIRST_SEND) else dict(
-            estado="aviso", rotulo="Não sincronizou", botao="tentar", texto=text)
+        if skipped == yabook_pcs.SENDING:
+            return dict(estado="espera", texto=text)
+        if skipped == yabook_pcs.FIRST_SEND:  # a rodada nunca faz este envio: esperar não resolve
+            return dict(estado="aviso", rotulo="Falta o primeiro envio", botao="", texto="A memória ainda não foi enviada ao GitHub. Peça ao agente para enviar.")
+        return dict(estado="aviso", rotulo="Não sincronizou", botao="tentar", texto=text)
     lines = [re.sub(r"\b1 commit\(s\)", "1 commit", line[:1].upper() + line[1:]).replace("commit(s)", "commits") for line in last["linhas"]]
     if problems:
         code = problems[0]
         since = (state.get("desde") or {}).get(key + ":" + code, last["em"])
-        late = now - datetime.fromisoformat(since) >= yabook_pcs.WAIT.get(code, timedelta())
-        return _advice(key, code, late, automatic, ". ".join(lines), since, last["em"], now)
+        # até a última conferência, e não até agora: depois dela ninguém olhou a pasta
+        late = datetime.fromisoformat(last["em"]) - datetime.fromisoformat(since) >= yabook_pcs.WAIT.get(code, timedelta())
+        return _advice(code, late, automatic, ". ".join(lines), since, now)
     return dict(estado="em_dia", texto=". ".join(lines) or "Nada novo", dica="Nomes de empresa ou cliente não são conferidos: falta a lista de termos."
                 if "sem_termos" in last["codigos"] else "")
 
@@ -146,7 +152,7 @@ def parts(config):
     state, now, found = _read(Path(config).parent / "pcs-iguais/estado.json"), datetime.now().astimezone(), []
     for key, name in NAMES.items():
         if key in active:
-            item = dict(_part(key, active[key], (state.get("partes") or {}).get(key), state, automatic_round(cfg), now), pasta=str(active[key]))
+            item = dict(_part(key, active[key], (state.get("partes") or {}).get(key), state, automatic_round(cfg), now), pasta=str(active[key]), roda=True)
         else:
             item = dict(estado="desligada", texto="Não sincroniza neste PC" if key in known else "Não configurad%s neste PC" % ("a" if key == "memoria" else "o"))
         found.append(dict(id=key, nome=name, **item))
