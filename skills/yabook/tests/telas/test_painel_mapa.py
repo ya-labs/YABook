@@ -114,6 +114,7 @@ class PainelMapaTest(unittest.TestCase):
         self.web.ver("Trocar a vitrine")
         self.web.js("dispatchEvent(new CustomEvent('mesa:abrir', { detail: { id: 'mapa', foco: 'pr' } }))")
         self.web.ver("Apagar as branches", ".mp-quem")
+        self.web.js("new Promise((fim) => setTimeout(fim, 500))")  # a marca sai depois de desenhar
         self.assertEqual(self.mostras.pedidos, [("visto", "pr")])
 
     # Conteúdo não confiável
