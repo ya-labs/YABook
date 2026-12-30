@@ -228,9 +228,11 @@ class PaineisTest(unittest.TestCase):
         self.web.ver("Ocultar os painéis abertos ou mostrá-los de novo", "#painel .atalhos")
         self.web.ver("F6", "#painel .atalhos")
 
-    def test_barra_invertida_nao_age_com_algo_aberto_por_cima(self):
+    def test_barra_invertida_age_com_a_folha_aberta_e_nao_com_dialogo(self):
         visivel = "!document.getElementById('pn-agentes').hidden"
-        self.web.js("showShortcuts()")
+        self.web.js("showShortcuts()")  # a folha do lado, a mesma do card: o botão fica por cima dela, e a tecla faz o que ele faz
+        self.web.tecla("\\")
+        self.assertFalse(self.web.js(visivel))
         self.web.tecla("\\")
         self.assertTrue(self.web.js(visivel))
         self.web.js("closePanel()")
