@@ -103,7 +103,7 @@ class HookRapidoTest(unittest.TestCase):
             self.assertEqual((json.loads(result.stdout), result.stderr.strip()), ({}, "[]"))
 
     def test_context_notice_reads_only_the_end_of_a_big_recording(self):
-        hook.write_json(hook.config_path(), dict(avisar_contexto=dict(ligado=True)))
+        hook.write_json(hook.config_path(), dict(avisar_contexto=dict(ligado=True, chat=[150_000])))
         chat, usage = self.home / "s1.jsonl", dict(input_tokens=160_000)
         with open(chat, "wb") as stream:
             stream.truncate(64 * 1024 * 1024)  # só o tamanho: nada disto pode ser lido

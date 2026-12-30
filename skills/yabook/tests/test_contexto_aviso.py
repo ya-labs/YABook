@@ -29,6 +29,28 @@ COMPACTOU = dict(type="system", subtype="compact_boundary", isSidechain=False, u
                  compactMetadata=dict(preTokens=156_000, postTokens=12_000))
 
 
+# Limites dos testes, fixos no config: trocar o padrão só mexe em `test_default_limits_and_when_to_change`.
+LIMITES = dict(chat=[150_000, 250_000], ajudante=120_000)
+# Um hook em processo próprio: espera a largada, demora entre ler e apagar e, como o Windows às vezes faz, apaga sem erro
+# um arquivo que o outro já apagou.
+DISPUTA = """
+import json, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import contexto_aviso
+ler, apagar = Path.read_text, Path.unlink
+def devagar(path, *args, **options):
+    texto = ler(path, *args, **options)
+    if path.suffix == ".aviso":
+        time.sleep(0.2)
+    return texto
+Path.read_text = devagar
+Path.unlink = lambda path, missing_ok=False: apagar(path, missing_ok=True)
+event, cfg = json.loads(sys.argv[2])
+print("pronto", flush=True)
+sys.stdin.readline()
+print(contexto_aviso.aviso(event, cfg, Path(sys.argv[3])).count("YABook:"))
+"""
 ENCHER = dict(type="user", message=dict(content="x" * tokens.TAIL))  # sozinha, passa de 512 KB
 
 
@@ -43,7 +65,7 @@ class Base(unittest.TestCase):
         self.ligar()
 
     def ligar(self, **opcoes):
-        self.config = dict(avisar_contexto=dict(dict(ligado=True), **opcoes))
+        self.config = dict(avisar_contexto=dict(LIMITES, ligado=True, **opcoes))
         (self.home / "config.json").write_text(json.dumps(self.config), encoding="utf-8")
 
     def gravar(self, *linhas, path=None):
@@ -136,7 +158,7 @@ class ChatTest(Base):
 
     def test_message_says_the_size_and_what_to_do(self):
         texto = self.com(163_000)
-        for parte in ("163 mil tokens", "limite de 150 mil", "passagem curta", "quando concluir a etapa atual"):
+        for parte in ("163 mil tokens", "limite de 150 mil", "passagem curta", "na próxima etapa concluída"):
             self.assertIn(parte, texto)
         self.assertLess(len(texto), 330)
 
@@ -179,6 +201,18 @@ class ChatTest(Base):
         self.assertTrue(self.responder())
         self.assertEqual([item["evento"] for item in self.registro()], ["aviso", "compactacao", "aviso"])
 
+    def test_many_compactions_in_the_window_are_recorded_once(self):
+        quedas = lambda de, ate: [linha for numero in range(de, ate) for linha in (
+            dict(COMPACTOU, uuid="c%d" % numero, timestamp="2026-12-30T01:%02d:00.000Z" % numero), resposta(40_000))]
+        self.gravar(*quedas(0, 25), resposta(155_000))
+        self.assertEqual([bool(self.responder()) for _ in range(4)], [True, False, False, False])
+        self.assertEqual(len(self.registro()), 26)
+        self.gravar(*quedas(24, 27), resposta(155_000))  # as antigas saíram do trecho lido e chegaram duas
+        self.assertEqual([bool(self.responder()) for _ in range(2)], [True, False])
+        self.assertEqual([item["evento"] for item in self.registro()[26:]], ["compactacao"] * 2 + ["aviso"])
+        self.gravar(*quedas(20, 25), resposta(155_000))  # outro hook leu antes das duas e chegou depois
+        self.assertEqual((self.responder(), len(self.registro())), ("", 29))
+
     def test_prompt_also_warns_and_keeps_the_event_name(self):
         self.gravar(resposta(160_000))
         saida = hook.respond(self.evento("UserPromptSubmit"), None)[0]["hookSpecificOutput"]
@@ -207,6 +241,13 @@ class ChatTest(Base):
         cheio = dict(hookSpecificOutput=dict(hookEventName="PostToolUse", additionalContext="x" * 9_000))
         self.assertEqual(hook.with_size(cheio, self.evento()), cheio)
         self.assertTrue(self.responder())
+
+    def test_default_limits_and_when_to_change(self):
+        self.assertEqual(contexto.limites(dict(avisar_contexto=dict(ligado=True))), ((250_000, 300_000), 200_000))
+        (self.home / "config.json").write_text(json.dumps(dict(avisar_contexto=dict(ligado=True))), encoding="utf-8")
+        self.assertEqual(self.com(249_999), "")
+        self.assertRegex(self.com(250_000), "limite de 250 mil.* na próxima etapa concluída")
+        self.assertRegex(self.com(300_000), "limite de 300 mil.* na primeira pausa segura")
 
     def test_limits_come_from_the_config_and_invalid_ones_keep_the_default(self):
         self.ligar(chat=[50_000])
@@ -247,10 +288,31 @@ class AjudanteTest(Base):
         self.assertEqual(self.responder(), "")
         self.parar(134_000)
         texto = self.responder("UserPromptSubmit", prompt="<task-notification>fim</task-notification>")
-        for parte in ('"Ajustar a tela" (a1)', "134 mil tokens", "limite de 120 mil", "abra um novo com uma passagem curta"):
+        for parte in ('"Ajustar a tela" (a1)', "134 mil tokens", "limite de 120 mil",
+                      "Não mande outro pedido a ele: abra um novo com uma passagem curta"):
             self.assertIn(parte, texto)
         self.parar(140_000)
         self.assertEqual(self.responder(), "")
+
+    def test_two_hooks_at_once_deliver_once(self):
+        self.parar(134_000)
+        args = [sys.executable, "-c", DISPUTA, str(ROOT / "skills/yabook/scripts"), json.dumps([self.evento(), self.config]),
+                str(self.home / "contexto")]
+        hooks = [subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(2)]
+        for item in hooks: self.assertEqual(item.stdout.readline(), "pronto\n")
+        for item in hooks: item.stdin.write("ja\n"); item.stdin.flush()
+        self.assertEqual(sorted(item.communicate(timeout=60)[0].strip() for item in hooks), ["0", "1"])
+
+    def test_busy_lock_leaves_the_helper_notice_for_the_next_event(self):
+        self.gravar(resposta(160_000)); self.assertTrue(self.responder())
+        self.parar(134_000)
+        with contexto._trava(self.home / "contexto"):
+            self.assertEqual(self.responder(), "")
+        self.assertIn("(a1)", self.responder())
+
+    def test_no_notice_waiting_does_not_open_the_lock(self):
+        with patch.object(contexto, "_trava", side_effect=AssertionError("abriu a trava")):
+            self.assertEqual(contexto._dos_ajudantes(self.evento(), contexto._base(self.evento(), self.home / "contexto")), [])
 
     def test_helper_that_shrank_warns_again(self):
         self.parar(134_000); self.assertTrue(self.responder())

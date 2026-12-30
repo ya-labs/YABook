@@ -40,7 +40,7 @@ class EquipeTest(unittest.TestCase):
         return team_screen.reading(self.store, self.cfg)
 
     def helper(self, name, key):
-        participations._put(self.store.root, "casa", dict(tool_use_id=key, cargo=name, comeco="2026-01-05T10:00:00-03:00", fim="2026-01-05T10:10:00-03:00"))
+        participations._put(self.store.root, "casa", [dict(tool_use_id=key, cargo=name, comeco="2026-01-05T10:00:00-03:00", fim="2026-01-05T10:10:00-03:00")])
 
     def test_without_the_catalog_the_people_still_come_and_the_menu_hides_the_screen(self):
         person = agents.create(self.store, "claude", "casa", "c-1", None)

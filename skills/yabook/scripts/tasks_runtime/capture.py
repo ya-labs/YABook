@@ -698,7 +698,8 @@ def _round_line(store, tasks_cfg, session, turn, agent, conversation, transcript
         roles = {column["id"]: column["papel"] for column in store.columns()}
         if roles.get(store.get(card)["data"].get("coluna")) in ("concluido", "arquivado"):
             card = None
-    counts = _turn_tokens(turn)
+    end = tokens.offset(transcript)
+    counts, trail = _read_turn(turn)
     number = state.get("agente_id")
     if number is None and conversation:
         with contextlib.suppress(OSError, ValueError):
@@ -719,7 +720,10 @@ def _round_line(store, tasks_cfg, session, turn, agent, conversation, transcript
     if counts:
         task = focus or (None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico"))
         spent = dict(turn=dict(turn, tarefa=task), counts=counts, reply=len(message or ""))
-    return dict(id=ident, inicio=turn.get("desde"), quando=when.isoformat(), tarefa=card, rodada=entry, tokens=spent,
+    # Onde o turno da pessoa começou e acabou na gravação: o que ficou antes dele, ou sem ele, é gasto automático (#1277).
+    reading = dict(gravacao=str(transcript or ""), de=turn["inicio"] if trail else None, ids=trail.get("ids") or [],
+                   ate=trail.get("ate", end), card=card)
+    return dict(id=ident, inicio=turn.get("desde"), quando=when.isoformat(), tarefa=card, rodada=entry, tokens=spent, leitura=reading,
                 resposta=hashlib.sha256((message or "").encode("utf-8")).hexdigest()[:16],
                 agente=agent, conversa=conversation, comandos=list(commands or []))
 
@@ -731,6 +735,7 @@ def _write_round(store, tasks_cfg, session, line):
     machine, card, entry = tasks_cfg.get("machine"), line["tarefa"], line["rodada"]
     number = (entry or {}).get("agente_id") or state.get("agente_id")
     rework = None
+    moved = _automatic(store, tasks_cfg, session, state, line)
     repeated = state.get("ultima_rodada") == line["id"] or (
         not line["inicio"] and state.get("ultima_resposta") == line["resposta"])  # o Stop dispara de novo no mesmo turno
     if entry and card and store.exists(card) and not repeated and not rounds.has(store, card, machine, line["id"]):
@@ -744,11 +749,45 @@ def _write_round(store, tasks_cfg, session, line):
         state.update(ultima_rodada=line["id"], ultima_resposta=line["resposta"])
         # A própria rodada passa a ser a referência: não gera aviso nesta conversa.
         state.setdefault("rodada_vista", {})[card] = _round_key(rounds.latest(store, card))
+        moved = True
+    if moved:
         _write_session(path, state)
     if spent := line["tokens"]:  # os tokens do turno são gravados mesmo sem rodada, com o `$n` da conversa (#949)
         _record_tokens(store, tasks_cfg, session, spent["turn"], datetime.datetime.fromisoformat(line["quando"]),
                        reply=spent["reply"], agent_id=number, counts=spent["counts"], ident=line["id"])
     return rework or ""
+
+
+def _automatic(store, tasks_cfg, session, state, line):
+    """Grava o gasto da conversa que ficou fora dos turnos da pessoa: resposta a aviso e pedido interrompido (#1277).
+
+    `gasto_lido` guarda, na sessão, até onde a gravação já foi contada. Vai para `tokens/AAAA-MM-<maquina>-automatico.jsonl`:
+    as métricas do dia e as versões antigas abrem só o arquivo sem o sufixo, e as fichas procuram card e `$n`, que aqui não há.
+    A primeira leitura só marca o ponto: o passado da conversa não entra. Devolve se `state` mudou. Pede a trava de quem chama."""
+    reading = line.get("leitura") or {}
+    path, end, size = reading.get("gravacao"), reading.get("ate"), tokens.offset(reading.get("gravacao"))
+    if not end or not size:
+        return False  # gravação ausente: o ponto guardado continua valendo
+    ids, last = reading["ids"], None
+    known = state.get("gasto_lido")
+    if known:
+        start, last = known
+        if start <= size and end <= start:
+            return False  # outro fim de resposta já contou este trecho
+        stop = end if reading["de"] is None else reading["de"]
+        if start < min(stop, size):
+            counts, trail = tokens.read(path, start, stop, [key for key in (last, *ids[:1]) if key], own=True)
+            if reading["de"] is None:
+                end = trail["ate"]
+            ids = ids or trail["ids"]
+            if counts["requisicoes"] and not str(trail["entrada"] or "").startswith("sdk"):
+                first, final = (rounds._moment(trail[key]) or datetime.datetime.fromisoformat(line["quando"]) for key in ("comeco", "fim"))
+                turn = dict(desde=first.astimezone().isoformat(timespec="seconds"), agente=line["agente"], tarefa=None)
+                _record_tokens(store, tasks_cfg, session, turn, final.astimezone(), counts=counts,
+                               automatic=dict(automatico=True, card_do_chat=reading["card"]),
+                               ident=hashlib.sha256(("%s|%s|%s" % (session, start, trail["ids"][0])).encode("utf-8")).hexdigest()[:16])
+    state["gasto_lido"] = [end, ids[-1] if ids else last]
+    return True
 
 
 def front_checkpoint(cfg, session, cwd, wait=None):
@@ -890,20 +929,21 @@ def _rework(state, current, commands):
     return repeated
 
 
-def _turn_tokens(turn):
-    """Contagens e modelo do turno; None sem uso de tokens ou com turno aberto por versão anterior."""
-    if not turn.get("transcricao") or "inicio" not in turn:
-        return None  # sem o início, o transcript inteiro seria contado
-    counts = tokens.turn(turn["transcricao"], turn.get("inicio") or 0)
-    return counts if counts["requisicoes"] else None
+def _read_turn(turn):
+    """(contagens e modelo, leitura) do turno; sem contagens quando não houve uso ou o turno é de versão anterior."""
+    if not turn.get("transcricao") or turn.get("inicio") is None:
+        return None, {}  # sem o início, o transcript inteiro seria contado
+    counts, trail = tokens.read(turn["transcricao"], turn["inicio"])
+    return counts if counts["requisicoes"] else None, trail
 
 
-def _record_tokens(store, tasks_cfg, session, turn, when=None, reply="", agent_id=None, counts=None, ident=None):
+def _record_tokens(store, tasks_cfg, session, turn, when=None, reply="", agent_id=None, counts=None, ident=None, automatic=None):
     """Tokens reais e modelo do turno em `tokens/AAAA-MM-<maquina>.jsonl`, atribuídos à tarefa e ao agente `$n`.
 
-    Da resposta final grava só o número de caracteres, nunca o texto. Devolve as contagens gravadas."""
+    Da resposta final grava só o número de caracteres, nunca o texto. Devolve as contagens gravadas.
+    `automatic`: campos do gasto automático, que vai para o arquivo próprio dele."""
     try:
-        counts = counts or _turn_tokens(turn)
+        counts = counts or _read_turn(turn)[0]
         if not counts:
             return
         when = when or datetime.datetime.now().astimezone()
@@ -912,7 +952,9 @@ def _record_tokens(store, tasks_cfg, session, turn, when=None, reply="", agent_i
                      resposta_chars=reply if isinstance(reply, int) else len(reply or ""), **counts)
         if agent_id is not None:
             entry["agente_id"] = agent_id
-        path = store.root / "tokens" / ("%s-%s.jsonl" % (when.strftime("%Y-%m"), events._machine(tasks_cfg.get("machine"))))
+        entry.update(automatic or {})
+        path = store.root / "tokens" / ("%s-%s%s.jsonl" % (when.strftime("%Y-%m"), events._machine(tasks_cfg.get("machine")),
+                                                           "-automatico" if automatic else ""))
         path.parent.mkdir(parents=True, exist_ok=True)
         if ident:
             entry["rodada"] = ident

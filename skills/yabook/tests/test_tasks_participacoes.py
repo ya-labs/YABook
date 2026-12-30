@@ -2,8 +2,10 @@
 import datetime
 import hashlib
 import io
+import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -38,6 +40,8 @@ class ParticipacoesTest(unittest.TestCase):
         (self.home / "config.json").write_text(json.dumps(self.cfg), encoding="utf-8")
         self.store = TaskStore(self.root)
         self.card = Tasks(self.store, self.cfg["tasks"]).add("tarefa", "Card de exemplo")["id"]
+        self.numero = self.store.get(self.card)["data"]["numero"]
+        self.titulo = "Revisar o card %d" % self.numero  # o que o ajudante recebe como título, salvo aviso em contrário
         self.pasta = self.home / "claude/projects/p/s1/subagents"; self.pasta.mkdir(parents=True)
         self.escolher(self.card)
 
@@ -63,7 +67,7 @@ class ParticipacoesTest(unittest.TestCase):
         path = self.pasta / ("agent-%s.jsonl" % agente)
         path.write_text("".join(json.dumps(item) + "\n" for item in linhas + ([ultima] if ultima else [])), encoding="utf-8")
         path.with_name("agent-%s.meta.json" % agente).write_text(
-            json.dumps(dict(toolUseId=chamada, agentType=tipo, **({"parentAgentId": pai} if pai else {}))), encoding="utf-8")
+            json.dumps(dict(toolUseId=chamada, agentType=tipo, description=self.titulo, **({"parentAgentId": pai} if pai else {}))), encoding="utf-8")
         return path
 
     def terminar(self, agente, tipo="yabook:critico"):
@@ -74,7 +78,9 @@ class ParticipacoesTest(unittest.TestCase):
         return [json.loads(line) for path in sorted((self.root / "participacoes").glob("*.jsonl"))
                 for line in path.read_text(encoding="utf-8").splitlines()]
 
-    def test_fim_grava_o_cargo_no_card_da_abertura_sem_o_pedido(self):
+    def test_fim_grava_o_cargo_no_card_do_titulo_sem_o_pedido(self):
+        outro = Tasks(self.store, self.cfg["tasks"]).add("tarefa", "Card ativo no chat")["id"]
+        self.escolher(outro)
         self.abrir("t1")
         self.escolher(None)  # trocar de card depois não muda a linha
         self.registro("a1", "t1", 2)
@@ -82,6 +88,8 @@ class ParticipacoesTest(unittest.TestCase):
         [row] = self.gravadas()
         self.assertEqual((row["tarefa"], row["cargo"], row["agent_type"], row["tool_use_id"], row["tool_use_id_pai"]),
                          (self.card, "Crítico", "yabook:critico", "t1", None))
+        self.assertEqual((row["origem_card"], row["card_do_chat"], row["pr"], row["papel"], row["motivo"], row["prova_do_motivo"]),
+                         ("titulo", outro, None, "yabook:critico", None, None))
         self.assertEqual((row["entrada"], row["saida"], row["cache_leitura"], row["cache_escrita"], row["modelo"], row["esforco"]),
                          (20, 10, 200, 40, "claude-sonnet-5", "low"))
         self.assertEqual(row["sessao"], hashlib.sha256(b"s1").hexdigest())
@@ -110,14 +118,14 @@ class ParticipacoesTest(unittest.TestCase):
         store, medido = self.store, dict(comeco="2026-11-15T12:00:00+00:00", respostas=1, entrada=1, saida=1,
                                          cache_leitura=1, cache_escrita=1)
         for fim, entrada in (("2026-11-15T13:00:00+00:00", 1), ("2026-12-02T13:00:00+00:00", 9)):
-            participations.record(store, "casa", participations.build(store, "t1", "s1", None, None, {}, dict(medido, entrada=entrada), fim))
+            participations.record(store, "casa", participations.build_turns(store, "t1", "s1", None, None, {}, dict(medido, entrada=entrada), fim))
         [path] = (self.root / "participacoes").glob("*.jsonl")
         self.assertEqual((path.name, [row["entrada"] for row in self.gravadas()]), ("2026-11-casa.jsonl", [9]))
 
     def test_linha_do_filho_nao_se_confunde_com_a_do_pai(self):
         for chamada, pai, mes in (("t2", "t1", "10"), ("t1", None, "11"), ("t1", None, "11")):
             medido = dict(comeco="2026-%s-15T12:00:00+00:00" % mes)
-            participations.record(self.store, "casa", participations.build(
+            participations.record(self.store, "casa", participations.build_turns(
                 self.store, chamada, "s1", None, pai, {}, medido, "2026-12-01T12:00:00+00:00"))
         self.assertEqual([(row["tool_use_id"], row["comeco"][5:7]) for row in self.gravadas()], [("t2", "10"), ("t1", "11")])
         self.assertEqual(len(list((self.root / "participacoes").glob("*.jsonl"))), 2)
@@ -137,7 +145,7 @@ class ParticipacoesTest(unittest.TestCase):
             self.assertEqual(row["cargo"], "sem cargo", tipo)
 
     def test_sem_card_e_sem_dado_ficam_vazios(self):
-        self.escolher(None)
+        self.escolher(None); self.titulo = "Sem card"
         self.abrir("t1"); self.registro("a1", "t1", 0); self.terminar("a1")
         [row] = self.gravadas()
         for campo in ("tarefa", "frente", "size", "modelo", "esforco", "entrada", "saida", "cache_leitura", "cache_escrita", "como_terminou"):
@@ -192,7 +200,7 @@ class ParticipacoesTest(unittest.TestCase):
         self.registro("a1", "t1", 5)  # o que já tem linha não é lido de novo
         self.abrir("t2"); self.registro("a2", "t2", 2, comeco="2026-12-11T12:00:00.000Z")
         self.abrir("t3")  # chamada recusada: sem registro do ajudante, não aparece
-        self.escolher(None); self.abrir("t4"); self.registro("a4", "t4", 1)  # de outro card
+        self.titulo = "Outro assunto"; self.abrir("t4"); self.registro("a4", "t4", 1)  # de outro card
         rows = participations.of_task(self.store, self.card, "casa")
         self.assertEqual([(row["tool_use_id"], row["entrada"], bool(row["fim"])) for row in rows], [("t1", 10, True), ("t2", 20, False)])
         self.assertEqual(len(self.gravadas()), 1)  # ler não grava
@@ -219,8 +227,10 @@ class ParticipacoesTest(unittest.TestCase):
             chamada, agente = "t%d" % numero, "a%d" % numero
             self.evento("--hook", {"session_id": "s1", "tool_name": "Agent", "tool_use_id": chamada, "tool_input": {
                 "subagent_type": "yabook:critico", "description": "um%sdois" % quebra}})
+            self.titulo = "@%d%sdois" % (self.numero, quebra)
             self.registro(agente, chamada, 1); self.terminar(agente)
         self.assertEqual([row["tarefa"] for row in self.gravadas()], [self.card] * 2)
+        self.assertEqual([row["card_do_chat"] for row in self.gravadas()], [self.card] * 2)
 
     def test_uso_malformado_so_perde_o_trecho_ruim(self):
         for numero, uso in enumerate(([1], {"iterations": 3}, {"input_tokens": "x"})):
@@ -252,7 +262,7 @@ class ParticipacoesTest(unittest.TestCase):
         self.abrir("t2"); self.registro("a2", "t2", 2); self.terminar("a2")
         rows = {row["tool_use_id"]: row for row in self.gravadas()}
         self.assertEqual((rows["t1"]["fork"], rows["t2"]["fork"], rows["t2"]["entrada"]), (True, False, 20))
-        self.assertEqual([rows["t1"][campo] for campo in participations.COUNTS], [None] * 4)
+        self.assertEqual([rows["t1"][campo] for campo in participations.COUNTS], [None] * 5)
         self.assertNotIn("2020", rows["t1"]["comeco"])  # o começo do pai também não vale
 
     def preso(self, *agentes):
@@ -269,12 +279,10 @@ class ParticipacoesTest(unittest.TestCase):
         self.abrir("t1"); self.registro("a1", "t1", 2); self.terminar("a1")
         [antes] = self.gravadas()
         with self.preso("a1"):
-            self.terminar("a1")
-        [row] = self.gravadas()
-        for campo in participations.MEASURED:
-            self.assertEqual(row[campo], antes[campo], campo)
-        self.assertEqual((row["entrada"], row["saida"], row["como_terminou"], row["leitura_falhou"]), (20, 10, None, True))
-        self.assertGreater(row["fim"], antes["fim"])
+            self.terminar("a1"); self.terminar("a1")
+        row, aberta = self.gravadas()  # o turno lido fica como estava; a tentativa que falhou espera ao lado, sem tokens
+        self.assertEqual(row, antes)
+        self.assertEqual((aberta["turno"], aberta["entrada"], aberta["leitura_falhou"]), (None, None, True))
         self.registro("a1", "t1", 3)
         self.assertEqual([row["entrada"] for row in participations.of_task(self.store, self.card, "casa")], [30])
         self.terminar("a1")
@@ -285,7 +293,7 @@ class ParticipacoesTest(unittest.TestCase):
         nova = dict(tool_use_id="t1", fim="2026-12-10T11:00:00+00:00", entrada=None, saida=None, leitura_falhou=True)
         for ours, theirs in ((antiga, nova), (nova, antiga)):
             [row] = map(json.loads, sync_data._merge_participations(None, json.dumps(ours) + "\n", json.dumps(theirs) + "\n").splitlines())
-            self.assertEqual((row["entrada"], row["saida"], row["fim"]), (20, 10, nova["fim"]))
+            self.assertEqual((row["entrada"], row["saida"], row["fim"]), (20, 10, antiga["fim"]))
 
     def test_juncao_nao_troca_o_total_guardado_por_um_mais_antigo(self):
         antiga = dict(tool_use_id="t1", fim="2026-12-10T10:00:00+00:00", entrada=10, leitura_falhou=False)
@@ -294,14 +302,15 @@ class ParticipacoesTest(unittest.TestCase):
             [row] = map(json.loads, sync_data._merge_participations(None, json.dumps(ours) + "\n", json.dumps(theirs) + "\n").splitlines())
             self.assertEqual((row["entrada"], row["fim"]), (30, nova["fim"]))
 
-    def test_registro_acima_do_limite_nao_mantem_o_total_antigo(self):
+    def test_registro_acima_do_limite_mantem_so_os_turnos_ja_lidos(self):
         self.abrir("t1"); self.registro("a1", "t1", 2); self.terminar("a1")
         self.registro("a1", "t1", 5)
         with patch.object(sombra, "TRANSCRICAO_MAX", 10):
             self.terminar("a1")
-        [row] = self.gravadas()
-        self.assertEqual([row[campo] for campo in participations.COUNTS], [None] * 4)
-        self.assertIs(row["leitura_falhou"], False)
+        lida, grande = self.gravadas()
+        self.assertEqual((lida["turno"], lida["entrada"], grande["turno"]), (1, 20, None))
+        self.assertEqual([grande[campo] for campo in participations.COUNTS], [None] * 5)
+        self.assertIs(grande["leitura_falhou"], False)
 
     def test_leitura_que_falhou_e_refeita_quando_o_registro_abre(self):
         self.abrir("t1"); self.registro("a1", "t1", 2)
@@ -489,6 +498,605 @@ class ParticipacoesTest(unittest.TestCase):
 
     def test_sem_historico_fica_vazio(self):
         self.assertEqual(self.historico(), dict(refeito=None, voltas=[], concluido_em=None, aprovado=None))
+
+    # --- card do ajudante (#1273) ---
+
+    def card_da(self, issue, *notas):
+        """Card ligado à issue, com as linhas do registro que o fluxo grava."""
+        feito = Tasks(self.store, self.cfg["tasks"]).add("tarefa", "Card da %s" % issue, issue=[issue])
+        task = self.store.get(feito["id"])
+        corpo = "## Registro\n\n" + "".join("- 2026-12-10 10:00 — %s.\n" % nota for nota in notas)
+        self.store.save(task["data"], corpo, task["revision"])
+        return feito["id"]
+
+    def gravacao(self, agente, titulo="Trabalho", pedido="faça", passos=(), tipo="yabook:critico", pai=None):
+        """Gravação com comandos e resultados: passos = (comando, saída[, erro])."""
+        chamada = "t-" + agente
+        path = self.registro(agente, chamada, 1, tipo=tipo, pai=pai)
+        repo = self.home / "repo"
+        if not repo.exists():
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "https://github.com/o/app.git"], check=True)
+        linhas = [dict(type="user", cwd=str(repo), timestamp="2026-12-10T12:00:00.000Z", message=dict(content=pedido))]
+        for n, passo in enumerate(passos):
+            if isinstance(passo, dict):  # linha pronta: pedido novo, recado, aviso
+                linhas.append(passo)
+                continue
+            comando, saida, *erro = passo
+            linhas.append(dict(type="assistant", message=dict(id="c%d" % n, model="claude-sonnet-5", usage=USO, content=[
+                dict(type="tool_use", id="u%d" % n, name="Bash", input=dict(command=comando))])))
+            linhas.append(dict(type="user", timestamp="2026-12-10T12:10:00.000Z", message=dict(content=[
+                dict(type="tool_result", tool_use_id="u%d" % n, is_error=bool(erro), content=saida)])))
+        linhas.append(dict(type="assistant", message=dict(id="fim", model="claude-sonnet-5", usage=USO, content=[], stop_reason="end_turn")))
+        path.write_text("".join(json.dumps(linha) + "\n" for linha in linhas), encoding="utf-8")
+        ficha = path.with_name("agent-%s.meta.json" % agente)
+        ficha.write_text(json.dumps(dict(json.loads(ficha.read_text(encoding="utf-8")), description=titulo)), encoding="utf-8")
+        return path
+
+    PAROU = dict(type="assistant", timestamp="2026-12-10T12:30:00.000Z", message=dict(id="parou", model="claude-sonnet-5", content=[], stop_reason="end_turn"))
+
+    PAROU_USO = dict(PAROU, message=dict(PAROU["message"], usage=USO))
+
+    def recado(self, texto, tipo="coordinator", hora="13:00", **campos):
+        return dict(type="user", isMeta=True, origin=dict(kind=tipo), timestamp="2026-12-10T%s:00.000Z" % hora, message=dict(
+            content="The coordinator sent a message while you were working:\n" + texto), **campos)
+
+    def turnos(self, agente="a1"):
+        return [(row["turno"], row["tarefa"], row["origem_card"], row["entrada"]) for row in self.gravadas() if row["tool_use_id"] == "t-" + agente]
+
+    def decidido(self, agente="a1", **campos):
+        """Cada chamada é outra história: a linha que o ajudante já tinha sai antes."""
+        for path in (self.root / "participacoes").glob("*.jsonl"):
+            linhas = path.read_text(encoding="utf-8").splitlines(True)
+            path.write_text("".join(linha for linha in linhas if '"tool_use_id":"t-%s"' % agente not in linha), encoding="utf-8")
+        self.gravacao(agente, **campos); self.terminar(agente, campos.get("tipo", "yabook:critico"))
+        row = next(row for row in self.gravadas() if row["tool_use_id"] == "t-" + agente)
+        return row["tarefa"], row["origem_card"], row["pr"]
+
+    def test_pr_criado_vence_o_titulo_e_o_pedido(self):
+        feito = self.card_da("o/app#40", "PR aberto: https://github.com/o/app/pull/41")
+        for comando, saida, *erro in (
+                ("gh pr create --base dev --title x --body-file c.md", "https://github.com/o/app/pull/41\n"),
+                ("git push && gh pr create --title \"a; b\" --body \"$(cat <<'EOF'\nVeja o PR de antes\nEOF\n)\" 2>&1 | tail -1",
+                 "https://github.com/o/app/pull/41"),
+                ("url=$(gh pr create --fill); echo \"PR: $url\"", "PR: https://github.com/o/app/pull/41"),
+                ("gh pr create --fill; gh pr checks", "https://github.com/o/app/pull/41\nSuíte\tfail", True),  # o que falhou veio depois
+                ("gh pr create --fill; git diff | cut -c1-80", "https://github.com/o/app/pull/41\n+ linha"),
+                ("python3 \"C:/x/yabook_entregar.py\" --base dev", "PR aberto em dev: https://github.com/o/app/pull/41\nChecks: 3")):
+            with self.subTest(comando):
+                self.assertEqual(self.decidido(titulo="Fazer o @%d" % self.numero, pedido="card @%d" % self.numero,
+                                               passos=[(comando, saida, *erro)]), (feito, "pr_criado", ["o/app#41"]))
+
+    def test_pr_que_ele_nao_criou_nao_vale(self):
+        self.card_da("o/app#40", "PR aberto: https://github.com/o/app/pull/41")
+        url = "https://github.com/o/app/pull/41"
+        for comando, saida, *erro in (
+                ("gh pr view 41 --json url", url), ("gh pr edit 41 --add-label x", url), ("gh pr comment 41 -b oi", url + "#issuecomment-1"),
+                ("grep -rn 'gh pr create' docs; gh pr view --json url", url), ("git commit -m \"gh pr create\"; gh pr edit --title x", url),
+                ("cat > c.md <<'EOF'\ngh pr create --fill\nEOF\ngh pr edit --body-file c.md", url),
+                ("gh pr create --fill", "a pull request for branch \"x\" into branch \"dev\" already exists:\n" + url, True),
+                ("gh pr create --fill || true", "a pull request for branch \"x\" into branch \"dev\" already exists:\n" + url),
+                ("gh pr create --fill 2>/dev/null || gh pr view --json url", url), ("gh pr create --fill; gh pr view --json url", url, True),
+                ("gh pr create --fill", "GraphQL: No commits between dev and x", True), ("gh pr create --dry-run", url),
+                ("gh pr create --fill >/dev/null; gh pr view 41 --json url", url),
+                ("gh pr create --fill", "https://github.com/o/app/pull/40\n" + url),  # dois endereços, uma criação
+                ("python abrir_pr.py", url), ("python yabook_entregar.py", "PR #41 integrado em dev: abc " + url),
+                ("gh pr create --fill | tail -c 12", "o/app/pull/41"), ("gh pr create --fill | cut -c1-31", "https://github.com/o/app/pull/4"),
+                ("gh pr create --fill", "https://github.com/o/app/pull/4…")):
+            with self.subTest(comando=comando, saida=saida):
+                self.assertEqual(self.decidido(passos=[(comando, saida, *erro)]), (None, "nenhum", None))
+
+    def test_hora_em_que_o_pr_apareceu_fica_gravada(self):
+        """Quem prova a criação é a hora do PR no GitHub, no relatório: o endereço de outro PR pode ligar aqui."""
+        depois = dict(type="user", timestamp="2026-12-10T12:20:00.5Z", message=dict(content=[
+            dict(type="tool_result", tool_use_id="z", content="https://github.com/o/app/pull/42")]))
+        criar = dict(type="assistant", message=dict(id="z", content=[dict(type="tool_use", id="z", name="Bash", input=dict(command="gh pr create --fill"))]))
+        for comando in ("gh pr create --fill || cat url.txt", "gh pr create --fill 2>/dev/null; git log -1 --format=%b"):
+            with self.subTest(comando):
+                self.gravacao("a1", passos=[(comando, "https://github.com/o/app/pull/41"), criar, depois, self.PAROU, self.recado("siga"), ("ls", "x")])
+                self.terminar("a1")
+                self.assertEqual([(row["pr"], row["pr_visto_em"]) for row in self.gravadas()], [
+                    (["o/app#41", "o/app#42"], ["2026-12-10T12:10:00.000000+00:00", "2026-12-10T12:20:00.500000+00:00"]), (None, None)])
+
+    def test_numero_so_vale_no_repositorio_certo(self):
+        certo = self.card_da("o/app#40", "PR aberto: https://github.com/o/app/pull/41", "Integrado no PR #42")
+        outro = self.card_da("o/outro#40", "PR aberto: https://github.com/o/outro/pull/41")
+        interno = self.card_da("http://10.0.0.1:3000/o/app/issues/40", "PR aberto: http://10.0.0.1:3000/o/app/pulls/41")
+        for texto, esperado in (("Revisar o PR 41", certo), ("Ver #40", certo), ("Ver a issue 40", certo), ("Revisar PR 42", certo),
+                                ("o/outro#40", outro), ("https://github.com/o/outro/pull/41/files", outro),
+                                ("http://10.0.0.1:3000/o/app/pulls/41", interno), ("https://github.com/o/terceiro/pull/41", None),
+                                ("o/terceiro#40", None), ("Revisar o PR 4", None)):
+            with self.subTest(texto):
+                self.assertEqual(self.decidido(titulo=texto)[0], esperado)
+        self.assertEqual(self.decidido(passos=[("gh pr create -R o/terceiro --fill", "https://github.com/o/terceiro/pull/41")]),
+                         (None, "nenhum", ["o/terceiro#41"]))
+
+    def test_repositorio_da_conversa_vale_na_worktree_e_na_pasta_apagada(self):
+        lugar = participations.helper_card.place_of
+        self.gravacao("a1")  # cria o repositório
+        repo, ligada = self.home / "repo", self.home / "ligada"
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", str(ligada), "-b", "outra"], check=True)
+        for pasta in (repo, ligada, ligada / "sub", repo / ".claude/worktrees/apagada"):
+            self.assertEqual(lugar(str(pasta)), "o/app", pasta)
+        self.assertIsNone(lugar(str(self.home)))
+        self.assertIsNone(lugar(None))
+
+    def test_issue_e_card_de_mesmo_numero_nao_se_misturam(self):
+        for n in range(9):
+            Tasks(self.store, self.cfg["tasks"]).add("tarefa", "Enchimento %d" % n)
+        do_numero = next(task["data"] for task in self.store.list() if task["data"]["numero"] == 10)["id"]
+        da_issue = self.card_da("o/app#10")
+        for texto, esperado in (("Fazer o @10", do_numero), ("Fazer o card 10", do_numero), ("Fazer #10", da_issue), ("PR 10", da_issue),
+                                ("Fazer 10 telas", None), ("Fazer #11", None)):  # 11 é número de card, não de issue
+            with self.subTest(texto):
+                self.assertEqual(self.decidido(titulo=texto)[0], esperado)
+
+    def test_arroba_que_nao_e_card(self):
+        for n in range(12):
+            Tasks(self.store, self.cfg["tasks"]).add("tarefa", "Enchimento %d" % n)
+        for texto in ("card 1 de 3", "falar com ana@10.com", "usuário @10-ana", "@10ana", "pacote@10.2", "a/@10", "versão @10.2", "@@10"):
+            with self.subTest(texto):
+                self.assertEqual(self.decidido(titulo=texto, pedido=texto), (None, "nenhum", None))
+        self.assertEqual(self.decidido(titulo="ana@x.com e @10")[1], "titulo")
+
+    def test_dois_cards_no_mesmo_passo_nao_ligam_nem_descem(self):
+        um = self.card_da("o/app#40", "PR aberto: https://github.com/o/app/pull/41")
+        self.card_da("o/app#50", "PR aberto: https://github.com/o/app/pull/51")
+        pedido = "card @%d" % self.numero
+        for titulo in ("PRs 41 e 51", "#40 e #50", "PR 41 do @%d" % self.numero):
+            with self.subTest(titulo):
+                self.assertEqual(self.decidido(titulo=titulo, pedido=pedido), (None, "ambiguo", None))
+        self.assertEqual(self.decidido(titulo="PR 41 da issue #40", pedido=pedido)[:2], (um, "titulo"))  # dois sinais, um card
+        self.assertEqual(self.decidido(titulo="Revisar", pedido="#40 e #50")[:2], (None, "ambiguo"))
+
+    def test_sinal_sem_card_conhecido_desce_e_o_segundo_pr_desconhecido_nao(self):
+        um = self.card_da("o/app#40", "PR aberto: https://github.com/o/app/pull/41")
+        criar = lambda n: ("gh pr create --fill", "https://github.com/o/app/pull/%d" % n)
+        self.assertEqual(self.decidido(titulo="PR 41", passos=[criar(99)]), (um, "titulo", ["o/app#99"]))
+        self.assertEqual(self.decidido(titulo="PR 98", pedido="PR 41")[:2], (um, "pedido"))
+        # criou dois e só se sabe o card de um: o gasto não é todo dele
+        self.assertEqual(self.decidido(titulo="PR 41", passos=[criar(41), criar(99)]), (None, "ambiguo", ["o/app#41", "o/app#99"]))
+
+    def dois_cards(self):
+        return (self.card_da("o/app#40", "PR aberto: https://github.com/o/app/pull/41"),
+                self.card_da("o/app#50", "PR aberto: https://github.com/o/app/pull/51"))
+
+    CRIAR = staticmethod(lambda n: ("gh pr create --fill", "https://github.com/o/app/pull/%d" % n))
+
+    def test_dois_prs_em_dois_turnos_cada_gasto_no_seu_card(self):
+        um, dois = self.dois_cards()
+        primeiro = [self.CRIAR(41), ("ls", "x"), self.PAROU_USO]
+        self.gravacao("a1", titulo="Fazer #40", passos=primeiro[:-1]); self.terminar("a1")
+        self.assertEqual(self.turnos(), [(1, um, "pr_criado", 30)])
+        self.gravacao("a1", titulo="Fazer #40", passos=[*primeiro, self.recado("Agora o outro"), self.CRIAR(51)]); self.terminar("a1")
+        self.assertEqual(self.turnos(), [(1, um, "pr_criado", 30), (2, dois, "pr_criado", 20)])
+        self.assertEqual([[row["entrada"] for row in participations.of_task(self.store, card, "casa")] for card in (um, dois)], [[30], [20]])
+        self.assertEqual([row["pr"] for row in self.gravadas()], [["o/app#41"], ["o/app#51"]])
+        self.assertEqual(participations.uses(self.store, "casa"), {"Crítico": 1})  # dois turnos, um ajudante
+
+    def test_soma_dos_turnos_e_o_total_do_ajudante(self):
+        self.dois_cards()
+        repetida = dict(type="assistant", message=dict(id="c0", model="claude-sonnet-5", usage=USO, content=[]))
+        path = self.gravacao("a1", passos=[("ls", "x"), self.PAROU, self.recado("PR 41"), repetida, ("ls", "x"), self.PAROU, self.recado("PR 51"), ("ls", "x")])
+        medido = sombra.medir(path, {}, True)
+        for campo in participations.COUNTS:
+            self.assertEqual(sum(turno[campo] or 0 for turno in medido["turnos"]), medido[campo], campo)
+        self.assertEqual([turno["entrada"] for turno in medido["turnos"]], [10, 10, 20])  # a parte repetida fica no turno dela
+        self.terminar("a1")  # um fim só: os turnos que pararam sem avisar entram junto
+        self.assertEqual([linha[3] for linha in self.turnos()], [10, 10, 20])
+
+    def test_comeco_fim_e_como_terminou_sao_do_turno(self):
+        self.gravacao("a1", passos=[("ls", "x"), self.PAROU, self.recado("Siga", hora="14:00"), ("ls", "x")]); self.terminar("a1")
+        um, dois = self.gravadas()
+        instante = lambda hora: datetime.datetime.fromisoformat("2026-12-10T%s:00+00:00" % hora)
+        self.assertEqual([participations.instant(valor) for valor in (um["comeco"], um["fim"], dois["comeco"])],
+                         [instante("12:00"), instante("12:30"), instante("14:00")])
+        self.assertEqual((um["como_terminou"], dois["como_terminou"]), ("ok", "ok"))
+
+    def test_hora_da_gravacao_vale_no_python_3_10(self):
+        class Antigo(datetime.datetime):  # o 3.10 recusa "Z" e fração que não tenha 3 ou 6 dígitos
+            @classmethod
+            def fromisoformat(cls, valor):
+                if not re.fullmatch(r"[\d-]{10}T[\d:]{8}(\.(\d{3}|\d{6}))?([+-]\d\d:\d\d)?", valor):
+                    raise ValueError("Invalid isoformat string: %r" % valor)
+                return super().fromisoformat(valor)
+
+        for n, fracao in enumerate(("", ".5", ".123", ".1234567")):
+            with self.subTest(fracao=fracao), patch.object(participations.datetime, "datetime", Antigo):
+                agente, hora = "a%d" % n, "2026-12-10T%s:00" + fracao + "Z"
+                path = self.gravacao(agente, passos=[dict(self.PAROU, timestamp=hora % "12:30"),
+                                                     dict(self.recado("Siga"), timestamp=hora % "14:00")])
+                path.write_text(path.read_text(encoding="utf-8").replace("2026-12-10T12:00:00.000Z", hora % "12:00"), encoding="utf-8")
+                turnos = sombra.medir(path, {})["turnos"]
+                self.assertEqual([valor[-6:] for valor in (turnos[0]["comeco"], turnos[0]["fim"], turnos[1]["comeco"])], ["+00:00"] * 3)
+                self.terminar(agente)
+                self.assertEqual(len(self.turnos(agente)), 2)
+
+    def test_recado_no_meio_e_aviso_nao_abrem_turno(self):
+        aviso = dict(self.recado("[SYSTEM NOTIFICATION] acabou", "task-notification"))
+        imagem = dict(type="user", isMeta=True, message=dict(content="[Image: x]"))
+        resumo = dict(type="user", isCompactSummary=True, message=dict(content="This session is being continued"))
+        for nome, passos in (("no meio", [("ls", "x"), self.recado("PR 51"), ("ls", "x")]), ("aviso", [self.PAROU, aviso, ("ls", "x")]),
+                             ("imagem", [self.PAROU, imagem, ("ls", "x")]), ("resumo", [self.PAROU, resumo, ("ls", "x")]),
+                             ("dois juntos", [("ls", "x")])):
+            with self.subTest(nome):
+                self.assertEqual(len(sombra.medir(self.gravacao("a1", passos=passos), {}, True)["turnos"]), 1)
+        juntos = self.gravacao("a1", passos=[self.PAROU, self.recado("um"), self.recado("dois"), ("ls", "x")])
+        self.assertEqual(len(sombra.medir(juntos, {}, True)["turnos"]), 2)
+        entrega = [dict(type="assistant", message=dict(id="h", content=[dict(type="tool_use", id="h1", name="SubagentHandback", input={})])),
+                   dict(type="user", toolEndsTurn=True, message=dict(content=[dict(type="tool_result", tool_use_id="h1", content="ok")]))]
+        parou = dict(type="user", message=dict(content=[dict(type="text", text="[Request interrupted by user]")]))
+        for fim in (entrega, [parou]):
+            self.assertEqual(len(sombra.medir(self.gravacao("a1", passos=[*fim, self.recado("mais"), ("ls", "x")]), {}, True)["turnos"]), 2)
+
+    def test_fim_repetido_atualiza_o_turno_sem_duplicar(self):
+        for respostas in (1, 1, 3):
+            self.gravacao("a1", titulo="@%d" % self.numero, passos=[("ls", "x")] * respostas); self.terminar("a1")
+        self.assertEqual(self.turnos(), [(1, self.card, "titulo", 40)])
+
+    def test_turno_retomado_sem_sinal_herda_e_o_titulo_so_vale_no_primeiro(self):
+        um, dois = self.dois_cards()
+        def decidir(*recados, titulo="PR 41"):
+            for path in (self.root / "participacoes").glob("*"):
+                path.unlink()
+            self.gravacao("a1", titulo=titulo, passos=[passo for texto in recados for passo in (("ls", "x"), self.PAROU, self.recado(texto))])
+            self.terminar("a1")
+            return [linha[1:3] for linha in self.turnos()][1:]
+        herdou, nada = (um, "turno_anterior"), (None, "nenhum")
+        self.assertEqual(decidir("corrija", "de novo"), [herdou, herdou])
+        self.assertEqual(decidir("PR 51", "corrija"), [(dois, "pedido"), (dois, "turno_anterior")])
+        self.assertEqual(decidir("corrija " + "x " * 200 + "PR 41"), [herdou])  # cita o mesmo card
+        self.assertEqual(decidir("corrija " + "x " * 200 + "PR 51"), [nada])  # cita outro card depois do começo
+        self.assertEqual(decidir("corrija o PR 99"), [nada])  # pode ser de outro card
+        tres = self.card_da("o/app#1218")
+        for solto in ("o 1218 entrou", "branch 1218-mapa", "confira 1218."):  # número solto de outro card não liga, mas impede herdar
+            self.assertEqual(decidir(solto), [nada], solto)
+        self.assertEqual(decidir("largura 1440, 12.218 linhas"), [herdou])
+        self.assertEqual(decidir("o 1218 entrou", titulo="#1218"), [(tres, "turno_anterior")])
+        self.assertEqual(decidir("PRs 41 e 51", "corrija"), [(None, "ambiguo"), nada])
+        self.assertEqual(decidir("corrija", titulo="Trabalho"), [nada])
+
+    def test_turno_que_criou_pr_sem_card_nao_herda(self):
+        self.dois_cards()
+        self.gravacao("a1", titulo="PR 41", passos=[self.PAROU, self.recado("mais um"), self.CRIAR(99)]); self.terminar("a1")
+        self.assertEqual([linha[2] for linha in self.turnos()], ["titulo", "nenhum"])
+
+    def test_dois_prs_no_mesmo_turno_sao_ambiguos(self):
+        self.dois_cards()
+        self.assertEqual(self.decidido(titulo="PR 41", passos=[self.CRIAR(41), self.CRIAR(51)]), (None, "ambiguo", ["o/app#41", "o/app#51"]))
+
+    def test_commit_revisado_so_com_um_sha_completo_no_pedido_do_revisor(self):
+        a, b = "a1" * 20, "b2" * 20
+        for tipo, pedido, esperado in (("yabook:revisor-as-cegas", "Revise %s e %s" % (a, a), a), ("yabook:revisor-as-cegas", a + " " + b, None),
+                                       ("yabook:revisor-as-cegas", "Revise " + a[:10], None), ("yabook:revisor-as-cegas", a + "ff", None),
+                                       ("yabook:critico", a, None)):
+            with self.subTest(tipo=tipo, pedido=pedido):
+                self.gravacao("a1", tipo=tipo, pedido=pedido); self.terminar("a1", tipo)
+                [row] = self.gravadas()
+                self.assertEqual((row["commit_revisado"], row["resultado"]), (esperado, None))
+                next((self.root / "participacoes").glob("*")).unlink()
+        self.gravacao("a1", tipo="yabook:revisor-as-cegas", pedido=a, passos=[self.PAROU, self.recado("agora " + b)])
+        self.terminar("a1", "yabook:revisor-as-cegas")
+        self.assertEqual([row["commit_revisado"] for row in self.gravadas()], [a, b])
+
+    SHA = "a1" * 20
+
+    def linha(self, resultado="passou", pr=41, sha=SHA, barram=0):
+        return "VEREDITO: %s | PR %s | commit %s | barram %s" % (resultado, pr, sha, barram)
+
+    def disse(self, texto, n=0):
+        return dict(type="assistant", timestamp="2026-12-10T12:30:00.000Z", message=dict(
+            id="d%d" % n, model="claude-sonnet-5", usage=USO, stop_reason="end_turn", content=[dict(type="text", text=texto)]))
+
+    def entregou(self, texto, n=0, erro=False):
+        return [dict(type="assistant", message=dict(id="e%d" % n, model="claude-sonnet-5", usage=USO, stop_reason="tool_use", content=[
+                    dict(type="tool_use", id="h%d" % n, name="SubagentHandback", input=dict(message=texto))])),
+                dict(type="user", timestamp="2026-12-10T12:31:00.000Z", message=dict(content=[
+                    dict(type="tool_result", tool_use_id="h%d" % n, is_error=erro, content="ok")]))]
+
+    def veredito(self, *passos, tipo="yabook:revisor-as-cegas", pedido="Revise o PR 41", titulo="Trabalho"):
+        for path in (self.root / "participacoes").glob("*.jsonl"):
+            path.unlink()
+        self.gravacao("a1", titulo=titulo, tipo=tipo, pedido=pedido, passos=passos); self.terminar("a1", tipo)
+        return [(row["resultado"], row["barram"], row["pr_revisado"], row["origem_resultado"]) for row in self.gravadas()]
+
+    PASSOU, NADA, NAO_VALEU = ("passou", 0, "o/app#41", "hook"), (None,) * 4, (None, None, None, "hook")
+
+    def test_veredito_na_mensagem_ou_na_entrega(self):
+        relatorio = "Nada grave.\n\n" + self.linha()
+        self.assertEqual(self.veredito(self.disse(relatorio)), [self.PASSOU])
+        self.assertEqual(self.gravadas()[0]["commit_revisado"], self.SHA)
+        self.assertEqual(self.veredito(*self.entregou(relatorio)), [self.PASSOU])
+        self.assertEqual(self.veredito(*self.entregou(relatorio), self.disse(self.linha() + "\n")), [self.PASSOU])  # duas iguais
+        self.assertEqual(self.veredito(self.disse(self.linha("barrou", barram=2))), [("barrou", 2, "o/app#41", "hook")])
+        self.assertEqual(self.veredito(*self.entregou(self.linha("barrou", barram=2), erro=True), *self.entregou(relatorio, 1)), [self.PASSOU])
+        partes = self.disse("Nada grave."), self.disse(self.linha())  # a mesma resposta gravada em duas linhas
+        self.assertEqual(self.veredito(*partes), [self.PASSOU])
+        self.assertNotIn("Nada grave", json.dumps(self.gravadas()) + (self.home / "modelo-sombra-fim.jsonl").read_text(encoding="utf-8"))
+
+    def test_veredito_fora_do_formato_fica_vazio(self):
+        boa = self.linha()
+        for texto in ("```\n%s\n```" % boa, "```text\n" + boa, "~~~\n```\n%s" % boa, "- ```\n  x\n" + boa, "> " + boa, "> exemplo:\n" + boa, "**%s**" % boa, "`%s`" % boa,
+                      "    " + boa, "- " + boa, "Fim. " + boa, boa + ".", self.linha(sha="a1b2c3d"), self.linha(sha=self.SHA + "a"),
+                      self.linha(pr="#41"), self.linha(pr="041"), self.linha(barram="nenhum"), self.linha("aprovado"), boa.lower(),
+                      "VEREDITO: passou | PR <n> | commit <40 hexadecimais> | barram 0", "Dá para juntar o PR 41."):
+            with self.subTest(texto):
+                self.assertEqual(self.veredito(self.disse(texto)), [self.NADA])
+        outra = self.linha("barrou", barram=1)
+        for texto in (boa + "\n" + outra, boa + "\n" + self.linha(pr=42), "**%s**\n\n%s" % (outra, boa), "O pedido traz:\n\n%s\n\nNão deu para rodar." % boa,
+                      self.linha(barram=1), self.linha("barrou")):
+            with self.subTest(texto):
+                self.assertEqual(self.veredito(self.disse(texto)), [self.NAO_VALEU])
+        self.assertEqual(self.veredito(self.disse(boa), *self.entregou(outra)), [self.NAO_VALEU])
+
+    def test_veredito_com_o_exemplo_citado_vale_o_do_fim(self):
+        for citado in ("```\n%s\n```", "> %s", "A linha pedida é `%s`."):
+            with self.subTest(citado):
+                self.assertEqual(self.veredito(self.disse(citado % self.linha("barrou", 1278, barram=3) + "\n\n" + self.linha())), [self.PASSOU])
+
+    def test_veredito_precisa_ser_do_pr_e_do_commit_do_pedido(self):
+        boa, outro = self.disse(self.linha()), "b2" * 20
+        for pedido, esperado in (("Revise o PR 42", self.NAO_VALEU), ("Revise os PRs 40, 41 e 42", self.PASSOU), ("commit " + outro, self.NAO_VALEU),
+                                 ("commit %s, base %s" % (self.SHA, outro), self.PASSOU), ("Revise o PR da issue #40", self.PASSOU),
+                                 ("https://github.com/o/app/pull/42", self.NAO_VALEU), ("o PR 41 de https://github.com/x/y/pull/41", ("passou", 0, "x/y#41", "hook")),
+                                 ("https://github.com/x/y/pull/41 e https://github.com/x/z/pull/41", self.NAO_VALEU),
+                                 ("Revise o PR x/y2#41", ("passou", 0, "x/y2#41", "hook"))):
+            with self.subTest(pedido):
+                self.assertEqual(self.veredito(boa, pedido=pedido), [esperado])
+        self.assertEqual(self.veredito(boa, titulo="Revisar PR 42", pedido="veja"), [self.NAO_VALEU])
+
+    def test_veredito_so_de_revisor(self):
+        boa = self.disse(self.linha())
+        self.assertEqual(self.veredito(boa, tipo="yabook:desenvolvedor"), [self.NADA])
+        for descricao, esperado in (("Implementar a linha", self.NADA), ("Revisar o PR 41", self.PASSOU)):
+            self.evento("--hook", {"session_id": "s1", "tool_name": "Agent", "tool_use_id": "t-a1", "tool_input": {
+                "subagent_type": "general-purpose", "description": descricao, "prompt": "x"}})
+            self.assertEqual(self.veredito(boa, tipo="general-purpose"), [esperado])
+
+    def test_veredito_e_do_turno_que_trouxe_a_linha(self):
+        passos = self.disse("Faltou rodar."), self.recado("Rode o PR 41"), self.disse(self.linha(), 1)
+        self.assertEqual(self.veredito(*passos), [self.NADA, self.PASSOU])
+        passos = self.disse(self.linha("barrou", barram=1)), self.recado("Veja o conserto"), self.disse(self.linha(), 1)
+        self.assertEqual([linha[0] for linha in self.veredito(*passos)], ["barrou", "passou"])
+
+    def test_releitura_nao_apaga_o_veredito(self):
+        self.veredito(self.disse(self.linha()))
+        self.gravacao("a1", tipo="yabook:revisor-as-cegas", pedido="Revise o PR 41", passos=[self.disse("sem a linha"), self.disse("de novo", 1)])
+        self.terminar("a1", "yabook:revisor-as-cegas")
+        [row] = self.gravadas()
+        self.assertEqual((row["resultado"], row["commit_revisado"], row["respostas"]), ("passou", self.SHA, 3))
+
+    def test_termo_restrito_no_repositorio_revisado_nao_e_gravado(self):
+        (self.home / "termos.txt").write_text("segredo\n", encoding="utf-8")
+        self.cfg["tasks"]["terms"] = str(self.home / "termos.txt")
+        (self.home / "config.json").write_text(json.dumps(self.cfg), encoding="utf-8")
+        self.assertEqual(self.veredito(self.disse(self.linha()), pedido="https://github.com/segredo/x/pull/41"), [("passou", 0, "#41", "hook")])
+
+    def test_juncao_do_veredito_nao_depende_da_ordem(self):
+        def linha(hora, respostas, resultado=None, origem=None):
+            lido = "2026-12-10T%d:00:00+00:00" % hora
+            return dict(tool_use_id="t1", turno=1, fim=lido, lido=lido, respostas=respostas, commit_revisado=resultado, resultado=resultado,
+                        origem_resultado=origem, resultado_lido=lido if origem else None)
+        antiga = dict(tool_use_id="t1", turno=1, fim="2026-12-10T09:00:00+00:00", respostas=9, resultado=None)
+        for linhas, esperado in (((linha(10, 5, "passou", "hook"), linha(11, 9), linha(12, 7)), "passou"),
+                                 ((linha(10, 5, "passou", "hook"), antiga, linha(11, 3, "barrou", "hook")), "barrou"),
+                                 ((linha(10, 5, "passou", "hook"), linha(11, 6, None, "hook"), linha(12, 9)), None)):
+            for ordem in itertools.permutations(linhas):
+                junto = ""
+                for item in ordem:
+                    junto = sync_data._merge_participations(None, junto, json.dumps(item) + "\n")
+                row = json.loads(junto)
+                self.assertEqual((row["resultado"], row["commit_revisado"], row["respostas"]), (esperado, esperado, 9))
+
+    def test_juncao_de_duas_maquinas_nao_mistura_os_turnos(self):
+        linha = lambda turno, entrada: json.dumps(dict(tool_use_id="t1", turno=turno, fim="2026-12-10T10:00:00+00:00", entrada=entrada)) + "\n"
+        junto = sync_data._merge_participations("", linha(1, 1), linha(1, 1) + linha(2, 5))
+        self.assertEqual([json.loads(texto)["entrada"] for texto in junto.splitlines()], [1, 5])
+
+    def test_gravacao_ausente_ou_cortada(self):
+        self.gravacao("a1", titulo="@%d" % self.numero).unlink(); self.terminar("a1")
+        self.assertEqual([(row["tarefa"], row["origem_card"], row["entrada"]) for row in self.gravadas()], [(self.card, "titulo", None)])
+        self.card_da("o/app#40", "PR aberto: https://github.com/o/app/pull/41")
+        path = self.gravacao("a2", passos=[("gh pr create --fill", "https://github.com/o/app/pull/41")])
+        inteiro = path.read_text(encoding="utf-8")
+        path.write_text(inteiro[:inteiro.index("pull/41") + 6], encoding="utf-8")  # a linha do resultado ainda sendo escrita
+        self.terminar("a2")
+        self.assertEqual([(row["origem_card"], row["entrada"]) for row in self.gravadas()][1], ("nenhum", 10))
+
+    def test_ajudante_de_ajudante_decide_o_proprio_card(self):
+        um = self.card_da("o/app#40", "PR aberto: https://github.com/o/app/pull/41")
+        self.assertEqual(self.decidido("filho", titulo="Abrir", pai="a1", passos=[("gh pr create --fill", "https://github.com/o/app/pull/41")])[0], um)
+        self.assertEqual(self.decidido("a1", titulo="@%d" % self.numero, passos=[("echo feito", "o filho abriu https://github.com/o/app/pull/41")])[:2],
+                         (self.card, "titulo"))
+        self.assertEqual(self.decidido("neto", titulo="Ler", pai="a1")[:2], (None, "nenhum"))  # não herda de quem abriu
+
+    def test_pedido_conta_so_o_comeco_e_sem_numero_pela_metade(self):
+        um = self.card_da("o/app#40"); self.card_da("o/app#401")
+        aviso = "<system-reminder>veja o @%d</system-reminder>\n" % self.numero
+        for pedido, esperado in ((aviso + "issue #40", um), ("x" * 296 + " #40", um), ("x" * 296 + " #401", None),
+                                 ("x" * 300 + " #40", None)):
+            with self.subTest(pedido[-8:]):
+                self.assertEqual(self.decidido(pedido=pedido)[0], esperado)
+
+    def test_fork_nao_usa_o_historico_do_pai(self):
+        self.card_da("o/app#40", "PR aberto: https://github.com/o/app/pull/41")
+        self.assertEqual(self.decidido(tipo="fork", pedido="#40", passos=[("gh pr create --fill", "https://github.com/o/app/pull/41")]),
+                         (None, "nenhum", None))
+
+    def relogio(self, segundos):
+        class Outro(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return super().now(tz) + datetime.timedelta(seconds=segundos)
+        return patch.object(datetime, "datetime", Outro)
+
+    def test_releitura_nao_apaga_a_decisao_boa(self):
+        cards = participations.helper_card
+        ler, lugar = cards._card, self.home / "repo"
+        notas = "PR aberto: https://github.com/o/app/pull/%d"
+        um, dois, tres = (self.card_da("o/app#%d" % n, notas % (n + 1)) for n in (40, 50, 60))
+
+        def preso(path):
+            if um in str(path):
+                raise PermissionError("em uso por outro programa")
+            return ler(path)
+        for agente, card, estrago, campos, passos in (
+                ("a1", um, lambda: patch.object(cards, "_card", preso), {}, [self.CRIAR(41)]),
+                ("a2", dois, lambda: self.card_da("o/app#50") and patch.dict({}), dict(titulo="Fazer #50"), []),
+                ("a3", tres, lambda: lugar.rename(self.home / "apagada") and cards.place_of.cache_clear() or patch.dict({}), dict(titulo="Fazer #60"), [])):
+            with self.subTest(agente):
+                self.gravacao(agente, passos=passos, **campos); self.terminar(agente)
+                antes = self.turnos(agente)
+                self.assertEqual(antes[0][1], card)
+                self.gravacao(agente, passos=[*passos, self.PAROU_USO, self.recado("siga"), ("ls", "x")], **campos)
+                with estrago():
+                    self.terminar(agente)
+                self.assertEqual(self.turnos(agente), [*antes, (2, card, "turno_anterior", 20)])
+
+    def test_ambiguo_so_vence_com_mais_respostas(self):
+        self.dois_cards()
+        self.gravacao("a1", passos=[self.CRIAR(41)]); self.terminar("a1")
+        self.gravacao("a1", passos=[self.CRIAR(41), self.CRIAR(51)]); self.terminar("a1")
+        self.assertEqual([linha[1:3] for linha in self.turnos()], [(None, "ambiguo")])
+
+    def test_fim_incompleto_e_retomada_somam_o_total(self):
+        parou = self.PAROU_USO
+        path = self.gravacao("a1", passos=[("ls", "x"), parou])
+        path.write_text("".join(path.read_text(encoding="utf-8").splitlines(True)[:-2]), encoding="utf-8")
+        self.terminar("a1")  # a última resposta ainda não estava na gravação
+        self.assertEqual([linha[3] for linha in self.turnos()], [10])
+        path = self.gravacao("a1", passos=[("ls", "x"), parou, self.recado("siga"), ("ls", "x")])
+        with self.relogio(-3600):
+            self.terminar("a1")  # o relógio do PC voltou: a leitura com mais respostas vale assim mesmo
+        total = sombra.medir(path, {}, True)["entrada"]
+        self.assertEqual((sum(linha[3] for linha in self.turnos()), total), (40, 40))
+        with self.preso("a1"):
+            self.terminar("a1")
+        self.assertEqual([linha[3] for linha in self.turnos()], [20, 20, None])  # a que falhou não vence
+
+    def test_card_ligado_ao_pr_depois_do_fim_entra_no_turno_regravado(self):
+        self.gravacao("a1", passos=[self.CRIAR(41)]); self.terminar("a1")
+        self.assertEqual([linha[1:3] for linha in self.turnos()], [(None, "nenhum")])
+        um = self.card_da("o/app#40", "PR aberto: https://github.com/o/app/pull/41")
+        self.gravacao("a1", passos=[self.CRIAR(41), self.PAROU, self.recado("siga")]); self.terminar("a1")
+        self.assertEqual([linha[1:3] for linha in self.turnos()], [(um, "pr_criado"), (um, "turno_anterior")])
+        with patch.object(participations.helper_card, "decide", side_effect=OSError):  # sem decisão agora, fica a que havia
+            self.terminar("a1")
+        self.assertEqual([linha[1:3] for linha in self.turnos()], [(um, "pr_criado"), (um, "turno_anterior")])
+
+    def test_juncao_nao_depende_da_ordem(self):
+        hora = lambda n: "2026-12-10T%d:00:00+00:00" % n
+        def linha(fim, lido, respostas, origem="titulo", **campos):
+            return dict(dict(tool_use_id="t1", turno=1, fim=hora(fim), lido=lido and hora(lido), respostas=respostas, entrada=respostas and respostas * 10,
+                             origem_card=origem, tarefa=origem, leitura_falhou=respostas is None), **campos)
+        falhou = linha(15, 15, None, None)
+        for nome, linhas, esperado in (
+                ("mais respostas, com o relógio voltando", (linha(13, 13, 1), linha(12, 11, 2), falhou), (20, hora(12), "titulo")),
+                ("empate pela leitura", (linha(13, 13, 2), linha(12, 14, 2, "pr_criado"), falhou), (20, hora(12), "pr_criado")),
+                ("sem lido", (linha(10, None, None, None, entrada=1), linha(11, None, None, None, entrada=2), linha(12, None, None, None)), (2, hora(11), None)),
+                ("decisão que falhou", (linha(10, 11, 1, "pr_criado"), linha(10, 12, 1, "nenhum"), linha(10, 13, 1, None)), (10, hora(10), "pr_criado")),
+                ("ambíguo sem resposta nova", (linha(10, 11, 1), linha(10, 12, 1, "ambiguo"), linha(10, 13, 1, "nenhum")), (10, hora(10), "titulo"))):
+            for ordem in itertools.permutations(linhas):
+                junto = ""
+                for item in ordem:
+                    junto = sync_data._merge_participations(None, junto, json.dumps(item) + "\n")
+                with self.subTest(nome):
+                    row = json.loads(junto)
+                    self.assertEqual((row["entrada"], row["fim"], row["origem_card"]), esperado)
+
+    def test_linha_antiga_sem_numeros_nao_cobre_turno(self):
+        antiga = json.dumps(dict(tarefa="card-do-chat", tool_use_id="t-a1", agent_type="yabook:critico", comeco="2026-12-10T12:00:00+00:00", fim=
+                                 "2026-12-10T15:00:00+00:00", entrada=None, saida=None, cache_leitura=None, cache_escrita=None, leitura_falhou=True))
+        path = self.root / "participacoes/2026-12-casa.jsonl"; path.parent.mkdir()
+        path.write_text(antiga + "\n", encoding="utf-8")
+        self.evento("--hook", {"session_id": "s1", "tool_name": "Agent", "tool_use_id": "t-a1", "tool_input": {"description": "x"}})
+        self.gravacao("a1", titulo="@%d" % self.numero, passos=[("ls", "x")])
+        lidos = lambda: [row["entrada"] for row in participations.of_task(self.store, self.card, "casa")]
+        self.assertEqual(lidos(), [20])  # lido agora
+        self.terminar("a1")
+        self.assertEqual(path.read_text(encoding="utf-8").split("\n")[0], antiga)
+        self.assertEqual([row["entrada"] for row in self.gravadas()], [None, 20])
+        with patch.object(sombra, "medir", side_effect=AssertionError("leu de novo")):
+            self.assertEqual(lidos(), [20])
+
+    def test_parada_sem_end_turn_separa_o_pedido_novo(self):
+        def turnos(*passos):
+            return [turno["entrada"] for turno in sombra.medir(self.gravacao("a1", passos=passos), {}, True)["turnos"]]
+        texto = [dict(type="text", text="pronto")]
+        fala = lambda motivo, partes=texto, id="f": dict(type="assistant", message=dict(
+            id=id, model="claude-sonnet-5", usage=USO, content=partes, stop_reason=motivo))
+        ferramenta, aviso = [dict(type="tool_use", id="z", name="Read", input={})], self.recado("acabou", "task-notification")
+        for motivo in (None, "max_tokens", "stop_sequence", "refusal"):
+            with self.subTest(motivo):
+                self.assertEqual(turnos(fala(motivo), self.recado("outro"), ("ls", "x")), [10, 20])
+                self.assertEqual(len(turnos(fala(motivo), aviso, ("ls", "x"))), 1)
+                self.assertEqual(len(turnos(fala(motivo), ("ls", "x"), self.recado("no meio"), ("ls", "x"))), 1)
+        # a mesma resposta continua depois do recado, ou ainda ia chamar a ferramenta: é o meio do turno
+        self.assertEqual(turnos(fala(None), self.recado("no meio"), fala(None, ferramenta), ("ls", "x")), [30])
+        for passos in ([fala(None, ferramenta), fala(None)], [fala("tool_use")], [fala("pause_turn")], [fala(None, [dict(type="thinking")])]):
+            self.assertEqual(len(turnos(*passos, self.recado("no meio"), ("ls", "x"))), 1)
+        self.gravacao("a1", passos=[fala("refusal"), self.recado("outro")]); self.terminar("a1")
+        self.assertEqual([row["como_terminou"] for row in self.gravadas()], [None, "ok"])
+
+    def test_gasto_herdado_fica_gravado_mas_fora_da_conta_do_card(self):
+        self.gravacao("a1", titulo="@%d" % self.numero, passos=[self.PAROU, self.recado("corrija"), ("ls", "x")]); self.terminar("a1")
+        self.assertEqual([linha[1:3] for linha in self.turnos()], [(self.card, "titulo"), (self.card, "turno_anterior")])
+        contar = lambda **campos: [row["turno"] for row in participations.of_task(self.store, self.card, "casa", **campos)]
+        self.assertEqual((contar(), contar(inherited=True)), ([1], [1, 2]))
+
+    def test_dois_fins_ao_mesmo_tempo_vale_o_que_leu_depois(self):
+        um = self.card_da("o/app#40", "PR aberto: https://github.com/o/app/pull/41")
+        original, dentro = sombra.medir, []
+
+        def medir(*args, **kwargs):
+            lido = original(*args, **kwargs)
+            if not dentro:  # o primeiro leu antes; o segundo começa e grava inteiro no meio dele
+                dentro.append(1); time.sleep(.01)
+                self.gravacao("a1", titulo="@%d" % self.numero, passos=[("gh pr create --fill", "https://github.com/o/app/pull/41")])
+                self.terminar("a1")
+            return lido
+        self.gravacao("a1", titulo="@%d" % self.numero)
+        with patch.object(sombra, "medir", medir):
+            self.terminar("a1")
+        self.assertEqual([(row["tarefa"], row["entrada"]) for row in self.gravadas()], [(um, 20)])
+
+    def test_registro_antigo_fica_sem_prova_e_nao_e_reescrito(self):
+        antiga = json.dumps(dict(tarefa=self.card, sessao="x", tool_use_id="velho", agent_type="yabook:critico", comeco="2026-12-09T10:00:00-03:00",
+                                 fim="2026-12-09T11:00:00-03:00", entrada=7, saida=1, cache_leitura=1, cache_escrita=1), separators=(",", ":"))
+        path = self.root / "participacoes/2026-12-casa.jsonl"; path.parent.mkdir()
+        path.write_text(antiga + "\n", encoding="utf-8")
+        self.assertEqual(participations.of_task(self.store, self.card, "casa"), [])
+        self.assertEqual(participations.uses(self.store, "casa"), {"sem cargo": 1})  # continua contando no cargo
+        self.decidido(titulo="@%d" % self.numero)
+        self.assertEqual(path.read_text(encoding="utf-8").split("\n")[0], antiga)
+        [row] = participations.of_task(self.store, self.card, "casa")
+        self.assertEqual((row["tool_use_id"], row["entrada"]), ("t-a1", 10))
+
+    def test_antigo_retomado_ganha_so_os_turnos_que_ele_nao_cobre(self):
+        antiga = json.dumps(dict(tarefa="card-do-chat", tool_use_id="t-a1", agent_type="yabook:critico", comeco="2026-12-10T12:00:00+00:00",
+                                 fim="2026-12-10T12:30:01+00:00", entrada=10), separators=(",", ":"))
+        path = self.root / "participacoes/2026-12-casa.jsonl"; path.parent.mkdir()
+        path.write_text(antiga + "\n", encoding="utf-8")
+        self.gravacao("a1", titulo="@%d" % self.numero, passos=[("ls", "x")]); self.terminar("a1")
+        self.assertEqual(path.read_text(encoding="utf-8"), antiga + "\n")  # já tem o gasto desse turno
+        self.gravacao("a1", titulo="@%d" % self.numero, passos=[("ls", "x"), self.PAROU, self.recado("card %d" % self.numero)]); self.terminar("a1")
+        self.assertEqual(path.read_text(encoding="utf-8").split("\n")[0], antiga)
+        self.assertEqual([(row["turno"], row["tarefa"], row["entrada"]) for row in self.gravadas()[1:]], [(2, self.card, 10)])
+
+    def test_decisao_que_falha_nao_perde_a_participacao(self):
+        with patch.object(participations.helper_card, "decide", side_effect=OSError):
+            self.assertEqual(self.decidido(titulo="@%d" % self.numero), (None, None, None))
+
+    def test_registro_nao_leva_texto_e_o_pedido_nao_vai_para_o_fim(self):
+        self.gravacao("a1", titulo="titulo-secreto", pedido="pedido-secreto", passos=[("echo comando-secreto", "saida-secreta")])
+        self.terminar("a1")
+        for path in (self.home / "modelo-sombra-fim.jsonl", *(self.root / "participacoes").glob("*.jsonl")):
+            self.assertNotIn("secret", path.read_text(encoding="utf-8"))
+
+    def test_sem_sinal_nao_le_os_cards(self):
+        with patch.object(participations.helper_card, "links", side_effect=AssertionError("leu os cards")):
+            self.assertEqual(self.decidido()[1], "nenhum")
 
 
 if __name__ == "__main__":

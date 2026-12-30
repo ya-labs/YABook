@@ -20,23 +20,27 @@ def offset(transcript):
         return 0
 
 
-def entries(transcript, start=0, marks=MARKS, partial=True):
+def entries(transcript, start=0, marks=MARKS, partial=True, end=None):
     """(posição depois da linha, registro) do transcript a partir do byte `start`; None nas linhas sem uso.
 
-    Com `partial=False`, a última linha ainda sem quebra fica para a próxima leitura."""
+    Com `partial=False`, a última linha ainda sem quebra fica para a próxima leitura; com `end`, a que passa dele."""
     with open(transcript, "rb") as stream:
         position = start if 0 <= start <= stream.seek(0, 2) else 0
         stream.seek(position)
         for raw in stream:
             if not partial and not raw.endswith(b"\n"):
                 return
-            position += len(raw)
+            if end is not None and position + len(raw) > end:
+                return
             entry = None
             if any(mark in raw for mark in marks):
                 try:
                     entry = json.loads(raw)
                 except ValueError:
                     pass
+            if entry is None and not raw.endswith(b"\n"):
+                return  # linha cortada: quem lê a partir da posição anterior a encontra inteira
+            position += len(raw)
             yield position, entry if isinstance(entry, dict) else None
 
 
@@ -65,16 +69,25 @@ def _codex(info):
 
 
 def turn(transcript, start=0):
-    """Soma o uso de tokens do transcript a partir do byte `start`; mensagens repetidas contam uma vez.
+    """As contagens de `read`, do byte `start` ao fim."""
+    return read(transcript, start)[0]
 
-    `modelo` é o que gerou mais saída. Com mais de um modelo, ou com parte das requisições sem essa informação,
-    `modelos` traz a contagem de cada um conhecido. Sem informação nenhuma, os dois ficam ausentes."""
+
+def read(transcript, start=0, end=None, skip=(), own=False):
+    """(contagens, leitura) do uso gravado do byte `start` até `end`, sem a linha que ainda está sendo escrita.
+
+    `leitura`: `ate`, onde parou; `ids`, a primeira e a última resposta; `comeco`, `fim` e `entrada`, do que foi contado.
+    `skip`: respostas já contadas em outro trecho. `own`: sem as linhas de ajudante, contadas nas participações.
+
+    Mensagens repetidas contam uma vez. `modelo` é o que gerou mais saída. Com mais de um modelo, ou com parte das
+    requisições sem essa informação, `modelos` traz a contagem de cada um conhecido. Sem informação nenhuma, os dois ficam ausentes."""
     total = dict.fromkeys(FIELDS, 0)
     total["requisicoes"] = 0
-    seen, models, current = set(), {}, None
+    seen, models, current, trail = dict.fromkeys(skip), {}, None, dict(ate=start)
     try:
-        for _, entry in entries(transcript, start):
-            if entry is None:
+        for position, entry in entries(transcript, start, end=end):
+            trail["ate"] = position
+            if entry is None or own and entry.get("isSidechain"):
                 continue
             payload = entry.get("payload") if isinstance(entry.get("payload"), dict) else {}
             message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
@@ -84,23 +97,25 @@ def turn(transcript, start=0):
                 continue
             if payload.get("type") == "token_count":
                 # O Codex repete o evento sem nova requisição; o total acumulado identifica a requisição.
-                key = ("codex", ((payload.get("info") or {}).get("total_token_usage") or {}).get("total_tokens"))
+                key = "codex:%s" % ((payload.get("info") or {}).get("total_token_usage") or {}).get("total_tokens")
                 if key in seen:
                     continue
-                seen.add(key)
+                seen[key] = None
                 counts, model = _codex(payload.get("info")), current
             elif entry.get("type") == "assistant" and isinstance(message.get("usage"), dict):
                 # O Claude grava um registro por bloco da resposta, todos com o mesmo uso.
                 key = message.get("id") or entry.get("requestId")
                 if key in seen:
                     continue
-                seen.add(key)
+                seen[key] = None
                 counts, model = _claude(message), _model(message.get("model"))
             else:
                 continue
             if not any(counts.values()):
                 continue
             counts["requisicoes"] = 1
+            trail.update(comeco=trail.get("comeco") or entry.get("timestamp"), fim=entry.get("timestamp"),
+                         entrada=entry.get("entrypoint"))
             for bucket in (total, models.setdefault(model, dict.fromkeys(total, 0))):
                 for field, value in counts.items():
                     bucket[field] += value
@@ -111,7 +126,8 @@ def turn(transcript, start=0):
         total["modelo"] = max(known, key=lambda model: known[model]["saida"])
         if len(models) > 1:
             total["modelos"] = known
-    return total
+    ids = list(seen)[len(dict.fromkeys(skip)):]
+    return total, dict(trail, ids=[ids[0], ids[-1]] if ids else [])
 
 
 def last_model(transcript):
