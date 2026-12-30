@@ -1,7 +1,7 @@
 /* Painéis do Tasks (@1137): a moldura e a lista do painel Agentes. Só as cores do tema, que estão no app.css.
    O conteúdo segue a largura do painel, nunca a da janela. */
 .pn { --chao: light-dark(var(--tema-pagina), var(--tema-nav)); --fundo: var(--chao);
-  container: painel / inline-size; position: fixed; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chao); color: var(--texto); font-size: 13.5px; line-height: 1.5; }
+  container: painel / inline-size; position: fixed; box-sizing: border-box; padding-bottom: var(--pn-faixa-do-botao, 0px); display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chao); color: var(--texto); font-size: 13.5px; line-height: 1.5; }
 .pn:focus { outline: none; }
 .pn[hidden], .pn [hidden], .pn-zona[hidden], .pn-previa[hidden] { display: none !important; }
 .pn[data-onde="livre"] { border: 1px solid var(--tema-linha-forte); border-radius: 14px; box-shadow: var(--sombra-elevada); }
@@ -72,18 +72,43 @@
 .pn-zona span { rotate: 180deg; white-space: nowrap; writing-mode: vertical-rl; }
 .pn-zona.sobre { border-style: solid; background: color-mix(in oklab, var(--tema-acento) 34%, var(--tema-pagina)); }
 .pn-previa { position: fixed; z-index: 27; border: 2px dashed var(--tema-acento); background: color-mix(in oklab, var(--tema-acento) 14%, transparent); pointer-events: none; }
-.pn-recado { position: fixed; z-index: 40; bottom: 20px; left: 50%; max-width: calc(100% - 32px); padding: 9px 14px; border: 1px solid var(--tema-linha-forte); border-radius: 9px; background: var(--tema-superficie); color: var(--texto); box-shadow: var(--sombra-elevada); font-size: 12.5px; translate: -50% 0; opacity: 0; visibility: hidden; transition: opacity .18s, visibility .18s; pointer-events: none; }
+.pn-recado { position: fixed; z-index: 40; bottom: calc(20px + var(--pn-mensagem, 0px)); left: 50%; max-width: calc(100% - 32px); padding: 9px 14px; border: 1px solid var(--tema-linha-forte); border-radius: 9px; background: var(--tema-superficie); color: var(--texto); box-shadow: var(--sombra-elevada); font-size: 12.5px; translate: -50% 0; opacity: 0; visibility: hidden; transition: opacity .18s, visibility .18s; pointer-events: none; }
 .pn-recado.visivel { opacity: 1; visibility: visible; }
 .pn-atalho { gap: 8px; }
-.pn-olho { gap: 6px; min-width: 36px; padding: 0 9px; }
+.pn-olho { gap: 7px; min-height: 36px; padding: 0 14px; border: 1px solid var(--tema-linha-forte); border-radius: 18px; background: var(--tema-superficie); color: var(--texto); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pn-olho:hover { background: color-mix(in oklab, var(--texto) 7%, var(--tema-superficie)); }
+.pn-olho[hidden], .pn-faixa[hidden] { display: none; }
 .pn-olho svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-.chats-topo > .pn-olho { flex: none; margin-left: auto; }
-@media (max-width: 760px) { .chats-topo:has(> .pn-olho) > .chats-barra { order: 1; } }  /* a barra ocupa a linha de baixo: o botão fica na de cima */
-/* Na tela Agentes a busca sobe para a linha do título: aqui ela para antes dos botões dos painéis ou, com menos de 860 px, fica na linha dela. */
-@media (min-width: 1101px) { :root[data-visao="agentes"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (860px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 860px) * 999, 411px); } }
-.pn-olho.marcado { border-color: var(--tema-linha-forte); background: var(--tema-hover); }
+
+/* Embaixo, o ocultar e, com o card por cima da barra, o mostrar: acima dos painéis e do card, abaixo dos avisos e do que abre em janela própria. */
+.pn-ocultar, body > .pn-voltar { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada); }
+:root[data-olho="embaixo"] .conteudo:not(.quadro-ativo, [data-view="conversas"]) { padding-bottom: calc(24px + var(--pn-fim)); }
+:root[data-olho="embaixo"] .painel { padding-bottom: calc(24px + var(--pn-pe)); }  /* o card vai até o fim da janela */
+:root[data-olho="embaixo"] :is(.quadro .itens, .chat-mensagens, .chats-lista) { padding-bottom: var(--pn-fim); }
+:root[data-olho="embaixo"] .ir-filhos { bottom: var(--pn-pe); }
+:root[data-olho="embaixo"] .feedback { bottom: var(--pn-pe); }
+:root[data-olho="embaixo"] .pn-recado { bottom: calc(var(--pn-pe) + var(--pn-mensagem, 0px)); }
+@media (max-width: 1365px) {  /* os avisos da direita chegam ao centro */
+  :root[data-olho="embaixo"] .conteudo :is(.mapa-aviso, .doc-velha) { bottom: var(--pn-pe); }
+  :root[data-olho="embaixo"] .aviso-lembrete { bottom: calc(var(--pn-pe) + 52px); }
+}
+
+/* Mostrar: no centro da barra de cima, sem ocupar lugar nela; em "linha", desce para a própria. */
+.projeto, .chats-topo { position: relative; }
+.pn-faixa { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: inherit; pointer-events: none; }
+.pn-voltar { pointer-events: auto; }
+.pn-faixa:is([data-modo="curto"], [data-modo="linha"]) .pn-olho-nome { display: none; }
+.pn-faixa[data-modo="linha"] { position: static; flex: 0 0 100%; order: 9; padding: 0; }
+.pn-faixa[data-modo="linha"] .pn-olho-nome { display: inline; }
+:is(.projeto, .chats-topo):has(> .pn-faixa[data-modo="linha"]) { flex-wrap: wrap; row-gap: 8px; }
+.projeto:has(> .pn-faixa[data-modo="linha"]) > .projeto-titulo { flex: 1 1 0; min-width: 0; }
+
+/* Na tela Agentes a busca sobe para a linha do título: aqui ela para antes dos botões dos painéis ou, sem largura, fica na linha dela. */
+@media (min-width: 1101px) {
+  :root[data-visao="agentes"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (860px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 860px) * 999, 363px); }
+  :root[data-visao="agentes"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (990px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 990px) * 999, min(640px, 50% - 28px) + 98px); }
+}
 @media (max-width: 480px) {  /* sem largura para o nome: fica o ícone, e o nome continua para o leitor de tela */
-  .pn-olho { min-width: 34px; padding: 0 6px; }
   .pn-atalho { width: 34px; padding: 0; justify-content: center; }
   .projeto-acoes:has(.pn-atalho) { gap: 4px; }
   .projeto:has(.pn-atalho) > .projeto-titulo { min-width: 0; }  /* senão as ações descem uma linha */
