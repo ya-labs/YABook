@@ -58,6 +58,12 @@ memória:
   `tokens` do seu turno, vazios quando o turno não trouxe uso. As fichas da
   tarefa e do agente mostram o uso por modelo (turnos, entrada, cache e saída),
   somado desses registros de todas as máquinas, e quantos turnos ficaram sem dado.
+  O gasto do chat fora dos turnos da pessoa (resposta a aviso automático, pedido
+  interrompido sem fim de resposta) fica à parte, em
+  `tokens/AAAA-MM-<máquina>-automatico.jsonl`, com `automatico: true`, `tarefa`
+  vazia e `card_do_chat`, o card ativo, só informação. Não entra nestes totais,
+  nas fichas, nas horas nem na contagem de pedidos. Somado aos turnos, dá o total
+  da gravação desde o primeiro fim de resposta visto pelo hook.
 - `custo_ms`: custo do próprio cálculo.
 
 Cada subagente do Claude grava uma linha por turno em
