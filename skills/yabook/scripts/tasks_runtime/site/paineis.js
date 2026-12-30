@@ -843,9 +843,15 @@
     return { abertas: lista(lido.abertas), fechadas: new Set(lista(lido.fechadas)) };
   };
 
+  // {coordenador: {alto, tudo}}: a altura que a pessoa puxou e se o quadro da equipe está inteiro.
+  const lerAlturas = () => {
+    try { return Object.fromEntries(Object.entries(JSON.parse(pref("agentes.alturas", "{}")) || {}).map(([chave, lido]) => [chave, { alto: Number(lido?.alto) || 0, tudo: lido?.tudo === true }])); }
+    catch (erro) { return {}; }
+  };
+
   function painelAgentes(no, { dizer, ouvir = ouvirDe(no), naAba = () => {} }) {
     let doc = no.ownerDocument, win = doc.defaultView;  // mudam com o painel na janela própria
-    const ui = { ...lerAbertas(), sozinha: null, membros: new Set(), faixas: new Set(), soltos: new Set(), conversas: false, todas: false, outros: false, orqs: false, parados: false, uso: false, longe: false, ordem: lerOrdem() };
+    const ui = { ...lerAbertas(), sozinha: null, membros: new Set(), faixas: new Set(), soltos: new Set(), conversas: false, todas: false, outros: false, orqs: false, parados: false, uso: false, longe: false, ordem: lerOrdem(), alturas: lerAlturas() };
     const campo = h("input", { type: "search", placeholder: "Buscar em agentes…", "aria-label": "Buscar em agentes", autocomplete: "off" });
     const busca = h("div", { class: "ap-busca", hidden: true }, campo), rola = h("div", { class: "ap-rola", tabindex: "-1" }), uso = h("div", { class: "ap-uso" }), paradas = h("div", { class: "ap-paradas" });
     const dica = h("div", { class: "ap-dica", role: "tooltip", hidden: true }), raiz = h("div", { class: "ap" }, busca, rola, paradas, uso, dica);
@@ -956,21 +962,24 @@
     // Colunas com um título só por etapa: quem não tem card naquela faixa fica com o espaço vazio.
     function quadro(entrada, colunas) {
       // Um card pode estar em etapas diferentes na fila de cada um: toda etapa de alguém tem a sua faixa.
+      const { alto = 0, tudo = false } = ui.alturas[entrada.key] || {};
       const so = colunas.length === 1, etapas = queueGroups(colunas.flatMap((gente) => gente.cards));
       const cabs = h("div", { class: "ap-cabs", "data-chave": "cabs" }, colunas.map((gente) => h("div", { class: "ap-pessoa", "data-chave": gente.chave },
         identidade(entrada, gente, "ap-eu"), tamanho(gente), chatDe(gente.link, gente.quem, recente(gente.parada)))));
       const faixas = etapas.map(([etapa, todos]) => {
-        const k = entrada.key + ":" + etapa, aberta = so || ui.faixas.has(k), daEtapa = (gente) => gente.cards.filter((card) => (card.fazendo ? "Fazendo" : card.etapa || "Sem etapa") === etapa);
+        const k = entrada.key + ":" + etapa, aberta = so || tudo || ui.faixas.has(k), daEtapa = (gente) => gente.cards.filter((card) => (card.fazendo ? "Fazendo" : card.etapa || "Sem etapa") === etapa);
         return h("section", { class: "ap-faixa", "data-chave": "f" + etapa, "data-etapa": situacao(etapa) },
           h("h4", {}, ponto(situacao(etapa)), etapa, h("small", {}, new Set(todos.map((card) => card.id)).size),
-            !so && ui.faixas.has(k) && colunas.some((gente) => daEtapa(gente).length > 3) ? h("button", { type: "button", class: "ap-menos", "data-a": "menos", "data-k": k, "data-foco": "f" + k }, "Mostrar menos") : null),
+            !so && !tudo && ui.faixas.has(k) && colunas.some((gente) => daEtapa(gente).length > 3) ? h("button", { type: "button", class: "ap-menos", "data-a": "menos", "data-k": k, "data-foco": "f" + k }, "Mostrar menos") : null),
           h("div", { class: "ap-cels" }, colunas.map((gente) => {
             const lista = daEtapa(gente), vistos = aberta ? lista : lista.slice(0, 3);
             return h("div", { class: "ap-cel", "data-chave": gente.chave }, lista.length ? h("ol", {}, itens(vistos, gente.quem)) : null,
               lista.length > vistos.length ? h("button", { type: "button", class: "ap-alem", "data-a": "mais", "data-k": k, "data-foco": "g" + k, "aria-label": `Mais ${lista.length - vistos.length}: abrir a faixa ${etapa} para todos` }, "Mais " + (lista.length - vistos.length)) : null);
           })));
       });
-      return h("div", { class: "ap-quadro" + (so ? " so" : ""), "data-chave": "quadro", style: `--n: ${colunas.length}` }, cabs, faixas);
+      return [h("div", { class: "ap-quadro" + (so ? " so" : tudo ? " tudo" : ""), "data-chave": "quadro", style: `--n: ${colunas.length}` + (alto ? `; --puxado: ${alto}px` : "") }, cabs, faixas),
+        so ? null : h("button", { type: "button", class: "ap-estica", "data-chave": "estica", "data-a": "estica", "data-k": entrada.key, "data-foco": "e" + entrada.key, "aria-expanded": String(tudo),
+          "aria-label": (tudo ? "Voltar o quadro da equipe à altura de antes" : "Abrir o quadro da equipe inteiro") + "; setas para cima e para baixo mudam a altura", title: tudo ? "Clique para voltar à altura de antes ou puxe" : "Puxe para aumentar ou clique para abrir tudo" })];
     }
 
     // Coluna com menos de 220 px não cabe: cada pessoa é uma linha que abre a fila no lugar.
@@ -1265,9 +1274,11 @@
         const quadro = bloco.querySelector(".ap-quadro:not(.so)");
         if (!quadro) continue;
         // Painel baixo: duas rolagens lado a lado tiravam o bloco da vista. Rola só o painel.
-        quadro.classList.toggle("baixo", rola.clientHeight < 480);
+        const baixo = rola.clientHeight < 480;
+        quadro.classList.toggle("baixo", baixo || quadro.classList.contains("tudo"));
+        bloco.querySelector(".ap-estica").hidden = baixo;
         const acima = quadro.getBoundingClientRect().top - bloco.getBoundingClientRect().top;
-        bloco.style.setProperty("--alto", Math.max(320, Math.floor(rola.clientHeight - base - acima - 10)) + "px");
+        bloco.style.setProperty("--alto", Math.max(320, Math.floor(rola.clientHeight - base - acima - 10 - 16)) + "px");
       }
     }
     function trazer(alvo) {
@@ -1312,6 +1323,13 @@
       link.click();
       link.remove();
     }
+    const guardarAlturas = () => setPref("agentes.alturas", JSON.stringify(ui.alturas));
+    const MENOR = 160;
+    // Puxar além da última tarefa só abriria espaço vazio.
+    function esticar(k, alto, quadro) {
+      ui.alturas[k] = { alto: Math.round(lim(alto, MENOR, Math.max(MENOR, quadro.scrollHeight + 2))), tudo: false };
+      return ui.alturas[k].alto;
+    }
     const inverter = (campo_, foco) => { ui[campo_] = !ui[campo_]; desenhar(foco); };
     const ACOES = {
       pessoa: detalharPessoa,
@@ -1330,6 +1348,7 @@
       soltos(k) { fixar(ui.sozinha); ui.soltos[ui.soltos.has(k) ? "delete" : "add"](k); desenhar("s" + k); },
       mais(k) { fixar(ui.sozinha); ui.faixas.add(k); desenhar("f" + k); },
       menos(k) { ui.faixas.delete(k); desenhar("g" + k); },
+      estica(k) { fixar(ui.sozinha); ui.alturas[k] = { alto: 0, ...ui.alturas[k], tudo: !ui.alturas[k]?.tudo }; guardarAlturas(); desenhar("e" + k); if (!ui.alturas[k].tudo) trazer(rola.querySelector(`[data-frente="${CSS.escape(k)}"]`)); },
       conversas: () => inverter("conversas", "scon"),
       orqs: () => inverter("orqs", "sorq"),
       parados() { ui.parados = !ui.parados; desenhar("parados"); },
@@ -1409,6 +1428,50 @@
       win.addEventListener("pointerup", aoSoltar);
       win.addEventListener("pointercancel", aoDesistir);
       win.addEventListener("keydown", aoTeclar, true);
+    });
+    // A borda de baixo do quadro da equipe: puxar muda a altura, e o clique sem puxar abre tudo.
+    rola.addEventListener("keydown", (e) => {
+      const alca = e.target.closest(".ap-estica"), passo = { ArrowUp: -48, ArrowDown: 48 }[e.key];
+      if (!alca || !passo) return;
+      e.preventDefault();
+      const quadro = alca.previousElementSibling;
+      fixar(ui.sozinha);
+      esticar(alca.dataset.k, quadro.offsetHeight + passo, quadro);
+      guardarAlturas();
+      desenhar("e" + alca.dataset.k);
+    });
+    rola.addEventListener("pointerdown", (e) => {
+      const alca = e.target.closest(".ap-estica");
+      if (!alca || e.button !== 0 || arraste) return;
+      const quadro = alca.previousElementSibling, k = alca.dataset.k, anterior = ui.alturas[k], janela = win, inicio = { y: e.clientY, alto: quadro.offsetHeight };
+      let y = e.clientY, rolado = 0, puxou = false, ativo = true;
+      const medir = () => {
+        quadro.classList.remove("tudo", "baixo");
+        quadro.style.setProperty("--puxado", esticar(k, inicio.alto + y - inicio.y + rolado, quadro) + "px");
+      };
+      const rolar = () => {
+        if (!ativo) return;
+        const r = rola.getBoundingClientRect(), passo = y > inicio.y && y > r.bottom - 24 ? 9 : y < inicio.y && y < r.top + 24 ? -9 : 0, antes = rola.scrollTop;  // só para o lado em que a pessoa puxa
+        if (passo) { rola.scrollTop += passo; rolado += rola.scrollTop - antes; medir(); }
+        janela.requestAnimationFrame(rolar);
+      };
+      const mover = (evento) => {
+        y = evento.clientY;
+        if (!puxou) { if (Math.abs(y - inicio.y) < 4) return; puxou = true; esconderDica(); janela.requestAnimationFrame(rolar); }
+        medir();
+      };
+      const fim = (evento) => {
+        ativo = false;
+        for (const [tipo, faz] of [["pointermove", mover], ["pointerup", fim], ["pointercancel", fim]]) alca.removeEventListener(tipo, faz);
+        if (!puxou) return;
+        if (evento.type === "pointercancel") { if (anterior) ui.alturas[k] = anterior; else delete ui.alturas[k]; } else { fixar(ui.sozinha); guardarAlturas(); }
+        desenhar();
+        const engole = (clique) => { clique.stopPropagation(); clique.preventDefault(); };
+        janela.addEventListener("click", engole, true);
+        setTimeout(() => janela.removeEventListener("click", engole, true), 0);
+      };
+      alca.setPointerCapture(e.pointerId);
+      for (const [tipo, faz] of [["pointermove", mover], ["pointerup", fim], ["pointercancel", fim]]) alca.addEventListener(tipo, faz);
     });
     // Onde a seção está na lista rolada: o canto de cima do que é dela.
     function lugar(id) {
