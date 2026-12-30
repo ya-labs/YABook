@@ -853,8 +853,8 @@
     let doc = no.ownerDocument, win = doc.defaultView;  // mudam com o painel na janela própria
     const ui = { ...lerAbertas(), sozinha: null, membros: new Set(), faixas: new Set(), soltos: new Set(), conversas: false, todas: false, outros: false, orqs: false, parados: false, uso: false, longe: false, ordem: lerOrdem(), alturas: lerAlturas() };
     const campo = h("input", { type: "search", placeholder: "Buscar em agentes…", "aria-label": "Buscar em agentes", autocomplete: "off" });
-    const busca = h("div", { class: "ap-busca", hidden: true }, campo), rola = h("div", { class: "ap-rola", tabindex: "-1" }), uso = h("div", { class: "ap-uso" }), paradas = h("div", { class: "ap-paradas" });
-    const dica = h("div", { class: "ap-dica", role: "tooltip", hidden: true }), raiz = h("div", { class: "ap" }, busca, rola, paradas, uso, dica);
+    const busca = h("div", { class: "ap-busca", hidden: true }, campo), rola = h("div", { class: "ap-rola", tabindex: "-1" }), uso = h("div", { class: "ap-uso" });
+    const dica = h("div", { class: "ap-dica", role: "tooltip", hidden: true }), raiz = h("div", { class: "ap" }, busca, rola, uso, dica);
     const lupa = h("button", { type: "button", class: "pn-bt", title: "Buscar (/)", "aria-label": "Buscar em agentes", "aria-expanded": "false" });
     lupa.innerHTML = svg('<circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/>');
     no.append(raiz);
@@ -1076,7 +1076,7 @@
     const presa = () => (modelo.pre.length ? h("div", { class: "ap-presa", "data-chave": "presa" }, h("button", { type: "button", "data-a": "ir", "data-foco": "ir" }, ponto("pede"), SECOES.pre, h("small", {}, modelo.pre.length),
       h("span", { class: "ap-nomes" }, modelo.pre.map((entrada) => shortFront(entrada.face.nome)).join(", ")))) : null);
 
-    // "Parados", embaixo e sempre à vista: o total e os ícones; o nome aparece ao apontar ou com o teclado.
+    // "Parados", a última seção da lista: o total e os ícones; o nome aparece ao apontar ou com o teclado.
     function parados(lista, outros) {
       if (!lista.length) return null;
       const quantos = lista.filter((entrada) => recente(entrada.interrompido)).length;
@@ -1095,7 +1095,7 @@
     }
     // Os ícones que couberem numa linha e "+N" para os demais, que o clique abre em lista.
     function encaixar() {
-      const linha = paradas.querySelector(".ap-linha-parados");
+      const linha = rola.querySelector(".ap-linha-parados");
       if (!linha) return;
       const icones = [...linha.querySelectorAll(".ap-um")], mais = linha.querySelector(".ap-mais");
       icones.forEach((botao) => { botao.hidden = false; });
@@ -1131,15 +1131,15 @@
       })) : null];
     }
 
-    // Uso das contas: 5 horas e semana, sempre no rodapé. Perto do limite muda a cor e ganha o triângulo.
+    // Uso das contas: 5 horas e semana, sempre no rodapé, em uma linha. O clique abre as barras e quando renova. Perto do
+    // limite muda a cor e ganha o triângulo.
     function rodape(contas) {
       if (!contas.length) return null;
-      const inteiro = colunas > 1 || ui.uso;  // fechado, cada conta cabe numa linha: o aviso de leitura velha vai para a dica
+      const inteiro = ui.uso;  // fechado, o aviso de leitura velha e a renovação vão para a dica
       const janela = (conta) => ({ nome, usado, nota }) => h("span", { class: "ap-janela " + (usado === null ? "" : grau(usado)), "data-dica": [`${nome}: ${usado === null ? "sem leitura" : Math.round(usado) + "% usado"}`, nota, h("i", {}, conta.antiga).textContent].filter(Boolean).join("\n") },
-        h("span", {}, nome === "5 horas" ? "5 h" : nome), usado === null ? h("span", {}, "sem leitura") : [teamBar(usado), h("b", {}, grau(usado) ? perigo() : null, Math.round(usado) + "%"), nota ? h("span", { class: "ap-renova" }, nota) : null]);
+        h("span", {}, nome === "5 horas" ? "5 h" : inteiro ? nome : "7 d"), usado === null ? h("span", {}, inteiro ? "sem leitura" : "?") : [inteiro ? teamBar(usado) : null, h("b", {}, grau(usado) ? perigo() : null, Math.round(usado) + "%"), inteiro && nota ? h("span", { class: "ap-renova" }, nota) : null]);
       const linhas = contas.map((conta) => h("span", { class: "ap-conta" + (conta.antiga ? " velha" : "") }, h("span", { class: "ap-dono" }, h("b", {}, curta(conta.nome)), inteiro && conta.antiga ? h("small", {}, conta.antiga) : null), conta.limites.map(janela(conta))));
-      // Com largura a renovação já está escrita: não há o que abrir.
-      return colunas > 1 ? h("div", { class: "ap-contas" }, linhas) : h("button", { type: "button", class: "ap-contas" + (ui.uso ? " aberto" : ""), "data-a": "uso", "data-foco": "uso", "aria-expanded": String(ui.uso) }, h("span", { class: "sr-only" }, "Uso das contas"), linhas);
+      return h("button", { type: "button", class: "ap-contas" + (ui.uso ? " aberto" : ""), "data-a": "uso", "data-foco": "uso", "aria-expanded": String(ui.uso) }, h("span", { class: "sr-only" }, "Uso das contas"), linhas);
     }
     function perigo() {
       const marca = h("span", { class: "ap-perigo", title: "Perto do limite" });
@@ -1172,6 +1172,8 @@
       // "Parados" não muda de lugar: o bloco do aberto vem logo depois de "Trabalhando", sem alça.
       if (m.parouAberto.length) lista.splice(lista.findIndex((bloco) => bloco.dataset.sec === "trab") + 1, 0, h("div", { class: "ap-bloco", "data-chave": "secpar", "data-sec": "par" },
         h("div", { class: "ap-cab", "data-chave": "cabpar" }, h("h3", { class: "ap-sec" }, ponto("para"), "Parados", h("small", {}, m.parouAberto.length))), m.parouAberto.map(aberto)));
+      const noPe = m.par.filter((entrada) => !m.parouAberto.includes(entrada));
+      if (noPe.length) lista.push(h("div", { class: "ap-bloco ap-paradas", "data-chave": "secpe" }, parados(noPe, noPe.length < m.par.length)));
       return [presa(), lista, m.texto && !lista.length && !m.par.length ? h("p", { class: "ap-nota" }, "Nenhum agente ou conversa com esse texto.") : null];
     }
 
@@ -1229,7 +1231,7 @@
     function desenhar(foco) {
       const leitura = app.equipe;
       if (!visivel || !leitura || arraste?.ficha && foco !== arraste) return;
-      const alto = rola.scrollTop, tinha = [rola, paradas, uso].some((parte) => parte.contains(doc.activeElement)) ? doc.activeElement.dataset.foco : null;
+      const alto = rola.scrollTop, tinha = [rola, uso].some((parte) => parte.contains(doc.activeElement)) ? doc.activeElement.dataset.foco : null;
       desenhada = raiz.offsetWidth;
       const lendo = arraste || acionado ? null : blocoLido();
       const dono = tinha ? deQuem(doc.activeElement) : "";
@@ -1237,8 +1239,6 @@
       raiz.dataset.col = colunas;
       patchChildren(rola, h("div", {}, conteudo(leitura)));
       medirPainel();
-      const noPe = modelo?.par.filter((entrada) => !modelo.parouAberto?.includes(entrada));
-      patchChildren(paradas, h("div", {}, modelo ? parados(noPe, noPe.length < modelo.par.length) : null));
       patchChildren(uso, h("div", {}, rodape(teamAccounts(leitura.uso))));
       encaixar();
       rola.querySelectorAll(".ap-aberto > header").forEach((cabeca) => { medirCabeca(cabeca); olhar(cabecas, cabeca); });
@@ -1589,8 +1589,8 @@
       botao.append(h("span", {}, nome));
       return [id, botao];
     }));
-    // Dois botões no mesmo centro, o da área sem o menu: ocultar embaixo, só com painel aberto; mostrar na barra de cima, só com
-    // oculto. Enquanto o card cobre o lugar do mostrar, ele fica embaixo também, por cima do card.
+    // Dois botões no mesmo centro, o da área sem o menu: ocultar embaixo, só com painel aberto, ou na barra de cima se os painéis
+    // tomam o fim da tela; mostrar na barra de cima, só com oculto. Com o card por cima da barra, ficam embaixo, por cima do card.
     const raiz = document.documentElement, contagem = h("span", { "aria-hidden": "true" });
     const botaoDeTudo = (classe, nome, risco) => {
       const botao = h("button", { type: "button", class: "botao pn-olho " + classe, title: nome + " (\\)", hidden: true, onclick: (e) => { clique = e.detail ? e : null; mesa.tudo(); },
@@ -1627,10 +1627,10 @@
       return [{ left, right: Math.min(right, tampa.left), top, bottom }, { left: Math.max(left, tampa.right), right, top, bottom }].filter((r) => r.left < r.right);
     };
 
-    // Embaixo, no centro. Se um painel passa por ali, vai para o ponto livre mais perto. Se não há ponto livre, fica no centro, e
-    // o painel guarda uma faixa vazia no fim: nada dele passa atrás do botão, role ou mude o que for, e o botão não anda.
+    // Embaixo, no centro. Se um painel passa por ali, vai para o ponto livre mais perto. Sem ponto livre, vai para a barra de
+    // cima. Se não couber nela, fica no centro, e o painel guarda uma faixa vazia no fim: nada dele passa atrás do botão.
     function porEmbaixo(botao, { esquerda, base, alto }) {
-      raiz.dataset.olho = "embaixo";
+      faixa.dataset.modo = "inteiro";  // a conta é sempre com o nome: o botão não fica indo e vindo
       const l = botao.offsetWidth, a = botao.offsetHeight, fim = innerWidth - l - FOLGA;
       const casa = { x: Math.round((esquerda + innerWidth - l) / 2), y: base - a - (base < innerHeight ? FOLGA : 20) };
       const paineis = [...document.querySelectorAll(".pn:not([hidden])")].map((no) => ({ no, partes: descoberto(no.getBoundingClientRect()) }));
@@ -1638,7 +1638,14 @@
       const xs = [casa.x, ...obstaculos.flatMap((r) => [Math.floor(r.left) - l - FOLGA, Math.ceil(r.right) + FOLGA])].filter((x) => x >= esquerda + FOLGA && x <= fim);
       const ys = [casa.y, ...obstaculos.map((r) => Math.floor(r.top) - a - FOLGA)].filter((y) => y >= alto + FOLGA && y <= casa.y);
       const bate = ({ x, y }) => (r) => batem({ left: x, top: y, right: x + l, bottom: y + a }, r), longe = ({ x, y }) => Math.hypot(x - casa.x, y - casa.y);
-      const lugar = xs.flatMap((x) => ys.map((y) => ({ x, y }))).filter((ponto) => !obstaculos.some(bate(ponto))).sort((um, outro) => longe(um) - longe(outro))[0] || casa;
+      const lugar = xs.flatMap((x) => ys.map((y) => ({ x, y }))).filter((ponto) => !obstaculos.some(bate(ponto))).sort((um, outro) => longe(um) - longe(outro))[0] || (botao === ocultar && naBarra(botao, ["inteiro", "curto"]) ? null : casa);
+      if (!lugar) {
+        for (const { no } of paineis) no.style.setProperty("--pn-faixa-do-botao", "0px");
+        delete raiz.dataset.olho;
+        return;
+      }
+      levar(botao, document.body);
+      raiz.dataset.olho = "embaixo";
       for (const { no, partes } of paineis) {
         const sob = partes.find(bate(lugar));
         no.style.setProperty("--pn-faixa-do-botao", (sob ? Math.max(0, Math.ceil(sob.bottom) - lugar.y + FOLGA) : 0) + "px");
@@ -1649,41 +1656,49 @@
     }
 
     // No centro da barra de cima: com o nome, só com o ícone e a quantidade ou, se ainda bater em algo, numa linha própria.
-    const vigiaAbas = new MutationObserver(() => porVoltar());
-    function levarVoltar(lugar) {
-      if (voltar.parentElement === lugar) return;
-      const foco = document.activeElement === voltar;
-      if (lugar === faixa) faixa.append(voltar); else ocultar.after(voltar);
-      if (foco) voltar.focus({ preventScroll: true });
+    const pouso = h("span", { hidden: true });  // o lugar dos dois na página, fora da barra
+    const vigiaAbas = new MutationObserver(() => { if (ultimo) verBotoes(ultimo); });
+    function levar(botao, lugar) {
+      if (lugar === faixa ? botao.parentElement === faixa : botao.parentElement === document.body) return;
+      const foco = document.activeElement === botao;
+      if (lugar === faixa) faixa.append(botao); else pouso.before(botao);
+      if (foco) botao.focus({ preventScroll: true });
     }
     function porVoltar() {
       if (voltar.hidden) return;
+      if (naBarra(voltar, ["inteiro", "curto", "linha"])) delete raiz.dataset.olho; else porEmbaixo(voltar, ultimo);
+    }
+    // Diz se o botão ficou na barra: não fica com o card por cima nem se bater em algo em todos os modos dados.
+    function naBarra(botao, modos) {
       const barra = barraDasConversas(), lugar = barra || topo;
       if (faixa.parentElement !== lugar) {
-        const foco = document.activeElement === voltar;
+        const foco = document.activeElement === botao;
         lugar.append(faixa);
-        if (foco) voltar.focus({ preventScroll: true });
+        if (foco) botao.focus({ preventScroll: true });
         vigiaAbas.disconnect();
         if (barra) vigiaAbas.observe(barra.querySelector(".chats-barra"), { childList: true });
       }
-      faixa.dataset.modo = "inteiro";  // a conta é sempre com o nome: o botão não fica indo e vindo
-      const { left, right } = lugar.getBoundingClientRect(), meio = (left + right) / 2, metade = voltar.offsetWidth / 2, tampa = caixaDoCard();
+      faixa.dataset.modo = "inteiro";
+      const { left, right } = lugar.getBoundingClientRect(), meio = (left + right) / 2, metade = botao.offsetWidth / 2, tampa = caixaDoCard();
       faixa.hidden = Boolean(tampa) && tampa.left < meio + metade && meio - metade < tampa.right;
-      levarVoltar(faixa.hidden ? document.body : faixa);
-      if (faixa.hidden) return porEmbaixo(voltar, ultimo);
-      delete raiz.dataset.olho;
+      levar(botao, faixa.hidden ? document.body : faixa);
+      if (faixa.hidden) return false;
       const outros = caixasDe(barra ? barra.querySelectorAll(":scope > button, .chats-recortes, .chat-aba") : document.querySelectorAll(".visao-icone, #visao-titulo, .projeto-acoes > *, .barra-filtro > *"));
-      for (const modo of ["inteiro", "curto", "linha"]) {
+      for (const modo of modos) {
         faixa.dataset.modo = modo;
-        if (!outros.some((r) => batem(voltar.getBoundingClientRect(), r))) break;
+        if (modo === "linha" || !outros.some((r) => batem(botao.getBoundingClientRect(), r))) return true;
       }
+      faixa.dataset.modo = "inteiro";
+      return false;
     }
     let ultimo = null;
     const verBotoes = (todos) => {
       const { total, oculto } = ultimo = todos;
       ocultar.hidden = !total || oculto;
       voltar.hidden = !total || !oculto;
-      if (voltar.hidden) { levarVoltar(faixa); faixa.hidden = true; } else if (voltar.parentElement === faixa) faixa.hidden = false;
+      if (ocultar.hidden) levar(ocultar, document.body);
+      if (voltar.hidden) levar(voltar, document.body);
+      faixa.hidden = voltar.parentElement !== faixa && ocultar.parentElement !== faixa;
       if (!total) delete raiz.dataset.olho;
       if (total) raiz.dataset.paineis = oculto ? "ocultos" : "abertos"; else delete raiz.dataset.paineis;
       contagem.textContent = total;
@@ -1706,7 +1721,7 @@
       if (paineis) raiz.dataset.paineis = paineis;
       return fundo;
     };
-    document.body.append(ocultar);
+    document.body.append(ocultar, pouso);
     const porJanela = () => Boolean(app.visualizador || document.querySelector("dialog[open], :popover-open"));
     const mesa = Mesa({ camada: document.body, nav: document.querySelector(".navegacao"), area: document.querySelector(".area-trabalho"), rolagem: () => document.querySelector(".quadro"),
       alto: alturaDasBarras,
@@ -1732,7 +1747,7 @@
       mesa.aplicar(false);
     }).observe(raiz, { attributeFilter: ["data-visao"] });
     new MutationObserver(() => { if (ultimo) verBotoes(ultimo); }).observe(card, { attributeFilter: ["hidden", "class", "style"] });  // o card abriu, fechou ou mudou de largura
-    const medir = new ResizeObserver(() => porVoltar());
+    const medir = new ResizeObserver(() => { if (ultimo) verBotoes(ultimo); });
     for (const no of [topo.querySelector(".projeto-acoes"), document.getElementById("visao-titulo")]) medir.observe(no);
     // O aviso do painel fica acima da mensagem do rodapé, quando as duas aparecem juntas.
     const mensagem = document.getElementById("feedback");
