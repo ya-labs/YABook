@@ -1,0 +1,48 @@
+name: Testes do PR
+
+# Primeiro passo de #1268: os testes do que mudou, ao lado da bateria de `suite-do-pr.yml`, para comparar as duas.
+# Sem filtro de arquivos nem condição no job: job pulado contaria como aprovado. PR só de documentação termina sozinho.
+on:
+  pull_request:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-do-pr-${{ github.ref }}
+  cancel-in-progress: true  # um push novo no mesmo PR dispensa os testes do anterior
+
+jobs:
+  mudou:
+    name: Testes do que mudou
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # o histórico decide a ordem dos testes
+
+      # Só o mínimo do guia de instalação: a versão atual já roda depois do merge e nos PCs de quem desenvolve.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+
+      # Sempre, e não só quando a extensão muda: há testes da skill que também usam o Node.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+
+      - name: Identidade Git para os repositórios temporários dos testes
+        run: |
+          git config --global user.name "YABook CI"
+          git config --global user.email "ci@yabook.invalid"
+
+      # O checkout é o merge do PR: `HEAD^1` é a dev com que ele foi juntado. A tela virtual é para os testes da janela.
+      - name: Testes do que mudou
+        shell: bash  # liga o pipefail: sem ele, valeria o resultado do tee
+        env:
+          YABOOK_TESTE_JANELA: "1"
+        run: |
+          echo '~~~text' >> "$GITHUB_STEP_SUMMARY"
+          xvfb-run -a python .github/scripts/testar.py --ci --base HEAD^1 | tee -a "$GITHUB_STEP_SUMMARY"

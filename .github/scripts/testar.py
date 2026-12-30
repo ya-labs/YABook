@@ -4,12 +4,14 @@ A escolha é a de `testes_da_mudanca.py`, com os testes mais prováveis de quebr
 processo, com a saída inteira num registro. A falha é avisada na hora, com o registro dela; o resumo sai no fim.
 O que falha é repetido uma vez, sozinho: se passar, sai como INSTÁVEL, com o nome e o erro da primeira vez.
 Termina com 0 (passou), 1 (falhou), 4 (só instável) ou 3 (arquivo sem teste conhecido, ou desligado).
+Com `--ci`, usado no PR, entra o grupo fixo e ficam fora as telas no navegador, que a suíte também não roda. Instável e
+arquivo sem teste conhecido viram aviso no PR e terminam com 0: a suíte completa ainda roda antes de publicar.
 
 Desligar: `"testes": {"ligado": false}` no config do YABook.
 Medição: evento `Testes` no log local do hook. Pergunta: em duas semanas, caem pela metade os turnos gastos em
 esperar teste e ler registro (eram 462 chamadas em 7 dias)? Se não, ou se passar defeito que a suíte pega, remover.
 
-Uso: python .github/scripts/testar.py [--listar] [--base origin/dev] [--limite segundos] [arquivo ...]
+Uso: python .github/scripts/testar.py [--listar] [--ci] [--base origin/dev] [--limite segundos] [arquivo ...]
 """
 import argparse
 import ctypes
@@ -245,13 +247,18 @@ def main(argv=None, root=escolha.ROOT):
     parser.add_argument("arquivos", nargs="*", help="arquivos a considerar; padrão: os alterados na branch")
     parser.add_argument("--base", default="origin/dev")
     parser.add_argument("--listar", action="store_true", help="só mostra a escolha, sem rodar")
+    parser.add_argument("--ci", action="store_true", help="no PR: soma o grupo fixo e troca as saídas 3 e 4 por aviso")
     parser.add_argument("--limite", type=float, default=LIMIT, help="segundos por arquivo de teste (padrão: %d)" % LIMIT)
     args = parser.parse_args(argv)
     files = [name.replace("\\", "/") for name in args.arquivos] or escolha.changed_files(args.base, root)
     tests, extras, unknown, docs, later = escolha.plan(files, escolha.Selector(root))
+    if args.ci:
+        extras = [name for name in extras if name != escolha.SCREENS]
+        if not all(map(escolha.documentation, files)):
+            tests = sorted({*tests, *escolha.FIXED})
     jobs = commands(escolha.likely_first(tests, files, root), extras)
-    on = enabled(hook)
-    if args.listar or not on:
+    on = args.ci or enabled(hook)
+    if args.listar or args.ci or not on:
         print("%d arquivo(s) alterado(s); %d arquivo(s) de teste escolhido(s)." % (len(files), len(tests)))
         for name, _, _ in jobs:
             print("  - " + name)
@@ -293,12 +300,17 @@ def main(argv=None, root=escolha.ROOT):
                           result="falhou" if failed else "instavel" if unstable else "ok")
     elif not args.listar:
         print("%d arquivo(s) alterado(s); nenhum teste a rodar." % len(files))
-    if any(name.startswith(escolha.SITE) for name in files) and escolha.SCREENS not in extras:
+    if any(name.startswith((escolha.SITE, escolha.SCREEN_TESTS)) for name in files) and escolha.SCREENS not in extras:
         print("A tela mudou. Para usá-la num navegador, de 1 a 2 minutos: python -m unittest discover -s "
               + escolha.SCREEN_TESTS)
     if unknown:
         print("\nATENÇÃO: sem teste conhecido para: %s.\nEscolha e rode um teste à mão, ou diga no PR que não há."
               % ", ".join(unknown))
+    if args.ci:
+        for title, names in (("Teste instável", [name for name, _ in unstable]), ("Arquivo sem teste conhecido", unknown)):
+            if names:
+                print("::warning title=%s::%s" % (title, ", ".join(names)))
+        return FAILED if failed else 0
     return FAILED if failed else UNSTABLE if unstable else UNKNOWN if unknown else 0
 
 

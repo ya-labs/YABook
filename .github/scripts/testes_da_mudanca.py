@@ -23,6 +23,9 @@ PAST, WIDE = 600, 60  # entregas lidas no histórico; a que mexe em mais arquivo
 EXTENSION, BUDGET, SCREENS = "extensão do VS Code", "orçamento de contexto", "telas do Tasks no navegador"
 SCREEN_TESTS, SITE = TESTS + "telas/", "skills/yabook/scripts/tasks_runtime/site/"
 UNKNOWN = 3
+# Só no CI: os testes que a escolha deixou de pegar nas reprovações da suíte do PR de 26 a 30/12/2026 (#1268).
+FIXED = tuple(TESTS + "test_%s.py" % name for name in (
+    "memoria_erros", "tasks_editing", "tasks_screen_cache", "tasks_shown", "tasks_unpublished"))
 
 
 def git(root, *args, errors="strict"):
@@ -98,6 +101,11 @@ class Selector:
         return [], 0
 
 
+def documentation(name):
+    """Markdown fora de `skills/` e `plugins/`, onde ele é parte do produto."""
+    return name.endswith(".md") and not name.startswith(("skills/", "plugins/"))
+
+
 def plan(files, selector):
     """Testes, verificações extras, arquivos sem teste conhecido, documentação e os adiados por arquivo."""
     tests, extras, unknown, docs, later = set(), set(), [], [], {}
@@ -114,8 +122,7 @@ def plan(files, selector):
         if chosen or extra:
             continue
         removed_test = selector.is_test(name)
-        (docs if removed_test or name.endswith(".md") and not name.startswith(("skills/", "plugins/"))
-         else unknown).append(name)
+        (docs if removed_test or documentation(name) else unknown).append(name)
     return sorted(tests), sorted(extras), unknown, docs, later
 
 

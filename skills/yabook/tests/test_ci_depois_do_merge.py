@@ -58,6 +58,17 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("name: Suíte · Python ${{ matrix.python }}\n", suite)
         self.assertIn('"3.10", "3.x"]', suite)
 
+    def test_pull_request_to_dev_also_runs_the_tests_of_the_change(self):
+        text = workflow("testes-do-pr.yml")
+        self.assertIn("branches: [dev]\n", text)
+        self.assertNotRegex(text, r"(?m)^\s*(?:- )?(?:if|paths(?:-ignore)?|continue-on-error):")  # pulado contaria como aprovado
+        self.assertIn("permissions:\n  contents: read\n\n", text)
+        block = job(text, "mudou")
+        for item in ("name: Testes do que mudou\n", "timeout-minutes:", "fetch-depth: 0\n", 'python-version: "3.10"\n',
+                     "shell: bash\n", "testar.py --ci --base HEAD^1 |"):
+            self.assertIn(item, block)
+        self.assertIn("cancel-in-progress: true", text)
+
     def test_pull_request_bills_a_single_job(self):
         # O GitHub cobra cada job arredondado ao minuto; o filtro e a validação do plugin ficam no job exigido (#992).
         text = workflow("testes.yml")
@@ -162,6 +173,10 @@ class ChangedTestsTest(unittest.TestCase):
         self.write({changed: "import unittest\n"})
         tests, extras, unknown, _, _ = self.plan(changed)
         self.assertEqual((tests, extras, unknown), ([], [mudanca.SCREENS], []))
+
+    def test_the_fixed_group_exists(self):
+        for name in mudanca.FIXED:
+            self.assertTrue((ROOT / name).exists(), name)
 
     def test_history_changes_the_order_and_never_the_choice(self):
         tests = [T + "test_%s.py" % name for name in "abcde"]
