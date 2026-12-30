@@ -305,7 +305,8 @@ def link_issue(store, cfg, record, ref, cache=None):
     """Issue que o ajudante criou: liga ao card declarado, sem abrir outro, e devolve (aviso, ligada).
 
     None quando vale o caminho de sempre: ajudante sem card, de outro papel, card fechado ou épico, ou a issue com o marcador
-    `YABook-Tasks-Origem`. Com dois cards, a issue fica sem card até alguém escolher."""
+    `YABook-Tasks-Origem`. Com dois cards, ou se o card já tem outra issue (cada um aceita uma), a issue fica sem card até
+    alguém escolher."""
     from . import issueflow
     from .commands import Tasks
     if not record or not record["dev"] or not record["cards"]:
@@ -318,17 +319,19 @@ def link_issue(store, cfg, record, ref, cache=None):
             if not open_cards:
                 return None
             data = open_cards[0]["data"]
-            Tasks(store, cfg).edit(data["id"], dict(issue=[*data.get("issue", []), ref]))
-            return "YABook Tasks: %s vinculada à tarefa @%s, a do pedido." % (ref, data.get("numero")), True
+            if not data.get("issue"):
+                Tasks(store, cfg).edit(data["id"], dict(issue=[ref]))
+                return "YABook Tasks: %s vinculada à tarefa @%s, a do pedido." % (ref, data.get("numero")), True
     if "YABook-Tasks-Origem:" in (issueflow._issue_info(ref, {} if cache is None else cache).get("body") or ""):
         return None
     with _locked(store):
         current = load(store, record["chamada"])
         if current and ref not in current["issues"]:
             _save(store, dict(current, issues=[*current["issues"], ref]))
-    numbers = ["@%s" % task["data"].get("numero") for task in open_cards]
-    return ("YABook Tasks: %s ficou sem card, porque o pedido traz mais de um (%s). Ligue ao certo com task edit <card> --issue %s."
-            % (ref, ", ".join(numbers) or "todos fechados", ref)), False
+    numbers = ", ".join("@%s" % task["data"].get("numero") for task in open_cards)
+    why = ("o pedido traz mais de um card (%s); ligue ao certo com task edit <card> --issue %s" % (numbers or "todos fechados", ref)
+           if len(record["cards"]) > 1 else "%s já tem a issue %s" % (numbers, open_cards[0]["data"]["issue"][0]))
+    return "YABook Tasks: %s ficou sem card: %s. Se é outro trabalho, crie o card com task issue --criar --ref %s." % (ref, why, ref), False
 
 
 def loose_issues(store):

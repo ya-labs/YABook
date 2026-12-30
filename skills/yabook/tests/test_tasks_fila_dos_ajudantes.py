@@ -336,13 +336,21 @@ class FilaTest(unittest.TestCase):
         with patch.object(issueflow, "_issue_info", return_value=info):
             return hook.tasks_issue_flow(event, "sessao")
 
-    def test_the_issue_of_a_helper_goes_to_its_card_and_keeps_the_other_one(self):
+    def test_the_card_with_another_issue_keeps_it_and_no_other_card_is_opened(self):
         self.tasks.edit(self.a, dict(issue=["org/app#5"]))
+        self.run_helper("um", self.a)
+        total = len(self.store.list())
+        for _ in range(2):
+            self.assertIn("já tem a issue org/app#5", self.create_issue(40, "um"))
+        self.assertEqual((self.data(self.a)["issue"], len(self.store.list())), (["org/app#5"], total))
+        self.assertEqual(helper_queue.loose_issues(self.store), {"org/app#40"})
+
+    def test_the_issue_of_a_helper_goes_to_its_card(self):
         self.run_helper("um", self.a)
         total = len(self.store.list())
         for _ in range(2):  # repetido, não duplica
             self.assertIn("vinculada à tarefa @%d" % self.data(self.a)["numero"], self.create_issue(40, "um"))
-            self.assertEqual((self.data(self.a)["issue"], len(self.store.list())), (["org/app#5", "org/app#40"], total))
+            self.assertEqual((self.data(self.a)["issue"], len(self.store.list())), (["org/app#40"], total))
         self.assertEqual(hook.spawn_background.call_args.args[0][-4:], ["--tasks-created", "org/app#40", "--tasks-source", "hook_issue_create"])
 
     def test_with_two_cards_the_issue_waits_for_a_choice(self):
