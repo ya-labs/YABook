@@ -929,7 +929,7 @@
       return total ? h("small", { class: "ap-soma" }, `${total} ${total === 1 ? "tarefa" : "tarefas"}`) : null;
     }
     const tarefa = (card, dono, etapa) => h("button", { type: "button", class: "ap-tarefa", "data-a": "card", "data-k": card.id, "data-foco": "card" + card.id },
-      h("span", { class: "ref" }, [card.numero ? "@" + card.numero : "", etapa].filter(Boolean).join(" · ")), h("span", {}, card.titulo), dono ? h("span", { class: "sr-only" }, ", de " + dono) : null);
+      h("span", { class: "ref" }, [card.numero ? "@" + card.numero : "", etapa, card.interrompido ? "interrompido" : ""].filter(Boolean).join(" · ")), h("span", {}, card.titulo), dono ? h("span", { class: "sr-only" }, ", de " + dono) : null);
     const itens = (cards, dono) => cards.map((card) => h("li", { "data-chave": card.id }, tarefa(card, dono)));
     const filaDe = (cards) => h("div", { class: "ap-fila" }, queueGroups(cards).map(([nome, lista]) => h("section", { class: "ap-etapa", "data-chave": "e" + nome, "data-etapa": situacao(nome) },
       h("h4", {}, ponto(situacao(nome)), nome, h("small", {}, lista.length)), h("ol", {}, itens(lista)))));
@@ -997,14 +997,19 @@
         aberto ? filaDe(gente.cards) : null);
     }
 
+    // O ajudante do coordenador: com card, é uma coluna como as outras.
+    const ajudante = (ajuda, i) => ({ chave: "aj" + i, nome: helperRole(ajuda.tipo || ""), desenho: ajuda.tipo || "", turno: true, sub: helperNote(ajuda), quem: ajuda.descricao || "ajudante",
+      area: ajuda.cards?.length ? ajuda.descricao || "" : "", cards: ajuda.cards || [], dica: ajuda.descricao || "Sem descrição do trabalho" });
+
     // A equipe de quem está aberto. No alto, quem não tem fila e o que ninguém pegou.
     function equipeAberta(entrada) {
       const { item, face } = entrada, gente = equipeDe(entrada).map((pessoa) => alguem(entrada, pessoa));
-      const planos = looseQueues(item), soltos = planos.filter((plano) => !plano.dono), quantos = new Set(soltos.flatMap((plano) => plano.fila.map((card) => card.id))).size;
+      const ajudantes = (item.agente?.ajudantes || []).map(ajudante), feitos = new Set(ajudantes.flatMap((ajuda) => ajuda.cards.map((card) => card.id)));
+      // O card que está com um ajudante sai da fila do coordenador e das sem dono.
+      const planos = looseQueues(item).map((plano) => ({ ...plano, fila: plano.fila.filter((card) => !feitos.has(card.id)) })).filter((plano) => plano.fila.length), soltos = planos.filter((plano) => !plano.dono), quantos = new Set(soltos.flatMap((plano) => plano.fila.map((card) => card.id))).size;
       const proprias = planos.filter((plano) => plano.dono).map((plano, i) => ({ chave: "dono" + i, nome: plano.titulo, desenho: "coordenador", sub: "Do próprio coordenador", quem: plano.titulo, cards: plano.fila }));
-      const colunas = [...gente.filter((alguem) => alguem.cards.length), ...proprias];
-      const semFila = [...gente.filter((alguem) => !alguem.cards.length),
-        ...(item.agente?.ajudantes || []).map((ajuda, i) => ({ chave: "aj" + i, nome: helperRole(ajuda.tipo || ""), desenho: ajuda.tipo || "", turno: true, sub: "", quem: "", dica: ajuda.descricao || "Sem descrição do trabalho" }))];
+      const colunas = [...gente.filter((alguem) => alguem.cards.length), ...ajudantes.filter((ajuda) => ajuda.cards.length), ...proprias];
+      const semFila = [...gente, ...ajudantes].filter((alguem) => !alguem.cards.length);
       const abertos = ui.soltos.has(entrada.key);
       const decidir = item.decidir || [], kd = entrada.key + ":decidir", decidindo = ui.soltos.has(kd);
       const alto = semFila.length || soltos.length || decidir.length ? h("div", { class: "ap-topo", "data-chave": "topo" },

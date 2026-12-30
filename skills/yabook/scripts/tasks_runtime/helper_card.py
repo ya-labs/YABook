@@ -1,7 +1,7 @@
 """Card em que o ajudante trabalhou em cada turno, decidido no fim dele (#1273). O card ativo do chat não conta como prova.
 
 Turno: do pedido recebido até a parada. Recado que chega no meio e aviso de tarefa em segundo plano não abrem outro.
-Ordem: PR que ele criou no turno; no primeiro, issue, PR ou card no título; os mesmos no começo do pedido do turno. Dois cards
+Ordem: PR que ele criou no turno; a linha `Card: @123` do pedido (`declared`), que cala o título; no primeiro, issue, PR ou card no título; os mesmos no começo do pedido do turno. Dois cards
 no mesmo passo dão `ambiguo`, sem descer. O sinal que não chega a card conhecido não vale nada e o passo seguinte é olhado:
 o número pode ser de outro repositório ou de PR sem card, e o título ainda pode dizer o card com todas as letras. Turno
 retomado sem sinal nenhum herda o card do anterior, com a origem `turno_anterior`, que erra mais e fica fora do gasto do card.
@@ -208,6 +208,16 @@ def _whole(text, limit):
     return re.sub(r"\w+$", "", text[:limit]) if re.match(r"\w", text[limit:]) else text[:limit]
 
 
+_DECLARED = re.compile(r"^[ \t]*Cards?:[ \t]*(@[1-9]\d*(?:[ \t]*,[ \t]*@[1-9]\d*)*)[ \t]*\r?$", re.M | re.I)
+_ALMOST = re.compile(r"^[ \t]*Cards?:", re.M | re.I)
+
+
+def declared(text):
+    """(números da linha `Card: @123` ou `Cards: @123, @124`, se há uma linha dessas fora do formato). Vale a primeira certa."""
+    found = _DECLARED.search(text or "")
+    return (list(dict.fromkeys(map(int, re.findall(r"\d+", found[1])))) if found else []), not found and bool(_ALMOST.search(text or ""))
+
+
 def _place(host, repo):
     return identity(repo) if host.lower() in ("github.com", "www.github.com") else (host + "/" + repo).lower()
 
@@ -302,12 +312,14 @@ def decide(store, signals, known=None):
     """{tarefa, origem_card, size} do turno. `signals`: prs, titulo (só no primeiro turno), pedido, pasta e anterior, o card do
     turno anterior; `known` devolve `links(store)`, para ler os cards uma vez só."""
     title, request, before = signals.get("titulo") or "", signals.get("pedido") or "", signals.get("anterior")
+    field = set(declared(request)[0])
+    title = "" if field else title
     bare = any(_NUMBER.search(_URL.sub(" ", text)) for text in (title, request))
     place = place_of(signals.get("pasta")) if bare or before else None
     made = {key for url in signals.get("prs") or () for key in _keys(url)}
     whole = cited(request, place) if before else (set(), set())  # o pedido inteiro só pesa na herança
     numbered = {int(number) for number in _LOOSE.findall(request)} if before else ()
-    steps = [(made, set()), cited(title, place), cited(_whole(request, REQUEST), place)]
+    steps = [(made, set()), cited(title, place), (set(), field) if field else cited(_whole(request, REQUEST), place)]
     by_ref, by_number = (known or functools.partial(links, store))() if numbered or any(whole) or any(map(any, steps)) else ({}, {})
     for origin, (refs, numbers) in zip(STEPS, steps):
         found = set().union(*(by_ref.get(key, ()) for key in refs), *(by_number.get(number, ()) for number in numbers))

@@ -1050,6 +1050,31 @@ class PaineisTest(unittest.TestCase):
             self.web._mouse("mouseWheel", x, y, deltaX=0, deltaY=400)
         self.web.esperar("document.querySelector('.ap-rola').scrollTop > %d" % antes, "o painel rolar")
 
+    AJUDANTES = """(() => { const obra = app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra');
+      const card = (n, titulo, etapa, mais) => ({ id: 'j' + n, numero: n, titulo, etapa, fazendo: etapa === 'Em andamento', ...mais });
+      const um = card(71, 'Pintar o corredor', 'Em andamento'), dois = card(72, 'Trocar a fechadura', 'Em andamento'), tres = card(73, 'Conferir a pintura da sala', 'Testes');
+      obra.desenvolvedores = []; obra.filas_livres = [];
+      obra.fila = [um, card(74, 'Encerar o piso', 'Em andamento', { interrompido: true }), card(75, 'Comprar tinta', 'Backlog')];
+      obra.agente.ajudantes = [{ tipo: '', descricao: 'Pintura do corredor e fechadura', cards: [um, dois], sem_card: false, falha: false },
+        { tipo: 'yabook:revisor-as-cegas', descricao: 'Revisar a sala', cards: [tres], sem_card: false, falha: false },
+        { tipo: '', descricao: 'Montar a estante', cards: [], sem_card: true, falha: false }, { tipo: 'Explore', descricao: 'Achar o manual', cards: [], sem_card: false, falha: false }];
+      document.dispatchEvent(new Event('visibilitychange')); })()"""
+
+    def test_o_ajudante_aparece_com_o_card_e_so_quem_nao_tem_fica_sem_fila(self):
+        for largura in (480, 1100):
+            with self.subTest(largura=largura):
+                self.largura(largura, (1920, 1080))
+                self.web.js(self.AJUDANTES)
+                self.web.ver("Pintar o corredor", ".ap-equipe") if largura > 480 else self.web.esperar("document.querySelectorAll('.ap-membro').length === 3", "uma linha por pessoa com card")
+                alto = self.web.js("document.querySelector('.ap-aberto .ap-topo').innerText")
+                self.assertEqual((alto.count("Sem fila"), alto.count("Sem card"), alto.count("Ajudante"), "revisor" in alto), (1, 1, 2, False))
+                self.assertIn("5 tarefas", self.web.js("document.querySelector('.ap-aberto .ap-soma').textContent"))  # o card do ajudante conta uma vez
+                self.assertLessEqual(self.web.js("(() => { const no = document.querySelector('.ap-rola'); return no.scrollWidth - no.clientWidth; })()"), 0)
+        cards = self.web.js("[...document.querySelectorAll('.ap-quadro .ap-tarefa')].map((no) => no.dataset.k)")
+        self.assertEqual(sorted(cards), ["j71", "j72", "j73", "j74", "j75"])  # o que está com o ajudante sai da fila do coordenador
+        self.assertIn("interrompido", self.web.js("document.querySelector('.ap-tarefa[data-k=j74] .ref').textContent"))
+        self.assertEqual(self.web.erros, [])
+
     def test_detalhes_da_pessoa_com_o_teclado(self):
         self.largura(1100, (1920, 1080))
         self.equipe((1, 1), (1, 1))

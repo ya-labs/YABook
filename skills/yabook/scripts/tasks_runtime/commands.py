@@ -211,7 +211,7 @@ class Tasks:
     def brief(self, task, index=None):
         data = task["data"]
         keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "projeto", "demanda", "issue", "prioridade", "size", "rodada", "prazo", "proximo_passo", "ficha",
-                "aguardando", "aguardando_desde", "aguardando_em", "dependencias", "motivo_conclusao", "repassada_para")
+                "aguardando", "aguardando_desde", "aguardando_em", "interrompido", "dependencias", "motivo_conclusao", "repassada_para")
         result = {k: data[k] for k in keys if k in data}
         result["maquina"] = data.get("maquina", "trabalho")
         if data.get("tipo") == "pergunta":
@@ -791,6 +791,8 @@ class Tasks:
             raise ValueError("Registre os fatores antes de iniciar a tarefa")
         elif role in CLOSED:
             raise ValueError("Tarefa fechada não pode ser ativa; reabra movendo de coluna")
+        elif task["data"].get("interrompido"):
+            self.edit(task["data"]["id"], unset=("interrompido",), expected_revision=task["revision"])
         atomic_write(state_path, json.dumps(dict(id=identifier, desde=now(), **self._session()), ensure_ascii=False) + "\n")
         self._event("iniciar", tarefa=identifier)
         result = dict(id=identifier, movida_para=moved)
