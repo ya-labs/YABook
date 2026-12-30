@@ -27,6 +27,7 @@
 .mp-palco:focus-visible { outline: none; } .mp-palco:focus-visible::after { content: ""; position: absolute; inset: 4px; border: 2px solid var(--tema-acento); border-radius: 7px; pointer-events: none; }
 .mp-obra { position: absolute; top: 0; left: 0; overflow: hidden; } .mp-obra > * { display: block; border: 0; pointer-events: none; } .mp-obra > img { width: 100%; height: 100%; }
 .mp-obra > iframe { background: Canvas; color-scheme: light; transform-origin: 0 0; }
+.mp-viva { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: Canvas; color-scheme: light; }
 .mp-espera { position: absolute; z-index: 1; display: grid; inset: 0; place-content: center; justify-items: center; gap: 14px; background: var(--tema-nav); color: var(--t2); font-size: 13px; }
 .mp-osso { display: block; border-radius: 6px; background: color-mix(in oklab, var(--tema-texto) 15%, transparent); animation: dc-respira 1.3s ease-in-out infinite alternate; } .mp-espera .mp-osso { width: 180px; aspect-ratio: 1.3; }
 .mp-linha b > .mp-osso { margin-bottom: 5px; } .mp-linha small > .mp-osso { margin-top: 5px; }

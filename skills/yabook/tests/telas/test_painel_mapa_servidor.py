@@ -19,6 +19,7 @@ from exemplo import Exemplo
 from mostras import TELA, esquema
 from navegador import Navegador
 from tasks_runtime import shown, shown_screen
+from test_mostras import ATTACK
 from test_painel_mapa import Pagina
 
 
@@ -63,6 +64,9 @@ class PainelMapaServidorTest(unittest.TestCase):
 
     def carregada(self):
         self.web.esperar("document.querySelector('.mp-foco .mp-espera')?.hidden", "a obra carregar")
+
+    def abas(self):
+        return [alvo["type"] for alvo in self.web.chamar("Target.getTargets")["targetInfos"]].count("page")
 
     def escolher(self, n):
         self.web.clicar(".mp-linha[data-k='%032x']" % n)
@@ -125,6 +129,43 @@ class PainelMapaServidorTest(unittest.TestCase):
                 self.assertEqual(self.web.js("[document.querySelector('.mp-pagina h3').textContent, document.querySelectorAll('.mp-pagina img').length, Boolean(window.invadiu)]"), ["Plano", 0, False])
                 self.assertIn("Ação de amanhã.", self.web.texto(".mp-pagina"))
         self.assertEqual(self.web.erros, [])
+
+    def test_pagina_ampliada_continua_isolada_com_o_servidor_de_verdade(self):
+        pedidos = []
+
+        class Vizinho(Pagina):
+            def do_GET(rota):
+                pedidos.append(rota.path)
+                super().do_GET()
+        vizinho = ThreadingHTTPServer(("127.0.0.1", 0), Vizinho)
+        threading.Thread(target=vizinho.serve_forever, daemon=True).start()
+        self.addCleanup(vizinho.server_close)
+        self.addCleanup(vizinho.shutdown)
+        # Tudo é tentado depois de um clique da pessoa, que libera mais coisas no navegador.
+        ataque = ATTACK.replace("(async () => {", "onclick = async () => {", 1).replace("})();</script>", "};</script>")
+        for tentativa in ("attempt(\"formulario\", () => { const f = document.createElement('form'); f.action = other + '/form'; f.target = '_blank'; document.body.append(f); f.submit(); throw 0; })",
+                          "attempt(\"baixar\", () => { const a = document.createElement('a'); a.href = 'data:text/plain,oi'; a.download = 'baixado.txt'; document.body.append(a); a.click(); throw 0; })",
+                          "attempt(\"token\", async () => { const r = await fetch(board + '/api/mostras'); return r.status; })", "attempt(\"aviso\", () => navigator.sendBeacon(other + '/aviso', 'x') || (() => { throw 0; })())"):
+            ataque = ataque.replace("  parent.postMessage", "  await " + tentativa + ";\n  parent.postMessage", 1)
+        self.gravar(1, "tela", self.arquivo("ataque.html", ataque % dict(other="http://127.0.0.1:%d" % vizinho.server_address[1], board=self.base.url.rstrip("/"))), "Ataque", 1)
+        self.abrir()
+        self.carregada()
+        self.web.chamar("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(self.pasta / "baixados"))
+        self.web.js("window.contou = []; window.addEventListener('message', (e) => contou.push([e.origin, e.data]))")
+        self.web.clicar(".mp-acoes button", "Ampliar")
+        self.web.esperar("document.querySelector('dialog iframe') && document.querySelector('dialog .mp-espera').hidden && !document.querySelector('dialog').getAnimations().length", "ampliar")
+        abas = self.abas()
+        self.web.clicar_em(900, 600)
+        self.web.esperar("contou.length", "a página responder")
+        origem, resposta = self.web.js("contou[0]")
+        self.assertEqual(origem, "null")
+        passou = {nome: valor for nome, valor in resposta["found"].items() if valor != "barrado"}
+        passou.pop("aviso", None)  # o `sendBeacon` diz que sim antes de a política barrar: quem prova é o vizinho, sem pedido
+        self.assertEqual((passou, len(resposta["found"])), ({}, 13))
+        self.web.js("new Promise((fim) => setTimeout(fim, 500))")
+        self.assertEqual((pedidos, self.web.js("location.href"), self.abas()), ([], self.base.url, abas))
+        self.assertFalse((self.pasta / "baixados").exists() and list((self.pasta / "baixados").iterdir()))
+        self.assertTrue(self.web.js("Boolean(document.querySelector('dialog[open] iframe'))"))
 
     def test_endereco_vencido_se_renova(self):
         for n, (tipo, nome, texto) in enumerate((("desenho", "a.svg", esquema(840, 680, 18)), ("tela", "a.html", TELA)), 1):
