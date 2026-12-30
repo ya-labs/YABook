@@ -733,7 +733,9 @@ class PaineisTest(unittest.TestCase):
     def test_coordenador_interrompido_fica_trabalhando_so_com_a_equipe(self):
         self.largura(700)
         self.interromper("+Obra", "limite", 18)
-        self.assertIn("Estava em", self.web.texto(".ap-aberto .ap-faz"))
+        self.assertIsNone(self.web.js("document.querySelector('.ap-aberto .ap-faz')"))  # sem card dele, não vale o da equipe
+        self.web.js("app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').agente.card = { id: 'k9', numero: 9, titulo: 'Pintar o muro' }; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.esperar("document.querySelector('.ap-aberto .ap-faz')?.textContent === 'Estava em: Pintar o muro'", "o que ele fazia")
         self.assertEqual(self.web.js("[!!document.querySelector('.ap-aberto header .ap-selo'), !!document.querySelector('.ap-aberto header .botao.primario'), !!document.querySelector('.ap-parado[aria-label^=Obra]')]"), [True, True, False])
         self.web.clicar(".ap-aberto .ap-recolher")
         self.assertEqual(self.web.js("(() => { const no = [...document.querySelectorAll('.ap-co')].find((i) => i.textContent.includes('Obra')); return [no.querySelector('.ap-parada').textContent.includes('limite de uso'), !!no.querySelector('.ap-chat.forte')]; })()"), [True, True])
