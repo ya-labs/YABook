@@ -1,0 +1,74 @@
+name: Suíte dividida
+
+# Medição de #1268: a suíte de `suite.yml` em partes que rodam ao mesmo tempo, ao lado da atual.
+on:
+  pull_request:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: suite-dividida-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  partes:
+    name: Parte ${{ matrix.parte }} · Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.x"]
+        parte: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+
+      - name: Identidade Git para os repositórios temporários dos testes
+        run: |
+          git config --global user.name "YABook CI"
+          git config --global user.email "ci@yabook.invalid"
+
+      - name: Suíte da skill
+        run: python .github/scripts/parte_da_suite.py ${{ matrix.parte }} 6
+
+      # O resto de `suite.yml`, uma vez por versão do Python.
+      - name: Orçamento de contexto
+        if: ${{ !cancelled() && matrix.parte == 1 }}
+        working-directory: skills/yabook
+        run: python tests/check_context_budget.py --verbose
+
+      - name: Janela do YABook
+        if: ${{ !cancelled() && matrix.parte == 1 }}
+        working-directory: skills/yabook/tests
+        env:
+          YABOOK_TESTE_JANELA: "1"
+        run: xvfb-run -a python -m unittest test_launcher
+
+      - name: Testes da extensão do VS Code
+        if: ${{ !cancelled() && matrix.parte == 1 }}
+        run: npm run vscode:test
+
+  # Um nome fixo para todas as partes. Sem `always()`, uma parte vermelha pularia este job, e pulado conta como aprovado.
+  final:
+    name: Suíte dividida
+    needs: partes
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Todas as partes passaram
+        env:
+          RESULTADO: ${{ needs.partes.result }}
+        run: |
+          echo "Partes: $RESULTADO" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$RESULTADO" = success ]
