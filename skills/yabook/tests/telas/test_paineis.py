@@ -37,7 +37,7 @@ AGENTES = """(() => {
         frente(58, "+Obra", "azul", pessoa(58, true, 4), [pessoa(8, true, 3, { area: "telas", fila: [dividido, card(13, "Lixar a porta", "Pronto para dev")] }), pessoa(9, false, 4320, { fila: [card(14, "Medir a sala", "Backlog")] })],
           [], [{ titulo: "Depois", fila: [card(15, "Comprar tinta", "Backlog")] }, { titulo: "Ideias", fila: [dividido, ...Array.from({ length: 12 }, (_, n) => card(20 + n, "Ideia " + n, "Backlog"))] }]),
         frente(98, "+Pintura", "laranja", pessoa(98, true, 1), [pessoa(11, true, 7, { area: "desenhista" })]),
-        frente(56, "+Jardim", "verde", pessoa(56, false, 25)), frente(59, "+Telhado", "roxo", pessoa(59, false, 12)), frente(60, "+Garagem", "cinza", pessoa(60, false, 4320))] } };
+        frente(56, "+Jardim", "verde", pessoa(56, false, 25)), frente(59, "+Telhado", "roxo", pessoa(59, false, 12, { interrompido: { em: atras(12), motivo: "pessoa" } })), frente(60, "+Garagem", "cinza", pessoa(60, false, 4320))] } };
 })()"""
 ABRIR_OBRA = "[...document.querySelectorAll('.ap-co')].find((no) => no.textContent.includes('Obra'))?.querySelector('[data-a=abrir]').click()"
 # O trilho de colunas do Quadro, embaixo, com 34 px de altura. Como o de verdade, volta a cada desenho do Quadro.
@@ -114,7 +114,7 @@ class PaineisTest(unittest.TestCase):
 
     # Moldura
     def test_aparece_por_padrao_com_o_painel_fechado(self):
-        self.assertEqual(self.web.js("[localStorage['yabook.paineis'] ?? null, document.querySelectorAll('.pn-atalho').length, Paineis.mesa.lista().filter((item) => item.visivel).length]"), [None, 2, 0])
+        self.assertEqual(self.web.js("[localStorage['yabook.paineis'] ?? null, document.querySelectorAll('.pn-atalho').length, Paineis.mesa.lista().filter((item) => item.visivel).length]"), [None, 3, 0])
         self.assertEqual(self.web.js("performance.getEntriesByType('resource').filter((item) => item.name.includes('tela-agentes')).length"), 0)
         self.web.clicar(".pn-atalho")
         self.assertEqual(self.web.js("document.getElementById('pn-agentes').dataset.onde"), "livre")
@@ -127,7 +127,7 @@ class PaineisTest(unittest.TestCase):
         self.assertEqual(self.web.js("performance.getEntriesByType('resource').filter((item) => item.name.includes('tela-agentes')).length"), 0)
 
     def test_o_endereco_liga_e_desliga_neste_navegador(self):
-        for escolha, botoes in (("nao", 0), ("sim", 2)):
+        for escolha, botoes in (("nao", 0), ("sim", 3)):
             self.web.chamar("Page.navigate", url=self.base.url + "?paineis=" + escolha + "#quadro")
             self.web.esperar("document.readyState === 'complete' && !location.search && window.Paineis && document.querySelector('.card') && document.querySelectorAll('.pn-atalho').length === %d" % botoes, "os painéis em " + escolha)
 
@@ -465,7 +465,7 @@ class PaineisTest(unittest.TestCase):
         self.assertIn("Jardim 25 min Posso plantar a rosa?", self.web.js("document.querySelector('.ap-pre-corpo').innerText.replace(/\\s+/g, ' ')"))
         self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-rola [data-sec]')].map((item) => item.dataset.sec)"), ["pre", "trab", "outros", "con", "orq"])
         self.assertRegex(self.web.texto(".ap-linha-parados h3"), r"Parados\s*2")
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-parado')].map((item) => item.getAttribute('aria-label'))"), ["Telhado, chat interrompido", "Garagem, parado"])
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-parado')].map((item) => item.getAttribute('aria-label'))"), ["Telhado, interrompido há 12 min · você parou", "Garagem, parado"])
         self.assertEqual(self.web.js("document.querySelectorAll('.ap-orq, .ap-outro').length"), 0)  # recolhidos
         self.web.clicar("[data-a=orqs]")
         self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-orq')].map((item) => item.innerText.trim())"), ["Trabalho"])
@@ -596,7 +596,7 @@ class PaineisTest(unittest.TestCase):
         self.largura(700)
         self.web.js("window.dispatchEvent(new CustomEvent('mesa:abrir', { detail: { id: 'agentes', foco: [...document.querySelectorAll('.ap-parado')].find((no) => no.getAttribute('aria-label').startsWith('Telhado')).dataset.k } }))")
         telhado = ".ap-aberto[data-frente='%s']" % self.web.js("[...document.querySelectorAll('.ap-aberto')].find((no) => no.querySelector('.ap-nome').textContent === 'Telhado').dataset.frente")
-        self.assertIn("interrompido", self.web.texto(telhado + " .ap-parou"))
+        self.assertIn("interrompido", self.web.texto(telhado + " header"))
         self.web.clicar(telhado + " .ap-recolher")
         self.assertEqual(self.web.js("[[...document.querySelectorAll('.ap-co')].filter((no) => no.textContent.includes('Telhado')).length, !!document.querySelector('.ap-parado[aria-label^=Telhado]')]"), [0, True])
 
@@ -683,21 +683,21 @@ class PaineisTest(unittest.TestCase):
         self.web.js("""(() => { const c = app.equipe.dados.coordenadores, um = c.at(-1);
           for (let n = 0; n < 30; n++) c.push({ ...um, numero: 200 + n, frente: '+Parada' + n, agente: { ...um.agente, numero: 200 + n, referencia: '$' + (200 + n) + '@casa' } });
           document.dispatchEvent(new Event('visibilitychange')); })()""")
-        linha = "(() => { const no = document.querySelector('.ap-linha-parados'), r = no.getBoundingClientRect(), p = document.querySelector('.ap').getBoundingClientRect(); return [no.querySelectorAll('.ap-parado:not([hidden])').length, no.querySelector('.ap-mais').textContent, Math.round(r.height), r.right <= p.right && no.scrollWidth <= no.clientWidth]; })()"
+        linha = "(() => { const no = document.querySelector('.ap-linha-parados'), r = no.getBoundingClientRect(), p = document.querySelector('.ap').getBoundingClientRect(); return [no.querySelectorAll('.ap-um:not([hidden]) .ap-parado').length, no.querySelector('.ap-mais').textContent, Math.round(r.height), r.right <= p.right && no.scrollWidth <= no.clientWidth]; })()"
         vistos, mais, altura, cabe = self.web.js(linha)
         self.assertEqual((vistos + int(mais[1:]), altura < 90, cabe), (32, True, True))  # o título em faixa e uma linha de ícones
         self.web.js("document.querySelector('.ap-parado').focus()")
         self.web.tecla("Tab")
         self.assertTrue(self.web.js("!document.querySelector('.ap-dica').hidden"))
         self.web.clicar(".ap-mais")
-        self.assertEqual(self.web.js(linha)[:2], [32, "menos"])
+        self.assertEqual(self.web.js("[document.querySelectorAll('.ap-um:not([hidden]) .ap-nome').length, document.querySelector('.ap-linha-parados h3 button').getAttribute('aria-expanded')]"), [32, "true"])
 
     def test_preferencia_do_arranjo_antigo_nao_esconde_ninguem(self):
         for guardada, esperada in (("trab,pre,par,con,orq", ["pre", "trab", "outros", "con", "orq"]), ("orq,con,par,pre,trab", ["orq", "con", "pre", "trab", "outros"])):
             self.web.js("localStorage['yabook.agentes.ordem'] = '%s'" % guardada)
             self.recarregar()
             self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-rola [data-sec]')].map((item) => item.dataset.sec)"), esperada)
-            self.assertEqual(self.web.js("document.querySelectorAll('.ap-parado:not([hidden])').length"), 2)
+            self.assertEqual(self.web.js("document.querySelectorAll('.ap-um:not([hidden]) .ap-parado').length"), 2)
 
     FAIXAS = """(() => { const q = document.querySelector('.ap-quadro'), r = (no) => no.getBoundingClientRect(), dif = (lista) => (lista.length ? Math.max(...lista) - Math.min(...lista) : 0);
       return { colunas: q.querySelectorAll('.ap-pessoa').length, cabecalhos: Math.round(dif([...q.querySelectorAll('.ap-pessoa')].map((no) => r(no).height))),
@@ -705,6 +705,81 @@ class PaineisTest(unittest.TestCase):
           return { nome: titulo.childNodes[1].textContent, altura: Math.round(dif(celulas.map((no) => r(no).top))), abaixo: celulas.every((no) => r(no).top >= r(titulo).bottom - 1 || r(titulo).top > r(faixa).top + 1),
             cards: celulas.map((no) => no.querySelectorAll('.ap-tarefa').length), mais: celulas.map((no) => no.querySelector('.ap-alem')?.textContent || '') }; }),
         lado: q.scrollWidth - q.clientWidth + document.querySelector('.ap-rola').scrollWidth - document.querySelector('.ap-rola').clientWidth }; })()"""
+
+    def interromper(self, quem, motivo="erro", minutos=8, mais=""):
+        """`quem` é a frente (o coordenador) ou "frente/n" (a pessoa n da equipe)."""
+        self.web.js("""((quem, motivo, minutos, volta) => { const [frente, n] = quem.split('/'), item = app.equipe.dados.coordenadores.find((i) => i.frente === frente);
+          const p = n === undefined ? item.agente : item.desenvolvedores[+n]; p.turno = false;
+          p.interrompido = { em: new Date(Date.now() - minutos * 60000).toISOString(), motivo, volta: volta === null ? undefined : new Date(Date.now() + volta * 60000).toISOString() };
+          document.dispatchEvent(new Event('visibilitychange')); })(%s, %s, %d, %s)""" % (json.dumps(quem), json.dumps(motivo), minutos, mais or "null"))
+
+    def test_interrompido_na_equipe_leva_selo_motivo_e_chat(self):
+        self.largura(1100, (1366, 768))
+        for motivo, volta, texto in (("pessoa", "", "você parou"), ("erro", "", "deu erro"), ("fechou", "", "o programa fechou"), ("limite", "90", "limite de uso, volta "), ("limite", "-5", "limite de uso")):
+            with self.subTest(motivo=motivo, volta=volta):
+                self.interromper("+Obra/0", motivo, 8, volta)
+                lido = self.web.js("(() => { const p = document.querySelector('.ap-pessoa'); return [p.querySelector('.ap-parada').textContent, !!p.querySelector('.ap-selo'), !!p.querySelector('.ap-chat.forte')]; })()")
+                self.assertTrue(lido[0].startswith("interrompido há 8 min · " + texto), lido)
+                self.assertEqual((", volta " in lido[0], lido[1:]), (volta == "90", [True, True]))
+
+    def test_interrompido_ha_mais_de_um_dia_fica_so_o_texto_e_fora_da_conta(self):
+        self.interromper("+Telhado", "erro", 3000)
+        self.assertEqual(self.web.js("[!!document.querySelector('.ap-parado[aria-label^=Telhado] .ap-selo'), !!document.querySelector('.ap-quantos'), document.querySelector('.ap-parado[aria-label^=Telhado]').getAttribute('aria-label').includes('interrompido')]"), [False, False, True])
+
+    def test_parados_contam_os_interrompidos_primeiro_e_abrem_em_lista(self):
+        self.interromper("+Garagem", "fechou", 40)
+        self.interromper("+Telhado", "erro", 3000)
+        self.assertEqual(self.web.js("[document.querySelector('.ap-quantos').textContent, document.querySelector('.ap-parado').getAttribute('aria-label').split(',')[0]]"), ["· 1 interrompido", "Garagem"])
+        self.web.clicar(".ap-linha-parados h3 button")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-linha-parados .ap-um')].map((no) => [no.querySelector('.ap-nome').textContent, !!no.querySelector('.ap-chat')])"), [["Garagem", True], ["Telhado", True]])
+
+    def test_coordenador_interrompido_fica_trabalhando_so_com_a_equipe(self):
+        self.largura(700)
+        self.interromper("+Obra", "limite", 18)
+        self.assertIsNone(self.web.js("document.querySelector('.ap-aberto .ap-faz')"))  # sem card dele, não vale o da equipe
+        self.web.js("app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').agente.card = { id: 'k9', numero: 9, titulo: 'Pintar o muro' }; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.esperar("document.querySelector('.ap-aberto .ap-faz')?.textContent === 'Estava em: Pintar o muro'", "o que ele fazia")
+        self.assertEqual(self.web.js("[!!document.querySelector('.ap-aberto header .ap-selo'), !!document.querySelector('.ap-aberto header .botao.primario'), !!document.querySelector('.ap-parado[aria-label^=Obra]')]"), [True, True, False])
+        self.web.clicar(".ap-aberto .ap-recolher")
+        self.assertEqual(self.web.js("(() => { const no = [...document.querySelectorAll('.ap-co')].find((i) => i.textContent.includes('Obra')); return [no.querySelector('.ap-parada').textContent.includes('limite de uso'), !!no.querySelector('.ap-chat.forte')]; })()"), [True, True])
+
+    def test_volta_em_outro_dia_leva_a_data(self):
+        self.interromper("+Obra/0", "limite", 8, "4320")
+        self.assertRegex(self.web.js("document.querySelector('.ap-aberto .ap-parada').textContent"), r"volta \d\d/\d\d às \d\d:\d\d$")
+
+    def test_o_botao_do_chat_cabe_na_linha_sem_cobrir_o_nome(self):
+        medir = """(() => { const rola = document.querySelector('.ap-rola'), no = [...document.querySelectorAll('.ap-co, .ap-espera')].find((item) => item.textContent.includes('Obra') && item.querySelector('.ap-chat')), r = (item) => item.getBoundingClientRect();
+          const filhos = [...no.children].map(r).filter((caixa) => caixa.width);
+          return [rola.scrollWidth <= rola.clientWidth, filhos.every((caixa, i) => !i || caixa.left >= filhos[i - 1].right - 1), filhos.at(-1).right <= r(no).right + 1, r(no.querySelector('button')).width > r(no.querySelector('.ap-chat')).width]; })()"""
+        self.web.clicar(".ap-aberto .ap-recolher")
+        for largura in (400, 700, 1100):
+            self.largura(largura, (1366, 768))
+            self.interromper("+Obra", "limite", 18)
+            with self.subTest(caso="trabalhando", largura=largura):
+                self.assertEqual(self.web.js(medir), [True] * 4)
+            self.web.js("""(() => { app.equipe.esperas = [{ chave: 'xo', frente: '+Obra', texto: 'Posso pintar?', em: new Date().toISOString(), mais: 0 }]; document.dispatchEvent(new Event('visibilitychange')); })()""")
+            self.web.esperar("[...document.querySelectorAll('.ap-espera')].some((no) => no.textContent.includes('Obra'))", "a Obra pedir")
+            with self.subTest(caso="precisa de você", largura=largura):
+                self.assertEqual(self.web.js(medir), [True] * 4)
+
+    def test_conversas_que_falham_nao_param_a_leitura_dos_agentes(self):
+        self.web.js("""(() => { window.leituras = 0; const antes = window.setTimeout, agora = Date.now.bind(Date), zero = agora();
+          Date.now = () => zero + (agora() - zero) * 60;  // um segundo vale um minuto
+          window.setTimeout = (funcao, ms, ...mais) => antes(funcao, ms / 60, ...mais);
+          window.chatRequest = async (caminho) => { if (caminho.endsWith('/conversas')) throw new Error('fora'); return {}; };
+          const pronto = Promise.resolve();
+          window.loadTeam = () => { window.leituras += 1; return Object.assign(app.equipe, { primeira: screenRead('/api/tela-agentes/conversas', () => {}).catch(() => {}), tudo: pronto }); };
+          document.dispatchEvent(new Event('visibilitychange')); })()""")
+        self.web.esperar("window.leituras >= 4", "os agentes serem relidos", 12)
+
+    def test_conversas_que_falham_sao_relidas_logo(self):
+        self.web.js("""(() => { window.pedidos = [];
+          window.chatRequest = async (caminho) => { if (!caminho.startsWith('/api/tela-agentes')) return {}; window.pedidos.push(caminho); if (window.pedidos.length === 1) throw new Error('fora'); return { conversas: [] }; };
+          const nunca = new Promise(() => {});
+          window.loadTeam = () => Object.assign(app.equipe, { primeira: screenRead('/api/tela-agentes/conversas', () => {}).catch(() => {}), tudo: nunca });
+          document.dispatchEvent(new Event('visibilitychange')); })()""")
+        self.web.esperar("window.pedidos.length > 1", "a releitura das conversas", 6)
+        self.assertEqual(self.web.js("window.pedidos.slice(0, 2)"), ["/api/tela-agentes/conversas"] * 2)
 
     def equipe(self, *filas):
         """A equipe da Obra com uma pessoa por par (fazendo, prontos); a última tem o nome que ocupa duas linhas."""
@@ -752,7 +827,7 @@ class PaineisTest(unittest.TestCase):
         texto: estado === 'pergunta' ? 'Posso pintar?' : '', parou: estado === 'interrompido' })) : [];
       document.dispatchEvent(new Event('visibilitychange')); return ['f' + obra.numero, 'orq' + (chefe.referencia || 0)]; })(%s)"""
     ONDE = """(() => { const todos = [...document.querySelectorAll('.ap-aberto, .ap-co, .ap-espera, .ap-parado, .ap-orq')].filter((no) => !(no.matches('.ap-espera') && no.closest('.ap-aberto')));
-      return { onde: todos.map((no) => [(no.dataset.frente || no.dataset.chave).replace(/^[lw](?=f|orq)/, ''), no.closest('[data-sec]')?.dataset.sec || 'pe', no.matches('.ap-aberto')]),
+      return { onde: todos.map((no) => [(no.dataset.frente || no.dataset.chave || no.parentElement.dataset.chave).replace(/^[lw](?=f|orq)/, ''), no.closest('[data-sec]')?.dataset.sec || 'pe', no.matches('.ap-aberto')]),
         contas: [...document.querySelectorAll('.ap-rola > .ap-bloco')].filter((no) => ['pre', 'trab', 'par', 'orq'].includes(no.dataset.sec))
           .map((no) => [no.dataset.sec, Number(no.querySelector('.ap-sec small')?.textContent || 0), no.querySelectorAll('.ap-aberto, .ap-co, .ap-espera:not(.ap-aberto .ap-espera), .ap-orq').length]),
         pe: [Number(document.querySelector('.ap-linha-parados h3 small')?.textContent || 0), document.querySelectorAll('.ap-parado').length] }; })()"""
@@ -862,6 +937,15 @@ class PaineisTest(unittest.TestCase):
         self.web.js("[...document.querySelectorAll('.ap-co')].find((no) => no.textContent.includes('Pintura')).querySelector('.ap-recolher').focus()")
         self.parar("+Pintura")
         self.web.esperar("document.activeElement.matches('.ap-parado') && document.activeElement.getAttribute('aria-label').startsWith('Pintura')", "o foco ir com a Pintura")
+
+    def test_sem_escolha_o_que_abriu_sozinho_continua_aberto_ao_parar(self):
+        self.web.js("""(() => { const de = (f) => app.equipe.dados.coordenadores.find((item) => item.frente === f);
+          de('+Pintura').agente.turno = false; de('+Pintura').desenvolvedores = []; document.dispatchEvent(new Event('visibilitychange')); })()""")
+        self.web.esperar("document.querySelectorAll('.ap-aberto').length === 1", "o único abrir")
+        self.parar("+Obra")
+        self.web.esperar("document.querySelector('.ap-bloco[data-sec=par] .ap-aberto')", "continuar aberto, em Parados")
+        self.web.js("document.querySelector('.ap-bloco[data-sec=par] .ap-recolher').click()")
+        self.web.esperar("!document.querySelector('.ap-aberto')", "fechar quando a pessoa fecha")
 
     def test_recado_sem_pergunta_nao_marca_a_pessoa(self):
         self.equipe((1, 0), (1, 0))

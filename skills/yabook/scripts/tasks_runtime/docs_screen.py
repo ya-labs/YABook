@@ -284,6 +284,8 @@ class Restricted:
         hidden = cfg.get("documentos_ocultos")  # escrita à mão: o que não for texto numa lista é ignorado
         hidden = [term for term in hidden if isinstance(term, str)] if isinstance(hidden, list) else []
         self.terms = [form for term in hidden for form in self._forms(term)]
+        # Uma busca só, por palavra inteira: com centenas de termos, um texto grande levava segundos.
+        self.pattern = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, self.terms)))
 
     @staticmethod
     def _forms(term):
@@ -291,7 +293,7 @@ class Restricted:
         return {term, term.replace(" ", "")} - {""}
 
     def match(self, *texts):
-        return bool(self.terms) and bool(find_terms(re.sub(r"[-_]+", " ", _simple("\n".join(texts))), self.terms))
+        return bool(self.terms) and bool(self.pattern.search(re.sub(r"[-_]+", " ", _simple("\n".join(texts)))))
 
     def area(self, name):
         return "/" in name and self.match(name.split("/")[0])
