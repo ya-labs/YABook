@@ -105,14 +105,15 @@
 
 /* Na tela Agentes a busca sobe para a linha do título: aqui ela para antes dos botões dos painéis ou, sem largura, fica na linha dela. */
 @media (min-width: 1101px) {
-  :root[data-visao="agentes"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (860px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 860px) * 999, 363px); }
-  :root[data-visao="agentes"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (990px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 990px) * 999, min(640px, 50% - 28px) + 98px); }
+  :root[data-visao="agentes"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (950px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 950px) * 999, 450px); }
+  :root[data-visao="agentes"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (1010px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 1010px) * 999, min(640px, 50% - 28px) + 98px); }
 }
-@media (max-width: 480px) {  /* sem largura para o nome: fica o ícone, e o nome continua para o leitor de tela */
-  .pn-atalho { width: 34px; padding: 0; justify-content: center; }
+/* Sem largura para o nome, como entre dois painéis fixos: fica o ícone, e o nome continua para o leitor de tela. */
+.projeto.apertado .pn-atalho { width: 34px; padding: 0; justify-content: center; }
+.projeto.apertado .pn-atalho > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 480px) {
   .projeto-acoes:has(.pn-atalho) { gap: 4px; }
   .projeto:has(.pn-atalho) > .projeto-titulo { min-width: 0; }  /* senão as ações descem uma linha */
-  .pn-atalho > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 .pn-atalho[aria-pressed="true"] { border-color: var(--tema-linha-forte); background: var(--tema-hover); }
 @container painel (max-width: 370px) { .pn-cab { gap: 1px; padding: 0 4px; } .pn-onde { margin: 0 2px 0 0; } .pn-onde button { width: 23px; } .pn-bt { width: 26px; } .pn-alca { width: 16px; } }
