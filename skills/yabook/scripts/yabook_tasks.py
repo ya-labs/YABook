@@ -1227,7 +1227,7 @@ def run(args):
             origin = agents.caller(store) or {}
             current = agents.find_chat(store, origin.get("provedor"), origin.get("conversa"))
             who = agents.reference(current) if current else origin.get("conversa") or "linha de comando"
-            return decisions.handle(store, dict(chave=args.id, marca=None if args.desfazer else "resolvida"), by=who)
+            return decisions.handle(store, dict(chave=args.id, marca=None if args.desfazer else "resolvida"), by=who, machine=cfg.get("machine"))
         if args.resposta is None:
             raise ValueError("Informe a resposta da pergunta")
         result = tasks.answer(args.id, args.resposta, next_step=args.proximo_passo, expected_revision=args.revision)

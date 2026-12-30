@@ -14,7 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import yabook_hook as hook
-from tasks_runtime import agents, calibration, commands, events, flow, issueflow, reminders, remote, sync_data, sync_worker
+from tasks_runtime import agents, calibration, commands, decisions, events, flow, issueflow, reminders, remote, sync_data, sync_worker
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, atomic_write, scaffold
 from test_tasks_store import GIT_ENV
@@ -124,6 +124,40 @@ class SyncWorkerTest(unittest.TestCase):
         self.assertIn("conflito para revisar em card.md", sync_worker.overdue(TaskStore(work)))
         self.assertEqual((work / "card.md").read_text(encoding="utf-8"), "edição concorrente no trabalho\n")
         self.assertFalse((work / ".git" / "rebase-merge").exists())
+
+    def test_two_clones_discard_decisions_at_the_same_time_without_conflict(self):
+        def git(directory, *args):
+            subprocess.run(["git", "-C", str(directory), *args], check=True, capture_output=True)
+
+        remote, home, work = (self.root / name for name in ("remote", "home", "work"))
+        same, own = "a" * 16, dict(casa="b" * 16, trabalho="c" * 16)
+        git(self.root, "init", "-q", "--bare", "--initial-branch=main", str(remote))
+        git(self.root, "clone", "-q", str(remote), str(home))
+        scaffold(home)
+        for root in (home, work):
+            if root == work:
+                git(self.root, "clone", "-q", str(remote), str(work))
+            git(root, "config", "user.name", "Teste")
+            git(root, "config", "user.email", "teste@example.invalid")
+            if root == home:
+                git(home, "add", ".")
+                git(home, "commit", "-qm", "original")
+                git(home, "push", "-u", "origin", "main")
+
+        def together(mark, **keys):
+            for root, machine in ((home, "casa"), (work, "trabalho")):  # os dois marcam antes de qualquer um sincronizar
+                decisions.handle(TaskStore(root), dict(chaves=keys[machine], marca=mark), machine=machine)
+            for root in (home, work, home):
+                atomic_write(root / "local" / sync_worker.REQUEST, os.urandom(4).hex())
+                with patch("tasks_runtime.remote.url", return_value=str(remote)), patch.object(sync_worker.time, "sleep"):
+                    sync_worker.work(TaskStore(root), "owner/tasks")
+                self.assertEqual(sync_worker.status(TaskStore(root)), "sincronizado")
+            found = [set(decisions.discarded(TaskStore(root))) for root in (home, work)]
+            self.assertEqual(found[0], found[1])
+            return found[0]
+
+        self.assertEqual(together("descartada", casa=[same, own["casa"]], trabalho=[same, own["trabalho"]]), {same, *own.values()})
+        self.assertEqual(together(None, casa=[same], trabalho=[same]), set(own.values()))
 
     def test_session_start_does_not_wait_for_the_check(self):
         order = []
