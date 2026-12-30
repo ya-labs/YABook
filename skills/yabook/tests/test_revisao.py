@@ -145,6 +145,24 @@ class RevisaoTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.anotar(9, 2, "menor", "passou")
 
+    def test_veredito_a_mao_nao_muda_a_nota(self):
+        self.anotar(1, 1, "grave", "confirmado")
+        antes, sha = revisao.nota(self.log, agora=AGORA), "a1" * 20
+        base = ("veredito", "--pr", "1", "--sha", sha.upper(), "--resultado")
+        self.cli(*base, "passou", "--barram", "0")
+        self.cli(*base, "passou", "--barram", "0")  # o mesmo valor pode
+        for errado in (("barrou", "--barram", "2"), ("passou", "--barram", "1", "--substituir"), ("barrou", "--barram", "0", "--substituir")):
+            with self.subTest(errado), self.assertRaises(SystemExit):
+                self.cli(*base, *errado)
+        with self.assertRaises(SystemExit):
+            self.cli("veredito", "--pr", "1", "--sha", "a1b2c3d", "--resultado", "passou", "--barram", "0")
+        self.cli(*base, "barrou", "--barram", "2", "--substituir")
+        linhas = [json.loads(raw) for raw in self.log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual({key: linhas[-1][key] for key in linhas[-1] if key != "data"},
+                         {"pr": 1, "sha": sha, "resultado": "barrou", "barram": 2, "origem": "mao"})
+        self.assertEqual(len(linhas), 4)
+        self.assertEqual(revisao.nota(self.log, agora=AGORA), antes)
+
     def test_linha_cortada_e_linhas_invalidas(self):
         self.log.write_text('{"data": "2026-12-27T10:00:00+00:00", "pr": 1, "item": 1, "gravidade": "gr'
                             .replace("\n", ""), encoding="utf-8")

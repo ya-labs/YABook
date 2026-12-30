@@ -94,10 +94,11 @@ class Turns:
         self.folder, self.all, self._ending = None, [], ending  # `ending`: como o turno terminou, por essa linha, ou None
         self._running, self._ended, self._at = {}, None, None  # `_ended`: (como terminou,) depois da parada, ou None
         self._calling, self._last, self._cut = None, None, None  # respostas: a que chamou ferramenta, a última e a que um pedido cortou
+        self._said = ""  # o texto da última resposta, que chega em partes
         self._open(None)
 
     def _open(self, began):
-        self.all.append(dict(turno=len(self.all) + 1, comeco=began, fim=None, como_terminou=None, pedido=None, prs={}))
+        self.all.append(dict(turno=len(self.all) + 1, comeco=began, fim=None, como_terminou=None, pedido=None, prs={}, entregas={}))
 
     def wants(self, line):
         """A linha da pessoa ou da ferramenta precisa ser aberta? O resultado comum de ferramenta, a maioria, não."""
@@ -137,11 +138,14 @@ class Turns:
         """Resposta do ajudante. A que não chamou ferramenta encerra o turno mesmo sem `end_turn` (cortada, recusada ou sem o
         motivo gravado). Se ela continua depois do pedido, ele era um recado no meio, e o turno aberto é desfeito."""
         self._called(parts)
+        self._said = "\n".join([self._said, _text(parts)] if self._last and self._last == message.get("id") else [_text(parts)])
         self._last = message.get("id")
         if self._cut and self._cut == self._last:
             self.all.pop()
             self.all[-1].update(fim=None, como_terminou=None)
         self._cut = None
+        if message.get("stop_reason") == "end_turn" and self._said.strip():
+            self.all[-1]["entregas"][self._last] = self._said  # do veredito (`verdict.py`); só na memória, como o pedido
         if any(part.get("type") == "tool_use" for part in parts):
             self._calling = self._last
         self._stop(self._ending(item, True))
@@ -155,8 +159,10 @@ class Turns:
         for part in parts:
             if part.get("type") != "tool_use" or not part.get("id"):
                 continue
-            if part.get("name") == "SubagentHandback":  # a resposta dela diz se o turno acabou mesmo
+            if "handback" in str(part.get("name")).lower():  # a resposta dela diz se o turno acabou mesmo
                 self._running[part["id"]] = None
+                if isinstance(part.get("input"), dict):
+                    self.all[-1]["entregas"][part["id"]] = str(part["input"].get("message") or "")
             elif part.get("name") in SHELLS:
                 command = part["input"].get("command") if isinstance(part.get("input"), dict) else None
                 if isinstance(command, str) and re.search(r"\bpr\s+(?:create|new)\b|yabook_entregar", command):
@@ -164,6 +170,8 @@ class Turns:
 
     def _answered(self, parts, hour):
         for part in parts:
+            if part.get("is_error"):  # entrega recusada não chegou a quem pediu
+                self.all[-1]["entregas"].pop(part.get("tool_use_id"), None)
             command = self._running.pop(part.get("tool_use_id"), None) if part.get("type") == "tool_result" else None
             for url in created(command, _text(part.get("content")), bool(part.get("is_error"))) if command else ():
                 self.all[-1]["prs"].setdefault(url, hour)  # {endereço: quando apareceu}
