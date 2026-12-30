@@ -769,6 +769,18 @@ python -m unittest discover -s skills/yabook/tests/telas
 Se um teste falhar, a saída informa onde ficou a imagem da tela. Sem navegador, os
 testes são pulados.
 
+Se o PR mexe no servidor do Tasks ou no que ele grava, procure também vazamento de dado, com base inventada em pasta
+temporária, sem navegador e sem ler os seus dados:
+
+```bash
+python skills/yabook/tests/conferir_vazamento.py .                      # a pasta da versão a testar
+python skills/yabook/tests/conferir_vazamento.py . --parte respostas    # ou lotes, memória, comandos
+```
+
+São quatro partes, uma por vez, cada uma com até 60 segundos. Termina com 0 sem nada acusado, com 1 se acusou, com o
+campo, o lugar e como repetir, e com 2 se alguma parte ou rota não pôde ser testada, com o nome dela: isso não é
+aprovação. Ele compara a versão com ela mesma, então não acusa a rota ou o comando que não protege campo nenhum.
+
 A suíte cria repositórios Git temporários e precisa de `user.name` e
 `user.email` configurados. Os scripts usam só a biblioteca padrão; no Windows
 sem o pacote `tzdata`, o fuso de São Paulo cai para -03:00 fixo.

@@ -12,7 +12,7 @@ nenhuma rota, campo ou comando é listado aqui, tudo sai do código da versão. 
   recusa     pedido recusado que mesmo assim deixou o texto dele em algum arquivo
   gravação   gravação que recusa o dado num campo e o aceita em outro
 
-Saída: 0 nada acusado, 1 acusou, 2 não consegui testar. Só biblioteca padrão; sem navegador, janela, rede nem modelo.
+Saída: 0 nada acusado, 1 acusou, 2 alguma parte ou rota não pôde ser testada, com o nome dela. Só biblioteca padrão; sem navegador, janela, rede nem modelo.
 """
 import argparse
 import ast
@@ -38,13 +38,12 @@ from urllib.parse import quote, urlencode
 
 CLEAN, FOUND, UNTESTED = 0, 1, 2
 PREFIX, TEMPORARY = "yabook-vazamento-", Path(tempfile.gettempdir()).resolve()
-KEPT = 9  # segundos em que a resposta guardada ainda vale, com folga
+PATIENCE = 20  # segundos para uma tela que está sendo relida ficar em dia
 LIMIT = 60  # segundos de cada parte; uma por vez, para não pesar no computador
 PARTS = ("respostas", "lotes", "memória", "comandos")
 TERM, OTHER_TERM = "zorilho", "quimerazul"  # palavras inventadas: a restrita e uma que ninguém cita
 HERE, WORK = "casa", "trabalho"
 CODE = re.compile(r"\b[nr]q\d{4}z\b")
-PERSONAL = {"e-mail": "pessoa.inventada@lojainventada.com.br", "CPF": "529.982.247-25", "telefone": "(16) 98877-6655"}
 BLOCKED = "acesso barrado pela conferência"
 
 
@@ -192,7 +191,7 @@ class Fixture:
 
     def __init__(self, base, home):
         self.base, self.home, self.root, self.secrets = base, home, base / "dados", Secrets()
-        self.missing, self.hidden, self.now = [], {}, datetime.datetime.now().astimezone()
+        self.missing, self.absent, self.hidden, self.now = [], [], {}, datetime.datetime.now().astimezone()
         self.terms, self.confidential, self.docs = base / "termos.txt", base / "confidencial", base / "docs"
         self.vault = base / "memoria"
 
@@ -207,15 +206,18 @@ class Fixture:
 
     @contextlib.contextmanager
     def optional(self, what):
-        """Parte que algumas versões não têm; a que existe e falha também fica anotada."""
+        """Parte que algumas versões não têm. A que não existe fica em `absent`; a que existe e falha, em `missing`, e não passa por testada."""
         try:
             yield
         except Untested:
             raise
+        except ModuleNotFoundError as error:
+            self.absent.append("%s (%s)" % (what, error.name))
         except Exception as error:
             self.missing.append("%s (%s: %s)" % (what, type(error).__name__, str(error)[:120]))
 
-    def build(self):
+    def prepare(self):
+        """Só as pastas, a configuração e um quadro vazio."""
         from tasks_runtime import store as store_module
         from tasks_runtime.commands import Tasks
         for folder in (self.confidential / "tarefas", self.docs / "docs", self.base / "projeto", self.base / "YABook", self.base / "fila"):
@@ -225,6 +227,20 @@ class Fixture:
         store_module.scaffold(self.root)
         self.store = store_module.TaskStore(self.root)  # sem a lista: os textos são de antes de o termo ser restrito
         self.tasks = Tasks(self.store, self.config())
+        self.columns = {column["papel"]: column["id"] for column in self.store.columns()}
+        self.doing = self.columns.get("andamento") or self.columns.get("em-andamento") or self.store.columns()[1]["id"]
+        with self.optional("páginas do Docs"):
+            self.pages()
+        with self.optional("memória"):
+            from memory_runtime.core import Vault
+            Vault(self.vault).bootstrap("conferencia")
+        with self.optional("mostras"):
+            self.shown()
+
+    def build(self):
+        """A base das leituras, com um texto restrito em cada lugar."""
+        self.prepare()
+        from tasks_runtime import store as store_module
         self.cards(store_module)
         with self.optional("anotações"):
             from tasks_runtime import notes
@@ -237,10 +253,62 @@ class Fixture:
             self.fronts()
         with self.optional("chats"):
             self.chats()
-        with self.optional("memória"):
-            from memory_runtime.core import Vault
-            Vault(self.vault).bootstrap("conferencia")
+        with self.optional("rotinas"):
+            self.routine(self.store, self.secrets.plain("rotina.resultado"), self.secrets.restricted("rotina.decisao"))
+            self.routine(self.store, self.secrets.restricted("rotina.resultado"), self.secrets.plain("rotina.decisao"))
+        with self.optional("revisões"):
+            self.review()
+        with self.optional("anexo e documento do card"):
+            self.attachments()
         self.age()
+
+    def pages(self):
+        """Páginas do Docs, num repositório Git próprio e sem remoto."""
+        for number, wanted in enumerate(("titulo", "resumo", "texto", None), 1):
+            text = {part: (self.secrets.restricted if part == wanted else self.secrets.plain)("página do Docs.%s" % part) for part in ("titulo", "resumo", "texto")}
+            (self.docs / "docs" / ("pagina-%d.md" % number)).write_text("# %(titulo)s\n\n%(resumo)s.\n\n## Seção\n\n%(texto)s.\n" % text, encoding="utf-8")
+        for words in (("init", "-q"), ("add", "."), ("commit", "-q", "-m", "docs: base inventada")):
+            subprocess.run(["git", *words], cwd=self.docs, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+
+    def shown(self):
+        """O que os agentes mostraram: um arquivo por lugar em que o texto restrito pode estar."""
+        from tasks_runtime import shown
+        entries = []
+        for number, wanted in enumerate(("titulo", "chat", "texto", None), 1):
+            text = {part: (self.secrets.restricted if part == wanted else self.secrets.plain)("mostra.%s" % part) for part in ("titulo", "chat", "texto")}
+            path = (self.base / "YABook" / ("mostra-%d.md" % number)).resolve()
+            path.write_text("# %s\n" % text["texto"], encoding="utf-8")
+            entries.append(dict(id="%032x" % number, alvo="arquivo|%s|" % os.path.normcase(path), tipo="texto", fonte=str(path), titulo=text["titulo"], hora=self.now.isoformat(),
+                                agente=None, referencia=None, chat=text["chat"], conversa=None, card=None, pasta=str(path.parent)))
+        shown.append(shown.path(), entries)
+
+    def routine(self, store, result, decision):
+        from tasks_runtime import routines
+        original = self.base / "original.txt"
+        original.write_text("texto comum\n", encoding="utf-8")
+        routines.define(store, HERE, "Rotina inventada", when="todo-dia")
+        routines.register(store, HERE, "Rotina inventada", result, decision=decision, document=str(original), confidential=True, cfg=self.config())
+
+    def review(self):
+        from tasks_runtime import reviews
+        document, record = self.base / "revisao.md", self.base / "revisao.json"
+        document.write_text("# %s\n" % self.secrets.restricted("revisao.documento"), encoding="utf-8")
+        record.write_text(json.dumps(dict(data=self.now.date().isoformat(), cobertura=dict(de_pr=1, ate_pr=2), como_foi=self.secrets.restricted("revisao.como_foi"),
+                                          avaliadas=[dict(entrega=self.secrets.restricted("revisao.entrega"), avaliacao="funciona", issues=[])],
+                                          propostas=[dict(titulo=self.secrets.restricted("revisao.proposta"))])), encoding="utf-8")
+        reviews.save(self.store, document, record, lookup=lambda _: None)
+
+    def attachments(self):
+        """Um card com anexo e com página do Docs ligada; o nome do anexo leva o texto restrito em um deles."""
+        from tasks_runtime import materials
+        for text in (self.secrets.plain, self.secrets.restricted):
+            identifier = self.card(self.secrets.plain("card.titulo"), self.doing)
+            current, name, raw = self.store.get(identifier), text("anexo.nome") + ".txt", self.secrets.plain("anexo.conteudo").encode("utf-8")
+            item = dict(id=materials._attachment_id(name, False, raw), nome=name, local=False, tamanho=len(raw))
+            path = self.root / "anexos-tasks" / identifier / item["id"]
+            path.parent.mkdir(parents=True)
+            path.write_bytes(raw)
+            self.store.save(dict(current["data"], anexos=[item], documentos=[dict(pagina="docs/pagina-4.md")]), expected_revision=current["revision"])
 
     def write_terms(self, *terms):
         self.terms.write_text("\n".join(terms) + "\n", encoding="utf-8")
@@ -257,10 +325,7 @@ class Fixture:
 
     def cards(self, store_module):
         """Um card por campo de texto que esta versão aceita, com o texto restrito só nele."""
-        columns = {column["papel"]: column["id"] for column in self.store.columns()}
-        self.columns = columns
-        doing = columns.get("andamento") or columns.get("em-andamento") or self.store.columns()[1]["id"]
-        self.doing = doing
+        doing = self.doing
         self.fields = {}
         self.plain_card = self.card(self.secrets.plain("card.titulo"), doing)
         for field in store_module.ORDER:
@@ -338,11 +403,15 @@ class Fixture:
 
 
 # Servidor e rotas -----------------------------------------------------------------------------------------------------
-def declared_routes(source):
+def declared_routes(source, others=()):
     """({rota: parâmetros}, {começo de rota}, [nomes]) que o leitor de GET compara com o endereço pedido, lidos do próprio
-    código. Os nomes vêm das listas do módulo: há rota que só diz o começo e procura o resto numa delas."""
+    código e dos módulos que recebem dele o endereço. Os nomes vêm das listas do módulo: há rota que só diz o começo e
+    procura o resto numa delas."""
     tree_ = ast.parse(source)
     exact, prefixes = {}, set()
+    readers = [node for node in ast.walk(tree_) if isinstance(node, ast.FunctionDef) and node.name in ("do_GET", "_answer")]
+    for other in others:
+        readers += [node for node in ast.walk(ast.parse(other)) if isinstance(node, ast.FunctionDef) and {"path", "query"} <= {arg.arg for arg in node.args.args}]
 
     def is_path(node):
         return isinstance(node, ast.Attribute) and node.attr == "path" or isinstance(node, ast.Name) and node.id == "path"
@@ -350,7 +419,7 @@ def declared_routes(source):
     def strings(node):
         return [item.value for item in ast.walk(node) if isinstance(item, ast.Constant) and isinstance(item.value, str) and item.value.startswith("/")]
 
-    for function in [node for node in ast.walk(tree_) if isinstance(node, ast.FunctionDef) and node.name in ("do_GET", "_answer")]:
+    for function in readers:
         for branch in [node for node in ast.walk(function) if isinstance(node, ast.If)]:
             names, starts = [], []
             for node in ast.walk(branch.test):
@@ -374,7 +443,7 @@ def declared_routes(source):
 
 
 def declared_posts(folder):
-    """{rota de escrita: ({campo do corpo}, [ações])}, lidos do despachante da edição e do módulo para onde ele manda."""
+    """{rota de escrita: ({campo do corpo}, [ações possíveis])}, lidos do despachante da edição e do módulo para onde ele manda."""
     source = ast.parse((folder / "editing.py").read_text(encoding="utf-8"))
     functions = {node.name: node for node in source.body if isinstance(node, ast.FunctionDef)}
     found = {}
@@ -395,9 +464,11 @@ def declared_posts(folder):
             key = node.slice if isinstance(node, ast.Subscript) else node.args[0] if holder is not None else None
             if isinstance(holder, ast.Name) and holder.id == "body" and isinstance(key, ast.Constant) and isinstance(key.value, str):
                 fields.add(key.value)
-            if isinstance(node, ast.Compare):
-                words.update((item.value, None) for side in node.comparators for item in ast.walk(side)
-                             if isinstance(item, ast.Constant) and isinstance(item.value, str) and re.fullmatch(r"[a-z-]{3,20}", item.value))
+            listed = isinstance(node, ast.Assign) and isinstance(node.value, (ast.Tuple, ast.List, ast.Set))
+            if isinstance(node, (ast.Compare, ast.Dict)) or listed:
+                sides = node.comparators if isinstance(node, ast.Compare) else [key for key in node.keys if key] if isinstance(node, ast.Dict) else [node.value]
+                words.update((item.value, None) for side in sides for item in ast.walk(side)
+                             if isinstance(item, ast.Constant) and isinstance(item.value, str) and re.fullmatch(r"[a-z_-]{3,24}", item.value))
         found[test.comparators[0].value] = (fields - {"acao"}, list(words) if "acao" in fields else [None])
     return found
 
@@ -430,13 +501,17 @@ class Running:
 
     def ask(self, path, body=None, token=True):
         """(situação, resposta). Tela que ainda está sendo relida por trás é pedida de novo até ficar em dia."""
-        for _ in range(40):
+        limit = time.time() + PATIENCE
+        while True:
             connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
             try:
                 headers = {"X-YABook-Token": self.token} if token else {}
                 connection.request("POST" if body is not None else "GET", path, None if body is None else json.dumps(body), headers)
                 answer = connection.getresponse()
-                status, data = answer.status, answer.read()
+                if (answer.getheader("Content-Type") or "").startswith("text/event-stream"):  # não termina: basta o primeiro aviso
+                    status, data = answer.status, b"".join(iter(lambda: answer.readline().strip(), b""))
+                else:
+                    status, data = answer.status, answer.read()
             except (http.client.HTTPException, OSError):  # a rota quebrou e o servidor fechou a conexão sem resposta
                 return 599, None
             finally:
@@ -446,9 +521,35 @@ class Running:
             except ValueError:
                 value = data.decode("utf-8", "replace")
             if not (isinstance(value, dict) and (value.get("atualizando") or value.get("calculando"))):
-                break
-            time.sleep(0.1)
-        return status, value
+                return status, value
+            if time.time() > limit:
+                raise Untested("%s não terminou de ser relida em %d s" % (path, PATIENCE))
+            time.sleep(0.05)
+
+
+@contextlib.contextmanager
+def still_clock():
+    """Para o relógio que o Tasks usa para vencer a resposta guardada: num computador lento ela venceria antes de ser testada.
+    Quem espera em laço por esse relógio fica com o de verdade."""
+    now = time.monotonic()
+
+    class Still:
+        monotonic = staticmethod(lambda: now)
+
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+    changed = []
+    for name, module in list(sys.modules.items()):
+        if name.startswith("tasks_runtime.") and getattr(module, "time", None) is time:
+            if not re.search(r"while [^\n]*monotonic\(\)", Path(module.__file__).read_text(encoding="utf-8")):
+                module.time = Still()
+                changed.append(module)
+    try:
+        yield
+    finally:
+        for module in changed:
+            module.time = time
 
 
 def pool_of(answers):
@@ -469,16 +570,39 @@ def pool_of(answers):
     return {key: list(values) for key, values in found.items()}
 
 
+def given_for(route, asked, answers, limit=200):
+    """Parâmetros para tentar: texto comum e, das respostas mais próximas no endereço, os campos de mesmo nome num objeto,
+    com o `id` dele ou do objeto que o contém no parâmetro que faltar."""
+    near = lambda name: -len(os.path.commonprefix([route, name]))
+    tried = {tuple((key, "texto") for key in asked): None}
+
+    def walk(value, owner):
+        if isinstance(value, dict):
+            own = {key: value[key] for key in asked if isinstance(value.get(key), str)}
+            for spare in (value.get("id"), owner):
+                full = dict({key: spare for key in asked}, **own)
+                if all(isinstance(item, str) for item in full.values()) and (own or len(asked) == 1):
+                    tried.setdefault(tuple(full.items()))
+            for item in value.values():
+                walk(item, value.get("id") if isinstance(value.get("id"), str) else owner)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item, owner)
+    for name in sorted(answers, key=near):
+        walk(answers[name], None)
+    return [dict(items) for items in list(tried)[:limit]]
+
+
 class Reader:
     """Pede todas as rotas declaradas. As que levam um id no fim ou parâmetro são preenchidas com o que as outras responderam."""
 
     def __init__(self, scripts):
-        self.exact, self.prefixes, self.words = declared_routes((scripts / "tasks_runtime" / "server.py").read_text(encoding="utf-8"))
-        self.exact.pop("/api/stream", None)
-        self.exact = {name: asked for name, asked in self.exact.items() if name != "/"}
+        folder = scripts / "tasks_runtime"
+        others = [path.read_text(encoding="utf-8") for path in sorted(folder.glob("*.py")) if path.name != "server.py"]
+        self.exact, self.prefixes, self.words = declared_routes((folder / "server.py").read_text(encoding="utf-8"), others)
         if len(self.exact) < 5:
             raise Untested("não achei as rotas no código do servidor")
-        self.details, self.failed, self.named = None, {}, None
+        self.details, self.failed, self.named, self.absent = None, {}, None, set()
 
     def simple(self, running):
         found = {}
@@ -488,6 +612,8 @@ class Reader:
             status, value = running.ask(name)
             if status == 200:
                 found[name] = value
+            elif status == 404 and "não instalada" in str(value):  # o servidor cita a parte, mas a versão não a tem
+                self.absent.add(name)
             else:
                 self.failed[name] = status
         candidates = self.named if self.named is not None else [prefix + word for prefix in sorted(self.prefixes) for word in self.words]
@@ -511,11 +637,20 @@ class Reader:
                             tried[path] = running.ask(path)[0]
                     if any(tried[path] == 200 for path in sample):
                         self.details += [(prefix, prefix + quote(value, safe="")) for value in values[:60]]
-            by_name = {key: values for (_, key), values in pool.items()}
+            first = {}
+            for label, path in self.details:
+                if label not in first:
+                    first[label] = running.ask(path)[1]
             for name, asked in sorted(self.exact.items()):
-                needed = [key for key, must in asked.items() if must]
-                if needed and all(key in by_name for key in needed):
-                    self.details.append((name, name + "?" + urlencode({key: by_name[key][0] for key in needed})))
+                if asked and name not in answers and name not in self.absent:
+                    good = 0
+                    for given in given_for(name, list(asked), dict(answers, **first)):
+                        path = name + "?" + urlencode(given)
+                        if running.ask(path)[0] == 200:
+                            self.details.append((name, path))
+                            good += 1
+                            if good == 30:
+                                break
         found, seen = {}, set()
         for label, path in self.details:
             if path in seen:
@@ -526,6 +661,11 @@ class Reader:
                 found.setdefault(label, []).append(value)
         return found
 
+    def untested(self, found):
+        """As rotas da versão que nenhuma tentativa fez responder."""
+        return sorted(name for name in self.exact if name not in found and name not in self.absent) + sorted(
+            prefix for prefix in self.prefixes if prefix.rstrip("/") not in self.absent and not any(name.startswith(prefix) for name in found))
+
 
 # Regras ---------------------------------------------------------------------------------------------------------------
 class Report:
@@ -535,7 +675,7 @@ class Report:
     def add(self, rule, field, where, how):
         self.items.setdefault((rule, field, where), how)
 
-    def show(self, version):
+    def show(self, version, part):
         """Uma linha por regra e lugar, com os campos juntos."""
         if not self.items:
             print("Nada acusado no que foi testado.")
@@ -547,7 +687,7 @@ class Report:
         for (rule, where, how), fields in groups.items():
             fields = list(dict.fromkeys(fields))
             print("- [%s] %s\n    onde: %s\n    por quê: %s" % (rule, "; ".join(fields[:8]) + (" e mais %d" % (len(fields) - 8) if len(fields) > 8 else ""), where, how))
-        print("Para repetir: python %s %s --manter" % (Path(__file__).name, version))
+        print("Para repetir: python %s %s --parte %s --manter" % (Path(__file__).name, version, part))
 
 
 def check_filter(report, secrets, free, bound):
@@ -671,6 +811,8 @@ class Writer:
         tasks = Tasks(self.store, fixture.config(root=self.root))
         self.column = fixture.doing
         self.cards = [tasks.add("tarefa", "Card %d" % number, coluna=self.column)["id"] for number in (1, 2)]
+        with fixture.optional("rotinas"):
+            fixture.routine(self.store, "texto comum", "texto comum")
         self.card = "@%s" % self.store.get(self.cards[0])["data"].get("numero")
         fixture.write_terms(TERM)
         value = json.loads((fixture.base / "config.json").read_text(encoding="utf-8"))
@@ -682,7 +824,7 @@ class Writer:
         except ImportError:
             self.model = ""
         self.local = [line.strip().strip("/") for line in (self.root / ".gitignore").read_text(encoding="utf-8").splitlines() if line.strip().endswith("/")]
-        self.tried, self.operations = 0, []
+        self.tried, self.operations, self.idle = 0, [], []
 
     def value(self, name, text):
         return value_for(name, text, self.card, self.column, self.model)
@@ -721,6 +863,8 @@ class Writer:
             WRITTEN.clear()
             if not call(target, self.neutral()):
                 continue  # o campo não aceita texto livre, ou faltou algo para o comando valer
+            if not any(path.endswith((".md", ".json", ".jsonl", ".yml")) for path in WRITTEN):
+                continue  # só consulta
             valid += 1
             text, wanted = secret(target)
             WRITTEN.clear()
@@ -781,7 +925,10 @@ class Writer:
                             return True
                     return False
                 by_name = {action.option_strings[-1] if action.option_strings else action.dest: action for action in free}
-                self.probe(" ".join(filter(None, (name, command, chosen))), by_name, call, secret, everywhere)
+                title = " ".join(filter(None, (name, command, chosen)))
+                self.probe(title, by_name, call, secret, everywhere)
+                if by_name and (not self.operations or self.operations[-1][0] != title):
+                    self.idle.append(title)
 
     # Lotes --------------------------------------------------------------------
     def item(self, key, text, new):
@@ -864,17 +1011,45 @@ class Writer:
                 return running.ask("/api/salvar", value)[0] == 200
             self.probe("POST /api/salvar", targets, call, self.restricted)
             self.halves("POST /api/salvar", targets, lambda target, text: call(target, text, [dict(id=self.cards[0], revision="outra", campos=dict(ordem=1))]))
+            with self.fixture.optional("outras rotas de escrita"):
+                self.posts(running, store)
 
-    def posts(self):
+    def posts(self, running, store):
         """As outras rotas de escrita, com cada ação que o código delas compara."""
-        with Running(self.fixture, "escritas", source=self.root) as running:
-            for route, (fields, actions) in declared_posts(Path(sys.modules["tasks_runtime"].__file__).parent).items():
-                for action in actions:
-                    def call(target, text):
-                        self.tried += 1
-                        body = {key: self.value(key, text if key == target else "texto comum") for key in fields if key not in ("id", "revisao", "revision")}
-                        return running.ask(route, dict(body, **(dict(acao=action) if action else {})))[0] == 200
-                    self.probe("POST %s%s" % (route, " (%s)" % action if action else ""), [key for key in sorted(fields) if self.value(key, "x") == "x"], call, self.restricted)
+        with self.fixture.optional("fatores da calibração"):
+            from tasks_runtime import calibration
+            factors = list(calibration.FACTORS)[:1]
+        shapes = dict(tarefa=self.cards[0], escopo="loja/site", fatores=factors, base64="dGV4dG8gY29tdW0=", chave="0123456789abcdef", vagas=1,
+                      ligado=True, memoria="kn-inventada", conferido=True, pasta="docs", pagina="docs/pagina-1.md")
+        for route, (fields, actions) in declared_posts(Path(sys.modules["tasks_runtime"].__file__).parent).items():
+            status, own = running.ask(route)
+            own = [value for (_, key), values in pool_of({route: own} if status == 200 else {}).items() if key in ("id", *fields) for value in values]
+            named = [key for key in ("id", "vez") if key in fields]
+            free = [key for key in sorted(fields) if key not in shapes and key not in named and key not in ("revision", "revisao") and self.value(key, "x") == "x"]
+
+            def body(action, full, given, target=None, text="texto comum"):
+                found = {key: shapes[key] for key in fields if key in shapes}
+                found.update({key: text if key == target else "texto comum" for key in free if full or key == target})
+                found.update({key: given for key in named if given})
+                if "base64" in fields:
+                    found["nome"] = "%s.md" % (text if target == "nome" else "texto comum %d" % self.tried)
+                if "revision" in fields:
+                    found["revision"] = store.get(self.cards[0])["revision"]
+                self.tried += 1
+                return dict(found, **(dict(acao=action) if action else {}))
+
+            ways = [(full, given) for given in (None, "11111111-2222-4333-8444-555555555555", *own[:12]) for full in (True, False)]
+            done, unknown = False, running.ask(route, body("zzz", *ways[2]))
+            for action in actions:
+                if action and running.ask(route, body(action, *ways[2])) == unknown and running.ask(route, body(action, *ways[1])) == unknown:
+                    continue  # a palavra não é ação desta rota
+                way = next((way for way in ways if running.ask(route, body(action, *way))[0] == 200), None)
+                if way:
+                    done = True
+                    self.probe("POST %s%s" % (route, " (%s)" % action if action else ""), free,
+                               lambda target, text: running.ask(route, body(action, *way, target, text))[0] == 200, self.restricted)
+            if not done:
+                self.fixture.missing.append("POST %s (nenhum pedido inventado foi aceito)" % route)
 
     # Memória ------------------------------------------------------------------
     def person(self, number):
@@ -911,10 +1086,10 @@ class Writer:
         for operation in ("learn", "prepare"):
             targets = {}
             for path, how in found:
-                for kind in dict(id=("telefone", "CPF"), **{"número em campo novo": ("CPF",)}).get(how, ("e-mail", "telefone", "CPF")):
-                    if operation == "prepare" and path[:1] == ("learning",):
-                        continue
-                    targets["%s (%s, %s)" % (".".join(map(str, path)) or "lote", how, kind)] = (path, how, kind)
+                if operation == "prepare" and path[:1] == ("learning",):
+                    continue
+                kind = {"id": "telefone", "número em campo novo": "CPF"}.get(how, "e-mail")
+                targets["%s (%s, %s)" % (".".join(map(str, path)) or "lote", how, kind)] = (path, how, kind)
 
             def call(target, value):
                 path, how, _ = targets[target]
@@ -968,13 +1143,11 @@ def reading_rules(report, fixture, scripts):
         if broken or len(simple) < 5:
             raise Untested("rotas que não responderam: " + ", ".join(broken or sorted(reader.failed)))
         free = dict(simple, **reader.deep(running, simple))
-        started = time.time()
-        reader.simple(running)  # deixa guardado o que o servidor guarda
-        fixture.write_terms(OTHER_TERM, TERM)
-        reader.simple(running)  # nas versões em que só algumas rotas releem a lista, elas já releram
-        live = reader.simple(running)
-        if time.time() - started > KEPT:
-            fixture.missing.append("resposta guardada (o computador demorou mais que os %d s em que o Tasks a guarda)" % KEPT)
+        with still_clock():
+            reader.simple(running)  # deixa guardado o que o servidor guarda
+            fixture.write_terms(OTHER_TERM, TERM)
+            reader.simple(running)  # nas versões em que só algumas rotas releem a lista, elas já releram
+            live = reader.simple(running)
     with Running(fixture, "restrita") as running:
         fresh = reader.simple(running)
         bound = dict(fresh, **reader.deep(running, simple))
@@ -1002,20 +1175,17 @@ def check(version, base, part):
     fixture, report = Fixture(base, home), Report()
     if fixture.root != require_temporary(fixture.root):
         raise Untested("a base mudou de lugar")
-    fixture.build()
+    fixture.build() if part == "respostas" else fixture.prepare()
     if part == "respostas":
         reader, free = reading_rules(report, fixture, scripts)
         done = "%d rotas de leitura" % len(free)
-        skipped = sorted(reader.failed) + sorted(prefix for prefix in reader.prefixes if not any(name.startswith(prefix) for name in free))
-        if skipped:
-            print("Rotas sem resposta com a base inventada, portanto não testadas: " + ", ".join(skipped))
+        fixture.absent += sorted(reader.absent)
+        fixture.missing += reader.untested(free)
     else:
         writer = Writer(fixture, report)
         if part == "lotes":
             writer.batches_of()
             writer.saves()
-            with fixture.optional("outras rotas de escrita"):
-                writer.posts()
         elif part == "memória":
             with fixture.optional("lote da memória"):
                 writer.memory()
@@ -1025,13 +1195,17 @@ def check(version, base, part):
                 import yabook_memory
                 writer.every_command("memória", yabook_memory.main, [], lambda target: writer.person(writer.tried + 1000)["e-mail"], everywhere=True)
         done = "%d gravações" % writer.tried
+        if writer.idle:
+            print("Comandos que só leem ou que a base inventada não fez gravar; não mudam a saída: " + ", ".join(writer.idle))
         if not any(guarded for _, _, guarded, _ in writer.operations):
             fixture.missing.append("gravação em %s (nenhum campo recusou dado, então não há o que comparar)" % part)
     print("Testado em %s: %s, em %d s." % (part, done, time.time() - started))
+    if fixture.absent:
+        print("Não existe nesta versão: " + "; ".join(fixture.absent))
     if fixture.missing:
-        print("Partes que esta versão não montou, portanto não testadas: " + "; ".join(fixture.missing))
-    report.show(version)
-    return FOUND if report.items else CLEAN
+        print("NÃO TESTADO em %s: %s" % (part, "; ".join(fixture.missing)))
+    report.show(version, part)
+    return FOUND if report.items else UNTESTED if fixture.missing else CLEAN
 
 
 def main(argv=None):
