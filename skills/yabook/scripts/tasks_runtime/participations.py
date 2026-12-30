@@ -9,7 +9,11 @@ não se sabe fica null.
 `pr_visto_em` traz, na ordem de `pr`, a hora em que cada PR apareceu para ele, para conferir com a criação no GitHub.
 `card_do_chat` é o ativo na abertura, só informação. A linha antiga, sem `turno`, cobre o ajudante inteiro até ali, se tem
 números, e guarda em `tarefa` esse card ativo: não é reescrita e não entra no gasto do card. Sem conseguir ler a gravação, a
-linha sai com `turno` null e sem tokens, e some quando os turnos dela são lidos. `motivo`, `prova_do_motivo` e `resultado` ainda não são preenchidos.
+linha sai com `turno` null e sem tokens, e some quando os turnos dela são lidos. `motivo` e `prova_do_motivo` ainda não são preenchidos.
+
+Só no turno de revisor, `resultado` (passou ou barrou), `barram`, `pr_revisado` e `commit_revisado` vêm da linha fixa do relatório
+(`verdict.py`), com `origem_resultado` "hook" e `resultado_lido`, a hora da leitura. Origem preenchida e `resultado` null: a linha
+veio e não valeu. Sem a linha, só o `commit_revisado` do pedido.
 
 Com a base ocupada, a linha espera em `local/participacoes/` e entra no próximo fim de ajudante ou hook da conversa.
 """
@@ -22,7 +26,7 @@ import json
 import uuid
 from pathlib import Path
 
-from . import events, helper_card
+from . import events, helper_card, verdict
 from .precommit_hook import find_terms
 from .store import atomic_write
 
@@ -35,6 +39,7 @@ ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhis
          "yabook:conferente-de-docs": "Conferente de documentação", "yabook:analista-de-gravacoes": "Analista de gravações"}
 OPENING = ("card_do_chat", "sessao", "tool_use_id_pai", "cargo", "agent_type", "papel", "tipo_tarefa", "comeco")
 DECIDED = ("tarefa", "origem_card", "frente", "size")
+VERDICT = (*verdict.FIELDS, "origem_resultado", "resultado_lido")
 COUNTS = ("respostas", "entrada", "cache_leitura", "cache_escrita", "saida")
 LABEL = 60  # tamanho da descrição na abertura (`modelo_sombra.DESCRICAO`)
 APPROVAL_DAYS = 7
@@ -109,7 +114,7 @@ def build_turns(store, tool_use_id, session, agent_type, parent, opening, measur
     rows, before = [], None
     for turn in turns:
         decided = _decide(store, title, measured.get("pasta"), turn, before, known)
-        rows.append(build(store, tool_use_id, session, agent_type, parent, opening, dict(measured, **turn), end if turn is turns[-1]
+        rows.append(build(store, tool_use_id, session, agent_type, parent, opening, dict(measured, **turn, titulo=title if turn.get("turno") == 1 else ""), end if turn is turns[-1]
                           else turn["fim"], decided))
         before = joined(recorded.get(turn["turno"], rows[-1]), rows[-1])["tarefa"]
     return rows
@@ -128,12 +133,17 @@ def build(store, tool_use_id, session, agent_type, parent, opening, measured, en
     # nome de agente próprio de um projeto pode ter termo restrito, que pararia a sincronização inteira
     shown, role = None if store.terms and find_terms(agent_type or "", store.terms) else agent_type, ROLES.get(agent_type, NO_ROLE)
     reviews = role == ROLES["yabook:revisor-as-cegas"] or opening.get("tipo_tarefa") == "revisao"
+    reviewed = dict(dict.fromkeys(VERDICT), commit_revisado=helper_card.commit(measured.get("pedido")) if reviews else None)
+    if reviews and (found := verdict.read((measured.get("entregas") or {}).values(), measured.get("titulo") or "",
+                                          measured.get("pedido") or "", measured.get("pasta"))):
+        reviewed = dict(found, origem_resultado="hook", resultado_lido=measured.get("lido"))
+        if store.terms and find_terms(reviewed["pr_revisado"] or "", store.terms):  # sem o nome do repositório, fica o número
+            reviewed["pr_revisado"] = "#" + reviewed["pr_revisado"].rpartition("#")[2]
     return dict(
         **{field: (decided or {}).get(field) for field in (*DECIDED, "pr", "pr_visto_em")}, card_do_chat=opening.get("tarefa"), motivo=None, prova_do_motivo=None,
         sessao=hashlib.sha256(session.encode()).hexdigest() if session else None,  # a mesma de `tokens/`
         tool_use_id=tool_use_id, turno=turn, tool_use_id_pai=parent, cargo=role, agent_type=shown, papel=shown,
-        commit_revisado=helper_card.commit(measured.get("pedido")) if reviews else None, resultado=None,
-        tipo_tarefa=opening.get("tipo_tarefa"), modelo=measured.get("modelo_completo"),
+        **reviewed, tipo_tarefa=opening.get("tipo_tarefa"), modelo=measured.get("modelo_completo"),
         esforco=measured.get("esforco") or opening.get("esforco_real"), comeco=began, fim=end, lido=measured.get("lido"),
         como_terminou=measured.get("como_terminou"), fork=fork, leitura_falhou=bool(measured.get("leitura_falhou")),
         **{field: measured.get(field) if measured.get("respostas") and not fork else None for field in COUNTS}, versao=_version())
@@ -181,11 +191,17 @@ def _decision(row):
     return rank, answers, origin not in (helper_card.AMBIGUOUS, helper_card.NOTHING), _reading(row)
 
 
+def _verdict(row):
+    """A leitura mais nova que achou a linha do veredito; a que não achou não apaga."""
+    return bool(row.get("origem_resultado")), instant(row.get("resultado_lido")) or UNKNOWN, row.get("resultado") or ""
+
+
 def joined(left, right):
-    """Das duas linhas do mesmo turno, a melhor leitura (`_reading`) com a melhor decisão do card (`_decision`); no empate, a
-    segunda. A decisão guardada não diz de qual leitura veio: com três versões divergentes, ela pode mudar com a ordem."""
-    row, decided = (max(right, left, key=key) for key in (_reading, _decision))
-    return dict(row, **{field: decided[field] for field in DECIDED if field in decided})
+    """Das duas linhas do mesmo turno, a melhor leitura (`_reading`) com a melhor decisão do card (`_decision`) e o veredito
+    (`_verdict`); no empate, a segunda. A decisão guardada não diz de qual leitura veio: com três versões divergentes, ela pode mudar com a ordem."""
+    row, decided, reviewed = (max(right, left, key=key) for key in (_reading, _decision, _verdict))
+    return dict(row, **{field: decided[field] for field in DECIDED if field in decided},
+                **{field: reviewed.get(field) for field in VERDICT if reviewed.get("origem_resultado")})
 
 
 def identity(row):

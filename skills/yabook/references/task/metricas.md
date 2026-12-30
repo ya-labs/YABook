@@ -82,7 +82,16 @@ card ativo de quem abriu, só informação. Linha antiga, sem `origem_card`, nã
 entra no gasto do card. `pr_visto_em` guarda, na ordem de `pr`, a hora em que cada
 PR apareceu para o ajudante: quem usa `pr_criado` confere com a hora de criação no
 GitHub, porque o endereço pode ser de outro PR. `commit_revisado` guarda o SHA do pedido de revisão quando ele é um só;
-`resultado`, `motivo` e `prova_do_motivo` ainda ficam vazios.
+`motivo` e `prova_do_motivo` ainda ficam vazios.
+
+No turno de revisor, o fim lê a última linha do relatório,
+`VEREDITO: passou | PR 1278 | commit <40 hexadecimais> | barram 0` (ou `barrou`, com
+`barram` a partir de 1), e grava `resultado`, `barram`, `pr_revisado`, `commit_revisado`
+e `origem_resultado: hook`. Linha citada, em bloco de código, com marcação, incoerente,
+de outro PR ou commit, ou duas diferentes no turno: `resultado` fica vazio. Turno que
+revisa dois PRs também. `"pedir_veredito": true` no `config.json` (desligado por padrão)
+pede a linha ao `yabook:revisor-as-cegas` na abertura; revisão feita por papel genérico
+não recebe o pedido, e a linha dela só é lida quando `tipo_tarefa` é `revisao`.
 
 O log bruto (`hook-stats.jsonl`) continua só na máquina.
 

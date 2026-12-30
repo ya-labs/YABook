@@ -5,7 +5,8 @@ ligar | desligar [--maquina | --projeto PASTA]   vale para as conversas abertas 
 ver [--projeto PASTA]                            como está neste projeto e de onde vem a escolha
 medir [--dias N] [--json]                        entregas com e sem o Direto: tempo, tokens e correções
 ligar | desligar --subagentes [--maquina | --projeto PASTA]   entrega aos subagentes; desligada por padrão
-subagente                                        hook SubagentStart: as regras para o subagente que escreve código
+subagente                                        hook SubagentStart: as regras para o subagente que escreve código e, com
+                                                 `"pedir_veredito": true` no config.json, a linha do veredito ao revisor
 
 O ajuste fica em `direto.json` e a medição em `direto-uso.jsonl`, ao lado do config.json desta máquina. Sem o
 ajuste, vale ligado.
@@ -217,14 +218,34 @@ def subagent_start(event):
     return RULES_SUBAGENTE
 
 
+REVISOR = "yabook:revisor-as-cegas"  # o evento não traz o título: revisão feita por papel genérico não recebe o pedido
+PEDIDO_VEREDITO = """Se revisou um só PR, a última linha do relatório é esta, sozinha e sem marcação:
+VEREDITO: passou | PR <número> | commit <SHA completo, 40 caracteres> | barram 0
+Se algo barra o PR, `barrou` e quantos apontamentos barram."""
+
+
+def verdict_request(event):
+    """Pedido da linha do veredito (#1282), só ao revisor e só com `"pedir_veredito": true` no config.json."""
+    if event.get("agent_type") != REVISOR:
+        return ""
+    config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).expanduser()
+    return PEDIDO_VEREDITO if json.loads(config.read_text(encoding="utf-8-sig")).get("pedir_veredito") is True else ""
+
+
 def subagent_hook(stream=None, out=None):
     """Entrada do SubagentStart (`hooks/claude.json`). Nunca falha a abertura do subagente."""
     stream, out = stream or sys.stdin, out or sys.stdout
+    texts = []
     try:
-        text = subagent_start(json.loads(stream.read() or "{}"))
-    except Exception:  # noqa: BLE001 - sem as regras, o subagente segue normal
-        text = ""
-    if text:
+        event = json.loads(stream.read() or "{}")
+    except Exception:  # noqa: BLE001 - sem o evento, o subagente segue normal
+        return 0
+    for part in (subagent_start, verdict_request):
+        try:  # uma parte que falha não apaga a outra
+            texts.append(part(event))
+        except Exception:  # noqa: BLE001
+            pass
+    if text := "\n\n".join(filter(None, texts)):
         out.write(json.dumps(dict(hookSpecificOutput=dict(hookEventName="SubagentStart", additionalContext=text)),
                              ensure_ascii=False))
     return 0

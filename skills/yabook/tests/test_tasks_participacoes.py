@@ -780,6 +780,115 @@ class ParticipacoesTest(unittest.TestCase):
         self.terminar("a1", "yabook:revisor-as-cegas")
         self.assertEqual([row["commit_revisado"] for row in self.gravadas()], [a, b])
 
+    SHA = "a1" * 20
+
+    def linha(self, resultado="passou", pr=41, sha=SHA, barram=0):
+        return "VEREDITO: %s | PR %s | commit %s | barram %s" % (resultado, pr, sha, barram)
+
+    def disse(self, texto, n=0):
+        return dict(type="assistant", timestamp="2026-12-10T12:30:00.000Z", message=dict(
+            id="d%d" % n, model="claude-sonnet-5", usage=USO, stop_reason="end_turn", content=[dict(type="text", text=texto)]))
+
+    def entregou(self, texto, n=0, erro=False):
+        return [dict(type="assistant", message=dict(id="e%d" % n, model="claude-sonnet-5", usage=USO, stop_reason="tool_use", content=[
+                    dict(type="tool_use", id="h%d" % n, name="SubagentHandback", input=dict(message=texto))])),
+                dict(type="user", timestamp="2026-12-10T12:31:00.000Z", message=dict(content=[
+                    dict(type="tool_result", tool_use_id="h%d" % n, is_error=erro, content="ok")]))]
+
+    def veredito(self, *passos, tipo="yabook:revisor-as-cegas", pedido="Revise o PR 41", titulo="Trabalho"):
+        for path in (self.root / "participacoes").glob("*.jsonl"):
+            path.unlink()
+        self.gravacao("a1", titulo=titulo, tipo=tipo, pedido=pedido, passos=passos); self.terminar("a1", tipo)
+        return [(row["resultado"], row["barram"], row["pr_revisado"], row["origem_resultado"]) for row in self.gravadas()]
+
+    PASSOU, NADA, NAO_VALEU = ("passou", 0, "o/app#41", "hook"), (None,) * 4, (None, None, None, "hook")
+
+    def test_veredito_na_mensagem_ou_na_entrega(self):
+        relatorio = "Nada grave.\n\n" + self.linha()
+        self.assertEqual(self.veredito(self.disse(relatorio)), [self.PASSOU])
+        self.assertEqual(self.gravadas()[0]["commit_revisado"], self.SHA)
+        self.assertEqual(self.veredito(*self.entregou(relatorio)), [self.PASSOU])
+        self.assertEqual(self.veredito(*self.entregou(relatorio), self.disse(self.linha() + "\n")), [self.PASSOU])  # duas iguais
+        self.assertEqual(self.veredito(self.disse(self.linha("barrou", barram=2))), [("barrou", 2, "o/app#41", "hook")])
+        self.assertEqual(self.veredito(*self.entregou(self.linha("barrou", barram=2), erro=True), *self.entregou(relatorio, 1)), [self.PASSOU])
+        partes = self.disse("Nada grave."), self.disse(self.linha())  # a mesma resposta gravada em duas linhas
+        self.assertEqual(self.veredito(*partes), [self.PASSOU])
+        self.assertNotIn("Nada grave", json.dumps(self.gravadas()) + (self.home / "modelo-sombra-fim.jsonl").read_text(encoding="utf-8"))
+
+    def test_veredito_fora_do_formato_fica_vazio(self):
+        boa = self.linha()
+        for texto in ("```\n%s\n```" % boa, "```text\n" + boa, "~~~\n```\n%s" % boa, "- ```\n  x\n" + boa, "> " + boa, "> exemplo:\n" + boa, "**%s**" % boa, "`%s`" % boa,
+                      "    " + boa, "- " + boa, "Fim. " + boa, boa + ".", self.linha(sha="a1b2c3d"), self.linha(sha=self.SHA + "a"),
+                      self.linha(pr="#41"), self.linha(pr="041"), self.linha(barram="nenhum"), self.linha("aprovado"), boa.lower(),
+                      "VEREDITO: passou | PR <n> | commit <40 hexadecimais> | barram 0", "Dá para juntar o PR 41."):
+            with self.subTest(texto):
+                self.assertEqual(self.veredito(self.disse(texto)), [self.NADA])
+        outra = self.linha("barrou", barram=1)
+        for texto in (boa + "\n" + outra, boa + "\n" + self.linha(pr=42), "**%s**\n\n%s" % (outra, boa), "O pedido traz:\n\n%s\n\nNão deu para rodar." % boa,
+                      self.linha(barram=1), self.linha("barrou")):
+            with self.subTest(texto):
+                self.assertEqual(self.veredito(self.disse(texto)), [self.NAO_VALEU])
+        self.assertEqual(self.veredito(self.disse(boa), *self.entregou(outra)), [self.NAO_VALEU])
+
+    def test_veredito_com_o_exemplo_citado_vale_o_do_fim(self):
+        for citado in ("```\n%s\n```", "> %s", "A linha pedida é `%s`."):
+            with self.subTest(citado):
+                self.assertEqual(self.veredito(self.disse(citado % self.linha("barrou", 1278, barram=3) + "\n\n" + self.linha())), [self.PASSOU])
+
+    def test_veredito_precisa_ser_do_pr_e_do_commit_do_pedido(self):
+        boa, outro = self.disse(self.linha()), "b2" * 20
+        for pedido, esperado in (("Revise o PR 42", self.NAO_VALEU), ("Revise os PRs 40, 41 e 42", self.PASSOU), ("commit " + outro, self.NAO_VALEU),
+                                 ("commit %s, base %s" % (self.SHA, outro), self.PASSOU), ("Revise o PR da issue #40", self.PASSOU),
+                                 ("https://github.com/o/app/pull/42", self.NAO_VALEU), ("o PR 41 de https://github.com/x/y/pull/41", ("passou", 0, "x/y#41", "hook")),
+                                 ("https://github.com/x/y/pull/41 e https://github.com/x/z/pull/41", self.NAO_VALEU),
+                                 ("Revise o PR x/y2#41", ("passou", 0, "x/y2#41", "hook"))):
+            with self.subTest(pedido):
+                self.assertEqual(self.veredito(boa, pedido=pedido), [esperado])
+        self.assertEqual(self.veredito(boa, titulo="Revisar PR 42", pedido="veja"), [self.NAO_VALEU])
+
+    def test_veredito_so_de_revisor(self):
+        boa = self.disse(self.linha())
+        self.assertEqual(self.veredito(boa, tipo="yabook:desenvolvedor"), [self.NADA])
+        for descricao, esperado in (("Implementar a linha", self.NADA), ("Revisar o PR 41", self.PASSOU)):
+            self.evento("--hook", {"session_id": "s1", "tool_name": "Agent", "tool_use_id": "t-a1", "tool_input": {
+                "subagent_type": "general-purpose", "description": descricao, "prompt": "x"}})
+            self.assertEqual(self.veredito(boa, tipo="general-purpose"), [esperado])
+
+    def test_veredito_e_do_turno_que_trouxe_a_linha(self):
+        passos = self.disse("Faltou rodar."), self.recado("Rode o PR 41"), self.disse(self.linha(), 1)
+        self.assertEqual(self.veredito(*passos), [self.NADA, self.PASSOU])
+        passos = self.disse(self.linha("barrou", barram=1)), self.recado("Veja o conserto"), self.disse(self.linha(), 1)
+        self.assertEqual([linha[0] for linha in self.veredito(*passos)], ["barrou", "passou"])
+
+    def test_releitura_nao_apaga_o_veredito(self):
+        self.veredito(self.disse(self.linha()))
+        self.gravacao("a1", tipo="yabook:revisor-as-cegas", pedido="Revise o PR 41", passos=[self.disse("sem a linha"), self.disse("de novo", 1)])
+        self.terminar("a1", "yabook:revisor-as-cegas")
+        [row] = self.gravadas()
+        self.assertEqual((row["resultado"], row["commit_revisado"], row["respostas"]), ("passou", self.SHA, 3))
+
+    def test_termo_restrito_no_repositorio_revisado_nao_e_gravado(self):
+        (self.home / "termos.txt").write_text("segredo\n", encoding="utf-8")
+        self.cfg["tasks"]["terms"] = str(self.home / "termos.txt")
+        (self.home / "config.json").write_text(json.dumps(self.cfg), encoding="utf-8")
+        self.assertEqual(self.veredito(self.disse(self.linha()), pedido="https://github.com/segredo/x/pull/41"), [("passou", 0, "#41", "hook")])
+
+    def test_juncao_do_veredito_nao_depende_da_ordem(self):
+        def linha(hora, respostas, resultado=None, origem=None):
+            lido = "2026-12-10T%d:00:00+00:00" % hora
+            return dict(tool_use_id="t1", turno=1, fim=lido, lido=lido, respostas=respostas, commit_revisado=resultado, resultado=resultado,
+                        origem_resultado=origem, resultado_lido=lido if origem else None)
+        antiga = dict(tool_use_id="t1", turno=1, fim="2026-12-10T09:00:00+00:00", respostas=9, resultado=None)
+        for linhas, esperado in (((linha(10, 5, "passou", "hook"), linha(11, 9), linha(12, 7)), "passou"),
+                                 ((linha(10, 5, "passou", "hook"), antiga, linha(11, 3, "barrou", "hook")), "barrou"),
+                                 ((linha(10, 5, "passou", "hook"), linha(11, 6, None, "hook"), linha(12, 9)), None)):
+            for ordem in itertools.permutations(linhas):
+                junto = ""
+                for item in ordem:
+                    junto = sync_data._merge_participations(None, junto, json.dumps(item) + "\n")
+                row = json.loads(junto)
+                self.assertEqual((row["resultado"], row["commit_revisado"], row["respostas"]), (esperado, esperado, 9))
+
     def test_juncao_de_duas_maquinas_nao_mistura_os_turnos(self):
         linha = lambda turno, entrada: json.dumps(dict(tool_use_id="t1", turno=turno, fim="2026-12-10T10:00:00+00:00", entrada=entrada)) + "\n"
         junto = sync_data._merge_participations("", linha(1, 1), linha(1, 1) + linha(2, 5))
