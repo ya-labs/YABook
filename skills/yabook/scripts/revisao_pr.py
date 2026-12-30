@@ -90,24 +90,33 @@ def _read(path, title, repo, number):
     from modelo_sombra import como_terminou
     from tasks_runtime import helper_card, verdict
     turns, times, said, problem, found, asked = helper_card.Turns(como_terminou), {}, {}, "", [], ""
+    seen, untied = "", "o pedido ao revisor não cita o PR e o commit"
     for line in filter(str.strip, text.split("\n")):  # o JSON pode trazer U+2028, que splitlines quebraria
         try:
             item = json.loads(line)
             turns.feed(item)
             turn = len(turns.all)
-            times[turn] = item.get("timestamp") or times.get(turn) or ""
+            seen = item.get("timestamp") or seen
             if item.get("type") != "assistant":
                 continue
             content = item["message"].get("content")
             parts = [dict(type="text", text=content)] if isinstance(content, str) else content or []
             for part in parts:
                 given = part["input"] if part.get("type") == "tool_use" else {}
-                said.setdefault(turn, []).append(str(part.get("text") or "handback" in str(part.get("name")).lower() and given.get("message") or ""))
+                handback = "handback" in str(part.get("name")).lower()
+                said.setdefault(turn, []).append(str(part.get("text") or handback and given.get("message") or ""))
+                # a hora é a da entrega com a linha: recado, anexo e resposta sem ela não renovam um veredito antigo
+                delivered = handback or item["message"].get("stop_reason") == "end_turn"
+                if TRIED.search(said[turn][-1]) and (turn not in times or delivered and any(
+                        map(verdict._TRIED.match, said[turn][-1].split("\n")))):
+                    times[turn] = seen
                 if _writes(str(given.get("command") or ""), helper_card._executed):
                     problem = "o revisor fez commit ou push"
         except (ValueError, AttributeError, KeyError, TypeError):
             problem = problem or "a gravação do revisor está corrompida"
             said.setdefault(len(turns.all), []).append(line)
+            if TRIED.search(line):
+                times[len(turns.all)] = seen
     for turn in turns.all:
         request, spoken = turn["pedido"] or "", said.get(turn["turno"], [])
         asked += request + "\n"
@@ -126,9 +135,11 @@ def _read(path, title, repo, number):
         elif read and read["resultado"]:
             if read["resultado"] == PASSED and read["pr_revisado"].endswith("#%d" % number):
                 tied = read["commit_revisado"] in asked and number in verdict._pulls(asked)
-                add(PASSED, {read["commit_revisado"]}, problem or ("" if tied else "o pedido ao revisor não cita o PR e o commit"))
+                add(PASSED, {read["commit_revisado"]}, problem or ("" if tied else untied))
         elif tried:
-            add(None, set(helper_card._SHA.findall("\n".join([*tried, request]))), "a linha do veredito está fora do formato ou é contraditória")
+            exact = verdict.read(turn["entregas"].values(), "", "", turns.folder)  # a linha está certa; o pedido é que não bate
+            add(None, set(helper_card._SHA.findall("\n".join([*tried, request]))),
+                untied if exact and exact["resultado"] else "a linha do veredito está fora do formato ou é contraditória")
     return found
 
 
@@ -148,7 +159,7 @@ def verdicts(repo, number, since):
             raise ValueError("a leitura do veredito não está instalada: %s" % error) from None
         except (OSError, ValueError, AttributeError):
             continue  # sem a ficha não se sabe se é revisor
-    return sorted(found, key=lambda item: item["quando"])
+    return sorted(found, key=lambda item: (item["quando"], (PASSED, None, BLOCKED).index(item["resultado"])))  # no empate, barra
 
 
 def judge(found, commit):

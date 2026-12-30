@@ -512,14 +512,15 @@ class ReviewTest(DeliveryCase):
 
     def test_contradictory_line_does_not_release_not_even_after_a_pass(self):
         self.open()
-        for line in ("passou | PR 30 | commit SHA | barram 1", "barrou | PR 30 | commit SHA | barram 0",
-                     "passou | PR 31 | commit SHA | barram 0", "passou | PR 30 | commit %s | barram 0" % OTHER):
+        shape, asked = "a linha do veredito está fora do formato", "o pedido ao revisor não cita o PR e o commit"
+        for line, reason in (("passou | PR 30 | commit SHA | barram 1", shape), ("barrou | PR 30 | commit SHA | barram 0", shape),
+                             ("passou | PR 31 | commit SHA | barram 0", asked), ("passou | PR 30 | commit %s | barram 0" % OTHER, asked)):
             for before in (False, True):
                 with self.subTest(line, depois_de_passar=before):
                     self.record("VEREDITO: " + line, hour=2)
                     if before:
                         self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0", name="a2", hour=1)
-                    self.refused("não vale: a linha do veredito está fora do formato")
+                    self.refused("não vale: " + reason)
                     for path in (self.base / "claude").rglob("agent-a2*"):
                         path.unlink()
 
@@ -569,6 +570,39 @@ class ReviewTest(DeliveryCase):
                 dict(type="tool_result", tool_use_id="t-SubagentHandback", is_error=True, content="recusada")]))) + "\n")
         self.record(self.PASS, name="a2", hour=1)
         self.refused("barrou o commit", 1)
+
+    def test_new_request_does_not_renew_an_older_pass(self):
+        self.open()
+        for answer in ("", "Confirmo o caso: quebra no Windows."):  # ainda trabalhando; respondeu sem a linha
+            with self.subTest(answer):
+                path = self.record(self.PASS, hour=1, handback=False)
+                self.record(self.BLOCK, name="a2", hour=3)
+                asked = "O outro revisor achou um caso no Windows. Confirma?"
+                with path.open("a", encoding="utf-8") as stream:
+                    stream.write(json.dumps(dict(type="attachment", timestamp="2026-01-02T05:00:00Z",
+                                                 attachment=dict(type="queued_command", prompt=asked))) + "\n")
+                if answer:
+                    self.resume(path, asked, answer, 6)
+                self.refused("barrou o commit", 1)
+
+    def test_answer_without_the_line_in_the_same_turn_does_not_renew_the_pass(self):
+        self.open()
+        self.record(self.BLOCK, name="a2", hour=3)
+        for answer in ("Entregue.", "Mantenho o VEREDITO."):
+            late = dict(type="assistant", timestamp="2026-01-02T05:00:00Z", message=dict(
+                id="z", stop_reason="end_turn", content=[dict(type="text", text=answer)]))
+            with self.subTest(answer), self.record(self.PASS, hour=1).open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(late) + "\n")
+            self.refused("barrou o commit", 1)
+
+    def test_block_wins_an_exact_tie(self):
+        self.open()
+        self.record(self.PASS, name="a1")
+        for name in ("a0", "a2"):  # antes e depois na ordem dos arquivos
+            with self.subTest(name):
+                path = self.record(self.BLOCK, name=name)
+                self.refused("barrou o commit", 1)
+                path.unlink()
 
     def test_other_pull_requests_do_not_interfere(self):
         self.open()
