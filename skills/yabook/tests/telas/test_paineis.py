@@ -1034,12 +1034,39 @@ class PaineisTest(unittest.TestCase):
             with self.subTest(largura=largura, tela=tela, modo=modo):
                 self.largura(largura, tela, modo)
                 self.equipe((20, 3), (1, 1))
-                espaco, altura, por = self.web.js("(() => { const q = document.querySelector('.ap-quadro'), no = q.closest('.ap-aberto'), rola = document.querySelector('.ap-rola'); q.querySelector('.ap-alem').click(); const base = rola.querySelector('.ap-aberto, .ap-co').getBoundingClientRect().top - rola.getBoundingClientRect().top + rola.scrollTop; return [Math.floor(rola.clientHeight - base - (q.getBoundingClientRect().top - no.getBoundingClientRect().top) - 10), q.offsetHeight, getComputedStyle(q).overflowY]; })()")
+                espaco, altura, por = self.web.js("(() => { const q = document.querySelector('.ap-quadro'), no = q.closest('.ap-aberto'), rola = document.querySelector('.ap-rola'); q.querySelector('.ap-alem').click(); const base = rola.querySelector('.ap-aberto, .ap-co').getBoundingClientRect().top - rola.getBoundingClientRect().top + rola.scrollTop; return [Math.floor(rola.clientHeight - base - (q.getBoundingClientRect().top - no.getBoundingClientRect().top) - 26), q.offsetHeight, getComputedStyle(q).overflowY]; })()")
                 baixo = self.web.js("document.querySelector('.ap-rola').clientHeight < 480")
                 if baixo:  # painel baixo: o bloco cresce e quem rola é o painel
                     self.assertEqual((por, self.web.js("document.querySelector('.ap-quadro').classList.contains('baixo')")), ("visible", True))
                 else:
                     self.assertEqual((altura, por), (max(320, espaco), "auto"))
+
+    def test_a_borda_de_baixo_aumenta_o_quadro_da_equipe(self):
+        self.largura(740, (1366, 800))
+        self.equipe((14, 9), (4, 3), (1, 5))
+        quadro = "document.querySelector('.ap-quadro')"
+        alto, meio = quadro + ".offsetHeight", "(() => { const no = document.querySelector('.ap-estica'); no.scrollIntoView({ block: 'center' }); const r = no.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()"
+        antes = self.web.js(alto)
+        self.web.js("document.querySelector('.ap-alem').click()")
+        x, y = self.web.js(meio)
+        self.web._mouse("mousePressed", x, y, button="left", clickCount=1)
+        for passo in (20, 60, 100):
+            self.web._mouse("mouseMoved", x, y - passo, button="left", buttons=1)
+        self.web._mouse("mouseReleased", x, y - 100, button="left", clickCount=1)
+        self.web.esperar("%s === %d" % (alto, antes - 100), "a altura seguir o mouse")
+        self.assertEqual(self.web.js("document.querySelector('.ap-estica').getAttribute('aria-expanded')"), "false")  # puxar não é clicar
+        self.web.js("document.dispatchEvent(new Event('visibilitychange')); document.querySelector('.ap-estica').focus()")
+        self.web.tecla("ArrowDown")
+        self.assertEqual(self.web.js(alto), antes - 52)
+        self.web.clicar(".ap-estica")
+        self.assertEqual(self.web.js("[%s.scrollHeight - %s.clientHeight, document.querySelectorAll('.ap-quadro .ap-tarefa').length, document.querySelectorAll('.ap-quadro .ap-alem').length]" % (quadro, quadro)), [0, 36, 0])
+        self.assertEqual(json.loads(self.web.js("Object.values(localStorage).find((valor) => valor.includes('\"tudo\"'))")), {self.web.js("document.querySelector('.ap-estica').dataset.k"): dict(alto=antes - 52, tudo=True)})
+        self.web.clicar(".ap-estica")
+        self.assertTrue(self.web.js("(() => { const r = document.querySelector('.ap-aberto').getBoundingClientRect(), p = document.querySelector('.ap-rola').getBoundingClientRect(); return r.top >= p.top - 1 && r.top < p.bottom - 80; })()"))
+        self.assertEqual(self.web.js(alto), antes - 52)  # volta à altura puxada
+        self.recarregar()
+        self.equipe((14, 9), (4, 3), (1, 5))
+        self.assertEqual(self.web.js(alto), antes - 52)
 
     def test_sem_largura_cada_pessoa_e_uma_linha_e_quem_rola_e_o_painel(self):
         self.largura(400)
