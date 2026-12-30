@@ -46,7 +46,7 @@ BRANCH = re.compile(r"\bbranch\s+`?([\w./-]*[-/][\w./-]*\w)")  # só nomes com `
 DRAFT = {"prototipo", "rascunho"}
 STAMP = re.compile(r'"timestamp":"([^"]+)"')
 AUTOMATIC = re.compile(r'"entrypoint":"([^"]*)"')
-_found = {}  # {arquivo: (marca, decisão ou None)}
+_found = {}  # {arquivo: (marca, decisão ou None, até onde leu, o que falta para seguir dali)}
 _speeches = {}  # {arquivo: horas em que a pessoa falou, gravadas junto com `_found`}
 _kinds = {}  # {arquivo: de onde foi aberto}; o começo do arquivo não muda
 
@@ -168,13 +168,22 @@ def _chat(path):
     known = _found.get(path)
     if known and known[0] == mark:
         return known[1]
-    found, asking, stopped, first = None, None, None, None  # first: a pergunta com "?" ainda sem resposta
-    speeches = []
-    turn = None  # começo da rodada: a fala da pessoa, o recado ou o aviso que a abriu
-    rows = list(rounds._lines(path, TAIL))
-    if stat.st_size > TAIL:  # o que veio antes do trecho lido pode ter uma fala: o começo dele conta como uma
-        speeches += [stamp.group(1) for stamp in map(STAMP.search, rows) if stamp][:1]
-    marked = any('"origin":{' in row for row in rows)  # o histórico antigo não diz quem falou
+    try:
+        rows, place, continued = rounds._grown(path, known and known[2], TAIL)
+        marked = any('"origin":{' in row for row in rows)  # o histórico antigo não diz quem falou
+        if continued and marked and not known[3][-1]:  # a primeira marca muda como se lê o que veio antes dela
+            rows, place, continued = rounds._grown(path, None, TAIL)
+    except OSError:
+        return known and known[1]
+    if continued:
+        found, asking, stopped, first, turn, speeches, marked = known[3]
+        found, speeches = found and dict(found), list(speeches)  # quem recebeu os anteriores ainda pode estar lendo
+    else:
+        found, asking, stopped, first = None, None, None, None  # first: a pergunta com "?" ainda sem resposta
+        speeches = []
+        turn = None  # começo da rodada: a fala da pessoa, o recado ou o aviso que a abriu
+        if stat.st_size > TAIL:  # o que veio antes do trecho lido pode ter uma fala: o começo dele conta como uma
+            speeches += [stamp.group(1) for stamp in map(STAMP.search, rows) if stamp][:1]
     for row in rows:
         if '"type":"user"' not in row and '"type":"assistant"' not in row and '"queued_command"' not in row:
             continue
@@ -211,9 +220,11 @@ def _chat(path):
             first = first or dict(texto=found["texto"], ts=found["ts"])
         elif found and first:  # o agente só lembrou: a tela pode mostrar o que foi perguntado
             found["original"] = first
+    state = found, asking, stopped, first, turn, speeches, marked
     if stopped:
         found = dict(texto=STOPPED_CHAT, recomendacao="", ts=stopped, espera="interrompido")
-    _found[path], _speeches[path] = (mark, found), speeches
+    _speeches[path] = speeches
+    _found[path] = mark, found, place, state
     return found
 
 
@@ -244,9 +255,6 @@ def _entry(path):
     return ""
 
 
-_records = {}  # {caminho: último registro lido}
-
-
 _app_folders = conversations.agents.app_folders
 
 
@@ -257,30 +265,25 @@ def app_chats(texts=None):
     Em `texts`, se vier, ficam os textos lidos, para quem ainda precisa procurar neles.
     """
     found = {}
-    for folder in _app_folders():
-        for path in folder.glob("claude-code-sessions/*/*/local_*.json"):
-            try:
-                raw = path.read_text(encoding="utf-8")
-                if texts is not None:
-                    texts.append(raw)
-                data = _records[path] = json.loads(raw)
-            except (OSError, ValueError):
-                data = _records.get(path)  # o aplicativo regravando o registro: o chat não some da tela
-            if isinstance(data, dict) and data.get("cliSessionId"):
-                conversation = str(data["cliSessionId"]).lower()
-                known = found.get(conversation) or {}
-                ids = (*known.get("ids", ()), path.stem)
-                if known and not known.get("fora") and (known.get("ativo") or 0) > (data.get("lastActivityAt") or 0):
-                    known["ids"] = ids  # o mesmo chat em dois registros: vale o usado por último
-                    continue
-                found[conversation] = dict(ids=ids, id=path.stem, titulo=data.get("title"), ativo=data.get("lastActivityAt") or 0,
-                                                                pasta=data.get("originCwd") or data.get("cwd"), branches=data.get("workedBranches") or (),
-                                                                fora=bool(data.get("isArchived") or data.get("forkedFromSessionId")),
-                                                                fork=bool(data.get("forkedFromSessionId")),
-                                                                pai=(data.get("spawnedFrom") or {}).get("sessionId") or data.get("displayParentSessionId"))
-                for old in data.get("priorCliSessionIds") or ():
-                    if isinstance(old, str) and (old.lower() not in found or found[old.lower()].get("fork") and not data.get("forkedFromSessionId")):
-                        found[old.lower()] = dict(fora=True, fork=bool(data.get("forkedFromSessionId")), atual=str(data["cliSessionId"]).lower())
+    for path, raw in conversations.agents.app_records(_app_folders()):
+        if texts is not None:
+            texts.append(raw)
+        data = json.loads(raw)
+        if isinstance(data, dict) and data.get("cliSessionId"):
+            conversation = str(data["cliSessionId"]).lower()
+            known = found.get(conversation) or {}
+            ids = (*known.get("ids", ()), path.stem)
+            if known and not known.get("fora") and (known.get("ativo") or 0) > (data.get("lastActivityAt") or 0):
+                known["ids"] = ids  # o mesmo chat em dois registros: vale o usado por último
+                continue
+            found[conversation] = dict(ids=ids, id=path.stem, titulo=data.get("title"), ativo=data.get("lastActivityAt") or 0,
+                                                            pasta=data.get("originCwd") or data.get("cwd"), branches=data.get("workedBranches") or (),
+                                                            fora=bool(data.get("isArchived") or data.get("forkedFromSessionId")),
+                                                            fork=bool(data.get("forkedFromSessionId")),
+                                                            pai=(data.get("spawnedFrom") or {}).get("sessionId") or data.get("displayParentSessionId"))
+            for old in data.get("priorCliSessionIds") or ():
+                if isinstance(old, str) and (old.lower() not in found or found[old.lower()].get("fork") and not data.get("forkedFromSessionId")):
+                    found[old.lower()] = dict(fora=True, fork=bool(data.get("forkedFromSessionId")), atual=str(data["cliSessionId"]).lower())
     return found
 
 

@@ -13,38 +13,66 @@ RETRY = 600
 BLOCK = 1024 * 1024  # um histórico passa de cem megabytes: inteiro, ele ficaria todo na memória
 BEFORE = 3600  # o comando que cria algo termina logo depois de começar
 _known = {}  # {(palavras, até): (horário da busca, conversa ou None)}
+_commands = {}  # {(palavra, arquivo): (marca, até onde leu, [(hora, começo, tamanho)])}: os comandos em que a palavra aparece
 _lock = threading.Lock()
 _busy = False  # uma busca por vez: cada uma lê muitos arquivos
 
 
-def _rows(path, needle):
-    """As linhas do arquivo com `needle`, lendo um bloco de linhas completas por vez."""
-    with open(path, "rb") as handle:
-        while data := handle.read(BLOCK):
-            data += handle.readline()  # completa a linha cortada no fim do bloco
-            position = data.find(needle)
-            while position >= 0:
-                end = data.find(b"\n", position)
-                end = len(data) if end < 0 else end
-                yield data[data.rfind(b"\n", 0, position) + 1:end]
-                position = data.find(needle, end)
+def _rows(handle, needle, start=0):
+    """(começo, linha) das linhas com `needle` a partir de `start`, lendo um bloco de linhas completas por vez.
+
+    No fim vem (onde a próxima leitura começa, None): a linha que ainda está sendo escrita fica para ela."""
+    handle.seek(start)
+    rest = b""  # a linha cortada no fim do bloco
+    while chunk := handle.read(BLOCK):
+        data = rest + chunk
+        whole = data.rfind(b"\n") + 1
+        position = data.find(needle, 0, whole)
+        while position >= 0:
+            first, end = data.rfind(b"\n", 0, position) + 1, data.find(b"\n", position)
+            yield start + first, data[first:end]
+            position = data.find(needle, end, whole)
+        start, rest = start + whole, data[whole:]
+    yield start, None
+
+
+def _index(path, needle):
+    """[(hora, começo, tamanho)] dos comandos do histórico com `needle`. O arquivo é lido uma vez, seja qual for o número de
+    buscas; depois, só o que ele ganhou."""
+    stat, key = path.stat(), (needle, str(path))
+    mark = stat.st_mtime_ns, stat.st_size, stat.st_ino
+    known = _commands.get(key)
+    if known and known[0] == mark:
+        return known[2]
+    with open(path, "rb", buffering=0) as handle:
+        found, start = (list(known[2]), known[1][1]) if known and rounds._continues(handle, known[1]) else ([], 0)
+        for start, row in _rows(handle, needle, start):
+            if row and b'"tool_use"' in row:
+                try:
+                    found.append((rounds._moment(json.loads(row)["timestamp"]).timestamp(), start, len(row)))
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    pass
+        _commands[key] = mark, rounds._place(handle, start), found
+    return found
 
 
 def search(words, until, skip=(), since=0):
-    """Conversa do último comando com todas as palavras, na hora que termina em `until`. `skip`: forks, que repetem o original."""
+    """Conversa do último comando com todas as palavras, na hora que termina em `until`. `skip`: forks, que repetem o original.
+
+    A última palavra é a que se repete entre as buscas (" commit"): é por ela que os comandos ficam guardados."""
     needles, found = [json.dumps(word, ensure_ascii=False)[1:-1].encode() for word in words], []
     for conversation, path in conversations._files().items():
         try:
             if conversation in skip or path.stat().st_mtime < max(until - BEFORE, since):
                 continue
-            for row in _rows(path, needles[0]):
-                if b'"tool_use"' in row and all(needle in row for needle in needles):
-                    try:
-                        moment = rounds._moment(json.loads(row)["timestamp"]).timestamp()
-                        if until - BEFORE <= moment < until + 1:
+            near = [entry for entry in _index(path, needles[-1]) if until - BEFORE <= entry[0] < until + 1]
+            if near:
+                with open(path, "rb", buffering=0) as handle:
+                    for moment, start, size in near:
+                        handle.seek(start)
+                        row = handle.read(size)
+                        if all(needle in row for needle in needles):
                             found.append((moment, conversation))
-                    except (ValueError, KeyError, TypeError, AttributeError):
-                        pass
         except OSError:
             continue
     return max(found)[1] if found else None

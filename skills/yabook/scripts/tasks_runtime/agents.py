@@ -236,15 +236,36 @@ def _app_records(texts, needle):
                 yield data
 
 
-def _app_texts():
-    texts = []
-    for folder in app_folders():
+# O que o Tasks usa de um registro do aplicativo: o arquivo inteiro passa de cem vezes isto.
+APP_FIELDS = ("sessionId", "cliSessionId", "title", "lastActivityAt", "originCwd", "cwd", "workedBranches", "isArchived", "forkedFromSessionId",
+              "spawnedFrom", "displayParentSessionId", "priorCliSessionIds", "priorCliSessionLeftAt", "adoptedFromOtherSurface")
+_app_known = {}  # {registro: (marca, texto só com `APP_FIELDS`)}
+
+
+def app_records(folders):
+    """[(arquivo, texto JSON com `APP_FIELDS`)] dos chats do aplicativo; cada arquivo só é relido quando muda.
+
+    O que está sendo regravado e não pôde ser lido vale como estava: o chat não some."""
+    found = []
+    for folder in folders:
         for path in folder.glob("claude-code-sessions/*/*/local_*.json"):
+            known = _app_known.get(path)
             try:
-                texts.append(path.read_text(encoding="utf-8"))
+                stat = path.stat()
+                mark = stat.st_mtime_ns, stat.st_size, stat.st_ino
+                if not known or known[0] != mark:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    slim = {key: data[key] for key in APP_FIELDS if key in data} if isinstance(data, dict) else None
+                    known = _app_known[path] = mark, json.dumps(slim)
             except (OSError, ValueError):
-                continue
-    return texts
+                pass
+            if known:
+                found.append((path, known[1]))
+    return found
+
+
+def _app_texts():
+    return [text for _, text in app_records(app_folders())]
 
 
 def _earlier_conversations(conversation, texts=None):
