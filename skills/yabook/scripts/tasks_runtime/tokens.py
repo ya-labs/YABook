@@ -125,3 +125,42 @@ def last_model(transcript):
     except (OSError, TypeError):
         pass
     return found
+
+
+def current(transcript, subagent=False):
+    """(tamanho, compactações): o contexto agora, em tokens, e as compactações achadas no trecho lido.
+
+    O tamanho é a entrada, o cache lido e o cache gravado da última resposta do Claude, sem somar a conversa: 0 quando ela
+    foi compactada e ainda não respondeu, None sem resposta reconhecida. Cada compactação já seguida de resposta vira
+    (id, hora, antes, depois). Lê só os últimos 4 MB: a primeira resposta depois da compactação costuma ficar a mais de
+    512 KB da marca dela. Na gravação do chat, linha de ajudante não conta; na do ajudante (`subagent`), todas são dele."""
+    found, falls, open_fall = None, [], None
+    try:
+        for _, entry in entries(transcript, max(0, offset(transcript) - 8 * TAIL), (b'"usage"', b'"compact_boundary"')):
+            if entry is None or not subagent and entry.get("isSidechain"):
+                continue
+            if entry.get("subtype") == "compact_boundary":
+                data = entry.get("compactMetadata")
+                before = data.get("preTokens") if isinstance(data, dict) else None
+                open_fall = (entry.get("uuid"), entry.get("timestamp"), before if type(before) is int else found)
+                found = 0
+            elif entry.get("type") == "assistant" and isinstance(entry.get("message"), dict):
+                if answer := _context(entry["message"].get("usage")):
+                    found = answer
+                    if open_fall:
+                        falls.append((*open_fall, answer))
+                        open_fall = None
+    except (OSError, TypeError):
+        return None, []
+    return found, falls
+
+
+def _context(usage):
+    """Contexto de uma resposta; 0 sem uso legível. Com vários passos, vale o último: o total soma a entrada de todos."""
+    if not isinstance(usage, dict):
+        return 0
+    steps = usage.get("iterations") if isinstance(usage.get("iterations"), list) else []
+    steps = [step for step in steps if isinstance(step, dict) and step.get("type") == "message"]
+    values = [(steps or [usage])[-1].get(key) or 0
+              for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]
+    return sum(values) if all(type(value) is int for value in values) else 0

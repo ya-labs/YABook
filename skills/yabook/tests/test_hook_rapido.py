@@ -102,6 +102,27 @@ class HookRapidoTest(unittest.TestCase):
                                     cwd=str(SCRIPTS), capture_output=True, text=True, encoding="utf-8")
             self.assertEqual((json.loads(result.stdout), result.stderr.strip()), ({}, "[]"))
 
+    def test_context_notice_reads_only_the_end_of_a_big_recording(self):
+        hook.write_json(hook.config_path(), dict(avisar_contexto=dict(ligado=True)))
+        chat, usage = self.home / "s1.jsonl", dict(input_tokens=160_000)
+        with open(chat, "wb") as stream:
+            stream.truncate(64 * 1024 * 1024)  # só o tamanho: nada disto pode ser lido
+            stream.seek(0, 2)
+            stream.write(b"\n" + json.dumps(dict(type="assistant", message=dict(usage=usage))).encode() + b"\n")
+        event = dict(self.event, hook_event_name="PostToolUse", tool_name="Bash", tool_input=dict(command="ls"),
+                     transcript_path=str(chat))
+        code = ("import os, sys; from tasks_runtime import tokens; real = tokens.entries; lido = []\n"
+                "def entries(path, start=0, *rest):\n"
+                "    lido.append(os.path.getsize(path) - start); return real(path, start, *rest)\n"
+                "tokens.entries = entries; from yabook_hook import start; start()\n"
+                "print(lido, sorted({'argparse','difflib','sqlite3','urllib.request','memory_runtime.search'}"
+                " & set(sys.modules)), file=sys.stderr)")
+        for notice in (True, False):  # o segundo evento é o comum: mede e não tem o que dizer
+            result = subprocess.run([sys.executable, "-c", code], input=json.dumps(event), cwd=str(SCRIPTS),
+                                    capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual("160 mil tokens" in result.stdout, notice, result.stderr)
+        self.assertEqual(result.stderr.strip(), "[%d] []" % (4 * 1024 * 1024))
+
     def test_compiled_code_is_kept_even_when_the_app_forbids_it(self):
         copy = self.home / "plugin/scripts"
         shutil.copytree(SCRIPTS, copy, ignore=shutil.ignore_patterns("__pycache__"))

@@ -670,10 +670,27 @@ def chamada_do_pai(transcricao, dados, aberta):
     return ficha(transcricao.with_name("agent-%s.jsonl" % pai)).get("toolUseId") if pai else None
 
 
+def avisar_tamanho(event):
+    """Ajudante com contexto grande demais para reaproveitar (#1267); desligado, só lê a configuração."""
+    try:
+        import contexto_aviso
+        config = registro_path().with_name("config.json")
+        cfg = json.loads(config.read_text(encoding="utf-8"))
+        if contexto_aviso.limites(cfg):
+            transcricao = Path(str(event.get("agent_transcript_path") or "")).expanduser()
+            dados = ficha(transcricao)
+            card = lambda: aberturas(dados["toolUseId"]).get(dados["toolUseId"], {}).get("card")
+            contexto_aviso.ajudante_parou(event, dados, cfg, config.with_name("contexto"), card)
+    except Exception:  # o aviso não impede o registro do fim
+        pass
+
+
 def hook_fim(stream):
     try:
         dados = stream.read()
-        fim(json.loads((dados.decode("utf-8", "replace") if isinstance(dados, bytes) else dados) or "{}"))
+        event = json.loads((dados.decode("utf-8", "replace") if isinstance(dados, bytes) else dados) or "{}")
+        avisar_tamanho(event)  # antes da conta, que lê a gravação inteira: quem abriu pode responder logo
+        fim(event)
     except Exception:  # o fim nunca falha o subagente
         pass
     return 0
