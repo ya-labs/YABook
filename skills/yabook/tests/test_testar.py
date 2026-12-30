@@ -196,6 +196,35 @@ class TestarTest(unittest.TestCase):
         self.assertEqual(code, testar.UNKNOWN)
         self.assertIn("sem teste conhecido para: " + solto, output)
 
+    def test_ci_adds_the_fixed_group_except_for_documents(self):
+        fixed = self.write("test_fixo.py", CASE + "    def test(self): self.fail('pegou')\n")
+        chosen = self.write("test_a.py", CASE + "    def test(self): pass\n")
+        doc = self.write("a.md", "", "manual/")
+        self.config.write_text('{"testes": {"ligado": false}}', encoding="utf-8")  # no CI, nada desliga
+        with patch.object(testar.escolha, "FIXED", (fixed,)):
+            code, output = self.run_it("--ci", chosen, doc)
+            self.assertEqual(code, testar.FAILED)
+            self.assertIn("  - test_a\n  - test_fixo\n", output)
+            code, output = self.run_it("--ci", doc)
+            self.assertEqual(code, 0)
+            self.assertIn("nenhum teste a rodar", output)
+            self.assertNotIn("test_fixo", self.run_it("--listar", chosen)[1])
+
+    def test_ci_warns_about_unstable_and_unknown_without_failing(self):
+        solto = self.write("solto.py", "", "skills/yabook/scripts/")
+        with patch.object(testar.escolha, "FIXED", ()):
+            code, output = self.run_it("--ci", solto, self.write("test_a.py", CASE + UNSTABLE))
+        self.assertEqual(code, 0)
+        self.assertIn("::warning title=Teste instável::test_a.A.test_vai_e_volta\n", output)
+        self.assertIn("::warning title=Arquivo sem teste conhecido::" + solto + "\n", output)
+
+    def test_ci_leaves_the_browser_screens_out_and_says_so(self):
+        name = self.write("test_telas.py", CASE + "    def test(self): self.fail('x')\n", T + "telas/")
+        with patch.object(testar.escolha, "FIXED", ()):
+            code, output = self.run_it("--ci", name)
+        self.assertEqual(code, 0)
+        self.assertIn("A tela mudou", output)
+
     def test_screens_run_in_their_folder_when_their_tests_change(self):
         name = self.write("test_telas.py", CASE + "    def test_bom(self): pass\n    def test_tela(self): self.fail('ação sumiu')\n",
                           T + "telas/")

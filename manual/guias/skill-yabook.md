@@ -705,6 +705,11 @@ exige os checks `Suíte do PR / Suíte · Python 3.10` e `Suíte do PR / Suíte 
 enquanto o repositório for público, porque os minutos do Actions são grátis. PR sem os dois checks, aberto antes
 da regra ou com a base trocada para a `dev`, fica barrado até um push, `gh pr update-branch` ou fechar e reabrir.
 
+Ao lado da suíte, por enquanto, o check `Testes do que mudou` (`.github/workflows/testes-do-pr.yml`) roda em Python 3.10
+os testes escolhidos por `testar.py --ci`, mais o grupo fixo `FIXED` de `testes_da_mudanca.py`. As duas rodam juntas
+para comparar o que cada uma pega; ele ainda não é exigido. Falha reprova. Teste instável e arquivo sem teste
+conhecido não reprovam: saem como aviso no PR e no resumo da execução. Os testes de tela no navegador continuam só no PC.
+
 Para voltar atrás, nesta ordem, e antes de tornar o repositório privado:
 
 1. Em Settings > Branches, na regra da `dev`, retire os dois checks da lista de exigidos.

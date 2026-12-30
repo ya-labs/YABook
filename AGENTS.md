@@ -72,7 +72,8 @@ O CI recusa a seção ausente ou vazia.
 Antes do PR, rode só os testes da parte alterada, com
 `python .github/scripts/testar.py`. Ele escolhe pelos arquivos da branch, espera
 e resume; termina com 3 quando não conhece o teste de algum. A suíte inteira roda
-no CI em todo PR para a `dev`, antes do merge, todo dia na `dev` e na release.
+no CI em todo PR para a `dev`, antes do merge, todo dia na `dev` e na release. Por enquanto, o PR roda
+também o check `Testes do que mudou`, com a mesma escolha e um grupo fixo, para comparar com a suíte.
 
 PR para a `dev` entra por merge commit, inclusive o de issue individual. Squash só na
 publicação, da `dev` para a `main`; os passos estão em `manual/processos/release-do-plugin.md`.
