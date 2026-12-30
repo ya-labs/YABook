@@ -133,6 +133,29 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.esperar("!documentPictureInPicture.window", "a janela fechar")
         self.assertEqual(self.web.js("window.alheios"), [])
 
+    def test_o_aviso_com_desfazer_sai_na_janela_em_que_a_pessoa_clicou(self):
+        self.addCleanup(self.web.js, "documentPictureInPicture?.window?.close()")
+        self.web.clicar("#pn-decisoes [data-mais]")
+        self.web.clicar("#pn-decisoes .pn-menu button", "Abrir em janela própria")
+        self.web.esperar("documentPictureInPicture.window?.document.getElementById('pn-decisoes')", "o painel ir para a janela")
+        janela = self.web.janela()
+        self.addCleanup(janela.fechar)
+        janela.esperar("document.querySelectorAll('.dc-item').length === 5", "a lista chegar")
+        janela.clicar(".dc-item .dc-alvo")
+        janela.esperar("document.querySelector('[data-marca=depois]')", "a decisão aberta")
+        janela.clicar("[data-marca=depois]")
+        janela.esperar("document.getElementById('feedback').textContent.includes('Desfazer')", "o aviso na janela")
+        self.assertEqual(self.web.js("document.getElementById('feedback').textContent"), "")
+        janela.clicar("#feedback button", "Desfazer")
+        self.web.esperar("!app.decisoes.itens.some((item) => item.marca === 'depois')", "a marca sair")
+        # A falha e o sino também avisam lá; clicando na aba, o aviso é da aba.
+        self.web.js("window.chatRequest = async () => { throw new Error('sem rede'); }; 0")
+        janela.clicar(".pn-cab .aviso-decisoes")
+        janela.esperar("document.getElementById('feedback').textContent.includes('sem rede')", "a falha do sino na janela")
+        self.assertEqual(self.web.js("document.getElementById('feedback').textContent"), "")
+        self.web.js("document.body.click(); announce('Da aba')")
+        self.assertEqual(self.web.js("document.getElementById('feedback').textContent"), "Da aba")
+
     def test_na_janela_propria_copia_la_le_a_novidade_e_abre_o_chat_pela_aba(self):
         self.addCleanup(self.web.js, "documentPictureInPicture?.window?.close()")
         self.web.clicar("#pn-decisoes [data-mais]")
