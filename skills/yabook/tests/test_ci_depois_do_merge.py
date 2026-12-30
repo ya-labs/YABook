@@ -95,7 +95,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_suite_runs_daily_after_the_merge_and_fails_for_real(self):
         text = workflow("suite.yml")
-        for item in ("workflow_call:", 'cron: "0 9 * * *"', "unittest discover -s .", "npm run vscode:test"):
+        for item in ("workflow_call:", 'cron: "0 9 * * *"', "parte_da_suite.py", "npm run vscode:test"):
             self.assertIn(item, text)
         self.assertNotIn("continue-on-error", text)
         self.assertNotRegex(text, r"(?m)^\s*concurrency:")  # um merge não cancela a suíte do anterior
@@ -104,7 +104,10 @@ class WorkflowTest(unittest.TestCase):
         text = workflow("suite.yml")
         suite = job(text, "suite")
         self.assertIn("""github.event_name == 'schedule' && '["3.10"]' || '["3.10", "3.x"]'""", suite)
-        self.assertIn("event=schedule&status=success", suite)
+        self.assertIn("event=schedule&status=success", job(text, "novo"))
+        self.assertIn("    if: github.event_name == 'schedule'\n", job(text, "novo"))  # só ele dispensa os testes
+        self.assertIn("needs.novo.outputs.testar != 'false'", job(text, "minimo"))
+        self.assertIn("github.event_name != 'schedule'", job(text, "atual"))
         self.assertIn("actions: read", job(workflow("release-plugin.yml"), "suite"))  # a chamada não recebe mais
 
     @unittest.skipUnless(shutil.which("bash"), "precisa de bash")
