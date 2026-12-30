@@ -5,6 +5,7 @@ import io
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -688,6 +689,25 @@ class ParticipacoesTest(unittest.TestCase):
         self.assertEqual([participations.instant(valor) for valor in (um["comeco"], um["fim"], dois["comeco"])],
                          [instante("12:00"), instante("12:30"), instante("14:00")])
         self.assertEqual((um["como_terminou"], dois["como_terminou"]), ("ok", "ok"))
+
+    def test_hora_da_gravacao_vale_no_python_3_10(self):
+        class Antigo(datetime.datetime):  # o 3.10 recusa "Z" e fração que não tenha 3 ou 6 dígitos
+            @classmethod
+            def fromisoformat(cls, valor):
+                if not re.fullmatch(r"[\d-]{10}T[\d:]{8}(\.(\d{3}|\d{6}))?([+-]\d\d:\d\d)?", valor):
+                    raise ValueError("Invalid isoformat string: %r" % valor)
+                return super().fromisoformat(valor)
+
+        for n, fracao in enumerate(("", ".5", ".123", ".1234567")):
+            with self.subTest(fracao=fracao), patch.object(participations.datetime, "datetime", Antigo):
+                agente, hora = "a%d" % n, "2026-12-10T%s:00" + fracao + "Z"
+                path = self.gravacao(agente, passos=[dict(self.PAROU, timestamp=hora % "12:30"),
+                                                     dict(self.recado("Siga"), timestamp=hora % "14:00")])
+                path.write_text(path.read_text(encoding="utf-8").replace("2026-12-10T12:00:00.000Z", hora % "12:00"), encoding="utf-8")
+                turnos = sombra.medir(path, {})["turnos"]
+                self.assertEqual([valor[-6:] for valor in (turnos[0]["comeco"], turnos[0]["fim"], turnos[1]["comeco"])], ["+00:00"] * 3)
+                self.terminar(agente)
+                self.assertEqual(len(self.turnos(agente)), 2)
 
     def test_recado_no_meio_e_aviso_nao_abrem_turno(self):
         aviso = dict(self.recado("[SYSTEM NOTIFICATION] acabou", "task-notification"))

@@ -31,6 +31,7 @@ _CARD = re.compile(r"(?<![\w@/.-])@(\d+)(?![\w-]|\.\d)|\bcard\s+@?(\d+)\b(?!\s+(
 _LOOSE = re.compile(r"(?<![\w.,:/-])\d{3,6}(?![\w.,:/]*\d|[%\w])")
 _REMINDER = re.compile(r"<system-reminder[^>]*>.*?</system-reminder>", re.S)
 _ENVELOPE = re.compile(r"\s*(?:The coordinator|Another Claude session) sent a message while you were working:\s*(?:<agent-message[^>]*>\s*)?")
+_TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)", re.A)
 _SHA = re.compile(r"(?<![\w-])[0-9a-f]{40}(?![\w-])")
 
 # Aspas e heredoc são texto (corpo do PR, mensagem), não comando; o `$(...)` entre aspas duplas roda.
@@ -150,6 +151,7 @@ class Turns:
         self._ended = None
 
     def feed(self, item):
+        hour = _hour(item.get("timestamp"))
         content = item["message"].get("content") if isinstance(item.get("message"), dict) else None
         parts = [part for part in content if isinstance(part, dict)] if isinstance(content, list) else []
         if item.get("type") == "assistant":
@@ -160,16 +162,16 @@ class Turns:
             self._answered(parts)
             self._stop(self._ending(item, False))
         elif self.all[0]["pedido"] is None:
-            self.folder, self.all[0]["comeco"] = item.get("cwd"), item.get("timestamp")
+            self.folder, self.all[0]["comeco"] = item.get("cwd"), hour
             self.all[0]["pedido"] = _request(content)
         elif stopped := self._ending(item, False):
             self._stop(stopped)
         elif self._ended and _asks(item):
             self.all[-1].update(fim=self._at, como_terminou=self._ended[0])
-            self._open(item.get("timestamp"))
+            self._open(hour)
             self._cut = self._last if self._ended[0] is None else None
             self.all[-1]["pedido"], self._ended = _request(content), None
-        self._at = item.get("timestamp") or self._at
+        self._at = hour or self._at
 
     def _stop(self, how):
         self._ended = (how,) if how else None
@@ -210,6 +212,15 @@ class Turns:
             if command:
                 found = created(command, _text(part.get("content")), bool(part.get("is_error")))
                 pulls += [url for url in found if url not in pulls]
+
+
+def _hour(value):
+    """A hora da gravação no formato que o `fromisoformat` do Python 3.10 aceita: sem "Z" e com 6 dígitos na fração."""
+    found = _TIME.fullmatch(value) if isinstance(value, str) else None
+    if not found:
+        return None
+    moment, fraction, zone = found.groups()
+    return moment + (".%s" % fraction[:6].ljust(6, "0") if fraction else "") + ("+00:00" if zone == "Z" else zone)
 
 
 def _request(content):
