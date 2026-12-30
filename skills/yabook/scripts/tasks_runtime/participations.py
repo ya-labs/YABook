@@ -1,13 +1,13 @@
 """Quem trabalhou em cada card (card @1139): uma linha por turno de ajudante em `participacoes/AAAA-MM-<maquina>.jsonl`.
 
 A linha é gravada quando o ajudante termina (`modelo_sombra.py --fim`) e traz só o gasto daquele turno: a soma dos turnos é o
-total dele. O fim repetido do mesmo turno troca a linha, nunca soma, e o turno que parou sem avisar entra no fim seguinte. O
-mês é o do começo do turno. O que não se sabe fica null.
+total dele. O fim relê todos os turnos e troca a linha de cada um, nunca soma: vale a leitura mais recente (`lido`, a hora em
+que ela começou), e a que falhou não vence uma boa. O mês é o do começo do turno. O que não se sabe fica null.
 
 `tarefa` é o card em que ele trabalhou no turno (`helper_card.py`) e só vale com prova: `origem_card` diz qual foi.
-`card_do_chat` é o ativo na abertura, só informação. A linha antiga, sem `turno`, cobre o ajudante inteiro até ali e tem em
-`tarefa` esse card ativo: não é reescrita e não entra no gasto do card. Sem conseguir ler a gravação, a linha sai com `turno`
-null e sem tokens, e some quando os turnos dela são lidos. `motivo`, `prova_do_motivo` e `resultado` ainda não são preenchidos.
+`card_do_chat` é o ativo na abertura, só informação. A linha antiga, sem `turno`, cobre o ajudante inteiro até ali, se tem
+números, e guarda em `tarefa` esse card ativo: não é reescrita e não entra no gasto do card. Sem conseguir ler a gravação, a
+linha sai com `turno` null e sem tokens, e some quando os turnos dela são lidos. `motivo`, `prova_do_motivo` e `resultado` ainda não são preenchidos.
 
 Com a base ocupada, a linha espera em `local/participacoes/` e entra no próximo fim de ajudante ou hook da conversa.
 """
@@ -34,7 +34,6 @@ ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhis
 OPENING = ("card_do_chat", "sessao", "tool_use_id_pai", "cargo", "agent_type", "papel", "tipo_tarefa", "comeco")
 DECIDED = ("tarefa", "origem_card", "pr", "frente", "size")
 COUNTS = ("entrada", "cache_leitura", "cache_escrita", "saida")
-MEASURED = COUNTS + ("modelo", "esforco")
 LABEL = 60  # tamanho da descrição na abertura (`modelo_sombra.DESCRICAO`)
 APPROVAL_DAYS = 7
 UNKNOWN = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)  # horário que não se conhece vem antes
@@ -74,9 +73,9 @@ def _front(store, task):
         return None
 
 
-def proven(row):
-    """O card da linha tem prova. Só essas entram no gasto por card."""
-    return bool(row.get("tarefa")) and row.get("origem_card") in helper_card.PROOF
+def proven(row, inherited=False):
+    """O card da linha tem prova. Só essas entram no gasto por card; a herdada do turno anterior, só com `inherited`."""
+    return bool(row.get("tarefa")) and row.get("origem_card") in helper_card.STEPS + (helper_card.INHERITED,) * inherited
 
 
 def _decide(store, title, folder, turn, before, known):
@@ -129,7 +128,7 @@ def build(store, tool_use_id, session, agent_type, parent, opening, measured, en
         tool_use_id=tool_use_id, turno=turn, tool_use_id_pai=parent, cargo=role, agent_type=shown, papel=shown,
         commit_revisado=helper_card.commit(measured.get("pedido")) if reviews else None, resultado=None,
         tipo_tarefa=opening.get("tipo_tarefa"), modelo=measured.get("modelo_completo"),
-        esforco=measured.get("esforco") or opening.get("esforco_real"), comeco=began, fim=end,
+        esforco=measured.get("esforco") or opening.get("esforco_real"), comeco=began, fim=end, lido=measured.get("lido"),
         como_terminou=measured.get("como_terminou"), fork=fork, leitura_falhou=bool(measured.get("leitura_falhou")),
         **{field: measured.get(field) if measured.get("respostas") and not fork else None for field in COUNTS}, versao=_version())
 
@@ -150,18 +149,29 @@ def drain(store, machine):
             path.unlink()
 
 
-def _unread(row):
-    """O registro do ajudante não abriu nesse fim. Fork não conta: os tokens dele ficam vazios de propósito."""
-    return not row.get("fork") and row.get("leitura_falhou", all(row.get(field) is None for field in COUNTS))
+def _numbered(row):
+    return any(row.get(field) is not None for field in COUNTS)
+
+
+def _failed(row):
+    """Leitura que falhou e não trouxe número nenhum."""
+    return row.get("leitura_falhou", True) and not _numbered(row)
+
+
+def _read(row):
+    """Quando a gravação foi lida. A linha sem `lido` leu no fim dela."""
+    return instant(row.get("lido")) or instant(row.get("fim")) or UNKNOWN
 
 
 def joined(left, right):
-    """Das duas linhas do mesmo turno, a de fim mais recente; no empate, a segunda. Se a leitura dela falhou e ela não tem
-    número nenhum, ficam os da outra."""
-    at = lambda row: instant(row["fim"]) or UNKNOWN
-    old, new = (left, right) if at(right) >= at(left) else (right, left)
-    if _unread(new) and all(new.get(field) is None for field in COUNTS):
-        return dict(new, **{field: old.get(field) for field in MEASURED})
+    """Das duas linhas do mesmo turno, a de leitura mais recente; no empate, a segunda. A que falhou não vence uma boa: só o
+    fim dela conta, se for depois. A decisão do card que falhou também não apaga a que havia."""
+    old, new = (left, right) if _read(right) >= _read(left) else (right, left)
+    if _failed(old) != _failed(new):
+        good, bad = (old, new) if _failed(new) else (new, old)
+        return dict(good, fim=max(good["fim"], bad["fim"], key=lambda end: instant(end) or UNKNOWN))
+    if new.get("origem_card") is None and old.get("origem_card"):
+        return dict(new, **{field: old.get(field) for field in DECIDED})
     return new
 
 
@@ -171,19 +181,24 @@ def identity(row):
 
 
 def _combined(rows):
-    """{turno: linha} de um ajudante, sem contar duas vezes: a antiga cobre os turnos começados antes do fim dela, e a que
-    não abriu some quando os turnos foram lidos depois."""
+    """{turno: linha} de um ajudante, sem contar duas vezes: a antiga, se tem números, cobre os turnos começados antes do fim
+    dela, e a que não abriu some quando os turnos foram lidos depois."""
     found = {}
     for row in rows:
         turn = identity(row)[1]
         old = found.get(turn)
         found[turn] = dict(joined(old, row), **{field: old.get(field) for field in OPENING}) if old else row
     at = lambda row, field: instant(row.get(field)) or UNKNOWN
-    if 0 in found:
+    if 0 in found and _numbered(found[0]):
         found = {turn: row for turn, row in found.items() if not turn or at(row, "comeco") >= at(found[0], "fim")}
-    if None in found and any(turn and at(row, "fim") >= at(found[None], "fim") for turn, row in found.items()):
+    if None in found and _reread(found, found[None]):
         del found[None]
     return found
+
+
+def _reread(turns, blank):
+    """Algum turno foi lido depois dessa linha sem turno?"""
+    return any(turn and _read(row) >= _read(blank) for turn, row in turns.items())
 
 
 def _put(root, machine, rows):
@@ -250,8 +265,9 @@ def uses(store, machine=None):
     return dict(found) or None
 
 
-def of_task(store, task, machine=None):
-    """Turnos de ajudante no card, com prova (`proven`), do mais antigo ao mais novo.
+def of_task(store, task, machine=None, inherited=False):
+    """Turnos de ajudante no card, com prova (`proven`), do mais antigo ao mais novo. `inherited` inclui os que só herdaram o
+    card do turno anterior, que erram mais.
 
     O ajudante sem fim gravado (parado, com falha ou ainda trabalhando) aparece com o último `fim` null e os tokens lidos agora
     do registro dele. Isso só existe no PC em que ele rodou. O que já tem linha gravada só é lido de novo se aquela leitura
@@ -266,7 +282,9 @@ def of_task(store, task, machine=None):
         projects, links = _homes(), functools.lru_cache(maxsize=None)(functools.partial(helper_card.links, store))
         for key, opening in modelo_sombra.aberturas().items():
             known = recorded.get(key, {})
-            if known and not (None in known and _unread(known[None])):
+            failed = next((row for turn, row in known.items() if not turn and _failed(row) and not row.get("fork")
+                           and not _reread(known, row)), None)  # fork fica sem tokens de propósito
+            if known and not failed:
                 continue
             # Sem registro do ajudante, nada prova que ele abriu: a chamada pode ter sido recusada.
             with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):  # ficha estragada só esconde o próprio
@@ -274,9 +292,9 @@ def of_task(store, task, machine=None):
                     meta = modelo_sombra.ficha(transcript)
                     rows = build_turns(store, key, opening.get("sessao"), meta.get("agentType"),
                                        modelo_sombra.chamada_do_pai(transcript, meta, opening), opening,
-                                       modelo_sombra.medir(transcript, meta), known[None]["fim"] if known else None, links)
+                                       modelo_sombra.medir(transcript, meta), failed and failed["fim"], links)
                     recorded[key] = _combined([*known.values(), *(dict(row, maquina=events._machine(machine)) for row in rows)])
-    rows = [row for turns in recorded.values() for row in turns.values() if proven(row) and row["tarefa"] == task]
+    rows = [row for turns in recorded.values() for row in turns.values() if proven(row, inherited) and row["tarefa"] == task]
     return sorted(rows, key=lambda row: instant(row.get("comeco")) or instant(row.get("fim")) or UNKNOWN)
 
 

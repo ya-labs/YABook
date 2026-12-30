@@ -4,7 +4,7 @@ Turno: do pedido recebido até a parada. Recado que chega no meio e aviso de tar
 Ordem: PR que ele criou no turno; no primeiro, issue, PR ou card no título; os mesmos no começo do pedido do turno. Dois cards
 no mesmo passo dão `ambiguo`, sem descer. O sinal que não chega a card conhecido não vale nada e o passo seguinte é olhado:
 o número pode ser de outro repositório ou de PR sem card, e o título ainda pode dizer o card com todas as letras. Turno
-retomado sem sinal nenhum herda o card do anterior, com a origem `turno_anterior`.
+retomado sem sinal nenhum herda o card do anterior, com a origem `turno_anterior`, que erra mais e fica fora do gasto do card.
 
 Do PR e da issue ao card, só pelo que os cards já guardam nesta máquina: `issue:` e as linhas "PR aberto" e "Integrado no
 PR" do registro. Sem rede. O texto da conversa só passa pela memória; daqui saem ids e números.
@@ -19,7 +19,6 @@ from repo_identity import identity
 REQUEST = 300  # caracteres do pedido que contam
 STEPS = ("pr_criado", "titulo", "pedido")
 INHERITED = "turno_anterior"
-PROOF = (*STEPS, INHERITED)
 AMBIGUOUS, NOTHING = "ambiguo", "nenhum"
 SHELLS = ("Bash", "PowerShell")
 
@@ -38,12 +37,27 @@ _SHA = re.compile(r"(?<![\w-])[0-9a-f]{40}(?![\w-])")
 _HERE = re.compile(r"@(['\"])[ \t]*\r?\n.*?\n\1@", re.S)
 _HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([\w-]+)\1([^\n]*)\n(?:.*?\n)??[ \t]*\2(?![\w-])", re.S)
 _QUOTED = re.compile(r"'([^']*)'|\"((?:\\.|[^\"\\])*)\"", re.S)
-_START = r"(?:^|[;&|(\n{`]|\b(?:then|else|do)\s)\s*(?:\$?\w+\s?=\s?(?=\S)(?:[^\s$(]\S*\s+)?)*(?:(?:rtk|proxy|sudo|env|time|command|timeout\s+\S+)\s+)*"
-_CREATE = re.compile(_START + r"gh(?:\.exe)?(?:\s+(?:-R|--repo)[\s=]\S+)?\s+pr\s+(?:create|new)\b((?:[^;&|\n]|>&|&>)*)((?:\|(?!\|)(?:[^;&|\n]|>&)*)*)")
+_LEAD = r"\s*(?:\$?\w+\s?=\s?(?=\S)(?:[^\s$(]\S*\s+)?)*(?:(?:rtk|proxy|sudo|env|time|command|timeout\s+\S+)\s+)*"
+_CREATE = re.compile(r"(?:^|[;&|(\n{`]|\b(?:then|else|do)\s)" + _LEAD + r"gh(?:\.exe)?(?:\s+(?:-R|--repo)[\s=]\S+)?\s+pr\s+(?:create|new)\b((?:[^;&|\n]|>&|&>)*)((?:\|(?!\|)(?:[^;&|\n]|>&)*)*)")
 _NOT_REAL = re.compile(r"\s(?:--dry-run|--web|-w|--help|-h)\b")
 _CUTS = re.compile(r"\bhead\s+-c|\bcut\s+-[cb]")  # o número pode sair pela metade
 _FAILED = re.compile(r"a pull request for branch .*already exists|pull request create failed", re.I)
-_SHOWS = re.compile(r"\bgh(?:\.exe)?\s+(?:pr\s+(?:view|list|status|edit|ready|reopen)|api|search)\b")  # também escreve endereço de PR
+_SPLIT = re.compile(r"(&&|\|\||\$\(|[;|\n(){}`]|(?<![>&])&(?![>&]))")
+_IS_CREATE = re.compile(r"(%s)gh(?:\.exe)?(?:\s+(?:-R|--repo)[\s=]\S+)?\s+pr\s+(?:create|new)\b(.*)" % _LEAD, re.S)
+_ARGUMENT = re.compile(r"(\bpr\s+(?:create|new)\b[^;&|\n()]*)\$\([^()]*\)")  # `--body "$(cat x)"`: vai para o PR, não para a saída
+_STDERR = re.compile(r"2>(?!&1)|&>")
+_GROUPED = re.compile(r"(?:[)}]|\b(?:done|fi))\s*(?:\d?>|&>|\|(?!\|))|\bexec\s+2>")  # grupo com a saída desviada
+_TROUBLE = re.compile(r"^\s*(?:aborted|fatal|error|failed|unknown|could not|must |no |none |graphql|http |x |gh(?:\.exe)?:|title|a pull request"
+                      r"|to get started|you must|accepts |flag |(?:\S*/)?(?:bash|sh|zsh)(?:\.exe)?: |.*(?:not found|not recognized|create failed|no commits between|gh auth login))", re.I | re.M)
+_MASKS = re.compile(r"\|\||[(){}`]|(?:^|[;\n])\s*(?:if|for|while|until|case|function)\b")  # não se sabe se ela deu certo
+_STDOUT = re.compile(r"(?:^|[^2&>])>(?!&)|&>")
+# Comandos que não escrevem endereço de PR alheio. Qualquer outro pode, e aí a criação precisa ter dado certo.
+_QUIET = re.compile(r"""\s*(?:(?:then|else|do)\b\s*)?(?:$|-|\$\w+\s*$|(?:export\s+)?\$?\w+\s?=\S*\s*$|
+    (?:cd|pushd|popd|echo|printf|true|false|exit|sleep|set|export|unset|test|mkdir|rm|mv|cp|touch|ls|date|seq|mktemp|cygpath|fi|done|Set-Location|Write-Output|
+       Write-Host|Start-Sleep|Remove-Item)(?![\w-])|\[\s|cat\s*$|cat\b[^<>]*(?<!2)>(?!&)|
+    git\s+(?:-[Cc]\s+\S+\s+)*(?:add|commit|push|status|switch|checkout|fetch|branch|rev-parse|rev-list|ls-remote|worktree|config)\b|
+    gh(?:\.exe)?\s+pr\s+(?:checks|merge)\b)""", re.X)
+_FILTER = re.compile(r"\s*(?:(?:tail|head|cat|tee|Out-String|Select-Object)(?:\s+(?:-\S+|\d+))*|tee\s+(?:-a\s+)?\S+|grep(?:\s+-[oEiPvm\d]+)*\s+\S+)\s*(?:2>\S+\s*)*$")
 _DELIVER = re.compile(r"\bpy(?:thon[\d.]*)?(?:\.exe)?\s+(?:-\S+\s+)*\S*yabook_entregar\.py\b")
 _DELIVERED = re.compile(r"^PR aberto em \S+: (https?://\S+)\s*$", re.M)  # o `gh pr create` dele roda por dentro
 
@@ -66,6 +80,33 @@ def _text(content):
     return "\n".join(str(part.get("text") or "") for part in content if isinstance(part, dict)) if isinstance(content, list) else ""
 
 
+def _proves(run, output, error):
+    """O endereço que saiu só pode ser do PR criado? Sim quando nenhum outro comando escreveria um, quando a criação deu certo à
+    vista (o endereço dela está na saída, e o de outro PR seria o segundo) ou quando a falha dela apareceria e não apareceu."""
+    pieces = _SPLIT.split(re.sub(r"\$\{[^}]*\}", "$v", run))
+    steps = list(zip(["", *pieces[1::2]], pieces[::2]))  # (o que liga ao comando anterior, comando)
+    makes = [index for index, (_, text) in enumerate(steps) if _IS_CREATE.match(text)]
+    others = [index for index, (before, text) in enumerate(steps) if index not in makes
+              and not _QUIET.match(text) and not (before == "|" and _FILTER.match(text))]
+    if not others:
+        return True
+    if len(makes) != 1 or _GROUPED.search(run):
+        return False
+    [at] = makes
+    lead, args = _IS_CREATE.match(steps[at][1]).groups()
+    after = [before for before, _ in steps[at + 1:]]
+    chain = after[:next((index for index, before in enumerate(after) if before not in ("&&", "|")), len(after))]
+    if (steps[at][0] in ("$(", "(", "{", "`") or after[:1] and after[0] in ("|", ")", "}", "`", "&") or _STDOUT.search(args)
+            or re.match(r"\s*\$\w+\s?=", lead) or after[len(chain):len(chain) + 1] == ["||"]):
+        return False  # a saída dela foi desviada, ou outro comando roda quando ela falha
+    if not _MASKS.search(run):
+        if min(others) > at and len(chain) >= max(others) - at:  # o outro só roda se ela deu certo
+            return True
+        if not error and not any(text.strip() for _, text in steps[at + len(chain) + 1:]):  # tudo terminou sem erro, e ela era a última
+            return True
+    return not error and not _STDERR.search(args) and not _TROUBLE.search(output) and any(_URL.fullmatch(line.strip()) for line in output.splitlines())
+
+
 def created(command, output, error=False):
     """Endereços dos PRs que este comando criou, pelo que ele devolveu; [] sem certeza.
 
@@ -73,12 +114,14 @@ def created(command, output, error=False):
     if not re.search(r"\bpr\s+(?:create|new)\b|yabook_entregar", command):
         return []
     run = _executed(command)
+    while (shorter := _ARGUMENT.sub(r"\1", run)) != run:
+        run = shorter
     if _DELIVER.search(run):
         return list(dict.fromkeys(url for url in _DELIVERED.findall(output) if _URL.fullmatch(url)))
     calls = [(args, after) for args, after in _CREATE.findall(run) if not _NOT_REAL.search(args)]
     if not calls or _FAILED.search(output) or any(_CUTS.search(after) for _, after in calls):
         return []
-    if _SHOWS.search(run) and (error or "||" in run or any("2>/dev/null" in args or "2>$null" in args or after for args, after in calls)):
+    if not _proves(run, output, error):
         return []  # a criação pode ter falhado sem aparecer, e o endereço ser do outro comando
     # Quem cria não sabe o número antes: o que já está no comando é de outro PR.
     found = {match[0]: match[3] for match in _URL.finditer(output) if re.search(r"/pulls?/\d+$", match[0])}
@@ -91,7 +134,8 @@ class Turns:
 
     def __init__(self, ending):
         self.folder, self.all, self._ending = None, [], ending  # `ending`: como o turno terminou, por essa linha, ou None
-        self._running, self._ended, self._at = {}, None, None
+        self._running, self._ended, self._at = {}, None, None  # `_ended`: (como terminou,) depois da parada, ou None
+        self._calling, self._last, self._cut = None, None, None  # respostas: a que chamou ferramenta, a última e a que um pedido cortou
         self._open(None)
 
     def _open(self, began):
@@ -109,23 +153,44 @@ class Turns:
         content = item["message"].get("content") if isinstance(item.get("message"), dict) else None
         parts = [part for part in content if isinstance(part, dict)] if isinstance(content, list) else []
         if item.get("type") == "assistant":
-            self._called(parts)
-            self._ended = self._ending(item, True)
+            self._spoke(item["message"] if isinstance(item.get("message"), dict) else {}, parts, item)
         elif item.get("type") != "user":
             return
         elif any(part.get("type") == "tool_result" for part in parts):
             self._answered(parts)
-            self._ended = self._ending(item, False)
+            self._stop(self._ending(item, False))
         elif self.all[0]["pedido"] is None:
             self.folder, self.all[0]["comeco"] = item.get("cwd"), item.get("timestamp")
             self.all[0]["pedido"] = _request(content)
         elif stopped := self._ending(item, False):
-            self._ended = stopped
+            self._stop(stopped)
         elif self._ended and _asks(item):
-            self.all[-1].update(fim=self._at, como_terminou=self._ended)
+            self.all[-1].update(fim=self._at, como_terminou=self._ended[0])
             self._open(item.get("timestamp"))
+            self._cut = self._last if self._ended[0] is None else None
             self.all[-1]["pedido"], self._ended = _request(content), None
         self._at = item.get("timestamp") or self._at
+
+    def _stop(self, how):
+        self._ended = (how,) if how else None
+
+    def _spoke(self, message, parts, item):
+        """Resposta do ajudante. A que não chamou ferramenta encerra o turno mesmo sem `end_turn` (cortada, recusada ou sem o
+        motivo gravado). Se ela continua depois do pedido, ele era um recado no meio, e o turno aberto é desfeito."""
+        self._called(parts)
+        self._last = message.get("id")
+        if self._cut and self._cut == self._last:
+            self.all.pop()
+            self.all[-1].update(fim=None, como_terminou=None)
+        self._cut = None
+        if any(part.get("type") == "tool_use" for part in parts):
+            self._calling = self._last
+        self._stop(self._ending(item, True))
+        thinking = parts and all(part.get("type") in ("thinking", "redacted_thinking") for part in parts)
+        if not self._ended and message.get("stop_reason") not in ("tool_use", "pause_turn") and not (
+                any(part.get("type") == "tool_use" for part in parts) or self._last and self._calling == self._last
+                or thinking and not message.get("stop_reason")):
+            self._ended = (None,)
 
     def _called(self, parts):
         for part in parts:

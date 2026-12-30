@@ -535,9 +535,11 @@ def como_terminou(item, parou=False):
 
 def medir(transcricao, dados, parou=False):
     """Modelo, esforço, tokens, custo, começo e como terminou, do registro do ajudante e da ficha dele. Sem texto."""
+    from datetime import datetime
     item = dict(modelo=familia(dados.get("model")) if dados.get("model") else None, modelo_completo=dados.get("model"),
                 esforco=None, respostas=None, entrada=None, saida=None, cache_leitura=None, cache_escrita=None,
                 custo_usd=None, transcricao_grande=False, comeco=None, como_terminou=None, leitura_falhou=True,
+                lido=datetime.now().astimezone().isoformat(timespec="milliseconds"),  # antes de ler: de duas leituras, vale a última
                 titulo=dados.get("description"), pasta=None, turnos=[])  # do card (#1273): texto só na memória, nunca no registro
     try:  # caminho vazio ou que não é arquivo: a linha sai com os campos nulos
         grande = transcricao.stat().st_size > TRANSCRICAO_MAX if transcricao.is_file() else None
@@ -636,8 +638,6 @@ def fim(event, path=None):
     traz tokens: eles saem da transcrição do subagente, só até TRANSCRICAO_MAX. Depois, a participação no Tasks."""
     transcricao = Path(str(event.get("agent_transcript_path") or "")).expanduser()
     dados = ficha(transcricao)
-    from datetime import datetime
-    terminou = datetime.now().astimezone().isoformat(timespec="milliseconds")  # antes de ler: de dois fins, vale o que leu depois
     medido = medir(transcricao, dados, parou=True)
     try:
         return _anexar(Path(path or fim_path()), dict(
@@ -646,10 +646,10 @@ def fim(event, path=None):
             **{campo: medido[campo] for campo in ("modelo", "esforco", "respostas", "entrada", "saida", "cache_leitura",
                                                   "cache_escrita", "custo_usd", "transcricao_grande")}))
     finally:  # o registro local preso por outro processo não perde a participação
-        participacao(event, transcricao, dados, medido, terminou)
+        participacao(event, transcricao, dados, medido)
 
 
-def participacao(event, transcricao, dados, medido, terminou):
+def participacao(event, transcricao, dados, medido):
     """Grava o ajudante no card em que ele trabalhou, um por turno (`tasks_runtime/helper_card.py`). Sem o Tasks, ou sem o
     `tool_use_id` que o liga à abertura, não faz nada."""
     config = registro_path().with_name("config.json")
@@ -665,7 +665,7 @@ def participacao(event, transcricao, dados, medido, terminou):
     aberta = aberturas(dados["toolUseId"]).get(dados["toolUseId"], {})
     participations.record(store, tasks.get("machine"), participations.build_turns(
         store, dados["toolUseId"], event.get("session_id"), event.get("agent_type") or dados.get("agentType"),
-        chamada_do_pai(transcricao, dados, aberta), aberta, medido, end=terminou))
+        chamada_do_pai(transcricao, dados, aberta), aberta, medido, end=medido["lido"]))
 
 
 def aberturas(so=""):
