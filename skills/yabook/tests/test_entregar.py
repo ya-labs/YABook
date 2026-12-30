@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_entregar as entregar
@@ -95,6 +96,11 @@ class DeliveryCase(unittest.TestCase):
                 self.message = Path(args[args.index("--body-file") + 1]).read_bytes().decode("utf-8")
             self.pr.update(state="MERGED", mergeCommit=dict(oid="c" * 40))
             return ""
+        if args[0] == "api":  # arquivo publicado no remoto
+            path, _, ref = args[-1].partition("/contents/")[2].partition("?ref=")
+            shown = subprocess.run(["git", "-C", str(self.origin), "show", "%s:%s" % (unquote(ref), path)],
+                                   capture_output=True, text=True, encoding="utf-8")
+            return "erro: Not Found (HTTP 404)" if shown.returncode else shown.stdout
         return json.dumps(self.release)
 
     def open(self, title="Entregar", **fields):
@@ -501,6 +507,8 @@ class ReviewTest(DeliveryCase):
         self.open()
         for reason, options in (("commit ou push", dict(command='cd x && git -C "a b" commit -qm fim')),
                                 ("commit ou push", dict(command="git push origin 12-entrega")),
+                                ("commit ou push", dict(command="git --git-dir /x/.git push")),
+                                ("commit ou push", dict(command='bash -lc "cd x; git push"')),
                                 ("corrompida", dict(raw='{"type": "assist\n'))):
             self.record("VEREDITO: aprovado SHA", **options)
             self.refused(reason)
@@ -528,9 +536,34 @@ class ReviewTest(DeliveryCase):
             code, output = self.deliver(*self.new)
             self.assertEqual((code, "ilegível" in output), (expected, expected == 1), output)
             self.assertEqual(bool(self.did("pr", "create")), expected == 3)  # ilegível para antes do envio
-        self.git(self.repo, "update-ref", "refs/remotes/origin/main", self.git(self.folder, "rev-parse", "HEAD~4"))
-        self.pr["createdAt"] = OPENED
-        self.refused("nenhum veredito")  # a base liga; o PR não se desliga sozinho
+        self.git(self.origin, "update-ref", "refs/heads/main", self.git(self.folder, "rev-parse", "HEAD~4"))
+        self.refused("nenhum veredito")  # a base publicada liga, com a cópia local atrás; o PR não se desliga sozinho
+
+    def test_configuration_that_is_not_in_this_computer_still_counts(self):
+        self.open()
+        self.git(self.repo, "worktree", "remove", "--force", str(self.folder))
+        self.git(self.repo, "branch", "-q", "-D", "12-entrega")
+        self.git(self.repo, "update-ref", "-d", "refs/remotes/origin/12-entrega")
+        self.git(self.repo, "reflog", "expire", "--expire=now", "--all")
+        self.git(self.repo, "gc", "-q", "--prune=now")
+        code, output = self.deliver(*self.merge, folder=self.repo)
+        self.assertEqual((code, self.did("pr", "merge")), (3, []), output)
+        self.assertIn("nenhum veredito", output)
+
+    def test_configuration_that_cannot_be_read_never_counts_as_off(self):
+        self.open()
+        original = self.answer
+        with patch.object(self, "answer", lambda args: "erro HTTP 502" if args[0] == "api" else original(args)):
+            self.refused("não foi possível ler .yabook/entregar.json", 1)
+
+    def test_configuration_sent_to_an_open_pull_request_counts_at_once(self):
+        self.git(self.folder, "rm", "-q", ".yabook/entregar.json")
+        self.commit(self.folder, "chore: sem configuração")
+        self.open()
+        self.configure('{"ligado": true}')
+        code, output = self.deliver("--publicar", *self.merge)
+        self.assertEqual((code, self.remote(), self.did("pr", "merge")), (3, self.head, []), output)
+        self.assertIn("nenhum veredito", output)
 
     def test_off_or_absent_changes_nothing(self):
         self.record("VEREDITO: reprovado SHA")

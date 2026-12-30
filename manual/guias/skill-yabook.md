@@ -748,7 +748,7 @@ Um repositório pode exigir revisão independente para juntar, com `.yabook/entr
 O veredito sai das gravações do Claude Code neste PC, em `~/.claude/projects`: revisão feita em outro PC ou no Codex não é
 vista. O aprovado não vale se o revisor fez commit ou push, em qualquer pasta, ou se a gravação está corrompida.
 
-A configuração lida é a da base do PR e, enquanto ela não tiver o arquivo, a do commit entregue. Para voltar atrás, grave
+A configuração lida é a da base do PR no GitHub e, enquanto ela não tiver o arquivo, a do commit entregue. Para voltar atrás, grave
 `{"ligado": false}` ou apague o arquivo na base, por PR: o comando volta a esperar os checks e a juntar sem veredito. Sem o
 arquivo, nada disso existe.
 

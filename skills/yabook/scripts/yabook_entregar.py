@@ -147,7 +147,7 @@ class Delivery:
 
     def create(self, item, base):
         title = (self.args.titulo or "").strip()
-        self.review = revisao.enabled(self.main, base, item["commit"])
+        self.review = revisao.enabled(self.main, self.repo, base, item["commit"])
         if self.review:
             self.complete(title, base)
         body = Path(self.args.corpo).read_text(encoding="utf-8-sig") if self.args.corpo else ""
@@ -416,8 +416,8 @@ class Delivery:
                 return []
             view = self.view()
             if view["state"] == "OPEN":
-                self.review = revisao.enabled(self.main, view["baseRefName"], view["headRefOid"])
                 self.update(view)
+                self.review = revisao.enabled(self.main, self.repo, view["baseRefName"], self.sent or view["headRefOid"])
                 if self.review and self.args.integrar:  # antes da espera: sem revisão, os checks não bastam
                     self.stage = "revisao"
                     self.reviewed(view)

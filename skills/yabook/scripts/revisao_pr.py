@@ -8,6 +8,7 @@ import json
 import os
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 import yabook_worktree as worktree
 from aviso_entrega import bare
@@ -16,7 +17,8 @@ CONFIG = ".yabook/entregar.json"
 REVIEWER = "revisor-as-cegas"
 APPROVED, REJECTED = "aprovado", "reprovado"
 VERDICT = re.compile(r"VEREDITO: (%s|%s) ([0-9a-f]{40})" % (APPROVED, REJECTED))
-WRITES = re.compile(r"\bgit\b(?:\s+(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+(?:commit|push)(?![\w-])")
+WRITES = re.compile(r"\bgit\b(?:\s+(?:(?:-[Cc]|--git-dir|--work-tree|--namespace)\s+\S+|--?[\w-]+(?:=\S+)?))*\s+(?:commit|push)(?![\w-])")
+INNER = re.compile(r"\b(?:sh|bash|zsh|pwsh|powershell)(?:\.exe)?\s[^\n;|&]*?-\w*c\w*\s+['\"]", re.I)  # o comando vem entre aspas
 REQUEST = """Revise o PR #{number} de {repo} no commit {commit}.
 Só leitura: sem commit, push, comentário ou merge. Não espere os checks do GitHub.
 Aprovado quer dizer que dá para juntar. Termine a resposta com uma destas linhas, sozinha, sem nada depois:
@@ -24,19 +26,33 @@ VEREDITO: aprovado {commit}
 VEREDITO: reprovado {commit}"""
 
 
-def enabled(folder, base, head):
+def _published(repo, ref):
+    """O arquivo publicado na referência, lido do GitHub; None só quando ele não existe lá. Outra falha sobe."""
+    shown = worktree.run("gh", "api", "-H", "Accept: application/vnd.github.raw",
+                         "repos/%s/contents/%s?ref=%s" % (repo, CONFIG, quote(ref, safe="")))
+    if shown.returncode and "HTTP 404" not in shown.stderr:
+        raise ValueError("não foi possível ler %s em %s: %s" % (CONFIG, ref, (shown.stderr or shown.stdout).strip()[-300:]))
+    return None if shown.returncode else shown.stdout
+
+
+def enabled(folder, repo, base, head):
     """A configuração versionada: a da base do PR ou, se ela ainda não tem o arquivo, a do commit entregue.
 
-    Não lê a pasta atual: a integração costuma rodar no checkout principal, que pode estar em outra branch."""
-    for ref in ("refs/remotes/origin/" + base, head):
-        shown = worktree.run("git", "-C", folder, "show", "%s:%s" % (ref, CONFIG))
-        if shown.returncode:
-            continue
-        try:
-            return json.loads(shown.stdout)["ligado"] is True
-        except (ValueError, KeyError, TypeError):
-            raise ValueError('%s está ilegível em %s; o esperado é {"ligado": true} ou {"ligado": false}' % (CONFIG, ref)) from None
-    return False
+    A base vem do GitHub: a cópia local pode estar atrás, e a revisão se desligaria sem aviso. O commit entregue vem do
+    Git local, porque pode não ter sido enviado, e do GitHub quando não está neste PC."""
+    text, ref = _published(repo, base), base
+    if text is None:
+        ref = head
+        if worktree.run("git", "-C", folder, "cat-file", "-e", head + "^{commit}").returncode:
+            text = _published(repo, head)
+        elif worktree.git(folder, "ls-tree", "--name-only", head, "--", CONFIG).strip():
+            text = worktree.git(folder, "show", "%s:%s" % (head, CONFIG))
+    if text is None:
+        return False
+    try:
+        return json.loads(text)["ligado"] is True
+    except (ValueError, KeyError, TypeError):
+        raise ValueError('%s está ilegível em %s; o esperado é {"ligado": true} ou {"ligado": false}' % (CONFIG, ref)) from None
 
 
 def request(repo, number, commit):
@@ -69,7 +85,8 @@ def _read(path, number):
             if author != "assistant":
                 continue
             calls = [part for part in content if part.get("type") == "tool_use"] if isinstance(content, list) else []
-            if any(WRITES.search(bare(str(call["input"].get("command") or ""))) for call in calls):
+            commands = [str(call["input"].get("command") or "") for call in calls]
+            if any(WRITES.search(command if INNER.search(command) else bare(command)) for command in commands):
                 problem = "o revisor fez commit ou push"
             final = [call["input"].get("message") for call in calls if call["name"] == "SubagentHandback"]
             if not final and message.get("stop_reason") == "end_turn":
