@@ -50,6 +50,8 @@ WORD = re.compile(r"(?:(?:api|app|access|private|public|client|user|master|encry
                   r"|(?:magic|invite|convite)(?:s|link|id)?|pw|psw|pwd|pass|passcode|pat|creds?|sig|sid|otp|pin|sas|mfa|nonce|ticket|chaves?|claves?|codigo)\d*")
 # Pastas de documentação, só quando todo o resto do caminho são palavras comuns: `design-tokens/cores.html`.
 FOLDER = re.compile(r"(?:design-)?tokens", re.I)
+# Nome inteiro de arquivo que costuma guardar acesso e não vale para endereço: `/login` é uma página comum.
+ACCESS = re.compile(r"(?:logins?|acessos?|palavras?[\W_]?passe|id_(?:rsa|dsa|ecdsa|ed25519))", re.I)
 COMMON = re.compile(r"(?!.*[b-df-hj-np-tv-xz]{5})(?:(?=[a-zà-ü]*[aeiouyà-ü])[a-zà-ü]{1,16}(?:-(?=[a-z])|(?=\.|$)))+(?:\.html?)?")
 HIDDEN = re.compile(r"[\x00-\x1f\x7f-\x9f\xad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]")
 ARTIFACT = re.compile(r"^/(?:[\w-]+/)*artifacts?/[\w-]+", re.I)
@@ -335,9 +337,16 @@ def _quiet(items, cfg):
             item["quieto"] = True
 
 
+def private(item):
+    """Texto que veio por link e tem nome de segredo, como `credenciais.txt`: costuma estar fora do Git de propósito."""
+    source = Path(item["fonte"])
+    return (item["alvo"].startswith("arquivo|") and TYPES.get(source.suffix.lower()) == "texto" and not item.get("envio")
+            and bool(_secret(source.stem) or ACCESS.fullmatch(source.stem)))
+
+
 def _versioned(items):
     """Alvos que o Git acompanha: citar o arquivo do projeto não é mostrar. O prazo é um só: o que não coube nele entra, menos
-    o texto, que quase sempre é citação. O texto enviado como arquivo e o do Docs entram mesmo estando no Git."""
+    o texto, que quase sempre é citação; o mesmo vale quando o Git não abre. O texto enviado como arquivo e o do Docs entram mesmo estando no Git."""
     from .capture import _git
     found, folders = set(), {}
     for key, item in items.items():
@@ -353,10 +362,8 @@ def _versioned(items):
         try:
             done = _git(folder, "--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files", "-z", "--",
                         *(same[0][1] for same in names.values()), timeout=left)
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, OSError):
             found |= texts
-            continue
-        except OSError:
             continue
         if not done.returncode:  # fora de um repositório, o Git recusa
             found.update(key for name in done.stdout.split("\0") for key, _ in names.get(os.path.normcase(name), ()))
@@ -391,7 +398,7 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
         if item := _file(name, cwd, sent=True):
             found[item["alvo"]] = dict(_named(item, caption, found.get(item["alvo"], {})), envio=ident)
     known = load()  # antes da trava: o papel e o Git são a parte lenta, e só conferem o que pode entrar
-    fresh = {key: item for key, item in found.items() if _news(known.get(key), item)}
+    fresh = {key: item for key, item in found.items() if _news(known.get(key), item) and not private(item)}
     if not fresh:
         return 0
     if not title:

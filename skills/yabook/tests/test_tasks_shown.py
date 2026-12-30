@@ -124,6 +124,26 @@ class RecordTest(Base):
             self.assertEqual(self.show("[a](a.md) [b](b/b.md) [c](a.html)"), 1)
         self.assertEqual(self.items()[0]["tipo"], "tela")
 
+    def test_linked_text_stays_out_when_git_does_not_open(self):
+        self.file("a.md"), self.file("a.html")
+        with patch("tasks_runtime.capture._git", side_effect=FileNotFoundError("git")):
+            self.assertEqual(self.show("[a](a.md) [c](a.html)"), 1)
+        self.assertEqual(self.items()[0]["tipo"], "tela")
+
+    def test_linked_text_named_like_a_secret_is_out(self):
+        names = ("credenciais.txt", "senhas.md", "Minhas Senhas (1).txt", "token.txt", "passwords.md", "api-keys.txt", "chave_api.md",
+                 "credentials.TXT", "login.txt", "acessos.md", "palavra-passe.txt")
+        for name in names:
+            self.file(name, b"# Oi")
+        links = " ".join("[x](<%s>)" % name for name in names)
+        self.assertEqual(self.show(links), 0)
+        with patch.object(shown, "private", lambda _: False):  # gravado antes da regra
+            self.assertEqual(self.show(links), len(names))
+        self.assertEqual(shown_screen.overview(self.store, self.cfg)["entregas"], [])
+        self.file("plano.md"), self.file("acesso-ao-parque.md")
+        self.assertEqual(self.show("[a](plano.md) [b](acesso-ao-parque.md)"), 2)
+        self.assertEqual(len(shown_screen.overview(self.store, self.cfg)["entregas"]), 2)
+
     def test_picture_with_the_path_only_written(self):
         inside = [self.file(name, PNG) for name in ("a.png", "b.svg", "fotos/c d.jpg", "e.webp", "f.gif", "g h.png", "bloco.png", "com-link.png", "i.png")]
         full = {path.name: str(path) for path in inside}
@@ -630,6 +650,40 @@ class ScreenTest(Base):
             self.assertLessEqual(len(body), shown_screen.MAX_TEXT)
             self.assertTrue(data.startswith(body))
 
+    def test_text_that_is_a_secret_is_not_served(self):
+        for data in (b"senha: Tigre#2031", b"ghp_" + b"a1B2" * 8, b"-----BEGIN RSA " + b"PRIVATE KEY-----\nabc\n", b"DB_PASSWORD=Tigre#2031"):
+            with self.subTest(data=data[:40]):
+                shown.path().unlink(missing_ok=True)
+                path = self.file("notas.md", data)
+                self.show(files=[path])
+                self.assertEqual(self.listing(), [])
+                self.assertEqual(self.content(self.items()[0]["id"])[0], 404)
+        path.write_bytes("A tela pede a senha e mostra o token só uma vez.".encode())
+        item, = self.listing()
+        with patch.object(shown_screen, "_content_filter", lambda *_: lambda _: True):  # mudou depois da lista
+            path.write_bytes(b"senha: Tigre#2031")
+            self.assertEqual(self.request(item["arquivo"])[0], 404)
+
+    def test_one_bad_byte_does_not_garble_the_text(self):
+        self.show(files=[self.file("a.md", "ação e reação ".encode() + b"\xff fim")])
+        self.assertEqual(self.request(self.listing()[0]["arquivo"])[2].decode(), "ação e reação \ufffd fim")
+
+    def test_checking_has_a_time_limit_and_the_rest_waits_hidden(self):
+        for name in ("a.md", "b.md", "c.md"):
+            self.show("[%s](%s)" % (name[0], name), path=None, cwd=self.file(name, name.encode()).parent)
+        real, read = shown_screen._text, []
+
+        def slow(path):
+            read.append(path.name)
+            time.sleep(0.1)
+            return real(path)
+        with patch.object(shown_screen, "CHECK_TIME", 0.05), patch.object(shown_screen, "_text", slow):
+            for expected in (["c.md"], ["c.md", "b.md"], ["c.md", "b.md", "a.md"]):  # as mais novas primeiro
+                self.assertEqual([Path(item["fonte"]).name for item in self.listing()], expected)
+            self.assertEqual(read, ["c.md", "b.md", "a.md"])
+            shown_screen._texts.clear()
+            self.assertEqual(self.content(self.items()[0]["id"])[0], 200)  # pedido um só, os outros não gastam o tempo dele
+
     def test_text_sent_again_is_the_same_item(self):
         path = self.file("a.md", b"um")
         self.show(files=[path])
@@ -763,8 +817,11 @@ class HiddenTest(ScreenTest):
 
     def test_term_in_the_text(self):
         for data in ("Sobre a lojá quitandex.".encode(), b"loja_quitandex", b"loja\nquitandex", "loja quitandex".encode("utf-16"),
-                     "Loja Quitan\u200bdex".encode(), "loja quitandex, ação".encode("cp1252")):
-            with self.subTest(data=data):
+                     "Loja Quitan\u200bdex".encode(), "loja quitandex, ação".encode("cp1252"), "**lo**ja quitan`dex`".encode(),
+                     b"loja&nbsp;quitandex", b"loja quitan&shy;dex", b"lo[ja](https://example.com) quitandex", "ｌｏｊａ　ｑｕｉｔａｎｄｅｘ".encode(),
+                     "ação: lója quitan".encode() + b"\xffdex", b"a" * (shown_screen.MAX_TEXT - 7) + b" loja quitandex e mais",
+                     b"linha\n" * (shown_screen.MAX_TEXT // 6 - 1) + b"a: loja\nquitandex e mais\n" * 3):
+            with self.subTest(data=data[:40]):
                 shown.path().unlink(missing_ok=True)
                 path = self.file("a.md", data)
                 self.assertEqual(self.show("[nota](a.md)"), 1)
@@ -778,6 +835,13 @@ class HiddenTest(ScreenTest):
         with patch.object(shown_screen, "_content_filter", lambda *_: lambda _: True):  # mudou depois da lista
             path.write_bytes(b"loja quitandex")
             self.assertEqual(self.request(item["arquivo"])[0], 404)
+
+    def test_invalid_setting_is_ignored_like_in_the_documents_screen(self):
+        self.show("[nota](%s)" % self.file("a.md").name, title="senha: Tigre#2031")  # o nome do chat foi anulado
+        for value in (True, 5, "nota", dict(a=1), [5, None, " "], []):
+            with self.subTest(value=value):
+                self.cfg["documentos_ocultos"] = value
+                self.assertEqual(len(self.listing()), 1)
 
     def test_demand_and_project_of_the_card(self):
         self.cfg["documentos_ocultos"] = ["Quitandex", "2468"]
@@ -844,13 +908,24 @@ class CompanyTest(ScreenTest):
 
     def test_term_in_the_text(self):
         for data in (b"Plano da Quitandex", b"src/quitandex_novo.py", b"QuitandexNova"):
-            with self.subTest(data=data):
+            with self.subTest(data=data[:40]):
                 shown.path().unlink(missing_ok=True)
                 self.file("a.txt", data)
                 self.assertEqual(self.show("[nota](a.txt)"), 1)
                 self.assertTrue(self.hidden())
         self.cfg["machine"] = "trabalho"
         self.assertEqual(len(self.listing()), 1)
+
+    def test_term_with_accent(self):
+        self.terms.write_text("Cação Azul\n", encoding="utf-8")
+        self.store.terms = ["Cação Azul"]
+        for text in ("Cação Azul", "Cac\u0327a\u0303o Azul", "cacao azul", "CAÇÃO\nAZUL", "ca**ção** azul", "cacao-azul"):
+            for name, message in (("a.txt", "[nota](a.txt)"), ("b.txt", "[%s](b.txt)" % " ".join(text.split()))):
+                with self.subTest(text=text, name=name):
+                    shown.path().unlink(missing_ok=True)
+                    self.file(name, text.encode() if name == "a.txt" else b"nada")
+                    self.assertEqual(self.show(message), 1)
+                    self.assertTrue(self.hidden())
 
     def test_card(self):
         tasks = Tasks(self.store, dict(machine="trabalho"))
