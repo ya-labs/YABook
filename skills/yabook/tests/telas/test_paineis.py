@@ -791,7 +791,7 @@ class PaineisTest(unittest.TestCase):
         texto: estado === 'pergunta' ? 'Posso pintar?' : '', parou: estado === 'interrompido' })) : [];
       document.dispatchEvent(new Event('visibilitychange')); return ['f' + obra.numero, 'orq0']; })(%s)"""
     ONDE = """(() => { const todos = [...document.querySelectorAll('.ap-aberto, .ap-co, .ap-espera, .ap-parado, .ap-orq')].filter((no) => !(no.matches('.ap-espera') && no.closest('.ap-aberto')));
-      return { onde: todos.map((no) => [(no.dataset.frente || no.dataset.chave).replace(/^[lw](?=f|orq)/, ''), no.closest('[data-sec]')?.dataset.sec || 'pe', no.matches('.ap-aberto')]),
+      return { onde: todos.map((no) => [(no.dataset.frente || no.dataset.chave || no.parentElement.dataset.chave).replace(/^[lw](?=f|orq)/, ''), no.closest('[data-sec]')?.dataset.sec || 'pe', no.matches('.ap-aberto')]),
         contas: [...document.querySelectorAll('.ap-rola > .ap-bloco')].filter((no) => ['pre', 'trab', 'par', 'orq'].includes(no.dataset.sec))
           .map((no) => [no.dataset.sec, Number(no.querySelector('.ap-sec small')?.textContent || 0), no.querySelectorAll('.ap-aberto, .ap-co, .ap-espera:not(.ap-aberto .ap-espera), .ap-orq').length]),
         pe: [Number(document.querySelector('.ap-linha-parados h3 small')?.textContent || 0), document.querySelectorAll('.ap-parado').length] }; })()"""
