@@ -668,7 +668,7 @@
 
   function painelAgentes(no, { dizer }) {
     const doc = no.ownerDocument, win = doc.defaultView;
-    const ui = { ...lerAbertas(), daqui: new Set(), sozinha: null, membros: new Set(), faixas: new Set(), soltos: new Set(), conversas: false, todas: false, outros: false, orqs: false, parados: false, uso: false, longe: false, ordem: lerOrdem() };
+    const ui = { ...lerAbertas(), sozinha: null, membros: new Set(), faixas: new Set(), soltos: new Set(), conversas: false, todas: false, outros: false, orqs: false, parados: false, uso: false, longe: false, ordem: lerOrdem() };
     const campo = h("input", { type: "search", placeholder: "Buscar em agentes…", "aria-label": "Buscar em agentes", autocomplete: "off" });
     const busca = h("div", { class: "ap-busca", hidden: true }, campo), rola = h("div", { class: "ap-rola", tabindex: "-1" }), uso = h("div", { class: "ap-uso" }), paradas = h("div", { class: "ap-paradas" });
     const dica = h("div", { class: "ap-dica", role: "tooltip", hidden: true }), raiz = h("div", { class: "ap" }, busca, rola, paradas, uso, dica);
@@ -829,7 +829,7 @@
     function aberto(entrada) {
       const { face, person } = entrada, nome = shortFront(face.nome);
       const quando = entrada.working ? tempo(entrada.workingSince) : person?.ultimo ? "parado " + ha(person.ultimo) : "sem chat neste PC";
-      return h("article", { class: "ap-aberto", "data-frente": entrada.key },
+      return h("article", { class: "ap-aberto", "data-chave": "b" + entrada.key, "data-frente": entrada.key },
         h("header", {}, h("button", { type: "button", class: "ap-titulo", "data-a": "detalhe", "data-k": entrada.key, "data-foco": "d" + entrada.key, title: "Ver detalhes" }, icone(entrada, 40),
           h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome), h("small", {}, quando))),
           h("button", { type: "button", class: "ap-recolher", "data-a": "abrir", "data-k": entrada.key, "data-foco": "r" + entrada.key, "aria-expanded": "true", "aria-label": "Recolher " + nome, title: "Recolher" }, seta())),
@@ -949,7 +949,7 @@
       const coordenam = [...m.todos.values()].filter((entrada) => entrada.working && entrada.item && !m.chefes.includes(entrada));  // a busca não muda a conta
       ui.sozinha = coordenam.length === 1 && !ui.fechadas.has(coordenam[0].key) ? coordenam[0].key : null;
       const vistas = [...ui.abertas, ui.sozinha].filter((chave) => m.todos.get(chave)?.shown && !ui.fechadas.has(chave));
-      const abertosAqui = (lista) => lista.filter((entrada) => !entrada.working && ui.daqui.has(entrada.key) && vistas.includes(entrada.key));
+      const abertosAqui = (lista) => lista.filter((entrada) => !entrada.working && vistas.includes(entrada.key));
       m.parouAberto = abertosAqui(m.par);
       const trabalhando = m.trab.map((entrada) => (vistas.includes(entrada.key) ? aberto(entrada) : linha(entrada)));
       const perguntando = abertosAqui(m.pre);
@@ -988,12 +988,29 @@
     const medirCabeca = (cabeca) => cabeca.parentElement?.style.setProperty("--cab", cabeca.offsetHeight + "px");
     const olhados = new WeakSet();
     const olhar = (observador, alvo) => { if (alvo && !olhados.has(alvo)) { olhados.add(alvo); observador.observe(alvo); } };
+    // O que a pessoa acionou fica no lugar; só a releitura segura o bloco lido.
+    let acionado = null;
+    function agir(no, feito) {
+      acionado = no && rola.contains(no) ? { foco: no.dataset.foco, topo: no.getBoundingClientRect().top } : {};
+      try { feito(); } finally { acionado = null; }
+    }
+    function segurar(foco) {
+      const no = [acionado.foco, foco].map((qual) => typeof qual === "string" && rola.querySelector(`[data-foco="${CSS.escape(qual)}"]`)).find(Boolean);
+      if (no) rola.scrollTop += no.getBoundingClientRect().top - acionado.topo;
+    }
+    // De quem é o que tem o foco: o mesmo coordenador ou chat, esteja em que seção estiver.
+    const deQuem = (no) => no.closest?.("[data-frente]")?.dataset.frente || no.closest?.("[data-chave]")?.dataset.chave.replace(/^[lw](?=f|s|orq)/, "") || "";
+    function focoDe(chave) {
+      const k = CSS.escape(chave);
+      return raiz.querySelector(`[data-frente="${k}"] .ap-titulo, [data-chave="w${k}"] > button, [data-chave="l${k}"] > button, button[data-chave="l${k}"], button[data-chave="${k}"]`);
+    }
     function desenhar(foco) {
       const leitura = app.equipe;
       if (!visivel || !leitura || arraste?.ficha && foco !== arraste) return;
       const alto = rola.scrollTop, tinha = [rola, paradas, uso].some((parte) => parte.contains(doc.activeElement)) ? doc.activeElement.dataset.foco : null;
       desenhada = raiz.offsetWidth;
-      const lendo = arraste ? null : blocoLido();
+      const lendo = arraste || acionado ? null : blocoLido();
+      const dono = tinha ? deQuem(doc.activeElement) : "";
       colunas = colunasPara(raiz.offsetWidth);
       raiz.dataset.col = colunas;
       patchChildren(rola, h("div", {}, conteudo(leitura)));
@@ -1007,9 +1024,10 @@
       rola.querySelectorAll(".agt-icone.gira").forEach((marca) => teamAway?.observe(marca));
       rola.scrollTop = alto;
       voltarAo(lendo);
+      if (acionado?.foco) segurar(foco);
       olharPre();
       const alvo = typeof foco === "string" ? foco : tinha;
-      if (alvo && doc.activeElement?.dataset?.foco !== alvo) raiz.querySelector(`[data-foco="${CSS.escape(alvo)}"]`)?.focus({ preventScroll: true });
+      if (alvo && doc.activeElement?.dataset?.foco !== alvo) (raiz.querySelector(`[data-foco="${CSS.escape(alvo)}"]`) || dono && focoDe(dono))?.focus({ preventScroll: true });
     }
     // O bloco que a pessoa lê (o que mais aparece) fica no mesmo lugar da vista, mude ele de seção ou mude o que há acima.
     function blocoLido() {
@@ -1051,7 +1069,6 @@
     function fixar(chave) {
       if (!chave) return;
       ui.fechadas.delete(chave);
-      ui.daqui.add(chave);
       if (!ui.abertas.includes(chave)) ui.abertas = [...ui.abertas, chave];
       guardarAbertas();
     }
@@ -1117,7 +1134,7 @@
       const alvo = e.target.closest("[data-a]");
       if (!alvo) return;
       esconderDica();
-      ACOES[alvo.dataset.a](alvo.dataset.k, alvo);
+      agir(alvo, () => ACOES[alvo.dataset.a](alvo.dataset.k, alvo));
     });
 
     // Balão do que cabe em uma linha: aparece ao parar o mouse ou com o foco do teclado.
@@ -1168,7 +1185,7 @@
       sem.splice(sem.indexOf(ids[j]) + (j > i ? 1 : 0), 0, id);
       ui.ordem = sem;
       guardarOrdem();
-      desenhar("p" + id);
+      agir(e.target, () => desenhar("p" + id));
       contar(id);
     });
     rola.addEventListener("pointerdown", (e) => {
@@ -1269,7 +1286,7 @@
         const dentro = doc.activeElement?.closest?.(".ap-membro.aberto")?.querySelector('[data-a="membro"]'), frente = doc.activeElement?.closest?.("[data-frente]");
         const alvo = dentro || frente?.querySelector(".ap-recolher");
         if (!alvo) return false;
-        ACOES[alvo.dataset.a](alvo.dataset.k, alvo);
+        agir(alvo, () => ACOES[alvo.dataset.a](alvo.dataset.k, alvo));
         return true;
       },
       aoFocar(foco) {

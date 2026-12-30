@@ -745,7 +745,7 @@ class PaineisTest(unittest.TestCase):
       const em = new Date(Date.now() - 60000).toISOString();
       app.equipe.esperas = estado === 'pergunta' || estado === 'interrompido' ? ['+Obra', 'Orquestrador'].map((frente) => ({ chave: 'x' + frente, frente, em, mais: 0,
         texto: estado === 'pergunta' ? 'Posso pintar?' : '', parou: estado === 'interrompido' })) : [];
-      document.dispatchEvent(new Event('visibilitychange')); return ['f' + obra.numero, 'orq0']; })(%s)"""
+      document.dispatchEvent(new Event('visibilitychange')); return ['f' + obra.numero, 'orq' + (chefe.referencia || 0)]; })(%s)"""
     ONDE = """(() => { const todos = [...document.querySelectorAll('.ap-aberto, .ap-co, .ap-espera, .ap-parado, .ap-orq')].filter((no) => !(no.matches('.ap-espera') && no.closest('.ap-aberto')));
       return { onde: todos.map((no) => [(no.dataset.frente || no.dataset.chave).replace(/^[lw](?=f|orq)/, ''), no.closest('[data-sec]')?.dataset.sec || 'pe', no.matches('.ap-aberto')]),
         contas: [...document.querySelectorAll('.ap-rola > .ap-bloco')].filter((no) => ['pre', 'trab', 'par', 'orq'].includes(no.dataset.sec))
@@ -776,10 +776,8 @@ class PaineisTest(unittest.TestCase):
 
     def test_o_bloco_lido_nao_pula_quando_o_de_cima_para(self):
         self.largura(1100)
-        # Abertos nesta carga da página: a Obra volta aberta da anterior, então é fechada e aberta de novo.
         self.web.esperar("document.querySelector('.ap-recolher[aria-expanded]')", "os coordenadores")
-        for nome in ("Obra", "Obra", "Pintura"):
-            self.web.js("""((nome) => [...document.querySelectorAll('.ap-aberto, .ap-co')].find((no) => no.querySelector('.ap-nome').textContent === nome).querySelector('.ap-recolher').click())(%s)""" % json.dumps(nome))
+        self.web.js("[...document.querySelectorAll('.ap-co')].find((no) => no.textContent.includes('Pintura')).querySelector('.ap-recolher').click()")
         self.web.esperar("document.querySelectorAll('.ap-aberto').length === 2", "os dois abertos")
         self.equipe((1, 8), (1, 8))
         topo = "document.querySelectorAll('.ap-aberto')[%d].getBoundingClientRect().top - document.querySelector('.ap-rola').getBoundingClientRect().top"
@@ -796,6 +794,69 @@ class PaineisTest(unittest.TestCase):
         self.web.esperar("document.querySelector('.ap-bloco[data-sec=par]')", "a Obra ir para Parados")
         pintura = "[...document.querySelectorAll('.ap-aberto')].find((no) => no.textContent.includes('Pintura')).getBoundingClientRect().top - document.querySelector('.ap-rola').getBoundingClientRect().top"
         self.assertAlmostEqual(self.web.js(pintura), antes, delta=2)
+
+    def duas_equipes(self, largura):
+        """Obra e Pintura abertas, duas pessoas com 9 cards em cada; na Obra também há fila sem dono."""
+        self.largura(largura)
+        self.web.esperar("document.querySelector('.ap-recolher[aria-expanded]')", "os coordenadores")
+        self.web.js("[...document.querySelectorAll('.ap-co')].find((no) => no.textContent.includes('Pintura')).querySelector('.ap-recolher').click()")
+        self.equipe((1, 8), (1, 8))
+        self.web.js("""(() => { const c = app.equipe.dados.coordenadores, de = (f) => c.find((item) => item.frente === f), obra = de('+Obra');
+          const copia = (card, p) => ({ ...card, id: p + card.id });
+          de('+Pintura').desenvolvedores = obra.desenvolvedores.map((dev, i) => ({ ...dev, numero: 41 + i, referencia: '$' + (41 + i) + '@casa', turno: true, fila: dev.fila.map((card) => copia(card, 'p')) }));
+          obra.filas_livres = [{ titulo: 'Fila', fila: obra.desenvolvedores[0].fila.map((card) => copia(card, 's')) }];
+          document.dispatchEvent(new Event('visibilitychange')); })()""")
+        self.web.esperar("document.querySelectorAll('.ap-aberto').length === 2 && document.querySelector('.ap-semdono')", "as duas equipes")
+
+    def fica_no_lugar(self, seletor, acao):
+        topo = "document.querySelector(%s).getBoundingClientRect().top" % json.dumps(seletor)
+        antes = self.web.js(topo)
+        acao(seletor)
+        self.web.js("new Promise((fim) => setTimeout(fim, 250))")
+        self.assertAlmostEqual(self.web.js(topo), antes, delta=2, msg=seletor)
+
+    def pessoa(self, frente, qual):
+        chave = self.web.js("'f' + app.equipe.dados.coordenadores.find((item) => item.frente === %s).numero" % json.dumps(frente))
+        return ".ap-aberto[data-frente=%s] .ap-linhas > :nth-child(%d) .ap-mcab" % (chave, qual)
+
+    def test_o_clicado_fica_no_lugar(self):
+        self.duas_equipes(354)
+        for qual in (1, 2):
+            self.web.clicar(self.pessoa("+Pintura", qual))
+        self.web.js("document.querySelector('.ap-rola').scrollTop = 0")
+        self.fica_no_lugar(self.pessoa("+Obra", 2), self.web.clicar)
+
+        def teclado(seletor):
+            self.web.js("document.querySelector(%s).focus({ preventScroll: true })" % json.dumps(seletor))
+            self.web.tecla("Enter")
+        self.fica_no_lugar(self.pessoa("+Obra", 2), teclado)
+
+    def test_sem_dono_fica_no_lugar(self):
+        self.duas_equipes(1044)
+        # Obra curta em cima: a Pintura é a que mais aparece, e o "Sem dono" clicado é o da Obra.
+        self.web.js("""(() => { app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').desenvolvedores.forEach((dev) => { dev.fila = dev.fila.slice(0, 1); });
+          document.dispatchEvent(new Event('visibilitychange')); })()""")
+        self.web.esperar("document.querySelector('.ap-aberto').querySelectorAll('.ap-tarefa').length === 2", "a Obra curta")
+        self.web.js("document.querySelector('.ap-rola').scrollTop = 0")
+        self.fica_no_lugar(".ap-semdono", self.web.clicar)
+
+    def test_conversas_acima_de_trabalhando_ficam_no_lugar(self):
+        self.web.js("localStorage.setItem('yabook.agentes.ordem', 'pre,con,trab,outros,orq')")
+        self.duas_equipes(1044)
+        self.web.js("document.querySelector('.ap-rola').scrollTop = 0")
+        self.fica_no_lugar("[data-foco=scon]", self.web.clicar)
+
+    def test_o_aberto_continua_aberto_depois_de_recarregar(self):
+        self.recarregar()
+        self.web.esperar("document.querySelector('.ap-aberto')", "a Obra aberta")
+        self.parar("+Obra")
+        self.web.esperar("document.querySelector('.ap-bloco[data-sec=par] .ap-aberto')", "a Obra continuar aberta, em Parados")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-bloco[data-sec=par] .ap-nome')].map((no) => no.textContent)"), ["Obra"])
+
+    def test_o_foco_acompanha_quem_muda_de_secao(self):
+        self.web.js("[...document.querySelectorAll('.ap-co')].find((no) => no.textContent.includes('Pintura')).querySelector('.ap-recolher').focus()")
+        self.parar("+Pintura")
+        self.web.esperar("document.activeElement.matches('.ap-parado') && document.activeElement.getAttribute('aria-label').startsWith('Pintura')", "o foco ir com a Pintura")
 
     def test_recado_sem_pergunta_nao_marca_a_pessoa(self):
         self.equipe((1, 0), (1, 0))
