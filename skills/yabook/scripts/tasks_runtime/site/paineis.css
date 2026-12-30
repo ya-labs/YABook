@@ -81,7 +81,7 @@
 .pn-olho svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Embaixo, o ocultar e, com o card por cima da barra, o mostrar: acima dos painéis e do card, abaixo dos avisos e do que abre em janela própria. */
-.pn-ocultar, body > .pn-voltar { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada); }
+body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada); }
 :root[data-olho="embaixo"] .conteudo:not(.quadro-ativo, [data-view="conversas"]) { padding-bottom: calc(24px + var(--pn-fim)); }
 :root[data-olho="embaixo"] .painel { padding-bottom: calc(24px + var(--pn-pe)); }  /* o card vai até o fim da janela */
 :root[data-olho="embaixo"] :is(.quadro .itens, .chat-mensagens, .chats-lista) { padding-bottom: var(--pn-fim); }
@@ -96,7 +96,7 @@
 /* Mostrar: no centro da barra de cima, sem ocupar lugar nela; em "linha", desce para a própria. */
 .projeto, .chats-topo { position: relative; }
 .pn-faixa { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: inherit; pointer-events: none; }
-.pn-voltar { pointer-events: auto; }
+.pn-olho { pointer-events: auto; }
 .pn-faixa:is([data-modo="curto"], [data-modo="linha"]) .pn-olho-nome { display: none; }
 .pn-faixa[data-modo="linha"] { position: static; flex: 0 0 100%; order: 9; padding: 0; }
 .pn-faixa[data-modo="linha"] .pn-olho-nome { display: inline; }
@@ -309,11 +309,9 @@
 .ap .ap-co > button:first-child { flex: 1; width: auto; min-width: 0; }
 .ap .ap-co > .ap-recolher { flex: none; width: 36px; min-height: 36px; padding: 0; justify-content: center; }
 .ap-curta { display: -webkit-box; overflow: hidden; color: var(--tema-texto-2); line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-/* Parados: linha presa embaixo, acima do uso das contas. */
-.ap-paradas { flex: none; padding: 6px 10px 0; overflow: hidden; scrollbar-gutter: stable; scrollbar-width: thin; }  /* as mesmas bordas das seções que rolam */
-.ap-paradas:empty { display: none; }
+/* Parados: a última seção da lista. */
 .ap-linha-parados { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 44px; }
-.ap-linha-parados.todos { max-height: 40vh; padding-block: 4px; overflow: auto; }
+.ap-linha-parados.todos { padding-block: 4px; }
 .ap .ap-linha-parados button { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 9px; }
 .ap .ap-linha-parados .ap-mais { width: auto; min-width: 34px; padding: 0 6px; color: var(--tema-texto-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .ap .ap-linha-parados button[hidden] { display: none; }
@@ -324,22 +322,26 @@
 .ap .ap-orqs .ap-cab { flex: 1; margin: 0; }
 .ap .ap-orq { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 8px; border-radius: 9px; color: var(--tema-texto-2); font-size: 13px; }
 
-/* Uso: uma linha por conta. Perto do limite muda a cor e ganha o triângulo; no fim, diz quando renova. */
+/* Uso: as contas lado a lado, só com os números; aberto, uma linha por conta com as barras. Perto do limite muda a cor e ganha o triângulo; no fim, diz quando renova. */
 .ap-uso { flex: none; padding: 3px 6px; border-top: 1px solid var(--tema-linha); }
 .ap-uso:empty { display: none; }
-.ap .ap-contas { display: grid; gap: 1px; width: 100%; padding: 4px 6px; border-radius: 9px; color: var(--tema-texto-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ap .ap-contas { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; width: 100%; padding: 4px 6px; border-radius: 9px; color: var(--tema-texto-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ap .ap-contas.aberto { display: grid; gap: 1px; }
 .ap button.ap-contas:hover { background: var(--tema-hover); }
-.ap-conta { display: grid; grid-template-columns: 66px minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 0 12px; min-height: 22px; }
+.ap-conta { display: flex; align-items: center; gap: 0 7px; min-width: 0; min-height: 22px; }
+.aberto > .ap-conta { display: grid; grid-template-columns: 66px minmax(0, 1fr) minmax(0, 1fr); gap: 0 12px; }
 .ap-dono { display: grid; min-width: 0; line-height: 1.3; } .ap-dono b { color: var(--texto); font-weight: 600 !important; }
 .ap-dono > * { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.ap-janela { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; min-width: 0; }
-.ap-janela > span:first-child { flex: none; min-width: 18px; white-space: nowrap; }
+.ap-janela { display: flex; align-items: center; gap: 0 4px; min-width: 0; }
+.aberto .ap-janela { flex-wrap: wrap; gap: 0 6px; }
+.ap-janela > span:first-child { flex: none; white-space: nowrap; }
 .ap-janela .agt-barra { flex: 1; min-width: 20px; max-width: 120px; }
-.ap-janela b { display: inline-flex; flex: none; align-items: center; justify-content: flex-end; gap: 3px; min-width: 30px; color: var(--texto); font-weight: 400 !important; }
+.ap-janela b { display: inline-flex; flex: none; align-items: center; justify-content: flex-end; gap: 3px; color: var(--texto); font-weight: 400 !important; }
 .ap-conta.velha .agt-barra { opacity: .6; }
 .ap-renova { display: none; }
-:is(.ap-contas.aberto, .critico) .ap-renova { display: block; flex-basis: 100%; }
-@container ap (min-width: 690px) { .ap-conta { grid-template-columns: 90px minmax(0, 1fr) minmax(0, 1fr); gap: 0 28px; } .ap-contas .ap-janela .ap-renova { display: inline; flex-basis: auto; } }
+.aberto .ap-janela b { min-width: 30px; }
+.ap-contas.aberto .ap-renova { display: block; flex-basis: 100%; }
+@container ap (min-width: 690px) { .aberto > .ap-conta { grid-template-columns: 90px minmax(0, 1fr) minmax(0, 1fr); gap: 0 28px; } .ap-contas .ap-janela .ap-renova { display: inline; flex-basis: auto; } }
 .ap-janela.alerta { --aviso: rgb(var(--c-atencao)); } .ap-janela.critico { --aviso: rgb(var(--c-red)); }
 .ap-janela:is(.alerta, .critico) .agt-barra i { background: light-dark(color-mix(in oklab, var(--aviso) 80%, var(--tema-texto)), var(--aviso)); }
 .ap-janela:is(.alerta, .critico) b { color: light-dark(color-mix(in oklab, var(--aviso) 58%, var(--tema-texto)), color-mix(in oklab, var(--aviso) 82%, var(--tema-texto))); }
