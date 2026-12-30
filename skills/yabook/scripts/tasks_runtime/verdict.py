@@ -4,6 +4,10 @@
 
 Leitura estrita: a linha é a última da entrega, sozinha, sem marcação e fora de bloco de código e de citação. O texto livre
 nunca decide, e na dúvida não há veredito. Daqui saem só o resultado, números e identificadores.
+
+Vale o fim do turno: a linha tem de estar na última entrega ao chat pai (SubagentHandback) ou, sem entrega, na última mensagem.
+Depois da entrega, a mensagem sem a linha é só encerramento, que o chat pai não recebe; se antes dela o revisor voltou a
+trabalhar, o fim passa a ser ela.
 """
 import re
 
@@ -38,30 +42,46 @@ def _pulls(text):
     return {int(number) for url, listed in _PULLS.findall(text) for number in re.findall(r"(?<![\w.-])\d+\b(?!/)", url or listed)}
 
 
-def read(deliveries, title, request, folder):
-    """Os `FIELDS` do turno; None quando nenhuma entrega traz a linha, e `VOID` quando ela veio mas não vale: linhas diferentes,
-    outra tentativa torta, incoerência ou PR e commit que não são os do pedido."""
-    found, valid = set(), True
-    for text in deliveries:
-        lines = list(_own(text))
+def place(title, request, before):
+    """Repositório do turno, para o seguinte: o único escrito no título e no pedido. `before`, o que valia antes, é o do PR citado
+    só pelo número e o do turno que não cita nenhum. None quando não dá para saber."""
+    keys = helper_card._keys(title + "\n" + request)
+    places = {place for place, _ in keys}
+    if not keys or _pulls(title + "\n" + request) - {number for _, number in keys}:
+        places.add(before)
+    return places.pop() if len(places) == 1 else None
+
+
+def read(deliveries, title, request, before):
+    """Os `FIELDS` do turno; None quando nenhuma entrega traz a linha, e `VOID` quando ela veio mas não vale: fora do fim do
+    turno, linhas diferentes, outra tentativa torta, incoerência ou PR e commit que não são os do pedido. `deliveries`, em
+    ordem: (foi ao chat pai?, texto), ou None no lugar da resposta quando ele voltou a trabalhar. `before`: o repositório que
+    vale quando o turno não escreve nenhum."""
+    found, valid, ended, handed = set(), True, False, False  # `ended`: o fim do turno, até aqui, traz a linha
+    for origin, text in deliveries:
+        lines, here = list(_own(text)), False
         last = len(text.replace("\r\n", "\n").rstrip().split("\n")) - 1
         for index, line in enumerate(lines):
             if match := _LINE.fullmatch(line):
                 found.add(match.groups())
+                here = True
                 valid = valid and index == last
             elif _TRIED.match(line):
                 valid = False
+        if here or origin is not False or not handed:
+            ended = here
+        handed = origin or handed and origin is False
     if not found:
         return None
     result, number, commit, blocking = next(iter(found))
     asked = set(helper_card._SHA.findall(request))
-    if not valid or len(found) > 1 or (result == "passou") != (blocking == "0") or asked and commit not in asked:
+    if not valid or not ended or len(found) > 1 or (result == "passou") != (blocking == "0") or asked and commit not in asked:
         return VOID
     number = int(number)
     if any(cited and number not in cited for cited in map(_pulls, (title, request))):
         return VOID
-    # o repositório escrito junto do número vence o da pasta da conversa
-    places = {place for place, cited in helper_card._keys(title + "\n" + request) if cited == number} or {helper_card.place_of(folder)}
+    # o repositório escrito junto do número vence o que já valia
+    places = {place for place, cited in helper_card._keys(title + "\n" + request) if cited == number} or {before}
     if len(places) > 1:
         return VOID
     return dict(resultado=result, barram=int(blocking), pr_revisado="%s#%d" % (places.pop() or "", number), commit_revisado=commit)
