@@ -700,12 +700,17 @@ integrado na `main`, com Python 3.10 e o atual. O plugin só é publicado se ele
 [release](../processos/release-do-plugin.md). Na `dev`, a mesma suíte roda todo dia com Python 3.10, só quando
 houve commit desde a última suíte verde, e sob demanda em qualquer branch.
 
+Cada versão do Python roda em seis partes ao mesmo tempo, e o job `Suíte · Python <versão>` só passa se todas
+passarem. `.github/scripts/parte_da_suite.py` divide os arquivos de teste pelo tempo gravado em `tempos_da_suite.json`;
+arquivo novo entra sozinho, com o tempo médio. Para voltar à suíte num job só, reverta por PR a mudança que a dividiu
+(#1268). Os nomes exigidos são os mesmos, então a regra da `dev` não muda.
+
 Nos PRs para a `dev`, a suíte roda antes do merge (`.github/workflows/suite-do-pr.yml`), e a `dev`
 exige os checks `Suíte do PR / Suíte · Python 3.10` e `Suíte do PR / Suíte · Python 3.x`. A regra vale
 enquanto o repositório for público, porque os minutos do Actions são grátis. PR sem os dois checks, aberto antes
 da regra ou com a base trocada para a `dev`, fica barrado até um push, `gh pr update-branch` ou fechar e reabrir.
 
-Para voltar atrás, nesta ordem, e antes de tornar o repositório privado:
+Para deixar de exigir a suíte no PR, nesta ordem, e antes de tornar o repositório privado:
 
 1. Em Settings > Branches, na regra da `dev`, retire os dois checks da lista de exigidos.
 2. Por PR, remova `suite-do-pr.yml`, o teste `test_pull_request_to_dev_runs_the_whole_suite_under_the_required_names`,

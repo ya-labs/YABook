@@ -15,21 +15,19 @@ permissions:
   actions: read  # o agendamento consulta a última suíte verde
 
 jobs:
-  suite:
-    name: Suíte · Python ${{ matrix.python }}
+  # No agendamento, a dev sem commit novo desde a última suíte verde não roda de novo; vermelha roda todo dia.
+  # A condição fica no passo, e não no job: job pulado aqui poderia pular também a publicação depois do merge, sem aviso
+  # (actions/runner#2205). Fora do agendamento ele termina sem resposta, e as partes rodam; se falhar, também rodam.
+  novo:
+    name: Commit novo desde a última suíte verde
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        # O mínimo do guia de instalação e a versão atual. No agendamento, só o mínimo: a versão atual já roda
-        # nos PCs de quem desenvolve, e cada job é cobrado à parte quando o repositório é privado (#992).
-        python: ${{ fromJSON(github.event_name == 'schedule' && '["3.10"]' || '["3.10", "3.x"]') }}
+    timeout-minutes: 5
+    outputs:
+      testar: ${{ steps.novo.outputs.testar }}
     steps:
-      # No agendamento, a dev sem commit novo desde a última suíte verde não roda de novo; vermelha roda todo dia.
       - id: novo
         if: github.event_name == 'schedule'
-        name: Commit novo desde a última suíte verde
+        name: Comparar com o último agendamento verde
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -39,44 +37,105 @@ jobs:
             echo "A dev não mudou desde a última suíte verde (${GITHUB_SHA::7}); nada a testar." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - if: steps.novo.outputs.testar != 'false'
-        uses: actions/checkout@v7
+  # A suíte em seis partes ao mesmo tempo (#1268). `parte_da_suite.py` divide os arquivos de teste. Um job por versão do
+  # Python, com os mesmos passos, para a falha de uma não reprovar a outra. Aqui, o mínimo do guia de instalação.
+  minimo:
+    name: Parte ${{ matrix.parte }} · Python ${{ matrix.python }}
+    needs: novo
+    if: ${{ !cancelled() && needs.novo.outputs.testar != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10"]
+        parte: &partes [1, 2, 3, 4, 5, 6]
+    steps: &passos
+      - uses: actions/checkout@v7
 
-      - if: steps.novo.outputs.testar != 'false'
-        uses: actions/setup-python@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
 
       # A extensão roda no Node embutido do VS Code 1.90+, que é o 20.
-      - if: steps.novo.outputs.testar != 'false'
-        uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
 
-      - if: steps.novo.outputs.testar != 'false'
-        name: Identidade Git para os repositórios temporários dos testes
+      - name: Identidade Git para os repositórios temporários dos testes
         run: |
           git config --global user.name "YABook CI"
           git config --global user.email "ci@yabook.invalid"
 
-      - if: steps.novo.outputs.testar != 'false'
-        name: Orçamento de contexto
+      - name: Suíte da skill
+        run: python .github/scripts/parte_da_suite.py ${{ matrix.parte }} 6
+
+      # O resto roda uma vez por versão, na parte 1, mesmo com a suíte vermelha: as falhas aparecem na mesma execução.
+      - name: Orçamento de contexto
+        if: ${{ !cancelled() && matrix.parte == 1 }}
         working-directory: skills/yabook
         run: python tests/check_context_budget.py --verbose
 
-      - if: steps.novo.outputs.testar != 'false'
-        name: Suíte da skill
-        working-directory: skills/yabook/tests
-        run: python -m unittest discover -s .
-
-      # A suíte acima pula os testes da janela, para não abrir nada no PC de quem a roda; aqui eles são obrigatórios.
+      # A suíte pula os testes da janela, para não abrir nada no PC de quem a roda; aqui eles são obrigatórios.
       - name: Janela do YABook
-        if: ${{ !cancelled() && steps.novo.outputs.testar != 'false' }}
+        if: ${{ !cancelled() && matrix.parte == 1 }}
         working-directory: skills/yabook/tests
         env:
           YABOOK_TESTE_JANELA: "1"
         run: xvfb-run -a python -m unittest test_launcher
 
       - name: Testes da extensão do VS Code
-        if: ${{ !cancelled() && steps.novo.outputs.testar != 'false' }}  # as duas falhas aparecem na mesma execução
+        if: ${{ !cancelled() && matrix.parte == 1 }}
         run: npm run vscode:test
+
+  # A versão atual já roda nos PCs de quem desenvolve; no agendamento, só o mínimo (#992).
+  atual:
+    name: Parte ${{ matrix.parte }} · Python ${{ matrix.python }}
+    needs: novo
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.x"]
+        parte: *partes
+    steps: *passos
+
+  # O resultado de cada versão, com o nome que a `dev` exige no PR. Sem `always()`, uma parte vermelha pularia este job, e
+  # pulado conta como aprovado. O resultado do conjunto não basta: a parte que ficou sem máquina sai cancelada, e o
+  # conjunto pode vir `success` (community/community#211624). Por isso cada parte é conferida na API, na tentativa atual;
+  # nela o GitHub inclui as partes que Re-run failed jobs não repetiu. Sem testar, só o agendamento sem commit novo.
+  suite:
+    name: Suíte · Python ${{ matrix.python }}
+    needs: [novo, minimo, atual]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ${{ fromJSON(github.event_name == 'schedule' && '["3.10"]' || '["3.10", "3.x"]') }}
+    steps:
+      - name: As seis partes passaram
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTAR: ${{ needs.novo.outputs.testar }}
+          CONJUNTO: ${{ matrix.python == '3.10' && needs.minimo.result || needs.atual.result }}
+          PYTHON: ${{ matrix.python }}
+        run: |
+          fim() { echo "$2" | tee -a "$GITHUB_STEP_SUMMARY"; exit "$1"; }
+          [ "$TESTAR" != false ] || fim 0 "A dev não mudou desde a última suíte verde; nada a testar."
+          [ "$CONJUNTO" = success ] || fim 1 "As partes em Python $PYTHON não passaram: $CONJUNTO."
+          esperado="1=success 2=success 3=success 4=success 5=success 6=success"
+          for espera in 0 5 10 15; do  # a API pode atrasar
+            sleep "$espera"
+            if jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --jq '.jobs[] | "\(.conclusion) \(.name)"'); then
+              # O nome vem com o de quem chamou na frente: `Suíte do PR / Parte 1 · Python 3.10`.
+              partes=$(sed -nE "s,^([a-z_]+) (.* / )?Parte ([0-9]+) · Python $PYTHON\$,\3=\1,p" <<< "$jobs" | sort | xargs)
+              [ "$partes" != "$esperado" ] || fim 0 "As seis partes em Python $PYTHON passaram: $partes."
+            else
+              partes="a API do GitHub não respondeu"
+            fi
+          done
+          fim 1 "Não confirmei as seis partes em Python $PYTHON, uma vez cada: ${partes:-nenhuma encontrada}."
