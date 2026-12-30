@@ -60,8 +60,8 @@ class Delivery:
             raise ValueError("o remoto origin não é do GitHub")
         self.repo, self.deadline = remote[1], time.monotonic() + args.espera
         self.pushed, self.replaced, self.stage, self.branch = False, None, "pr", ""
-        self.review = self.opened = False  # o repositório liga a revisão; o PR nasceu nesta chamada
-        self.sent = ""  # commit enviado agora, que o GitHub pode demorar a mostrar
+        self.review, self.opened = {}, False  # configuração da revisão, se o repositório a liga; o PR nasceu nesta chamada
+        self.sent = self.base = ""  # commit enviado agora, que o GitHub pode demorar a mostrar
 
     def gh(self, *args):
         result = worktree.run("gh", *args, "-R", self.repo)
@@ -147,7 +147,7 @@ class Delivery:
 
     def create(self, item, base):
         title = (self.args.titulo or "").strip()
-        self.review = revisao.enabled(self.main, self.repo, base, item["commit"])
+        self.review = revisao.settings(self.main, self.args.repo_dir, self.repo, base, item["commit"])
         if self.review:
             self.complete(title, base)
         body = Path(self.args.corpo).read_text(encoding="utf-8-sig") if self.args.corpo else ""
@@ -160,7 +160,7 @@ class Delivery:
                       "--body-file", os.path.abspath(self.args.corpo)).split()[-1]
         print("PR aberto em %s: %s" % (base, url))
         self.card(lambda store, cfg, flow: self.card_opened(store, cfg, flow, item, url))
-        self.opened, self.sent = True, item["commit"]
+        self.opened, self.sent, self.base = True, item["commit"], base
         return int(url.rstrip("/").rsplit("/", 1)[-1])
 
     def complete(self, title, base):
@@ -217,7 +217,7 @@ class Delivery:
         return not worktree.run("git", "-C", self.main, "grep", "-q", "-E", "^[^#]*pull_request", head, "--", ".github/workflows").returncode
 
     # Revisão, só onde o repositório a liga
-    def ask(self, view=None):
+    def ask(self, base, view=None):
         """Depois de `--publicar`: o pedido pronto na abertura e na correção do que foi reprovado; nos outros envios, um aviso."""
         commit, found = self.sent or view["headRefOid"], []
         if view:
@@ -230,8 +230,13 @@ class Delivery:
                 print("Aviso: a revisão anterior não vale para o commit novo, %s. Antes de juntar, peça outra." % commit[:7])
                 return
         print(revisao.request(self.repo, self.number, commit))
-        print("Depois do aprovado e dos checks, com o ok da pessoa: %s --integrar %d --metodo <squash|merge>"
-              % (self.command(), self.number))
+        print("Depois do aprovado e dos checks, com o ok da pessoa: %s --integrar %d --metodo %s"
+              % (self.command(), self.number, self.method(base)))
+
+    def method(self, base):
+        """O método que a configuração define para a base, em `"metodo": {"dev": "merge"}`; sem ele, as opções."""
+        methods = self.review.get("metodo")
+        return methods.get(base, "<squash|merge>") if isinstance(methods, dict) else "<squash|merge>"
 
     def reviewed(self, view):
         """Para sem o aprovado de um revisor para o commit que vai entrar."""
@@ -293,7 +298,7 @@ class Delivery:
             self.reviewed(view)
         if self.args.integrar != view["number"]:
             raise Stop(DECISION, "integrar o PR #%d (%s) em %s" % (view["number"], view["title"], view["baseRefName"]),
-                       "--integrar %d --metodo <squash|merge>" % view["number"])
+                       "--integrar %d --metodo %s" % (view["number"], self.method(view["baseRefName"])))
         # Só o commit cujos checks foram conferidos; nunca `--admin`.
         command, body = ["--" + self.args.metodo, "--match-head-commit", view["headRefOid"]], ""
         if self.args.metodo == "squash":
@@ -412,17 +417,18 @@ class Delivery:
         try:
             self.number = self.number or self.find()
             if self.review and self.opened:
-                self.ask()
+                self.ask(self.base)
                 return []
             view = self.view()
             if view["state"] == "OPEN":
                 self.update(view)
-                self.review = revisao.enabled(self.main, self.repo, view["baseRefName"], self.sent or view["headRefOid"])
+                self.review = revisao.settings(self.main, self.args.repo_dir, self.repo, view["baseRefName"],
+                                                self.sent or view["headRefOid"])
                 if self.review and self.args.integrar:  # antes da espera: sem revisão, os checks não bastam
                     self.stage = "revisao"
                     self.reviewed(view)
                 elif self.review and self.args.publicar:
-                    self.ask(view)
+                    self.ask(view["baseRefName"], view)
                     return []
                 self.stage = "checks"
                 view = self.ready()

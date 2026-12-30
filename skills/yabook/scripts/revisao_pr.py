@@ -19,6 +19,9 @@ APPROVED, REJECTED = "aprovado", "reprovado"
 VERDICT = re.compile(r"VEREDITO: (%s|%s) ([0-9a-f]{40})" % (APPROVED, REJECTED))
 WRITES = re.compile(r"\bgit\b(?:\s+(?:(?:-[Cc]|--git-dir|--work-tree|--namespace)\s+\S+|--?[\w-]+(?:=\S+)?))*\s+(?:commit|push)(?![\w-])")
 INNER = re.compile(r"\b(?:sh|bash|zsh|pwsh|powershell)(?:\.exe)?\s[^\n;|&]*?-\w*c\w*\s+['\"]", re.I)  # o comando vem entre aspas
+ELSEWHERE = ("Revisão feita em outro PC ou no Codex não é vista daqui. Para seguir, peça a revisão neste PC com o pedido acima. "
+             "Se ela já foi feita e aprovou este commit, junte pelo `gh`, com o ok da pessoa, e registre no corpo do PR quem "
+             "revisou, o commit e o motivo")
 REQUEST = """Revise o PR #{number} de {repo} no commit {commit}.
 Só leitura: sem commit, push, comentário ou merge. Não espere os checks do GitHub.
 Aprovado quer dizer que dá para juntar. Termine a resposta com uma destas linhas, sozinha, sem nada depois:
@@ -35,22 +38,33 @@ def _published(repo, ref):
     return None if shown.returncode else shown.stdout
 
 
-def enabled(folder, repo, base, head):
-    """A configuração versionada: a da base do PR ou, se ela ainda não tem o arquivo, a do commit entregue.
+def _committed(folder, ref):
+    shown = worktree.run("git", "-C", folder, "show", "%s:%s" % (ref, CONFIG))
+    return None if shown.returncode else shown.stdout
 
-    A base vem do GitHub: a cópia local pode estar atrás, e a revisão se desligaria sem aviso. O commit entregue vem do
-    Git local, porque pode não ter sido enviado, e do GitHub quando não está neste PC."""
-    text, ref = _published(repo, base), base
-    if text is None:
-        ref = head
-        if worktree.run("git", "-C", folder, "cat-file", "-e", head + "^{commit}").returncode:
-            text = _published(repo, head)
-        elif worktree.git(folder, "ls-tree", "--name-only", head, "--", CONFIG).strip():
-            text = worktree.git(folder, "show", "%s:%s" % (head, CONFIG))
-    if text is None:
-        return False
+
+def settings(main, folder, repo, base, head):
+    """Configuração ligada, ou {}: a da base do PR ou, se ela ainda não tem o arquivo, a do commit entregue.
+
+    A base vem do GitHub: a cópia local pode estar atrás, e a revisão se desligaria sem aviso. Se o GitHub não responde,
+    só para quem mostra usar a configuração: o arquivo no commit, na pasta de trabalho ou na cópia local da base."""
+    delivered, ref = _committed(main, head), base
     try:
-        return json.loads(text)["ligado"] is True
+        text = _published(repo, base)
+        if text is None:
+            ref = head
+            missing = worktree.run("git", "-C", main, "cat-file", "-e", head + "^{commit}").returncode
+            text = _published(repo, head) if missing else delivered
+    except ValueError:
+        top = worktree.run("git", "-C", folder, "rev-parse", "--show-toplevel").stdout.strip()
+        if delivered is None and _committed(main, "refs/remotes/origin/" + base) is None and not (Path(top or folder) / CONFIG).exists():
+            return {}
+        raise
+    if text is None:
+        return {}
+    try:
+        found = json.loads(text)
+        return found if found["ligado"] is True else {}
     except (ValueError, KeyError, TypeError):
         raise ValueError('%s está ilegível em %s; o esperado é {"ligado": true} ou {"ligado": false}' % (CONFIG, ref)) from None
 
@@ -126,5 +140,6 @@ def judge(found, commit):
     if same:
         return "", "o aprovado do commit %s não vale: %s" % (commit[:7], same[-1]["problema"])
     if found:
-        return "", "a última revisão é do commit %s e não vale para o %s" % (found[-1]["commit"][:7], commit[:7])
-    return "", "nenhum veredito de revisor sobre o commit %s foi achado neste PC" % commit[:7]
+        return "", "a última revisão neste PC é do commit %s e não vale para o %s. %s" % (
+            found[-1]["commit"][:7], commit[:7], ELSEWHERE)
+    return "", "nenhuma revisão do commit %s foi encontrada neste PC. %s" % (commit[:7], ELSEWHERE)

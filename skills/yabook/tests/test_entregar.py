@@ -450,7 +450,7 @@ class ReviewTest(DeliveryCase):
 
     def test_merge_needs_the_approval_of_the_commit(self):
         self.open()
-        output = self.refused("nenhum veredito")
+        output = self.refused("nenhuma revisão do commit")
         self.assertIn("VEREDITO: aprovado " + self.head, output)
         for handback in (True, False):
             self.open()
@@ -469,7 +469,7 @@ class ReviewTest(DeliveryCase):
         self.record("VEREDITO: aprovado SHA")
         old, self.head = self.head, self.commit(self.folder, "fix: depois da aprovação")
         self.open()
-        self.assertIn("no commit " + self.head, self.refused("é do commit %s e não vale para o %s" % (old[:7], self.head[:7])))
+        self.assertIn("no commit " + self.head, self.refused("neste PC é do commit %s e não vale para o %s. Revisão feita em outro PC" % (old[:7], self.head[:7])))
 
     def test_newest_verdict_of_the_commit_wins(self):
         self.open()
@@ -501,7 +501,7 @@ class ReviewTest(DeliveryCase):
                 ("não é revisor", "VEREDITO: aprovado SHA", dict(kind="general-purpose"))):
             with self.subTest(case):
                 self.record(final, **options)
-                self.refused("nenhum veredito")
+                self.refused("nenhuma revisão do commit")
 
     def test_reviewer_that_wrote_or_broken_recording_does_not_approve(self):
         self.open()
@@ -519,10 +519,10 @@ class ReviewTest(DeliveryCase):
         self.open()
         path = self.record("VEREDITO: aprovado SHA")
         path.with_suffix(".meta.json").write_text("{", encoding="utf-8")
-        self.refused("nenhum veredito")
+        self.refused("nenhuma revisão do commit")
         path = self.record("VEREDITO: aprovado SHA")
         os.utime(path, (1, 1))  # parada antes da abertura do PR
-        self.refused("nenhum veredito")
+        self.refused("nenhuma revisão do commit")
 
     def test_github_failure_never_merges(self):
         self.open()
@@ -537,7 +537,7 @@ class ReviewTest(DeliveryCase):
             self.assertEqual((code, "ilegível" in output), (expected, expected == 1), output)
             self.assertEqual(bool(self.did("pr", "create")), expected == 3)  # ilegível para antes do envio
         self.git(self.origin, "update-ref", "refs/heads/main", self.git(self.folder, "rev-parse", "HEAD~4"))
-        self.refused("nenhum veredito")  # a base publicada liga, com a cópia local atrás; o PR não se desliga sozinho
+        self.refused("nenhuma revisão do commit")  # a base publicada liga, com a cópia local atrás; o PR não se desliga sozinho
 
     def test_configuration_that_is_not_in_this_computer_still_counts(self):
         self.open()
@@ -548,13 +548,44 @@ class ReviewTest(DeliveryCase):
         self.git(self.repo, "gc", "-q", "--prune=now")
         code, output = self.deliver(*self.merge, folder=self.repo)
         self.assertEqual((code, self.did("pr", "merge")), (3, []), output)
-        self.assertIn("nenhum veredito", output)
+        self.assertIn("nenhuma revisão do commit", output)
 
-    def test_configuration_that_cannot_be_read_never_counts_as_off(self):
-        self.open()
+    def offline(self):
         original = self.answer
-        with patch.object(self, "answer", lambda args: "erro HTTP 502" if args[0] == "api" else original(args)):
-            self.refused("não foi possível ler .yabook/entregar.json", 1)
+        return patch.object(self, "answer", lambda args: "erro HTTP 502" if args[0] == "api" else original(args))
+
+    def test_without_answer_any_local_sign_of_the_configuration_stops(self):
+        reason = "não foi possível ler .yabook/entregar.json"
+        with self.offline():
+            self.open()
+            self.refused(reason, 1)  # no commit entregue
+            configured = self.head
+            self.git(self.folder, "rm", "-q", ".yabook/entregar.json")
+            self.head = self.commit(self.folder, "chore: sem configuração")
+            self.open()
+            self.git(self.repo, "update-ref", "refs/remotes/origin/main", configured)
+            self.refused(reason, 1)  # na cópia local da base
+            self.git(self.repo, "update-ref", "refs/remotes/origin/main", "main")
+            (self.folder / ".yabook").mkdir(exist_ok=True)
+            (self.folder / ".yabook/entregar.json").write_text("{}", encoding="utf-8")
+            self.refused(reason, 1)  # na pasta de trabalho
+
+    def test_without_answer_and_without_sign_nothing_changes(self):
+        self.git(self.folder, "rm", "-q", ".yabook/entregar.json")
+        self.commit(self.folder, "chore: sem configuração")
+        with self.offline():
+            code, output = self.deliver(*self.new)
+            self.assertEqual((code, "entregar.json" in output, "Revise" in output), (3, False, False), output)
+            self.assertIn("integrado em main", self.deliver(*self.merge)[1])
+
+    def test_method_of_the_base_comes_ready(self):
+        self.configure('{"ligado": true, "metodo": {"main": "merge"}}')
+        self.assertIn("--integrar 30 --metodo merge\n", self.deliver(*self.new)[1])
+        self.pr["createdAt"] = OPENED
+        self.record("VEREDITO: aprovado SHA")
+        self.assertIn("--integrar 30 --metodo merge\n", self.deliver()[1])
+        self.configure('{"ligado": true, "metodo": "merge"}')
+        self.assertIn("--metodo <squash|merge>\n", self.deliver("--publicar")[1] + self.deliver("--publicar")[1])
 
     def test_configuration_sent_to_an_open_pull_request_counts_at_once(self):
         self.git(self.folder, "rm", "-q", ".yabook/entregar.json")
@@ -563,7 +594,7 @@ class ReviewTest(DeliveryCase):
         self.configure('{"ligado": true}')
         code, output = self.deliver("--publicar", *self.merge)
         self.assertEqual((code, self.remote(), self.did("pr", "merge")), (3, self.head, []), output)
-        self.assertIn("nenhum veredito", output)
+        self.assertIn("nenhuma revisão do commit", output)
 
     def test_off_or_absent_changes_nothing(self):
         self.record("VEREDITO: reprovado SHA")

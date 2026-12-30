@@ -746,11 +746,15 @@ Um repositório pode exigir revisão independente para juntar, com `.yabook/entr
   comando para, diz o motivo e mostra o pedido.
 
 O veredito sai das gravações do Claude Code neste PC, em `~/.claude/projects`: revisão feita em outro PC ou no Codex não é
-vista. O aprovado não vale se o revisor fez commit ou push, em qualquer pasta, ou se a gravação está corrompida.
+vista. Nesse caso, se ela aprovou o commit que entra, junte pelo `gh`, com o ok da pessoa, e registre no corpo do PR quem
+revisou, o commit e o motivo. O aprovado não vale se o revisor fez commit ou push, em qualquer pasta, ou se a gravação está corrompida.
 
 A configuração lida é a da base do PR no GitHub e, enquanto ela não tiver o arquivo, a do commit entregue. Para voltar atrás, grave
 `{"ligado": false}` ou apague o arquivo na base, por PR: o comando volta a esperar os checks e a juntar sem veredito. Sem o
-arquivo, nada disso existe.
+arquivo, nada disso existe. Com o GitHub fora do ar, o comando só para se o arquivo estiver no commit, na pasta de
+trabalho ou na cópia local da base; sem nenhum deles, segue como antes.
+
+Para o comando já mostrar o método de cada base, acrescente `"metodo": {"dev": "merge"}`.
 
 No PC, antes do PR, rode só os testes da parte alterada, a partir da raiz:
 
