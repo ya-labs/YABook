@@ -205,20 +205,33 @@ class Runner:
         """Confere o lote por nome. O que faltou entra como erro, no formato do unittest."""
         lost = [("%s (%s)" % (test.rpartition(".")[2], test), "este teste não apareceu no resultado.")
                 for test in absent(*self.lots[name])]
-        if code and not lost and not failures(output):
+        if not lost and ("\nRan " not in output or code and not failures(output)):  # morreu no fim, sem o resumo
             lost = [(name.replace(" ", "-"), "o processo terminou com código %s sem dizer o motivo." % code)]
         blocks = "".join("%sERROR: %s\n%s%s%s\n\n" % (RULE, test, LINE, INCOMPLETE, text) for test, text in lost)
         return (1 if lost else code), blocks + output
 
+    @staticmethod
+    def spare():
+        """Quantas vagas além da primeira esta rodada conseguiria agora."""
+        slots = []
+        try:
+            while len(slots) < JOBS - 1 and (slot := vagas.extra()):
+                slots.append(slot)
+        except OSError:
+            pass
+        for slot in slots:
+            slot.release()
+        return len(slots)
+
     def split(self, job):
-        """Os lotes de um arquivo medido, ou ele inteiro quando não compensa ou a lista não sai."""
+        """Os lotes de um arquivo medido, um por vaga. Sem vaga sobrando fica inteiro: lote em fila só soma partidas."""
         name, command, cwd = job
-        if name not in SPLIT or not self.slot:
+        if name not in SPLIT or not self.slot or not self.spare():
             return [job]
         target = self.folder / (name + "-lista.json")
         code, _ = self.run(name, child("list_tests", target, *command[command.index("-v") + 1:]), cwd, "-lista")
         names = [] if code else json.loads(target.read_text(encoding="utf-8"))
-        total, found = min(JOBS, len(names) // BY_LOT), []
+        total, found = min(1 + self.spare(), len(names) // BY_LOT), []
         if total < 2:
             return [job]
         for number in range(total):
@@ -401,8 +414,8 @@ def address(name, here, tests):
 def unittest_jobs(args, root):
     """Um processo por arquivo de teste, na ordem pedida; None quando só o unittest sabe tratar os argumentos."""
     here, tests, found = Path.cwd(), (Path(root) / escolha.TESTS).resolve(), {}
-    names = [arg for arg in args if arg not in ("-v", "--verbose")]
-    if not names or names[0] == "discover":
+    names = [arg for arg in args if arg not in ("-v", "--verbose")] or ["discover"]
+    if names[0] == "discover":
         options = dict(zip(names[1::2], names[2::2]))
         if len(names) % 2 == 0 or options.keys() - {"-s", "-p"} or (here / options.get("-s", ".")).resolve() != tests:
             return None

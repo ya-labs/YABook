@@ -349,6 +349,14 @@ class TestarTest(unittest.TestCase):
         self.assertEqual(len(list(folder.glob("*.jsonl"))), 4)
         self.assertEqual(sorted(found), [["test_a.A.test_%d" % n, "ok"] for n in range(8)] + [["test_a.A.test_z", "pulado"]])
 
+    def test_a_full_pc_keeps_the_measured_file_whole(self):
+        slots = [vagas.enter(self.fail) for _ in range(3)]
+        code, output = self.lots("".join("    def test_%d(self): pass\n" % n for n in range(8)))
+        folder = Path(output.split("Registro completo: ")[1].splitlines()[0])
+        self.assertEqual((code, [path.name for path in folder.iterdir()]), (0, ["test_a.log"]))
+        for slot in slots:
+            slot.release()
+
     def test_a_dead_lot_fails_and_names_what_is_missing_even_if_it_would_pass_later(self):
         code, output = self.lots("    def test_0(self):\n        if not os.path.exists('marca'):\n"
                                  "            open('marca', 'w').close()\n            os._exit(0)\n"
@@ -357,6 +365,12 @@ class TestarTest(unittest.TestCase):
         for name in ("test_0", "test_2"):
             self.assertIn("FALHOU: test_a.A.%s\n" % name, output)
         self.assertNotIn("test_a.A.test_1", output)
+
+    def test_a_lot_that_dies_after_a_failed_subtest_is_not_taken_as_good(self):
+        code, output = self.lots("    def test_0(self):\n        with self.subTest(): self.fail('x')\n        os._exit(0)\n"
+                                 + "".join("    def test_%d(self): pass\n" % n for n in (1, 3)) + "    def test_9(self): pass\n")
+        self.assertEqual(code, testar.FAILED, output)
+        self.assertNotIn("0 falha(s)", output)
 
     def test_a_skip_or_an_error_of_the_class_covers_its_tests(self):
         results = self.config.with_name("r.jsonl")
@@ -380,6 +394,7 @@ class TestarTest(unittest.TestCase):
     def test_unittest_mode_takes_every_address_from_the_three_folders(self):
         self.write("test_a.py", CASE + "    def test_1(self): pass\n    def test_2(self): pass\n")
         self.write("test_b.py", CASE + "    def test_1(self): pass\n")
+        self.assertIn("Ran 3 tests", self.like_unittest(T)[1])
         for folder, prefix, start in (("", "skills.yabook.tests.", T), ("skills/yabook", "tests.", "tests"), (T, "", ".")):
             for args, ran in (((prefix + "test_a",), 2), ((prefix + "test_a.A",), 2), ((prefix + "test_a.A.test_1", "-v"), 1),
                               ((prefix.replace(".", "/") + "test_a.py",), 2), ((prefix + "test_a", prefix + "test_b"), 3),
