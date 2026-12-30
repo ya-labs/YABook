@@ -100,6 +100,7 @@
 .dc-bloco small { display: block; color: var(--t2); font-size: 12.5px; line-height: 18px; } .dc-bloco > span { display: block; font-size: 15px; font-weight: 500 !important; letter-spacing: -.012em; line-height: 22px; overflow-wrap: anywhere; text-wrap: pretty; }
 .dc .dc-feito { display: flex; align-items: center; min-height: 42px; font-size: 14px; } .dc-feito, .dc-feito span { font-weight: 500 !important; }
 .dc-pe { display: flex; justify-content: center; margin-top: 4px; }
+.dc-marcas { display: flex; flex-wrap: wrap; justify-content: center; }
 .dc-nota { margin: 4px 0 8px !important; color: var(--t2); font-size: 13.5px; line-height: 20px; text-align: center; overflow-wrap: anywhere; }
 .dc-comando { display: grid; gap: 8px; margin: 4px 0 8px; padding: 12px; border-radius: 12px; background: var(--bloco); } .dc-comando small { color: var(--t2); font-size: 12.5px; line-height: 18px; }
 .dc-comando pre { margin: 0; font-size: 12.5px; line-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
@@ -121,6 +122,7 @@
 .dc .dc-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; margin: 0 -8px; padding: 0 8px; border-radius: 9px; } .dc-card b { font-size: 13.5px; font-weight: 600 !important; } .dc-card span { color: var(--t3); font-size: 12.5px; }
 .dc .dc-card:hover, .dc .dc-tambem button:hover { background: var(--peca-h); }
 .dc-tambem p { color: var(--t3); font-size: 12.5px; } .dc .dc-tambem button { display: flex; align-items: baseline; gap: 12px; width: calc(100% + 16px); margin-inline: -8px; padding: 8px; border-radius: 8px; line-height: 20px; } .dc-tambem .dc-i { align-self: center; color: var(--t3); }
+.dc .dc-tambem .dc-marcas { justify-content: flex-start; gap: 0 4px; margin: -4px 0 4px 20px; } .dc .dc-tambem .dc-marcas button { width: auto; margin: 0; padding: 4px 8px; color: var(--t2); font-size: 12.5px; line-height: 18px; } .dc .dc-tambem .dc-marcas button:hover { color: var(--texto); }
 @container painel (max-width: 379px) { .dc-cab { gap: 4px; } .dc-cab .pn-forma { --l: 38px !important; } .dc-cab-t { margin-left: 4px; } .dc .dc-trocar { padding-inline: 8px; } }
 
 /* 680 ou mais: "Se sim", "Se não" e o porquê sobem para dentro do plano, ao lado da pergunta. */
@@ -147,5 +149,5 @@
 .dc-calma { display: flex; flex-direction: column; justify-content: center; height: 100%; padding: 20px 24px; border: 1px solid var(--tema-plano-fio); border-radius: 14px; background: var(--tema-plano); }
 .dc-calma h2 { max-width: 12em; font-size: 25px; font-weight: 600 !important; letter-spacing: -.02em; line-height: 1.2; text-wrap: balance; } .dc-calma p { margin-top: 9px; color: var(--t2); } .amp .dc-calma { padding-inline: 34px; } .amp .dc-calma h2 { font-size: 30px; }
 
-@media (pointer: coarse) { .dc :is(.dc-bt, .dc-trocar, .dc-recolhe, .dc-card, .botao) { min-height: 44px; } }
+@media (pointer: coarse) { .dc :is(.dc-bt, .dc-trocar, .dc-recolhe, .dc-card, .dc-marcas button, .botao) { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .dc-linhas i { animation: none; } }
