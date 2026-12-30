@@ -171,10 +171,13 @@ class OcultarPaineisTest(unittest.TestCase):
     def test_oculto_nao_le_e_ao_mostrar_vem_o_que_ja_estava_lido(self):
         self.abrir(agentes="livre", decisoes="livre")
         self.web.ver("Obra", "#pn-agentes")
-        self.web.js("window.leituras = 0; window.loadTeam = () => { window.leituras++; return app.equipe; }; window.loadDecisions = async () => { window.leituras++; }; window.loadDecisionAlert = async () => { window.leituras++; }")
+        # As decisões também são lidas pelo app.js, para o número do menu, com ou sem painel: aqui contam só as leituras do painel.
+        self.web.js("window.leituras = 0; window.loadTeam = () => { window.leituras++; return app.equipe; }; window.loadDecisions = async () => { if (/painel-decisoes\\.js|paineis\\.js/.test(new Error().stack)) window.leituras++; else window.doApp = (window.doApp || 0) + 1; }; window.loadDecisionAlert = async () => { window.leituras++; }")
         self.web.clicar(".pn-olho")
         self.web.js("document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.js("loadDecisions()")  # a releitura do app.js, que antes caía aqui por acaso
         self.assertEqual(self.web.js("new Promise((fim) => setTimeout(() => fim(window.leituras), 2500))"), 0)
+        self.assertGreaterEqual(self.web.js("window.doApp"), 1)
         visto = self.web.js("([...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility()).click(), [document.querySelector('#pn-agentes').innerText.includes('Obra'), document.querySelectorAll('.dc-item').length > 0])")
         self.assertEqual(visto, [True, True])
         self.web.esperar("window.leituras > 0", "a leitura nova")
