@@ -1054,6 +1054,19 @@ class PaineisTest(unittest.TestCase):
                 else:
                     self.assertEqual((altura, por), (max(320, espaco), "auto"))
 
+    def test_falta_decidir_abre_a_lista_dos_cards_sem_plano(self):
+        self.assertNotIn("Falta decidir", self.web.js("document.querySelector('.ap-topo').textContent"))
+        self.web.js("app.equipe.dados.coordenadores[0].decidir = Array.from({ length: 8 }, (_, n) => ({ id: 'd' + n, numero: 300 + n, titulo: 'Card novo ' + n, etapa: 'Pronto para dev', fazendo: false })); document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.clicar("[data-chave=decidir]", "Falta decidir")
+        lista = "[...document.querySelectorAll('.ap-soltos section')].map((no) => [no.querySelector('h4').textContent, no.querySelectorAll('.ap-tarefa').length])"
+        self.assertEqual(self.web.js(lista), [["Pôr em um plano ou deixar para depois8", 6]])  # só ela: "Sem dono" continua fechado
+        self.web.clicar(".ap-soltos .ap-alem")
+        self.assertEqual(self.web.js(lista)[0][1], 8)
+        self.web.clicar("[data-chave=semdono]")
+        self.assertEqual(len(self.web.js(lista)), 3)
+        self.web.clicar("[data-chave=decidir]")
+        self.assertEqual(len(self.web.js(lista)), 2)
+
     def test_a_borda_de_baixo_aumenta_o_quadro_da_equipe(self):
         self.largura(740, (1366, 800))
         self.equipe((14, 9), (4, 3), (1, 5))

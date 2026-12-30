@@ -59,7 +59,7 @@ def _parent(store, value):
 
 
 def create(store, cfg, repo_dir, *, title=None, body=None, labels=(), size=None, parent=None, task=None,
-           repo=None, project=None, status=None, assignee=None, ref=None, register=issueflow.register_issue):
+           repo=None, project=None, status=None, assignee=None, ref=None, plan=None, register=issueflow.register_issue):
     if size is None:
         raise ValueError("Informe --size de 1 a 5")
     if ref:
@@ -82,6 +82,9 @@ def create(store, cfg, repo_dir, *, title=None, body=None, labels=(), size=None,
     from .commands import Tasks
     tasks = Tasks(store, cfg)
     origin = store.get(store.resolve(task)) if task else None
+    if plan:
+        from . import front_choice
+        choice = front_choice.check(tasks, plan)
     if origin and not (ref and identity(ref) in map(identity, origin["data"].get("issue", []))) and (
             origin["data"]["tipo"] == "pergunta" or origin["data"].get("issue")
             or tasks.roles().get(origin["data"]["coluna"]) in ("concluido", "arquivado")):
@@ -155,14 +158,18 @@ def create(store, cfg, repo_dir, *, title=None, body=None, labels=(), size=None,
         found = store.get(found["data"]["id"])
     if linked and linked.get("status") != "sincronizado":
         pending.append("Size no card: " + (linked.get("mensagem") or "ainda não confirmado"))
+    if found and plan:
+        attempt("Plano", lambda: front_choice.place(tasks, found["data"]["id"], choice))
     result = dict(ref=ref, url="https://github.com/%s/issues/%s" % tuple(ref.split("#")), concluido=not pending,
                   size=size, status=placed, pendencias=pending)
     if found:
         result.update(tarefa="@%s" % found["data"]["numero"], pai=found["data"].get("pai"))
         if not found["data"].get("pai"):
             result["aviso"] = "Card sem épico; se houver, indique com task edit %s --pai @N" % result["tarefa"]
+        if warning := tasks.plan_warning(found["data"]["id"]):
+            result["aviso_plano"] = warning
     if pending:
-        options = (("--ref", ref), ("--size", str(size)), ("--pai", parent), ("--tarefa", task), ("--status", status),
+        options = (("--ref", ref), ("--size", str(size)), ("--pai", parent), ("--tarefa", task), ("--status", status), ("--plano", plan),
                    ("--projeto", project if project != project_id(repo_dir) else None))
         result["completar"] = "task issue criar " + shlex.join(part for pair in options if pair[1] for part in pair)
     return result
