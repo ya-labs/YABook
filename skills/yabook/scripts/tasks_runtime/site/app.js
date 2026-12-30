@@ -4040,7 +4040,7 @@ function teamModel(data, found, reading) {
   const of = (test) => waits.filter(test).sort((a, b) => Date.parse(a.em) - Date.parse(b.em));
   const text = (app.busca || "").trim().toLowerCase();
   const matches = (...values) => !text || values.join(" ").toLowerCase().includes(text);
-  const bosses = data.orquestradores.map((person, index) => ({ key: "orq" + index, person, waits: person.fora ? [] : of((item) => item.frente === "Orquestrador"),
+  const bosses = data.orquestradores.map((person, index) => ({ key: "orq" + (person.referencia || index) + (person.fora ? "@fora" : ""), person, waits: person.fora ? [] : of((item) => item.frente === "Orquestrador"),
     face: { nome: teamBoss(person.nome), numero: person.numero, papel: "orquestrador", cor: "" } }));
   const people = data.coordenadores.map((item) => {
     const face = { nome: item.frente, cor: item.cor, numero: item.numero, papel: "coordenador" }, work = teamWork(item);
