@@ -56,7 +56,7 @@ class PainelMapaTest(unittest.TestCase):
     # Apoio
     def abrir(self, largura=400, altura=760, espera="[...document.querySelectorAll('.mp-foco .mp-espera')].every((n) => n.hidden) && !document.querySelector('.mp-osso:not(.mp-espera *)')"):
         """Abre a página de novo, com o painel já aberto no tamanho pedido."""
-        self.web.js("localStorage['yabook.mapa'] = 'sim'; localStorage['yabook.mesa'] = %s" % json.dumps(json.dumps(
+        self.web.js("localStorage['yabook.mesa'] = %s" % json.dumps(json.dumps(
             dict(p=dict(mapa=dict(aberto=True, modo="livre", x=1900 - largura, y=20, l=largura, a=altura)), ordem=["mapa"]))))
         self.web.abrir("about:blank")
         self.web.abrir(self.base.url)
@@ -93,24 +93,112 @@ class PainelMapaTest(unittest.TestCase):
         return self.web.js("document.activeElement.className.split(' ')[0]")
 
     # Entrada
-    def test_o_botao_fica_escondido_ate_os_dados_entrarem(self):
+    def test_o_botao_fica_no_topo_junto_dos_outros(self):
+        self.mostras.comum()
+        self.web.js("localStorage['yabook.mapa'] = 'nao'")  # quem tinha desligado o Mapa pela trava antiga também o vê
         self.web.abrir("about:blank")
         self.web.abrir(self.base.url)
         self.web.ver("Trocar a vitrine")
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.pn-atalho')].map((n) => n.textContent.trim()).filter((t) => t.includes('Mapa')).length"), 0)
-        self.assertFalse(self.web.js("!!document.getElementById('pn-mapa')"))
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.projeto-acoes > .pn-atalho')].map((n) => n.textContent.trim())"), ["Agentes", "Decisões", "Mapa"])
         self.assertEqual(self.mostras.leituras, 0)
+        self.web.clicar(".pn-atalho", "Mapa")
+        self.web.ver("Como uma regra chega ao agente", ".mp-quem")
 
-    def test_mapa_sim_no_endereco_liga_e_nao_desliga(self):
-        self.web.abrir(self.base.url + "/?mapa=sim")
-        self.web.esperar("document.getElementById('pn-mapa')", "o painel existir")
-        self.web.abrir(self.base.url + "/?mapa=nao")
+    # Ocultar todos e mostrar
+    def olho(self):
+        self.web.js("Paineis.mesa.tudo()")
+
+    def test_oculto_volta_com_o_mesmo_em_destaque(self):
+        self.mostras.comum()
+        self.abrir()
+        self.web.clicar(".mp-linha[data-k=card]")
+        self.web.ver("Card novo do Quadro", ".mp-quem")
+        self.olho()
+        self.assertEqual(self.web.js("document.querySelector('.pn-olho').getAttribute('aria-label')"), "Mostrar painéis: 1 oculto")
+        leituras = self.mostras.leituras
+        self.mostras.por("nova", "docs", 0, titulo="Chegou com o painel oculto")
+        self.web.js("new Promise((fim) => setTimeout(fim, 300))")
+        self.assertEqual(self.mostras.leituras, leituras)
+        self.olho()
+        self.assertEqual(self.titulo(), "Card novo do Quadro, com um dono só")  # antes mesmo da leitura
+        self.web.ver("Chegou com o painel oculto", ".mp-chegou")
+        self.assertEqual(self.titulo(), "Card novo do Quadro, com um dono só")
+        self.olho()
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url)
         self.web.ver("Trocar a vitrine")
-        self.assertFalse(self.web.js("!!document.getElementById('pn-mapa')"))
+        self.olho()
+        self.web.ver("Card novo do Quadro", ".mp-quem")  # também depois de recarregar a página
+
+    def test_oculto_volta_na_mesma_altura_do_texto(self):
+        self.mostras.por("t", "docs", 1, "texto", "Um texto", conteudo="\n\n".join("Parágrafo %d." % n for n in range(300)), alvo="x")
+        self.abrir()
+        self.web.js("document.querySelector('.mp-texto').scrollTop = 700")
+        self.web.js("new Promise((fim) => setTimeout(fim, 100))")
+        self.olho()
+        self.olho()
+        self.web.esperar("document.querySelector('.mp-texto')?.scrollTop === 700", "o texto voltar no mesmo ponto")
+
+    def test_pedida_com_o_painel_oculto_abre_depois_da_leitura(self):
+        self.mostras.comum()
+        self.abrir()
+        self.olho()
+        # Chegou e não é a que abriria sozinha: já foi vista e há outra, mais nova, que falta ver.
+        self.mostras.por("nova", "docs", 30, titulo="Pedida pelo aviso", visto=True)
+        self.mostras.por("outra", "design", 0, titulo="Mais nova que a pedida")
+        self.web.js("dispatchEvent(new CustomEvent('mesa:abrir', { detail: { id: 'mapa', foco: 'nova' } }))")
+        self.web.ver("Pedida pelo aviso", ".mp-quem")
+
+    def test_desligado_pela_trava_antiga_nao_abre_sozinho(self):
+        self.mostras.comum()
+        self.web.js("localStorage['yabook.mapa'] = 'nao'; localStorage['yabook.mesa'] = %s" % json.dumps(json.dumps(
+            dict(p=dict(mapa=dict(aberto=True, modo="livre", x=1500, y=20, l=400, a=760)), ordem=["mapa"]))))
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url)
+        self.web.ver("Trocar a vitrine")
+        self.web.js("new Promise((fim) => setTimeout(fim, 300))")
+        self.assertFalse(self.existe("#pn-mapa"))
+        self.assertEqual(self.mostras.leituras, 0)
+        self.web.clicar(".pn-atalho", "Mapa")
+        self.web.ver("Como uma regra chega ao agente", ".mp-quem")
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url)
+        self.web.ver("Card novo do Quadro", ".mp-quem")  # aberto pela pessoa, volta aberto, na que falta ver
+
+    def test_lista_incompleta_espera_sem_avisar_nem_trocar(self):
+        self.mostras.comum()
+        self.abrir()
+        self.web.js("window.ditas = []; new MutationObserver((mudou) => mudou.forEach(({ target }) => ditas.push(target.textContent))).observe(document.body, { childList: true, subtree: true, characterData: true })")
+        titulo, regra = self.titulo(), self.mostras.entregas.pop(0)
+        self.mostras.parcial = True
+        self.reler()
+        self.assertEqual((self.titulo(), self.existe(".mp-chegou")), (titulo, False))
+        self.mostras.por("velha", "design", 50, titulo="Antiga conferida depois")
+        self.reler()
+        self.assertEqual((self.titulo(), self.existe(".mp-chegou")), (titulo, False))
+        self.mostras.entregas.insert(0, regra)
+        self.mostras.por("velha2", "docs", 70, titulo="Outra antiga")
+        self.mostras.parcial = False
+        self.reler()
+        self.assertEqual((self.titulo(), self.existe(".mp-chegou")), (titulo, False))
+        self.assertFalse(self.web.js("ditas.some((dita) => /saiu do Mapa|mostrou: (Antiga|Outra)/.test(dita))"))
+
+    def test_a_que_chega_com_a_lista_incompleta_avisa_quando_completa(self):
+        self.mostras.comum()
+        self.abrir()
+        titulo = self.titulo()
+        self.mostras.parcial = True
+        self.mostras.por("nova", "docs", 0, titulo="Chegou no meio")
+        self.reler()
+        self.assertEqual((self.titulo(), self.existe(".mp-chegou")), (titulo, False))
+        self.mostras.parcial = False
+        self.reler()
+        self.web.ver("Chegou no meio", ".mp-chegou")
+        self.assertEqual(self.titulo(), titulo)
 
     def test_aberto_por_um_aviso_mostra_a_entrega_pedida(self):
         self.mostras.comum()
-        self.web.abrir(self.base.url + "/?mapa=sim")
+        self.web.abrir(self.base.url)
         self.web.ver("Trocar a vitrine")
         self.web.js("dispatchEvent(new CustomEvent('mesa:abrir', { detail: { id: 'mapa', foco: 'pr' } }))")
         self.web.ver("Apagar as branches", ".mp-quem")
@@ -873,13 +961,12 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
 
     # Estados
     def test_abrindo_e_vazio(self):
-        self.web.js("localStorage['yabook.mapa'] = 'sim'")
         self.mostras.segurar()
         self.abrir(espera=None)
         self.web.ver("Abrindo o Mapa…", "#pn-mapa")
         self.mostras.soltar()
         self.web.ver("Nada por aqui ainda", "#pn-mapa")
-        self.web.ver("O que um agente quiser te mostrar aparece aqui sozinho.", "#pn-mapa")
+        self.web.ver("As telas, imagens e textos que os agentes mostrarem aparecem aqui.", "#pn-mapa")
         self.assertFalse(self.existe(".mp-corpo"))
 
     def test_carregando_a_obra(self):

@@ -1486,6 +1486,8 @@
       botoes.get(id).addEventListener("click", () => mesa.alternar(id, botoes.get(id)));
     }
     topo.querySelector(".projeto-acoes").prepend(...botoes.values());
+    // Pela largura da barra, e não da janela: os painéis fixos dos dois lados a estreitam.
+    new ResizeObserver(() => { if (topo.clientWidth) topo.classList.toggle("apertado", topo.clientWidth < 740); }).observe(topo);
     // Cada tela tem a barra dela, e o que está na barra muda de largura: o lugar é conferido de novo.
     const crescer = new ResizeObserver(() => mesa.aplicar(false));  // a barra de Conversas só ganha altura quando a lista chega
     let tela = "";
