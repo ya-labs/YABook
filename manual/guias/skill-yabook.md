@@ -787,8 +787,14 @@ Desligado por padrão. Ligado, um programa mede, sem modelo, o contexto da últi
 avisa uma vez por limite. Não limpa nem troca a conversa.
 
 ```json
-"avisar_contexto": {"ligado": true, "chat": [150000, 250000], "ajudante": 120000}
+"avisar_contexto": {"ligado": true, "chat": [250000, 300000], "ajudante": 200000}
 ```
+
+Os limites são opcionais e, sem eles, valem os do exemplo. O que cada um pede:
+
+- **Chat, 250 mil:** trocar de conversa na próxima etapa concluída.
+- **Chat, 300 mil:** trocar na primeira pausa segura.
+- **Ajudante, 200 mil:** não mandar outro pedido a ele e abrir um novo com uma passagem curta.
 
 | Quem passou do limite | Quem recebe | Quando |
 |---|---|---|
@@ -803,6 +809,9 @@ lista ou o próximo pedido.
 O limite volta a valer na primeira resposta depois de compactar ou quando o contexto cai abaixo de 80% dele. A compactação
 é procurada nos últimos 4 MB da gravação; se a resposta ficar mais longe que isso, ela não é vista nem registrada. Vale só
 para o Claude Code.
+
+Nos [plugins separados](../../plugins/separados/README.md), ainda um protótipo, este aviso não existe: o pacote base tem um
+hook próprio, que não mede o contexto, e não recebe `SubagentStop` nem `SessionEnd`.
 
 Cada aviso, compactação e limpeza vira uma linha em `contexto-trocas.jsonl`, ao lado do config, só nesta máquina: hora
 de São Paulo, conversa, chat ou ajudante, tamanho antes e depois e o card, quando o YABook já o conhece. Nada do texto é
