@@ -3027,7 +3027,7 @@ function closeSame() {
 window.addEventListener("mesa:mudou", () => { placePanel(); markOpened(); });
 
 // Marca na lista de Agentes o coordenador ou o card aberto ao lado. A lista se refaz sozinha: enquanto há folha, a marca volta.
-const MARKED = '[data-a="detalhe"], .ap-co > button, .ap-parado, .ap-espera > button';
+const MARKED = '[data-a="detalhe"], .ap-co > button:not(.ap-recolher), .ap-parado, .ap-espera > button';
 let listWatch;
 function markOpened() {
   const panel = document.getElementById("painel"), list = document.getElementById("pn-agentes");
@@ -4040,7 +4040,7 @@ function teamModel(data, found, reading) {
   const of = (test) => waits.filter(test).sort((a, b) => Date.parse(a.em) - Date.parse(b.em));
   const text = (app.busca || "").trim().toLowerCase();
   const matches = (...values) => !text || values.join(" ").toLowerCase().includes(text);
-  const bosses = data.orquestradores.map((person, index) => ({ key: "orq" + index, person, waits: person.fora ? [] : of((item) => item.frente === "Orquestrador"),
+  const bosses = data.orquestradores.map((person, index) => ({ key: "orq" + (person.referencia || index) + (person.fora ? "@fora" : ""), person, waits: person.fora ? [] : of((item) => item.frente === "Orquestrador"),
     face: { nome: teamBoss(person.nome), numero: person.numero, papel: "orquestrador", cor: "" } }));
   const people = data.coordenadores.map((item) => {
     const face = { nome: item.frente, cor: item.cor, numero: item.numero, papel: "coordenador" }, work = teamWork(item);
@@ -4411,6 +4411,8 @@ const personState = (person) => (person?.turno ? "trabalhando " + agentAgo(perso
 // Com os painéis ligados, a decisão abre no painel Decisões, sem trocar de tela; sem eles, na tela.
 function showDecision(key) {
   if (window.Paineis?.mesa && window.Paineis.conteudos.some((panel) => panel.id === "decisoes")) {
+    if (!leaveCard()) return;  // o painel abriria atrás da folha de detalhes
+    closePanel(false);
     return window.dispatchEvent(new CustomEvent("mesa:abrir", { detail: { id: "decisoes", foco: key } }));
   }
   (app.decisoesTexto = app.decisoesTexto || new Set()).add(key);
@@ -4455,6 +4457,7 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
     } }, `Ver todas (${lined.length})`) : null) : null,
     talks.length ? teamPart("Conversas recentes", "", teamList(talks.map((talk) => h("button", { type: "button", class: "agt-card", onclick: () => openTalk(talk) },
       h("span", { class: "agt-par" }, teamPair(talk.entre), h("span", { class: "agt-tempo" }, agentAgo(talk.em))), h("span", { class: "agt-sobre" }, talk.assunto))))) : null,
+    face.papel === "desenvolvedor" && person?.ajudantes?.length ? teamPart("Ajudantes", "", teamHelpers(person)) : null,
     developers.length ? teamPart(mixed ? "Equipe" : "Desenvolvedores", "", teamDevelopers(face, developers)) : null,
     arrived.length ? teamPart("Pronto, chega na próxima sincronização", "", teamList(arrived.map((item) => (item.card ? teamTask(item.card, item.titulo) : item.titulo)))) : null, said);
   if (person?.mensagem) show({ mensagem: person.mensagem, campos: person.campos });
@@ -4617,6 +4620,8 @@ async function renderDecisions() {
   // A que veio por "Ver em Decisões" ou pelo aviso, se for de outro chat, abre com a linha deles.
   if (wanted && !fromTeam(wanted)) app.decisoesGrupo = "outros";
   if (wanted) focusDecision(wanted.chave);
+  // A de um card escondido neste PC não é desenhada: sem o aviso, o pedido não faria nada.
+  if (wanted && !wanted.marca && ["chat", "card"].includes(wanted.origem) && !openDecisions().includes(wanted)) announce("Essa decisão é de um card escondido neste PC.");
   app.decisoesAbrir = null;
   const open = items.filter((item) => !item.marca), from = (origin) => open.filter((item) => item.origem === origin);
   const asked = openDecisions().filter((item) => items.includes(item)), now = asked.filter(fromTeam), others = asked.filter((item) => !fromTeam(item)), later = items.filter((item) => item.marca === "depois" && !waitingDelivery(item));
