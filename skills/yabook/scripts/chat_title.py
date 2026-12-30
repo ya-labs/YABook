@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 TITLE_TAIL = 256 * 1024  # o título automático se repete no histórico; o fim do arquivo basta
+_known = {}  # {arquivo: (marca, títulos)}: as telas pedem o nome de todos os chats a cada leitura
 
 
 # Corações, bolinhas e a bússola identificam o chat no Claude Code e no VS Code. No Tasks, quem identifica a frente é o
@@ -28,6 +29,11 @@ def chat_titles(transcript_path, previous=None):
         path = Path(transcript_path or "")
         if not transcript_path or not path.is_file():
             return titles
+        stat = path.stat()
+        mark, known = (stat.st_mtime_ns, stat.st_size, stat.st_ino), _known.get(str(path))
+        if known and known[0] == mark:
+            return dict(titles, **known[1])
+        found = {}
         with path.open("rb") as stream:
             size = stream.seek(0, os.SEEK_END)
             stream.seek(max(0, size - TITLE_TAIL))
@@ -40,9 +46,11 @@ def chat_titles(transcript_path, previous=None):
             except ValueError:
                 continue  # primeira linha do recorte pode vir cortada
             if entry.get("type") == "custom-title" and entry.get("customTitle"):
-                titles["custom"] = str(entry["customTitle"]).strip()
+                found["custom"] = str(entry["customTitle"]).strip()
             elif entry.get("type") == "ai-title" and entry.get("aiTitle"):
-                titles["ai"] = str(entry["aiTitle"]).strip()
+                found["ai"] = str(entry["aiTitle"]).strip()
+        _known[str(path)] = mark, found
+        titles.update(found)
     except OSError:
         pass
     return titles

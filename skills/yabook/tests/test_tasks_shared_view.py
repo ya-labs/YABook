@@ -111,12 +111,15 @@ class SharedViewTest(unittest.TestCase):
     def test_history_is_searched_in_blocks_without_losing_a_line(self):
         path = self.root / "historico.jsonl"
         rows = [b"%d alvo " % n + b"x" * (n * 7 % 23) if n % 3 else b"%d outra" % n for n in range(60)]
-        expected = [row for row in rows if b"alvo" in row]
-        for ending in (b"", b"\n"):
-            path.write_bytes(b"\n".join(rows) + ending)
-            for block in (1, 5, 16, 64, 10 ** 6):  # a palavra e a linha caem cortadas em todo lugar
-                with patch.object(authors, "BLOCK", block):
-                    self.assertEqual(list(authors._rows(path, b"alvo")), expected)
+        rows.append(b"60 alvo ainda sendo escrita")
+        path.write_bytes(b"\n".join(rows))
+        data = path.read_bytes()
+        end = data.rindex(b"\n") + 1
+        for block in (1, 5, 16, 64, 10 ** 6):  # a palavra e a linha caem cortadas em todo lugar
+            for start in (0, data.index(b"\n", 200) + 1):
+                expected = [(data.index(row + b"\n", start), row) for row in data[start:end].split(b"\n") if b"alvo" in row]
+                with patch.object(authors, "BLOCK", block), path.open("rb") as handle:
+                    self.assertEqual(list(authors._rows(handle, b"alvo", start)), [*expected, (end, None)])
 
 
 if __name__ == "__main__":
