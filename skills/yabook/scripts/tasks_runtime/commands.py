@@ -176,6 +176,14 @@ class Tasks:
             return {}
         return {front_owner.FIELD: front} if front else {}
 
+    def plan_warning(self, identifier):
+        """Aviso do card criado sem escolha de plano (#1252); vazio quando não há o que decidir."""
+        try:
+            from . import front_choice
+            return front_choice.warning(self.store, identifier)
+        except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError):  # o card já existe: o aviso é extra
+            return ""
+
     def _event(self, acao, origin=None, **fields):
         """Ação do agente entra analisada; a do quadro fica pendente até `analyze`. `origin`: o `_caller` que já foi lido."""
         if self.origem == "agente":

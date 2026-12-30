@@ -1482,6 +1482,8 @@ def tasks_issue_flow(event, session, unchanged=False):
                 if cache.get("parecidas"):
                     notice += (" Títulos parecidos sem issue: " + ", ".join(cache["parecidas"]) +
                                "; se for a mesma tarefa, vincule com task edit --issue e arquive o card novo.")
+                if warning := issueflow.Tasks(store, tasks_cfg).plan_warning(task["data"]["id"]):
+                    notice += " " + warning
                 spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref,
                                   "--tasks-source", "hook_issue_create"])
         merge = PR_MERGE.search(command)
@@ -1536,6 +1538,8 @@ def tasks_issue_flow(event, session, unchanged=False):
                 if created and cache.get("sem_pai_sessao"):
                     number = store.get(created)["data"]["numero"]
                     notice += f" A tarefa @{number} ficou sem épico. Indique a história com task edit @{number} --pai <história>."
+                if created and (warning := issueflow.Tasks(store, tasks_cfg).plan_warning(created)):
+                    notice += " " + warning
                 if result:  # completa Size e parentesco sem esperar a rede
                     parent = store.get(result["id"])["data"].get("pai")
                     if parent and (created or parent == active):

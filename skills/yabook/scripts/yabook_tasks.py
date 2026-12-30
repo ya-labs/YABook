@@ -37,6 +37,9 @@ def open_store(config_path):
     return TaskStore(cfg["root"], cfg.get("terms")), cfg
 
 
+PLAN_HELP = "Número do plano da frente deste chat em que o card entra, ou depois:<versão> para ficar fora"
+
+
 def new_issue(args, store, cfg, issueflow):
     from tasks_runtime import issue_new
     if args.fase or args.pr or args.criar or args.size_da_issue:
@@ -48,7 +51,7 @@ def new_issue(args, store, cfg, issueflow):
     labels = [label.strip() for value in args.label for label in value.split(",") if label.strip()]
     return issue_new.create(store, cfg, args.repo_dir, title=args.titulo, body=body, labels=labels, size=args.size,
                             parent=args.pai, task=args.tarefa, repo=args.repo, project=args.projeto, status=args.status,
-                            assignee=args.responsavel, ref=args.ref,
+                            assignee=args.responsavel, ref=args.ref, plan=args.plano,
                             register=lambda _store, _cfg, ref: register_issue_with_size_retry(args, store, cfg, issueflow, ref))
 
 
@@ -203,7 +206,7 @@ def build_parser():
     front = sub.add_parser("frente", help="Frentes de trabalho e o plano de cada uma, com os cards em ordem")
     front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "escrever", "incluir", "retirar",
                                        "sem-plano", "excluir", "restaurar", "fila", "pausar", "retomar", "caixa", "devolver", "rodar",
-                                       "planos", "plano-criar", "plano-mudar", "plano-descartar", "renomear", "quem", "fichas", "donas"])
+                                       "planos", "plano-criar", "plano-mudar", "plano-descartar", "renomear", "quem", "fichas", "donas", "decidir", "depois"])
     front.add_argument("--apply", action="store_true", help="donas: grava a frente dona nos cards antigos; sem ele, só conta")
     front.add_argument("--numero", type=int, help="plano-mudar, plano-descartar, incluir e retirar: número do plano; incluir e retirar sem ele usam o 1")
     front.add_argument("--titulo", help="plano-criar e plano-mudar: título do plano")
@@ -212,7 +215,7 @@ def build_parser():
     front.add_argument("--mover", action="store_true", default=None, help="incluir: aceita o card que está em outro plano e o muda de lugar")
     front.add_argument("--continuo", action="store_true", help="rodar: não termina; olha a fila de novo a cada minuto")
     front.add_argument("nome", nargs="?", help="Nome da frente (+Tasks) ou $n do agente dono; quem: o assunto")
-    front.add_argument("card", nargs="?", help="incluir, retirar e devolver: @n do card; renomear: o nome novo")
+    front.add_argument("card", nargs="?", help="incluir, retirar, depois e devolver: @n do card; renomear: o nome novo")
     front.add_argument("--previa", action="store_true", default=None, help="renomear: mostra o que muda, sem gravar")
     front.add_argument("--posicao", help="incluir: número, agora, seguida (depois do card atual) ou fim; padrão fim")
     front.add_argument("--agente", help="definir: $n do agente dono")
@@ -223,7 +226,7 @@ def build_parser():
     front.add_argument("--cuida", help="definir: uma linha com os assuntos da frente, que frente quem procura; - apaga")
     front.add_argument("--papel", choices=["coordenador", "desenvolvedor"], help="continuar: papel que este chat assume")
     front.add_argument("--estado", choices=["conferir", "bloqueada", "plano"], help="devolver: como o card volta ao coordenador")
-    front.add_argument("--texto", help="devolver: resumo da entrega, pergunta ou motivo")
+    front.add_argument("--texto", help="devolver: resumo da entrega, pergunta ou motivo; depois: a versão")
     front.add_argument("--repo-dir", help="devolver: pasta do repositório da entrega; padrão, a atual")
     front.add_argument("--mensagem", help="devolver: mensagem do commit; padrão, o título do card")
     front.add_argument("--assunto", help="definir: assunto dos cards da frente; escrever: pasta da frente no Docs")
@@ -274,6 +277,7 @@ def build_parser():
                          formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help() + "\n\n" + SESSION_RULE + "\n\n" + epic_context.GUIDANCE)
     add.add_argument("--tipo", required=True)
     add.add_argument("--titulo", required=True, help=TITLE_RULE)
+    add.add_argument("--plano", help=PLAN_HELP)
     edit = sub.add_parser("edit", epilog=epic_context.GUIDANCE)
     edit.add_argument("id")
     edit.add_argument("--titulo", help=TITLE_RULE)
@@ -467,6 +471,7 @@ def build_parser():
     flow.add_argument("--repo", help="dono/nome; padrão: remoto origin")
     flow.add_argument("--projeto", help="Id do Project; padrão: project_id de .yabook/issue-project.json")
     flow.add_argument("--status", help="Opção de Status; padrão: a coluna de entrada, ou a de épicos com a label epic")
+    flow.add_argument("--plano", help="criar: " + PLAN_HELP)
     flow.add_argument("--responsavel", help="Login do GitHub")
     flow.add_argument("--ref", help="dono/repo#n ou URL da issue do Gitea; padrão: branch atual e remoto origin")
     flow.add_argument("--gitea-estado", choices=["backlog", "andamento", "testes", "concluido"])
@@ -682,11 +687,11 @@ def agent_command(args, store, cfg, tasks):
 
 def front_command(args, store, cfg, tasks):
     """Frentes (#964): o plano é dado do Tasks, e a etapa de cada item vem do card."""
-    from tasks_runtime import agents, front_queue, fronts
+    from tasks_runtime import agents, front_choice, front_queue, fronts
     texts = ("titulo", "descricao", "documento")
     allowed = dict(incluir=("posicao", "numero", "mover"), retirar=("numero",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano", "cor", "cuida"),
                    **{"plano-criar": texts, "plano-mudar": texts + ("numero", "situacao"), "plano-descartar": ("numero",)},
-                   continuar=("papel",), devolver=("estado", "texto", "repo_dir", "mensagem"),
+                   continuar=("papel",), devolver=("estado", "texto", "repo_dir", "mensagem"), depois=("texto",),
                    escrever=("assunto", "conversa", "desde", "ate"), renomear=("previa",))
     extra = [key for key in ("posicao", "agente", "desenvolvedor", "papel", "estado", "texto", "repo_dir", "mensagem", "assunto", "documento", "plano",
                              "cor", "cuida", "conversa", "desde", "ate", "numero", "titulo", "descricao", "situacao", "mover", "previa")
@@ -707,7 +712,7 @@ def front_command(args, store, cfg, tasks):
         return result
     if args.acao == "renomear" and not args.card:
         raise ValueError("Informe o nome atual e o novo: frente renomear +Antigo +Novo")
-    if bool(args.card) != (args.acao in ("incluir", "retirar", "devolver", "renomear")) and args.acao != "quem":
+    if bool(args.card) != (args.acao in ("incluir", "retirar", "devolver", "renomear", "depois")) and args.acao != "quem":
         raise ValueError("Informe a frente e o card" if not args.card else "frente %s não recebe card" % args.acao)
     if args.acao == "list":
         return dict(frentes=fronts.listing(store))
@@ -755,6 +760,11 @@ def front_command(args, store, cfg, tasks):
         return front_queue.inbox(store, args.nome)
     elif args.acao == "sem-plano":
         return dict(cards=fronts.without_plan(store, args.nome))
+    elif args.acao == "decidir":
+        cards = front_choice.undecided(store, entry=True).get(fronts.find(store, args.nome)["id"], [])
+        return dict(cards=[{key: data[key] for key in ("numero", "titulo", "coluna", "issue") if data.get(key)} for data in cards])
+    elif args.acao == "depois":
+        result = front_choice.postpone(tasks, args.nome, args.card, args.texto)
     elif args.acao == "continuar":
         front = fronts.find(store, args.nome)
         if not front["agente"]:
@@ -784,6 +794,7 @@ def front_command(args, store, cfg, tasks):
             result = fronts.link(store, args.nome, args.numero, args.card, bool(args.mover))
         else:
             result = fronts.include(store, args.nome, args.card, args.posicao, bool(args.mover))
+        front_choice.clear(tasks, args.card)
     elif args.acao == "retirar":
         result = (fronts.withdraw(tasks, args.nome, args.card) if args.numero in (None, 1)
                   else fronts.unlink(store, args.nome, args.numero, args.card))
@@ -1096,9 +1107,14 @@ def run(args):
             values["dependencias"] = list(dict.fromkeys(args.depende_de))
         if args.tipo != "pergunta":
             validate_task_details(values, required=True)
+        if args.plano:
+            from tasks_runtime import front_choice
+            choice = front_choice.check(tasks, args.plano)
         added = tasks.add(args.tipo, args.titulo, body=args.body, **values)
+        if args.plano:
+            front_choice.place(tasks, added["id"], choice)
         from tasks_runtime import tree
-        warning = tree.mixed_code_warning(store.get(added["id"])["data"])
+        warning = " ".join(filter(None, (tree.mixed_code_warning(store.get(added["id"])["data"]), tasks.plan_warning(added["id"]))))
         return dict(added, aviso=warning) if warning else added
     if args.command == "edit":
         task = store.get(args.id)
@@ -1281,8 +1297,8 @@ def run(args):
         if args.acao == "criar":
             return new_issue(args, store, cfg, issueflow)
         if any((args.titulo, args.corpo, args.label, args.size, args.pai, args.tarefa, args.repo, args.projeto,
-                args.status, args.responsavel)):
-            raise ValueError("Título, corpo, label, size, pai, tarefa, repo, projeto, status e responsável são de task issue criar")
+                args.status, args.responsavel, args.plano)):
+            raise ValueError("Título, corpo, label, size, pai, tarefa, repo, projeto, status, plano e responsável são de task issue criar")
         if (args.fator_size or args.motivo_size is not None) and args.fase != "inicio":
             raise ValueError("Informe fatores do Size na fase início")
         if args.cobertura_size and (args.fase != "integrado" and not (args.pr and not args.fase)
@@ -1392,7 +1408,7 @@ def main(argv=None):
                                  or args.command == "uso" and args.acao == "copias" and not args.previa)
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
     links_write = links_write or (args.command == "documento" and args.acao in {"ligar", "desligar"})
-    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa", "planos",
+    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "decidir", "escrever", "fila", "caixa", "planos",
                                                                                    "quem", "fichas"})
     links_write = links_write and not (args.command == "frente" and args.acao == "donas" and not args.apply)
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "concluir", "retomar", "cargo"}
