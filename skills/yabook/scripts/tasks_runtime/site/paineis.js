@@ -948,7 +948,7 @@
         dica: [feito, ...(pessoa.ajudantes || []).map((ajuda) => helperRole(ajuda.tipo || "") + ": " + (ajuda.descricao || "sem descrição do trabalho"))].filter(Boolean).join("\n") };
     }
     const marcaDele = (entrada, gente) => h("span", { class: "ap-marca" }, cargo(gente.desenho, entrada.face.cor, gente.turno), gente.pede ? h("i", { class: "ap-pausa" }) : selo(gente.parada));
-    const quemE = (gente) => h("span", { class: "ap-quem" }, gente.nome, gente.codigo ? h("small", {}, " " + gente.codigo) : null, gente.area ? h("small", { class: "ap-area", title: gente.area }, gente.area) : null,
+    const quemE = (gente) => h("span", { class: "ap-quem" }, gente.codigo ? [h("b", { class: "ap-codigo" }, gente.codigo), " "] : null, gente.nome, gente.area ? h("small", { class: "ap-area", title: gente.area }, gente.area) : null,
       gente.sub ? h("small", { class: "ap-linha" + (gente.pede ? " pede" : "") }, gente.sub) : null, gente.parada ? textoParou(gente.parada) : null,
       h("span", { class: "sr-only" }, gente.turno ? ", trabalhando" : ""));
     const tamanho = (gente) => h("span", { class: "ap-n" }, gente.cards.length, h("span", { class: "ap-nf" }, " na fila"));
