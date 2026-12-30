@@ -559,8 +559,6 @@ class Board:
         return dict(arquivo=str(path.resolve()), tarefas=len(snapshot["estado"]["tarefas"]))
 
 # Quadro dentro da página: só do Tasks (`blob:` é o PDF do visualizador) e deste PC. Página de agente não leva o dela para a rede.
-# O link de uma página de agente que leva ao Tasks não abre nada: `do_GET` responde 204, e o navegador fica onde estava.
-FRAMED = ("iframe", "frame", "embed", "object")
 FRAMES = "frame-src 'self' blob: http://127.0.0.1:* http://localhost:*"
 
 
@@ -613,8 +611,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
-        if self.headers.get("Sec-Fetch-Dest") in FRAMED and path != "/api/mostras/arquivo":
-            return self._send(HTTPStatus.NO_CONTENT, b"")
         if not path.startswith("/api/") or path == "/api/stream" or not self._allowed_host():
             return self._answer()
 

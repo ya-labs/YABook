@@ -167,6 +167,41 @@ class PainelMapaServidorTest(unittest.TestCase):
         self.assertFalse((self.pasta / "baixados").exists() and list((self.pasta / "baixados").iterdir()))
         self.assertTrue(self.web.js("Boolean(document.querySelector('dialog[open] iframe'))"))
 
+    def test_o_tasks_abre_no_quadro_da_extensao_e_nao_no_da_pagina_de_agente(self):
+        base = self.base.url
+        # Como a aba do VS Code (apps/vscode/lib/tasks-panel.js): outra origem, com o lugar no endereço. E como um link clicado na página de agente.
+        extensao = '<iframe id="tasks" allow="clipboard-read; clipboard-write" src="%s?projeto=loja#quadro"></iframe>' % base
+        agente = '<iframe id="tasks" sandbox="allow-scripts" src="%s"></iframe>' % base
+
+        class Fora(Pagina):
+            def do_GET(rota):
+                rota.send_response(200)
+                rota.send_header("Content-Type", "text/html; charset=utf-8")
+                rota.end_headers()
+                politica = "<meta http-equiv='Content-Security-Policy' content='frame-src %s'>" % base.rstrip("/")
+                rota.wfile.write((politica + "<script>window.barrados = []; document.addEventListener('securitypolicyviolation', (e) => barrados.push(e.blockedURI.replace(/[/]$/, '')))</script>" + (extensao if rota.path == "/extensao" else agente)).encode())
+        fora = ThreadingHTTPServer(("127.0.0.1", 0), Fora)
+        threading.Thread(target=fora.serve_forever, daemon=True).start()
+        self.addCleanup(fora.server_close)
+        self.addCleanup(fora.shutdown)
+        self.web.abrir("http://127.0.0.1:%d/extensao" % fora.server_address[1])
+        fim = time.monotonic() + 8
+        while True:  # lê o quadro por dentro, pelo protocolo de depuração
+            quadro = self.web.chamar("Page.getFrameTree")["frameTree"]["childFrames"][0]["frame"]
+            mundo = self.web.chamar("Page.createIsolatedWorld", frameId=quadro["id"])["executionContextId"]
+            lido = self.web.chamar("Runtime.evaluate", contextId=mundo, returnByValue=True, expression="[location.href, Boolean(document.querySelector('.projeto-acoes')?.checkVisibility())]")["result"].get("value")
+            if lido == [base + "?projeto=loja#quadro", True]:
+                break
+            self.assertLess(time.monotonic(), fim, "o Tasks não abriu no quadro da extensão: %s" % lido)
+            time.sleep(0.1)
+        self.assertEqual(self.web.js("barrados"), [])
+        self.web.abrir("http://127.0.0.1:%d/agente" % fora.server_address[1])
+        self.web.esperar("barrados.length", "o Tasks sair do quadro isolado")
+        self.web.js("new Promise((fim) => setTimeout(fim, 500))")
+        self.assertEqual(self.web.js("barrados"), ["https://tasks.invalid"])
+        self.assertNotIn(base, [alvo["url"] for alvo in self.web.chamar("Target.getTargets")["targetInfos"]])
+        self.web.erros.clear()
+
     def test_endereco_vencido_se_renova(self):
         for n, (tipo, nome, texto) in enumerate((("desenho", "a.svg", esquema(840, 680, 18)), ("tela", "a.html", TELA)), 1):
             with self.subTest(tipo):

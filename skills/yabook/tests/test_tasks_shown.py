@@ -908,16 +908,10 @@ class ScreenTest(Base):
                 self.assertNotIn(open_door, policy)
         self.assertNotIn("allow-scripts", policies["desenho"])
 
-    def test_only_the_recorded_file_opens_inside_a_frame(self):
-        self.file("a.html")
-        self.show("[tela](a.html)")
-        for path in ("/", "/index.html", "/memoria", "/api/estado", "/api/mostras/outra.html", "/nada"):
-            for place in ("iframe", "object"):
-                status, response, data = self.request(path, **{"Sec-Fetch-Dest": place})
-                self.assertEqual((path, status, data), (path, 204, b""))
-        self.assertEqual(self.request("/", **{"Sec-Fetch-Dest": "document"})[0], 200)
-        self.assertEqual(self.request("/api/estado")[0], 200)  # o 204 não fica guardado para quem pede de fora do quadro
-        self.assertEqual(self.request(self.listing()[0]["arquivo"], **{"Sec-Fetch-Dest": "iframe"})[0], 200)
+    def test_the_tasks_opens_inside_a_frame_of_the_extension(self):
+        for path in ("/", "/?projeto=loja"):  # a aba do VS Code (#1229) é um quadro numa página de outra origem
+            status, _, data = self.request(path, **{"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"})
+            self.assertEqual((status, b"YABook Tasks" in data), (200, True))
 
     def test_missing_file_and_page_down(self):
         self.file("a.html").touch()

@@ -238,7 +238,8 @@
       let abriu = false;
       novo.addEventListener("load", () => {
         if (!abriu) { [abriu, chegou, espera.hidden] = [true, Date.now(), true]; return; }
-        // Um link levou a página para outro lugar: ela volta. A prévia deste PC pode andar dentro dela, menos para onde foi barrada.
+        // Um link levou a página para outro lugar: ela volta. A prévia deste PC pode andar dentro dela, menos para onde foi barrada;
+        // o próprio Tasks, aberto ali, sai para um endereço barrado (index.html).
         if (!item.arquivo && !barrou) return;
         fugas = Date.now() - chegou < 1000 ? fugas + 1 : 0;
         const tomou = doc.activeElement === novo;

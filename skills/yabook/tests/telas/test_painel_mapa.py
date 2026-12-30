@@ -1027,7 +1027,7 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
             ("/", ""), ("outra.html", ""), ("https://exemplo.com/fora", ""), ("https://exemplo.com/aba", ' target="_blank"'), ("https://exemplo.com/topo", ' target="_top"'), ("?id=p", ""))))
         self.ampliar(self.HORTA % links)
         url, abas = self.web.js("location.href"), self.abas()
-        for n, volta in enumerate((False, False, True, False, False, True)):
+        for n, volta in enumerate((True, True, True, False, False, True)):
             with self.subTest(link=n):
                 self.web.js("contou.length = 0; window.antes = document.querySelector('dialog iframe')")
                 self.no_quadro(100, 120 + 50 * n)
@@ -1057,7 +1057,7 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
                 rota.send_response(200)
                 rota.send_header("Content-Type", "text/html; charset=utf-8")
                 rota.end_headers()
-                rota.wfile.write((self.HORTA % '<a style="top:100px" href="/dois">x</a><a style="top:150px" href="https://exemplo.com/">x</a>').replace("diz(\"abriu\")", "diz('abriu ' + location.pathname)").encode())
+                rota.wfile.write((self.HORTA % '<a style="top:100px" href="/dois">x</a><a style="top:150px" href="https://exemplo.com/">x</a><a style="top:200px" href="%s">x</a>' % self.base.url).replace("diz(\"abriu\")", "diz('abriu ' + location.pathname)").encode())
 
             log_message = Pagina.log_message
         servidor = ThreadingHTTPServer(("127.0.0.1", 0), Previa)
@@ -1069,9 +1069,12 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
         self.contou("abriu /dois")
         self.web.js("new Promise((fim) => setTimeout(fim, 300))")
         self.assertNotIn("não abrem aqui", self.web.texto("dialog .mp-quando"))
-        self.web.js("contou.length = 0")
-        self.no_quadro(100, 170)
-        self.contou("abriu /um")
+        for y in (170, 220):  # para fora e para o Tasks: a prévia volta ao começo
+            self.web.js("contou.length = 0")
+            self.no_quadro(100, y)
+            self.contou("abriu /um")
+            self.web.js("new Promise((fim) => setTimeout(fim, 1100))")
+        self.assertEqual(self.web.js("document.querySelectorAll('dialog iframe').length"), 1)
         self.web.erros.clear()
 
     # Trocar e teclado
