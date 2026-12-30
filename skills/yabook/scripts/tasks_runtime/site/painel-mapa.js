@@ -6,7 +6,7 @@
 (() => {
   if (!window.Paineis) return;
   const { criarTroca, forma, svg, tempo } = window.Paineis;
-  const RELER = 15000, DENOVO = 2000, PRAZO = 10000, LEGIVEL = 12, PESO = 4 * 1024 * 1024, PONTOS = 40e6, CRESCE = 1.25, PASSO = 80, TIPOS = { desenho: "Desenho", imagem: "Imagem", tela: "Tela", texto: "Texto", link: "Link" };
+  const RELER = 15000, DENOVO = 2000, PRAZO = 10000, LEGIVEL = 12, PESO = 4 * 1024 * 1024, PONTOS = 40e6, CRESCE = 1.25, PASSO = 80, FOLGA = 5000, TIPOS = { desenho: "Desenho", imagem: "Imagem", tela: "Tela", texto: "Texto", link: "Link" };
   const VEZ = 2000, PARADO = 3 * 60000, PEDACO = 16 * 1024, ORIGINAL = "original", FILTROS = { tudo: "Tudo", textos: "Textos", visuais: "Visuais" };
   const ICONES = {
     ampliar: '<path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/>',
@@ -328,6 +328,7 @@
     const troca = criarTroca(raiz);
 
     let entregas = null, erro = false, recusada = false, atual = null, modo = "", nadaNovo = false, aviso = null, mostradas = [], cena = null, figuraDe = "", tentativa = 0, grande = null, pedida = null, parada = null, alturaFixa = {};
+    let parcial = false, desde = 0;  // `parcial`: o servidor ainda confere parte da lista. `desde`: quando começou a última leitura inteira.
     let visivel = false, relogio = 0, pedido = 0, naLista = false, apertou = false, filtro = "tudo", tocou = false, mexeu = 0;
     const chegadas = new Map(), conhecidas = new Set(), vistas = new Set(), enviando = new Set(), tirados = new Set();
 
@@ -355,25 +356,34 @@
     // Leitura: só com o painel à vista. O destaque é escolhido ao abrir e não troca sozinho depois.
     // `false` quando a leitura falhou. A primeira recusa do servidor (registro preso) não vira aviso: repete logo.
     async function ler() {
-      const vez = ++pedido;
+      const vez = ++pedido, comecou = Date.now();
       clearTimeout(relogio);
-      let lidas = null, recusou = false;
+      let lidas = null, recusou = false, falta = false;
       // O número no endereço separa os pedidos: o navegador faria o segundo esperar o primeiro, preso, terminar.
       const prazo = new Promise((fim, desistir) => setTimeout(desistir, PRAZO));
-      try { lidas = (await Promise.race([chatRequest("/api/mostras?vez=" + vez), prazo])).entregas; } catch (falha) { recusou = Boolean(falha); }
+      try { ({ entregas: lidas, parcial: falta } = await Promise.race([chatRequest("/api/mostras?vez=" + vez), prazo])); } catch (falha) { recusou = Boolean(falha); }
       if (vez !== pedido || !visivel) return;
       const comFoco = raiz.contains(doc().activeElement), leu = Array.isArray(lidas), calada = recusou && !recusada;
       recusada = recusou;
       if (!calada) erro = !leu;
-      if (leu) receber(lidas.filter(serve).map(lerEntrega).sort((a, b) => b.quando - a.quando));
+      if (leu) {
+        const antes = parcial;
+        parcial = falta === true;
+        desde ||= comecou;
+        receber(lidas.filter(serve).map(lerEntrega), antes || parcial);
+        if (!parcial) desde = comecou;
+      }
       desenhar();
       if (comFoco && doc().activeElement === doc().body) focarObra();  // a obra trocou e levou o foco
       if (!doc().hidden) relogio = setTimeout(ler, calada ? DENOVO : RELER);  // escondida, a volta lê
       return leu;
     }
-    function receber(lidas) {
-      const primeira = !entregas;
-      entregas = lidas.filter((item) => !tirados.has(item.id));
+    // Enquanto o servidor confere, o que falta na lista não saiu do Mapa: a aberta e a do aviso ficam, e nada é avisado nem aberto.
+    // `conferindo`: também na leitura que completa a lista, o que é de antes da última leitura inteira não é novidade.
+    function receber(lidas, conferindo = false) {
+      const primeira = !entregas, recente = (item) => item.quando > desde - FOLGA;
+      const guardadas = parcial ? [atual, aviso].filter((item, i, todas) => item && todas.indexOf(item) === i && !lidas.some(({ id, alvo }) => id === item.id || alvo && alvo === item.alvo)) : [];
+      entregas = [...lidas, ...guardadas].filter((item) => !tirados.has(item.id)).sort((a, b) => b.quando - a.quando);
       // O mesmo arquivo mandado de novo tem outro id: a versão nova entra no lugar da que está aberta.
       const agora = atual && (achar(atual.id) || entregas.find((item) => item.alvo && item.alvo === atual.alvo));
       if (!agora || achar(pedida)) {
@@ -383,9 +393,9 @@
         if (agora.id !== atual.id && !agora.quieto) { nadaNovo = false; dizer(`${agora.titulo} foi atualizado.`); }
         atual = agora;
       }
-      if (pedida && !primeira) { pedida = null; dizer("Essa entrega saiu do Mapa.", true); }
-      if (!primeira) {
-        const chegaram = entregas.filter((item) => !conhecidas.has(item.id) && novo(item) && item !== atual), abre = !lendo() && chegaram.find(passa), chegada = abre || chegaram[0];
+      if (pedida && !primeira && !parcial) { pedida = null; dizer("Essa entrega saiu do Mapa.", true); }
+      if (!primeira && !parcial) {
+        const chegaram = entregas.filter((item) => !conhecidas.has(item.id) && novo(item) && item !== atual && (!conferindo || recente(item))), abre = !lendo() && chegaram.find(passa), chegada = abre || chegaram[0];
         if (abre) [atual, modo, tocou, aviso] = [abre, "", false, null];
         else if (chegada && !(lado() && passa(chegada))) aviso = chegada;
         if (chegada) {
@@ -396,9 +406,9 @@
       }
       if (aviso && !achar(aviso.id)) aviso = null;
       const chaves = new Set(entregas.map(chaveDaCopia));
-      for (const chave of copias.keys()) if (!chaves.has(chave)) copias.delete(chave);
+      for (const chave of parcial ? [] : copias.keys()) if (!chaves.has(chave)) copias.delete(chave);
       for (const item of entregas) {
-        conhecidas.add(item.id);
+        if (primeira || !parcial || !recente(item)) conhecidas.add(item.id);  // a recente é avisada quando a lista ficar inteira
         if (!item.visto && vistas.has(item.id)) gravarVisto(item.id);  // o aviso anterior não chegou ao servidor
       }
     }
@@ -774,6 +784,15 @@
       },
       padrao() { modo = ""; desenhar(); },
     };
+  }
+
+  // Quem desligou o Mapa pela trava antiga não o vê abrir sozinho pelo que ficou guardado. O botão continua no topo, e o clique vale daí em diante.
+  if (pref("mapa", "") === "nao") {
+    try {
+      const mesa = JSON.parse(pref("mesa", "{}"));
+      if (mesa?.p?.mapa) { mesa.p.mapa.aberto = false; setPref("mesa", JSON.stringify(mesa)); }
+      setPref("mapa", "sim");
+    } catch (falha) { /* a mesa ilegível já começa fechada */ }
   }
 
   window.Paineis.painelMapa = painelMapa;

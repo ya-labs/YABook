@@ -4,6 +4,7 @@ O conteúdo sai só por id gravado, nunca por caminho. HTML e SVG de agente não
 dá a eles uma origem própria, e sem rede. `<img>` e `<iframe>` não mandam o token da página: a lista, que o exige, dá a
 cada item um endereço assinado, que abre só aquele arquivo e vence. O texto vai como texto puro: quem o formata é a tela.
 """
+import contextlib
 import datetime
 import functools
 import hashlib
@@ -33,7 +34,27 @@ MIMES = {".svg": "image/svg+xml", ".html": "text/html", ".htm": "text/html", ".p
 MAX_TEXT = 512 * 1024  # do texto, só o começo vai para a tela
 BEYOND = 4096  # lido além do corte só para conferir: o termo partido no fim não deixa um pedaço na tela
 CHECK_TIME = 2  # segundos de conferência de textos numa leitura da lista; a tela desiste dela em 10
-INVISIBLE = re.compile(r"[\xad\u200b-\u200f\u2060-\u206f\ufeff]")
+MAX_SCRIPT = 1024 * 1024  # do que a página não mostra (script, estilo), quanto se confere; mais que isto costuma ser biblioteca
+MAX_PAGE = 2 * 1024 * 1024  # texto à vista numa página ou desenho; mais que isto não se confere, e o item não aparece
+DATA = re.compile(r"(data:[\w/+.;=-]{0,100},)[\w+/=%-]+", re.I)
+UNSEEN = re.compile(r"<(script|style)\b[^>]*>.*?(?:</\1\s*>|\Z)|<!--.*?(?:-->|\Z)", re.I | re.S)
+SPOKEN = re.compile(r"\b(?:title|alt|aria-label|placeholder|value|content)\s*=\s*(?:\"([^\"<>]*)\"|'([^'<>]*)')", re.I)
+INLINE = re.compile(r"</?(?:a|b|i|u|s|em|strong|span|mark|small|sub|sup|code|font|wbr|tspan)\b[^<>]*>", re.I)
+TAG = re.compile(r"<[^<>]*>")
+FENCE = re.compile(r"^[ \t>]*(?:`{3,}|~{3,})[ \t]*[\w+#.-]*[ \t]*(?:\r?\n|\Z)", re.M)
+# Só no Mapa, onde a dúvida custa um item da lista; a conferência do Docs, que para o envio inteiro, não usa estas.
+PASSWORD = r"(?:senhas?|password|passwd|pwd)"
+LOOSE = (
+    # "usuario joao" e, depois dele ou na linha de baixo, "senha tigre".
+    re.compile(r"(?:^|[^\w\n])(?:usu[aá]rio|user(?:name)?|login|acesso|conta|e-?mail)\b[ \t:=]*(?!(?:e|ou|com|sem|d[aeo]|and|or|with)\b)\S{1,80}\s{1,20}\W{0,5}%s\b[ \t:=]{0,5}(?P<value>\S{4,80})[ \t]*$" % PASSWORD, re.I | re.M),
+    # "A senha é tigre", até o fim da frase.
+    re.compile(r"\b%s(?:[ \t]+d[aeo]s?[ \t]+[\w-]{1,40})?[ \t]+(?:é|eh|is|será)[ \t]*:?[ \t]*[\"'“‘]?(?P<value>[^\s\"'”’,;]{4,80}?)[\"'”’]?(?=[.!,;]?[ \t]*$|[.!,;][ \t])" % PASSWORD, re.I | re.M),
+    # "acesso: joao / Tigre#2031".
+    re.compile(r"\b(?:acessos?|login|usu[aá]rio|user(?:name)?|conta|credencia(?:l|is))[ \t]*[:=][ \t]*[^\s/|]{1,80}[ \t]*[/|][ \t]*(?P<value>(?=\S{0,80}[\d@#$%&!*^+=])[^\s/|]{4,80})(?=[\s,;.]|$)", re.I),
+)
+# O que se diz de uma senha sem dizer qual é: "a senha é obrigatória", "a senha é gerada", "a senha é diferente".
+SAID = re.compile(r"\w*(?:[aeiou]d[ao]s?|[íi]d[ao]s?|[óoáa]ri[ao]s?|[aei]nte|[áaíi]ve(?:l|is)|[ui]ta|onal|curta|longa|fraca|forte|nova|velha|antiga|secreta|cert[ao]s?|errad[ao]s?"
+                  r"|(?:in)?corret[ao]s?|(?:in)?v[áa]lid[ao]s?|vazi[ao]s?|[úu]nica|outra|mesma|simples|aberta|feita|vista|required|optional|wrong|weak|strong|empty|invalid|stored|sent|hashed)", re.I)
 # O que a tela tira do Markdown (`lo**ja**`) e o sinal do byte que não se lê.
 MARKS = re.compile(r"[*`~\\\ufffd]|_{2,}")
 LINK = re.compile(r"!?\[([^\[\]\n]*)\]\([^()\s]*\)")
@@ -43,7 +64,7 @@ POLICIES = {"tela": "sandbox allow-scripts; " + CLOSED + "script-src 'unsafe-inl
 STILL = "sandbox; " + CLOSED + END  # desenho e imagem não rodam script
 ID = re.compile(r"[0-9a-f]{32}")
 _sizes = {}  # {caminho: (data e tamanho, medidas)}
-_texts = {}  # {caminho: (data, tamanho e termos, se o conteúdo não pode aparecer)}
+_texts = {}  # {caminho: (data, tamanho e termos, se o conteúdo não pode aparecer, a marca do conteúdo conferido)}
 
 
 def _signature(key, identifier, until):
@@ -76,11 +97,24 @@ def _hidden_terms(cfg):
     return tuple(term for term in terms if isinstance(term, str) and term.strip()) if isinstance(terms, list) else ()
 
 
+def _unseen(char):
+    """Letra que não aparece: de formato, de controle (menos quebra e tabulação) e seletor de variação."""
+    kind = unicodedata.category(char)
+    return kind == "Cf" or kind == "Cc" and char not in "\t\n\r\v\f\x85" or kind == "Mn" and "VARIATION SELECTOR" in unicodedata.name(char, "")
+
+
+def _versions(text):
+    """O texto como a pessoa o lê: sem caractere invisível nem letra de largura cheia, com e sem a formatação."""
+    plain = unicodedata.normalize("NFKC", text)
+    plain = plain.translate({ord(char): None for char in set(plain) if _unseen(char)})
+    return dict.fromkeys((plain, MARKS.sub("", LINK.sub(r"\1", plain))))
+
+
 def _forms(text):
-    """O texto como a pessoa o lê: sem código de HTML, caractere invisível nem letra de largura cheia, com e sem a formatação."""
-    plain = INVISIBLE.sub("", unicodedata.normalize("NFKC", html.unescape(str(text))))
-    bare = MARKS.sub("", LINK.sub(r"\1", plain))
-    return [form for version in dict.fromkeys((plain, bare)) for form in (version, _words(version))]
+    """O que se confere: também sem trocar os códigos de HTML. `&cent` vale sem o ponto e vírgula, e trocá-lo comeria o começo de "&central"."""
+    text = str(text)
+    versions = dict.fromkeys(version for source in dict.fromkeys((html.unescape(text), text)) for version in _versions(source))
+    return [form for version in versions for form in (version, _words(version))]
 
 
 @functools.lru_cache(maxsize=8)
@@ -148,54 +182,105 @@ def _text(path):
     return (start.decode(codec, "replace").replace("\0", "") if cut else whole), cut, whole
 
 
+def _known(text):
+    """Se há um formato que só existe em chave de verdade."""
+    from memory_runtime.secrets_filter import KNOWN
+    return any(pattern.search(text) for pattern in KNOWN)
+
+
+def _loose(text):
+    from docs_guard import EXAMPLE, _plain_password
+    return any(not EXAMPLE.fullmatch(word) and not SAID.fullmatch(word) and _plain_password(word)
+               for pattern in LOOSE for found in pattern.finditer(text) for word in [found["value"].strip(".*_!-()")] if len(word) > 3)
+
+
 def _secret(text):
-    """Se o conteúdo é senha ou chave, pela conferência que já segura o envio do Docs."""
+    """Se o conteúdo é senha ou chave, pela conferência que já segura o envio do Docs, no texto como a pessoa o lê e sem a
+    linha que abre um bloco de código, e pelas formas soltas daqui."""
     try:
         from docs_guard import _secret as found
     except ImportError:  # plugins separados: ficam os formatos certos de chave
-        from memory_runtime.secrets_filter import KNOWN
-        return any(pattern.search(text) for pattern in KNOWN)
-    return found(text)
+        return _known(text)
+    return any(found(version) or _loose(version) for version in dict.fromkeys(FENCE.sub("", form) for form in _versions(html.unescape(text))))
+
+
+@functools.lru_cache(maxsize=2048)
+def secret(text):
+    """A mesma conferência, para título e nome de chat."""
+    return _secret(text)
+
+
+def _page_parts(data):
+    """(o texto à vista, o arquivo quase todo) de uma página ou de um desenho. O segundo não leva as figuras embutidas e serve
+    para procurar termo e formato certo de chave: num script, a conferência de senha acharia código comum."""
+    whole = DATA.sub(r"\1", data.decode(_codec(data), "replace").replace("\0", ""))
+    page = UNSEEN.sub("\n", whole)
+    said = "\n".join(first or second for first, second in SPOKEN.findall(page))
+    # Com e sem espaço no lugar da formatação: `lo<b>ja</b>` é uma palavra; `<tspan>loja</tspan><tspan>azul</tspan>`, duas.
+    views = dict.fromkeys(TAG.sub("\n", INLINE.sub(gap, page)) for gap in ("", " "))
+    return re.sub(r"[ \t]*\n\s*", "\n", "\n".join((*views, said))), whole
+
+
+def _is_page(path):
+    return Path(path).suffix.lower() in (".svg", ".html", ".htm")
 
 
 def _refusal(cfg, company):
-    """(a conta que diz se um conteúdo não pode aparecer neste PC, os termos dela)."""
+    """(a conta que diz se um texto não pode aparecer neste PC, a dos termos só, os termos dela)."""
     terms = _hidden_terms(cfg), company.terms
     # Numa busca só: preparar um texto grande custa mais do que procurar.
     match = _matcher(sum(terms, ()), lambda texts: bool(terms[0]) or company.text(*texts, *map(_words, texts)))
-    return lambda text: match([text]) or _secret(text), terms
+    return lambda text: match([text]) or _secret(text), match, terms
 
 
-def _content_filter(cfg, company):
-    """Se o conteúdo do texto pode aparecer. Relido só quando o arquivo ou os termos mudam; o que não se lê não aparece,
-    nem o que não coube no tempo desta leitura: fica para a próxima. Um, pelo menos, é conferido em cada uma."""
-    (refused, terms), spent = _refusal(cfg, company), 0
+def _page_refused(data, refused, match):
+    seen, whole = _page_parts(data)
+    return len(seen) > MAX_PAGE or _known(whole) or refused(seen) or match([whole[:MAX_SCRIPT]])
+
+
+def _content_filter(cfg, company, pending, barred):
+    """Se o conteúdo do texto, da página ou do desenho pode aparecer. Relido só quando o arquivo ou os termos mudam; o que não se lê não aparece,
+    nem o que não coube no tempo desta leitura: vai para `pending` e fica para a próxima. Um, pelo menos, é conferido em cada uma.
+    O barrado vai para `barred`, que a lista grava: apagado o arquivo, ele não volta como "sumiu"."""
+    (refused, match, terms), spent = _refusal(cfg, company), 0
 
     def allowed(item):
         nonlocal spent
-        path = _real(item) if item["alvo"].startswith("arquivo|") and _is_text(item["fonte"]) else None
-        if not path:
+        if not item["alvo"].startswith("arquivo|") or not (_is_text(item["fonte"]) or _is_page(item["fonte"])):
             return True
+        path, key = _real(item), os.path.normcase(item["fonte"])
+        if not path:
+            return not (item.get("barrado") or _texts.get(key, (0, False))[1])
         try:
             stat = path.stat()
-            mark, known = (stat.st_mtime_ns, stat.st_size, terms), _texts.get(path)
+            mark, known = (stat.st_mtime_ns, stat.st_size, terms), _texts.get(key)
             if not known or known[0] != mark:
                 if spent >= CHECK_TIME:
+                    pending.append(item["id"])
                     return False
                 started = time.monotonic()
-                known = _texts[path] = mark, refused(_text(path)[2])
+                if _is_text(path):
+                    known = mark, refused(_text(path)[2]), None
+                elif stat.st_size > MAX_FILE:  # não abre: só o título e o caminho aparecem
+                    known = mark, False, None
+                else:
+                    data = path.read_bytes()
+                    known = mark, _page_refused(data, refused, match), hashlib.sha256(data).digest()
+                _texts[key] = known
                 spent += time.monotonic() - started
         except OSError:
             return False
+        if known[1] and not item.get("barrado"):
+            barred.append(item["id"])
         return not known[1]
     return allowed
 
 
-def _allowed(store, cfg):
+def _allowed(store, cfg, pending, barred):
     """Regra da empresa: fora do PC do trabalho, sai o que a cita no link, no título, no caminho ou no card. Na dúvida, sai.
     Em qualquer PC, sai o que `tasks.documentos_ocultos` esconde."""
     company = Company(tree.index_of(store.view()), store.terms, cfg.get("machine"))
-    hidden, readable, cited = _hidden(cfg, company.index), _content_filter(cfg, company), _company_matcher(company)
+    hidden, readable, cited = _hidden(cfg, company.index), _content_filter(cfg, company, pending, barred), _company_matcher(company)
     listed = bool(cfg.get("terms"))
     unread = listed and store.terms is None  # a lista de termos existe na configuração e não pôde ser lida
 
@@ -222,10 +307,11 @@ def _allowed(store, cfg):
     return lambda item: about(item) and readable(item)
 
 
-def visible(store, cfg, port=None, people=None, only=None):
-    """Itens que a pessoa pode ver, dos mais novos para os mais antigos, também na conferência. `only`: o id do único que interessa."""
+def visible(store, cfg, port=None, people=None, only=None, pending=None, barred=None):
+    """Itens que a pessoa pode ver, dos mais novos para os mais antigos, também na conferência. `only`: o id do único que interessa.
+    `pending` recebe os que faltou conferir, e `barred`, os que a conferência barrou agora."""
     boards = {shown.BOARD_PORT, cfg.get("port"), port} - {None}
-    allowed, found = _allowed(store, cfg), []
+    allowed, found = _allowed(store, cfg, [] if pending is None else pending, [] if barred is None else barred), []
     for item in sorted(shown.load().values(), key=lambda item: datetime.datetime.fromisoformat(item["hora"]), reverse=True):
         if (only is None or item["id"] == only) and not item.get("tirado") and item.get("porta") not in boards and allowed(item):
             item = dict(item, agente=_person(item, people or {}))
@@ -357,7 +443,11 @@ def _person(item, people):
 
 
 def overview(store, cfg, port=None, key=b""):
-    items = visible(store, cfg, port, _people(store))
+    pending, barred = [], []
+    items = visible(store, cfg, port, _people(store), pending=pending, barred=barred)
+    if barred:
+        with contextlib.suppress(OSError), shown.lock(0.2) as target:  # ocupado: a próxima leitura grava
+            shown.append(target, [dict(acao="barrar", id=identifier) for identifier in barred])
     alive = _open_ports({item["porta"] for item in items if item.get("porta")})
     found = []
     for item in items:
@@ -366,12 +456,13 @@ def overview(store, cfg, port=None, key=b""):
             "fora-do-ar" if item.get("porta") and item["porta"] not in alive else None)
         width, height, letter = _measures(path, item["tipo"]) if path else (None, None, None)
         kind = "texto" if item["alvo"].startswith("arquivo|") and _is_text(item["fonte"]) else item["tipo"]
+        title, chat = (None if text and secret(text) else text for text in (item.get("titulo"), plain_title(item.get("chat")) or None))
         found.append(dict(id=item["id"], alvo=hashlib.sha256(item["alvo"].encode()).hexdigest()[:32],  # o mesmo quando o arquivo é mandado de novo
-                          agente=item["agente"], hora=item["hora"], tipo=kind, titulo=item.get("titulo"),
+                          agente=item["agente"], hora=item["hora"], tipo=kind, titulo=title,
                           fonte=item["fonte"], largura=width, altura=height, menorLetra=letter, miniatura=None, falha=failure,
-                          visto=bool(item.get("visto")), quieto=bool(item.get("quieto")), chat=plain_title(item.get("chat")) or None, conversa=item.get("conversa"),
+                          visto=bool(item.get("visto")), quieto=bool(item.get("quieto")), chat=chat, conversa=item.get("conversa"),
                           arquivo=address(key, item["id"]) if path and path.suffix.lower() in MIMES else None))
-    return dict(entregas=found)
+    return dict(entregas=found, parcial=bool(pending))
 
 
 # Um item -------------------------------------------------------------------------------------------------------------
@@ -385,12 +476,13 @@ def content(store, cfg, identifier, port=None):
     if not mime:
         raise ValueError("Tipo de arquivo que o Mapa não abre")
     extra = {"Content-Security-Policy": POLICIES.get(item["tipo"], STILL), "Cross-Origin-Resource-Policy": "same-origin"}
+    refused, match, terms = _refusal(cfg, Company(tree.index_of(store.view()), store.terms, cfg.get("machine")))
     if _is_text(path):
         try:
             text, cut, whole = _text(path)
         except OSError as error:
             raise KeyError("O arquivo não pôde ser lido") from error
-        if _refusal(cfg, Company(tree.index_of(store.view()), store.terms, cfg.get("machine")))[0](whole):  # mudou depois da lista: confere o que vai sair
+        if refused(whole):  # mudou depois da lista: confere o que vai sair
             raise KeyError("Item inexistente no Mapa")
         return mime, text.encode("utf-8", "replace"), dict(extra, **{"X-YABook-Cortado": "1"} if cut else {})
     try:
@@ -400,6 +492,11 @@ def content(store, cfg, identifier, port=None):
         raise KeyError("O arquivo não pôde ser lido") from error
     if len(data) > MAX_FILE:
         raise ValueError("Arquivo grande demais para o Mapa")
+    if _is_page(path):  # o mesmo conteúdo que a lista conferiu não se confere de novo
+        known = _texts.get(os.path.normcase(item["fonte"]))
+        same = known and known[0][2] == terms and known[2] == hashlib.sha256(data).digest()
+        if known[1] if same else _page_refused(data, refused, match):
+            raise KeyError("Item inexistente no Mapa")
     if mime == "text/html":
         try:
             data.decode("utf-8")

@@ -50,8 +50,13 @@ WORD = re.compile(r"(?:(?:api|app|access|private|public|client|user|master|encry
                   r"|(?:magic|invite|convite)(?:s|link|id)?|pw|psw|pwd|pass|passcode|pat|creds?|sig|sid|otp|pin|sas|mfa|nonce|ticket|chaves?|claves?|codigo)\d*")
 # Pastas de documentação, só quando todo o resto do caminho são palavras comuns: `design-tokens/cores.html`.
 FOLDER = re.compile(r"(?:design-)?tokens", re.I)
-# Nome inteiro de arquivo que costuma guardar acesso e não vale para endereço: `/login` é uma página comum.
-ACCESS = re.compile(r"(?:logins?|acessos?|palavras?[\W_]?passe|id_(?:rsa|dsa|ecdsa|ed25519))", re.I)
+# Nome de arquivo que costuma guardar acesso e não vale para endereço: `/login` é uma página comum. "login" e "acesso", só como nome inteiro.
+ACCESS = re.compile(r"\W*(?:login|acesso|env)\W*\Z|.*(?:(?<![^\W_])(?:logins|acessos)(?![^\W_])|palavras?[\W_]?passe|id[_-]?(?:rsa|dsa|ecdsa|ed25519)"
+                    r"|\.env(?![^\W_]))", re.I | re.S)
+# Expressões comuns com palavra da lista: saem do nome do arquivo, e o resto é julgado como sempre.
+USUAL = re.compile(r"(?<![^\W_])(?:code[\W_]review|(?:notas|resumo|ata)[\W_]d[ae][\W_]sessao|session[\W_](?:notes|summary))(?![^\W_])", re.I)
+# Pasta que guarda segredo. Menos nomes que os de arquivo: `auth`, `code` e `sessions` são pastas comuns de projeto.
+VAULT = re.compile(r".*(?:senha|segredo|secret|passw|credenc|credential)|\W*(?:ssh|gnupg|aws|env|tokens?|keys?|chaves?|acessos|logins)\W*\Z", re.I | re.S)
 COMMON = re.compile(r"(?!.*[b-df-hj-np-tv-xz]{5})(?:(?=[a-zà-ü]*[aeiouyà-ü])[a-zà-ü]{1,16}(?:-(?=[a-z])|(?=\.|$)))+(?:\.html?)?")
 HIDDEN = re.compile(r"[\x00-\x1f\x7f-\x9f\xad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]")
 ARTIFACT = re.compile(r"^/(?:[\w-]+/)*artifacts?/[\w-]+", re.I)
@@ -70,7 +75,7 @@ def lock(wait=1):
 
 
 def load():
-    """{alvo: item}, na ordem em que foram mostrados, com `visto` e `tirado`. Linha estragada não derruba as outras."""
+    """{alvo: item}, na ordem em que foram mostrados, com `visto`, `tirado` e `barrado` (o conteúdo não pode aparecer). Linha estragada não derruba as outras."""
     try:
         lines = _patient(lambda: path().read_text(encoding="utf-8", errors="replace")).split("\n")
     except FileNotFoundError:
@@ -82,7 +87,7 @@ def load():
             if entry.get("acao"):  # a marca é da vez em que foi mostrado: a versão nova tem outro id e não a herda
                 item = items[targets[entry["id"]]]
                 if item["id"] == entry["id"]:
-                    item[{"visto": "visto", "tirar": "tirado"}[entry["acao"]]] = True
+                    item[{"visto": "visto", "tirar": "tirado", "barrar": "barrado"}[entry["acao"]]] = True
             elif _whole(entry):
                 items.pop(entry["alvo"], None)
                 items[entry["alvo"]], targets[entry["id"]] = entry, entry["alvo"]
@@ -126,12 +131,16 @@ def _plain(text):
     return None
 
 
+def _unaccented(text):
+    return "".join(char for char in unicodedata.normalize("NFKD", text) if not unicodedata.combining(char))
+
+
 def _secret(name):
     """O nome em palavras, com e sem separar pelas maiúsculas (`accessToken`, `ToKeN`), e também inteiro, sem separador."""
     name = _plain(name)
     if name is None:
         return True
-    name = "".join(char for char in unicodedata.normalize("NFKD", name) if not unicodedata.combining(char))
+    name = _unaccented(name)
     words = [re.sub(r"[\W_]+", " ", text).lower().split() for text in (re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name), name)]
     whole = "".join(words[1])
     return bool(SECRET.search(whole)) or any(map(WORD.fullmatch, (*words[0], *words[1], whole)))
@@ -231,11 +240,22 @@ def _file(raw, cwd, sent=False):
     return None
 
 
+def _voided(text):
+    """Título ou nome de chat que não se grava: pode ter segredo, pelo nome ou pela conferência do conteúdo."""
+    if not text or _doubtful(text, free=True):
+        return bool(text)
+    try:
+        from .shown_screen import secret
+    except ImportError:  # plugins separados: fica só a conta de cima
+        return False
+    return secret(text)
+
+
 def _named(item, text, known):
     """O item com o título, ou o que o alvo já tinha. O texto que o filtro anula, ou que passa do tamanho, vai inteiro em
     `perdidos` até `record` conferir os termos."""
     title = _title(text, item["fonte"]) or ""
-    void = _doubtful(title, free=True)
+    void = _voided(title)
     lost = [title] if void or len(title) > TITLE else []
     return dict(item, titulo=(not void and title[:TITLE]) or known.get("titulo"), perdidos=known.get("perdidos", []) + lost)
 
@@ -337,16 +357,33 @@ def _quiet(items, cfg):
             item["quieto"] = True
 
 
-def private(item):
-    """Texto que veio por link e tem nome de segredo, como `credenciais.txt`: costuma estar fora do Git de propósito."""
+def _repository(folder):
+    """A raiz do repositório em que a pasta está, ou None. Sem chamar o Git, que pode recusar a pasta."""
+    return next((place for place in (folder, *folder.parents) if (place / ".git").exists()), None)
+
+
+def private(item, cwd=None):
+    """Texto que veio por link e tem nome de segredo, como `credenciais.txt`, ou está numa pasta dessas: costuma estar fora do
+    Git de propósito. As pastas valem só da raiz do repositório ou da pasta de trabalho para dentro: antes vem o nome da pessoa."""
     source = Path(item["fonte"])
-    return (item["alvo"].startswith("arquivo|") and TYPES.get(source.suffix.lower()) == "texto" and not item.get("envio")
-            and bool(_secret(source.stem) or ACCESS.fullmatch(source.stem)))
+    if not item["alvo"].startswith("arquivo|") or TYPES.get(source.suffix.lower()) != "texto" or item.get("envio"):
+        return False
+    name = _unaccented(_plain(source.stem) or "senha")
+    if _secret(USUAL.sub(" ", name)) or ACCESS.match(name):
+        return True
+    vaults = [folder for folder in source.parents if VAULT.match(_unaccented(folder.name))]
+    if not vaults:
+        return False
+    try:
+        roots = [_repository(source.parent), Path(cwd or item.get("pasta") or source.parent).resolve()]
+        return any(root and root in folder.parents for folder in vaults for root in roots)
+    except (OSError, RuntimeError, ValueError):
+        return True
 
 
 def _versioned(items):
     """Alvos que o Git acompanha: citar o arquivo do projeto não é mostrar. O prazo é um só: o que não coube nele entra, menos
-    o texto, que quase sempre é citação; o mesmo vale quando o Git não abre. O texto enviado como arquivo e o do Docs entram mesmo estando no Git."""
+    o texto, que quase sempre é citação; o mesmo vale quando o Git não abre ou recusa um repositório. O texto enviado como arquivo e o do Docs entram mesmo estando no Git."""
     from .capture import _git
     found, folders = set(), {}
     for key, item in items.items():
@@ -365,7 +402,9 @@ def _versioned(items):
         except (subprocess.TimeoutExpired, OSError):
             found |= texts
             continue
-        if not done.returncode:  # fora de um repositório, o Git recusa
+        if done.returncode:  # fora de um repositório, o Git recusa, e o item entra; dentro, está estragado, e não se sabe
+            found |= texts if texts and _repository(Path(folder)) else set()
+        else:
             found.update(key for name in done.stdout.split("\0") for key, _ in names.get(os.path.normcase(name), ()))
     return found
 
@@ -398,7 +437,7 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
         if item := _file(name, cwd, sent=True):
             found[item["alvo"]] = dict(_named(item, caption, found.get(item["alvo"], {})), envio=ident)
     known = load()  # antes da trava: o papel e o Git são a parte lenta, e só conferem o que pode entrar
-    fresh = {key: item for key, item in found.items() if _news(known.get(key), item) and not private(item)}
+    fresh = {key: item for key, item in found.items() if _news(known.get(key), item) and not private(item, cwd)}
     if not fresh:
         return 0
     if not title:
@@ -411,7 +450,7 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
     _quiet(fresh, tasks_cfg)
     for key in _versioned(fresh):
         del fresh[key]
-    void = [title] if _doubtful(title, free=True) else []
+    void = [title] if _voided(title) else []
     for key, item in list(fresh.items()):
         if texts := item.pop("perdidos") + void:  # o termo que só estava ali não chega ao arquivo: confere agora e deixa a marca
             if _cites(store, tasks_cfg, texts):

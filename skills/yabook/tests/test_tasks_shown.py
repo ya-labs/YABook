@@ -137,12 +137,64 @@ class RecordTest(Base):
             self.file(name, b"# Oi")
         links = " ".join("[x](<%s>)" % name for name in names)
         self.assertEqual(self.show(links), 0)
-        with patch.object(shown, "private", lambda _: False):  # gravado antes da regra
+        with patch.object(shown, "private", lambda *_: False):  # gravado antes da regra
             self.assertEqual(self.show(links), len(names))
         self.assertEqual(shown_screen.overview(self.store, self.cfg)["entregas"], [])
         self.file("plano.md"), self.file("acesso-ao-parque.md")
         self.assertEqual(self.show("[a](plano.md) [b](acesso-ao-parque.md)"), 2)
         self.assertEqual(len(shown_screen.overview(self.store, self.cfg)["entregas"]), 2)
+
+    def test_compound_name_and_folder_of_secrets(self):
+        out = (".env.txt", "prod.env.txt", "id_rsa_backup.txt", "meus-acessos.txt", "logins-antigos.txt", "segredos/prod.txt", "senhas/casa/wifi.md",
+               ".ssh/config.txt", "code-review-senhas.md", "notas-da-sessao-token.md", "session-id.md", "recovery-codes.md", "cookie-da-sessao.md")
+        ok = ("code-review.md", "notas-da-sessao.md", "Resumo da Sessão.md", "ata-de-sessao.md", "session-notes.md", "session-summary.txt", "ambiente.md",
+              "auth/plano.md", "code/leia.md")
+        for name in (*out, *ok):
+            self.file(name, b"# Oi")
+        for name in out:
+            with self.subTest(name=name):
+                self.assertEqual(self.show("[x](<%s>)" % name), 0)
+        for name in ok:
+            with self.subTest(name=name):
+                self.assertEqual(self.show("[x](<%s>)" % name), 1)
+        self.assertEqual(len(shown_screen.overview(self.store, self.cfg)["entregas"]), len(ok))
+
+    def test_folder_counts_only_from_the_repository_or_the_working_folder_down(self):
+        home = self.base / "senhas-da-ana"
+        for name in ("projeto/plano.md", "projeto/segredos/a.md", "projeto/segredos/fundo/b.md"):
+            (home / name).parent.mkdir(parents=True, exist_ok=True)
+            (home / name).write_text("# Oi", encoding="utf-8")
+        self.assertEqual(self.show("[x](plano.md)", cwd=home / "projeto"), 1)
+        self.assertEqual(self.show("[x](segredos/a.md)", cwd=home / "projeto"), 0)
+        self.assertEqual(self.show("[x](b.md)", cwd=home / "projeto/segredos/fundo"), 1)  # sem repositório, nada diz que a pasta é do projeto
+        subprocess.run(["git", "init", "-q", str(home / "projeto")], check=True, capture_output=True)
+        self.assertEqual(self.show("[x](<%s>)" % (home / "projeto/segredos/a.md").as_posix()), 0)
+        self.assertEqual(self.show("[x](<%s>)" % (home / "projeto/segredos/fundo/b.md").as_posix()), 0)
+
+    def test_repository_that_git_refuses_is_not_outside_a_repository(self):
+        subprocess.run(["git", "init", "-q", str(self.work)], check=True, capture_output=True)
+        (self.work / ".git/index").write_bytes(b"estragado")
+        self.file("docs/a.md"), self.file("a.html")
+        self.assertEqual(self.show("[a](docs/a.md) [c](a.html)"), 1)
+        self.assertEqual(self.items()[0]["tipo"], "tela")
+
+    def test_password_in_the_title_and_in_the_chat_name(self):
+        self.file("a.html")
+        for title in ("a senha é Tigre#2031", "usuario joao senha tigre", "acesso: joao / Tigre#2031"):
+            with self.subTest(title=title):
+                shown.path().unlink(missing_ok=True)
+                self.show("[%s](a.html)" % title, title="Chat: " + title)
+                self.assertNotIn("igre", shown.path().read_text(encoding="utf-8"))
+                self.assertIsNone(self.items()[0]["titulo"])
+                shown.path().unlink()
+                with patch.object(shown, "_voided", lambda _: False):  # gravado antes da regra
+                    self.show("[%s](a.html)" % title, title="Chat: " + title)
+                item, = shown_screen.overview(self.store, self.cfg)["entregas"]
+                self.assertEqual((item["titulo"], item["chat"]), (None, None))
+        shown.path().unlink()
+        self.show("[A senha é obrigatória](a.html)", title="Trocar a senha do banco")
+        item, = shown_screen.overview(self.store, self.cfg)["entregas"]
+        self.assertEqual((item["titulo"], item["chat"]), ("A senha é obrigatória", "Trocar a senha do banco"))
 
     def test_picture_with_the_path_only_written(self):
         inside = [self.file(name, PNG) for name in ("a.png", "b.svg", "fotos/c d.jpg", "e.webp", "f.gif", "g h.png", "bloco.png", "com-link.png", "i.png")]
@@ -393,7 +445,7 @@ bloco.png
                                                    dict(porta="1"), dict(referencia={}), dict(chat="\ud800"), dict(hora=1), dict(semNome="sim"))]
         shown.path().write_text("\n".join(['[1]', '"x"', '{"id":"a","alvo":1}', "[" * 200_000, '{"a":' * 200_000, '{"acao":"tirar","id":[1]}',
                                            *map(json.dumps, bad), '{"id": "cortad']), encoding="utf-8")
-        self.assertEqual(shown_screen.overview(self.store, self.cfg), dict(entregas=[]))
+        self.assertEqual(shown_screen.overview(self.store, self.cfg), dict(entregas=[], parcial=False))
         self.assertEqual(shown._row(b"[" * 200_000), {})
         names = [self.file("t%d.html" % number).name for number in range(8)]
         path = self.transcript()
@@ -664,6 +716,50 @@ class ScreenTest(Base):
             path.write_bytes(b"senha: Tigre#2031")
             self.assertEqual(self.request(item["arquivo"])[0], 404)
 
+    def test_password_written_in_other_ways(self):
+        for text in ("Senha:\n```\nTigre#2031\n```", "Senha:\n\n~~~txt\nTigre#2031\n~~~", "usuario joao\nsenha tigre", "Usuário: joao\n- senha: tigre", "A senha é tigre",
+                     "a senha do painel é tigre. Guarde.", "entre com usuario joao senha tigre", "acesso: joao / Tigre#2031", "Se**nha**: Tigre#2031", "Ｓｅｎｈａ： Ｔｉｇｒｅ＃２０３１",
+                     "sen\u200bha: Tigre#2031", "senha&#58; Tigre#2031"):
+            with self.subTest(text=text):
+                self.assertTrue(shown_screen._secret(text))
+        for text in ("A senha é obrigatória.", "a senha é gerada na hora", "A senha é diferente em cada PC", "usuario joao\nsenha obrigatória", "acesso: menu / Configurações",
+                     "Senha:\n```\nnpm test\n```", "usuário: leitura / escrita", "usuário e senha inválidos", "login sem senha antiga", "A senha é pedida, e o token some."):
+            with self.subTest(text=text):
+                self.assertFalse(shown_screen._secret(text))
+
+    def test_page_and_drawing_with_a_secret(self):
+        blob = b"data:image/png;base64," + b"aB3d" * 2000
+        bad = (("a.html", "<p>A <b>se</b>nha é Tigre#2031</p>".encode()), ("a.svg", b"<svg><text>senha:</text>\n<text>Tigre#2031</text></svg>"),
+               ("a.html", b"<script>const k = 'ghp_" + b"a1B2" * 8 + b"'</script>"), ("a.html", b'<img alt="senha: Tigre#2031">'))
+        for name, data in bad:
+            with self.subTest(data=data[:40]):
+                shown.path().unlink(missing_ok=True)
+                self.show(files=[self.file(name, data)])
+                self.assertEqual(self.listing(), [])
+                self.assertEqual(self.content(self.items()[0]["id"])[0], 404)
+        for name, data in (("b.html", b'<script>const token = lerToken1(a), senha = "x1y2z3"; </script><p>Oi</p><img src="' + blob + b'">'),
+                           ("b.svg", b'<svg><image href="' + blob + b'"/><text>Passo 1</text></svg>')):
+            shown.path().unlink(missing_ok=True)
+            path = self.file(name, data)
+            self.show(files=[path])
+            item, = self.listing()
+            self.assertEqual(self.request(item["arquivo"])[2], data)
+            with patch.object(shown_screen, "_content_filter", lambda *_: lambda _: True):  # mudou depois da lista
+                path.write_bytes(bad[1][1])
+                self.assertEqual(self.request(item["arquivo"])[0], 404)
+
+    def test_barred_item_does_not_come_back_when_the_file_is_deleted(self):
+        for name, data in (("a.md", b"senha: Tigre#2031"), ("a.html", b"<p>senha: Tigre#2031</p>"), ("b.md", b"oi")):
+            self.show(files=[self.file(name, data)])
+        self.assertEqual(len(self.listing()), 1)
+        for name in ("a.md", "a.html", "b.md"):
+            (self.work / name).unlink()
+        for restarted in (False, True):
+            if restarted:
+                shown_screen._texts.clear()
+            item, = self.listing()
+            self.assertEqual((Path(item["fonte"]).name, item["falha"]), ("b.md", "sumiu"))
+
     def test_one_bad_byte_does_not_garble_the_text(self):
         self.show(files=[self.file("a.md", "ação e reação ".encode() + b"\xff fim")])
         self.assertEqual(self.request(self.listing()[0]["arquivo"])[2].decode(), "ação e reação \ufffd fim")
@@ -679,7 +775,9 @@ class ScreenTest(Base):
             return real(path)
         with patch.object(shown_screen, "CHECK_TIME", 0.05), patch.object(shown_screen, "_text", slow):
             for expected in (["c.md"], ["c.md", "b.md"], ["c.md", "b.md", "a.md"]):  # as mais novas primeiro
-                self.assertEqual([Path(item["fonte"]).name for item in self.listing()], expected)
+                found = shown_screen.overview(self.store, self.cfg)
+                self.assertEqual([Path(item["fonte"]).name for item in found["entregas"]], expected)
+                self.assertEqual(found["parcial"], len(expected) < 3)  # a tela sabe que ainda falta
             self.assertEqual(read, ["c.md", "b.md", "a.md"])
             shown_screen._texts.clear()
             self.assertEqual(self.content(self.items()[0]["id"])[0], 200)  # pedido um só, os outros não gastam o tempo dele
@@ -827,6 +925,11 @@ class HiddenTest(ScreenTest):
                 self.assertEqual(self.show("[nota](a.md)"), 1)
                 self.assertEqual(self.listing(), [])
                 self.assertEqual(self.content(self.items()[0]["id"])[0], 404)
+        self.cfg["documentos_ocultos"] = ["Central"]
+        for text in ("Loja &central", "Loja &amp;central", "Cen\u2061tral", "Cen\x01tral", "Cen\U000e0041tral", "Cen\ufe0ftral", "Cen\U000e0101tral", "Cen\u061ctral", "Cen\u202etral"):
+            with self.subTest(text=text):
+                path.write_bytes(text.encode())
+                self.assertEqual(self.listing(), [])
         path.write_bytes(b"Nada")
         item, = self.listing()
         self.cfg["documentos_ocultos"] = ["nada"]
@@ -835,6 +938,15 @@ class HiddenTest(ScreenTest):
         with patch.object(shown_screen, "_content_filter", lambda *_: lambda _: True):  # mudou depois da lista
             path.write_bytes(b"loja quitandex")
             self.assertEqual(self.request(item["arquivo"])[0], 404)
+
+    def test_term_in_a_page_and_in_a_drawing(self):
+        for name, data in (("a.html", "<p>A lo<b>ja</b> quitandex</p>"), ("a.html", "<script>let dono = 'loja quitandex'</script>"), ("a.html", "<!-- loja quitandex -->"),
+                           ("a.svg", "<svg><text><tspan>loja</tspan><tspan>quitandex</tspan></text></svg>"), ("a.svg", "<svg><title>Loja Quitandex</title></svg>")):
+            with self.subTest(data=data):
+                shown.path().unlink(missing_ok=True)
+                self.show(files=[self.file(name, data.encode())])
+                self.assertEqual(self.listing(), [])
+                self.assertEqual(self.content(self.items()[0]["id"])[0], 404)
 
     def test_invalid_setting_is_ignored_like_in_the_documents_screen(self):
         self.show("[nota](%s)" % self.file("a.md").name, title="senha: Tigre#2031")  # o nome do chat foi anulado
