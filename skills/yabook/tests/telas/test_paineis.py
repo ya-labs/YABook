@@ -712,12 +712,12 @@ class PaineisTest(unittest.TestCase):
 
     def test_interrompido_na_equipe_leva_selo_motivo_e_chat(self):
         self.largura(1100, (1366, 768))
-        for motivo, volta, texto in (("pessoa", "", "você parou"), ("erro", "", "deu erro"), ("fechou", "", "o programa fechou"), ("limite", "90", "limite de uso, volta às "), ("limite", "-5", "limite de uso")):
+        for motivo, volta, texto in (("pessoa", "", "você parou"), ("erro", "", "deu erro"), ("fechou", "", "o programa fechou"), ("limite", "90", "limite de uso, volta "), ("limite", "-5", "limite de uso")):
             with self.subTest(motivo=motivo, volta=volta):
                 self.interromper("+Obra/0", motivo, 8, volta)
                 lido = self.web.js("(() => { const p = document.querySelector('.ap-pessoa'); return [p.querySelector('.ap-parada').textContent, !!p.querySelector('.ap-selo'), !!p.querySelector('.ap-chat.forte')]; })()")
                 self.assertTrue(lido[0].startswith("interrompido há 8 min · " + texto), lido)
-                self.assertEqual(("volta às" in lido[0], lido[1:]), (volta == "90", [True, True]))
+                self.assertEqual((", volta " in lido[0], lido[1:]), (volta == "90", [True, True]))
 
     def test_interrompido_ha_mais_de_um_dia_fica_so_o_texto_e_fora_da_conta(self):
         self.interromper("+Telhado", "erro", 3000)
@@ -733,10 +733,39 @@ class PaineisTest(unittest.TestCase):
     def test_coordenador_interrompido_fica_trabalhando_so_com_a_equipe(self):
         self.largura(700)
         self.interromper("+Obra", "limite", 18)
-        self.assertIn("Estava em", self.web.texto(".ap-aberto .ap-faz") if self.web.js("!!document.querySelector('.ap-aberto .ap-faz')") else "Estava em")
+        self.assertIn("Estava em", self.web.texto(".ap-aberto .ap-faz"))
         self.assertEqual(self.web.js("[!!document.querySelector('.ap-aberto header .ap-selo'), !!document.querySelector('.ap-aberto header .botao.primario'), !!document.querySelector('.ap-parado[aria-label^=Obra]')]"), [True, True, False])
         self.web.clicar(".ap-aberto .ap-recolher")
         self.assertEqual(self.web.js("(() => { const no = [...document.querySelectorAll('.ap-co')].find((i) => i.textContent.includes('Obra')); return [no.querySelector('.ap-parada').textContent.includes('limite de uso'), !!no.querySelector('.ap-chat.forte')]; })()"), [True, True])
+
+    def test_volta_em_outro_dia_leva_a_data(self):
+        self.interromper("+Obra/0", "limite", 8, "4320")
+        self.assertRegex(self.web.js("document.querySelector('.ap-aberto .ap-parada').textContent"), r"volta \d\d/\d\d às \d\d:\d\d$")
+
+    def test_o_botao_do_chat_cabe_na_linha_sem_cobrir_o_nome(self):
+        medir = """(() => { const rola = document.querySelector('.ap-rola'), no = [...document.querySelectorAll('.ap-co, .ap-espera')].find((item) => item.textContent.includes('Obra') && item.querySelector('.ap-chat')), r = (item) => item.getBoundingClientRect();
+          const filhos = [...no.children].map(r).filter((caixa) => caixa.width);
+          return [rola.scrollWidth <= rola.clientWidth, filhos.every((caixa, i) => !i || caixa.left >= filhos[i - 1].right - 1), filhos.at(-1).right <= r(no).right + 1, r(no.querySelector('button')).width > r(no.querySelector('.ap-chat')).width]; })()"""
+        self.web.clicar(".ap-aberto .ap-recolher")
+        for largura in (400, 700, 1100):
+            self.largura(largura, (1366, 768))
+            self.interromper("+Obra", "limite", 18)
+            with self.subTest(caso="trabalhando", largura=largura):
+                self.assertEqual(self.web.js(medir), [True] * 4)
+            self.web.js("""(() => { app.equipe.esperas = [{ chave: 'xo', frente: '+Obra', texto: 'Posso pintar?', em: new Date().toISOString(), mais: 0 }]; document.dispatchEvent(new Event('visibilitychange')); })()""")
+            self.web.esperar("[...document.querySelectorAll('.ap-espera')].some((no) => no.textContent.includes('Obra'))", "a Obra pedir")
+            with self.subTest(caso="precisa de você", largura=largura):
+                self.assertEqual(self.web.js(medir), [True] * 4)
+
+    def test_conversas_que_falham_nao_param_a_leitura_dos_agentes(self):
+        self.web.js("""(() => { window.leituras = 0; const antes = window.setTimeout, agora = Date.now.bind(Date), zero = agora();
+          Date.now = () => zero + (agora() - zero) * 60;  // um segundo vale um minuto
+          window.setTimeout = (funcao, ms, ...mais) => antes(funcao, ms / 60, ...mais);
+          window.chatRequest = async (caminho) => { if (caminho.endsWith('/conversas')) throw new Error('fora'); return {}; };
+          const pronto = Promise.resolve();
+          window.loadTeam = () => { window.leituras += 1; return Object.assign(app.equipe, { primeira: screenRead('/api/tela-agentes/conversas', () => {}).catch(() => {}), tudo: pronto }); };
+          document.dispatchEvent(new Event('visibilitychange')); })()""")
+        self.web.esperar("window.leituras >= 4", "os agentes serem relidos", 12)
 
     def test_conversas_que_falham_sao_relidas_logo(self):
         self.web.js("""(() => { window.pedidos = [];

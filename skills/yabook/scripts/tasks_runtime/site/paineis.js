@@ -660,8 +660,15 @@
   const ha = (ts) => { const texto = tempo(ts); return !texto || texto === "agora" ? texto : "há " + texto; };
   // O chat que parou no meio do trabalho: `interrompido` {em, motivo, volta}. Depois de um dia fica só o texto.
   const inter = (pessoa) => (pessoa && !pessoa.turno && pessoa.interrompido) || null;
+  // Em que o coordenador parado estava: só o card dele. Sem card, o texto seria o de quem ainda trabalha na equipe.
+  const estava = (entrada) => (entrada.interrompido && !entrada.work.card ? "" : entrada.work.texto);
   const recente = (parada) => Boolean(parada) && Date.now() - Date.parse(parada.em) <= 86400000;
-  const volta = (quando) => (Date.parse(quando) > Date.now() ? ", volta às " + new Date(quando).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "");
+  const volta = (quando) => {
+    const em = new Date(quando);
+    if (!quando || !(em > Date.now())) return "";
+    const dia = em.toDateString() === new Date().toDateString() ? "" : em.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }) + " ";
+    return `, volta ${dia}às ` + em.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  };
   const motivo = (parada) => ({ pessoa: "você parou", limite: "limite de uso" + volta(parada.volta), erro: "deu erro", fechou: "o programa fechou" })[parada.motivo] || "";
   const quandoParou = (parada) => ["interrompido " + ha(parada.em), motivo(parada)].filter(Boolean).join(" · ");
   const selo = (parada) => (recente(parada) ? h("i", { class: "ap-selo" }) : null);
@@ -693,12 +700,13 @@
     const lupa = h("button", { type: "button", class: "pn-bt", title: "Buscar (/)", "aria-label": "Buscar em agentes", "aria-expanded": "false" });
     lupa.innerHTML = svg('<circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/>');
     no.append(raiz);
-    let visivel = false, relogio = 0, espera = 1000, modelo = null, colunas = 1, desenhada = 0, arraste = null, espiando = 0;
+    let visivel = false, relogio = 0, espera = 1000, lida = 0, modelo = null, colunas = 1, desenhada = 0, arraste = null, espiando = 0;
 
     // Leitura: a mesma da tela Agentes, só com o painel à vista e a aba na frente.
     async function ler() {
       clearTimeout(relogio);
       if (!visivel || doc.hidden) return;
+      lida = Date.now();
       const leitura = loadTeam();
       desenhar();
       await leitura.primeira;
@@ -715,7 +723,8 @@
       if (!visivel || doc.hidden) return;
       const falta = atrasadas().length > 0;
       espera = falta ? Math.min(espera * 2, RELER) : 1000;
-      relogio = setTimeout(falta ? completar : reler, falta ? espera : RELER);
+      // Uma parte que não vem não segura as outras: a leitura inteira continua a cada 45 s.
+      relogio = setTimeout(() => (falta && Date.now() - lida < RELER ? completar : reler)(), falta ? espera : RELER);
     }
     async function completar() {
       if (!visivel || doc.hidden) return;
@@ -856,12 +865,12 @@
           parada ? chat(person?.link, nome, "botao primario pequeno") : null,
           h("button", { type: "button", class: "ap-recolher", "data-a": "abrir", "data-k": entrada.key, "data-foco": "r" + entrada.key, "aria-expanded": "true", "aria-label": "Recolher " + nome, title: "Recolher" }, seta())),
         !entrada.working && entrada.waits?.length ? pergunteiro(entrada, h("span", { class: "ap-curta" }, teamAsked(entrada.waits[0]))) : null,
-        entrada.work.texto && (parada || entrada.working) ? h("p", { class: "ap-faz" }, parada ? "Estava em: " : null, entrada.work.texto) : null,
+        estava(entrada) && (parada || entrada.working) ? h("p", { class: "ap-faz" }, parada ? "Estava em: " : null, estava(entrada)) : null,
         h("div", { class: "ap-equipe" }, equipeAberta(entrada)));
     }
 
     function linha(entrada) {
-      const nome = shortFront(entrada.face.nome), faz = entrada.work.texto, parada = entrada.interrompido;
+      const nome = shortFront(entrada.face.nome), faz = estava(entrada), parada = entrada.interrompido;
       // Na linha recolhida, quem trabalha, quem pergunta e quem foi interrompido, cada um com a sua marca.
       const equipe = equipeDe(entrada).map((pessoa) => ({ papel: teamRole(pessoa), turno: pessoa.turno, pede: pede(pessoa), parada: inter(pessoa) })).filter((um) => um.turno || um.pede || recente(um.parada))
         .concat((entrada.item.agente?.ajudantes || []).map((ajuda) => ({ papel: helperRole(ajuda.tipo || ""), turno: true })));
@@ -954,7 +963,7 @@
     function orquestradores(abertos) {
       const inteira = ui.orqs || Boolean(modelo.texto) || abertos.length > 0, fechados = modelo.orq.filter((chefe) => !abertos.includes(chefe));
       return [titulo("orq", modelo.orq.length, null, inteira), abertos.map(aberto), inteira && fechados.length ? h("div", { class: "ap-orqs" }, fechados.map((chefe) => {
-      const dentro = [icone(chefe, 24, { luz: false }), chefe.face.nome.replace(/^Orquestrador /, "")], sobre = [personState(chefe.person), chefe.person.fora ? "no outro PC" : "neste PC"].join(" · ");
+      const dentro = [icone(chefe, 24, { luz: false }), chefe.face.nome.replace(/^Orquestrador /, "")], sobre = [chefe.interrompido ? quandoParou(chefe.interrompido) : personState(chefe.person), chefe.person.fora ? "no outro PC" : "neste PC"].join(" · ");
       return chefe.person.fora ? h("span", { class: "ap-orq", "data-chave": chefe.key, "data-dica": sobre }, dentro)
         : h("button", { type: "button", class: "ap-orq", "data-chave": chefe.key, "data-a": "detalhe", "data-k": chefe.key, "data-foco": "q" + chefe.key, "data-dica": sobre }, dentro);
       })) : null];

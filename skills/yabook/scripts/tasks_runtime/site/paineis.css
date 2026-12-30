@@ -205,8 +205,8 @@
 
 /* Fechado: ícone grande, nome e quem da equipe trabalha. */
 .ap-co { container: ap-co / inline-size; }
-.ap :is(.ap-co, .ap-espera) > :is(button, a) { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 6px 10px; border-radius: 12px; }
-.ap :is(.ap-co, .ap-espera) > :is(button, a):hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
+.ap :is(.ap-co, .ap-espera) > :is(button, a):where(:not(.ap-chat)) { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 6px 10px; border-radius: 12px; }
+.ap :is(.ap-co, .ap-espera) > :is(button, a):where(:not(.ap-chat)):hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
 .ap-txt { display: grid; flex: 1; min-width: 0; }
 .ap-nome { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; color: var(--texto); font-size: 15px; font-weight: 600 !important; line-height: 1.35; }
 .ap-oque { display: none; overflow: hidden; color: var(--tema-texto-2); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
