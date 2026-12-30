@@ -58,7 +58,7 @@ SHEETS = {
         "- Chama o desenvolvedor só para a parte pesada, como mudança no servidor ou no banco; ajuste pequeno continua com o desenvolvedor.",
         "- Não faz: publicar versão, instalar nem escolher a versão pela pessoa.",
         "- Antes de entregar: vê a tela renderizada nos tamanhos e temas de uso e diz o que ficou sem ver.",
-        "- Entrega: os arquivos, os pontos fracos e uma frase que convida a pessoa a dizer do que gostou e do que não gostou.",
+        "- Entrega: os arquivos, a foto marcada, os pontos fracos e uma frase que convida a pessoa a dizer do que gostou e do que não gostou.",
     ),
 }
 # O guia vem da pasta deste script: o plugin instalado, em qualquer sistema.
