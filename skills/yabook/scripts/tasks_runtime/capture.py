@@ -1166,7 +1166,7 @@ def shown(cfg, session, agent, conversation, transcript, message, cwd, title="",
     from . import shown as records
     store, tasks_cfg = open_store(cfg)
     if store:
-        records.record(store, tasks_cfg, session, agent, conversation, transcript, message, cwd, title,
+        records.record(store, dict(tasks_cfg, plano=cfg.get("plano") or {}), session, agent, conversation, transcript, message, cwd, title,
                        1 if wait is None else min(wait, 1))
     return ""
 

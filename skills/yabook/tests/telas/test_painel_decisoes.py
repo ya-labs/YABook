@@ -225,8 +225,8 @@ class PainelDecisoesTest(unittest.TestCase):
     # Decisão aberta
     def test_aberta_mostra_os_campos_e_as_outras_do_coordenador(self):
         self.abrir("piso")
-        self.assertRegex(self.web.texto(".dc-uma"), r"^Tasks Espera há 1 dia Trocar Troco o piso antes da pintura\? Recomendado Sim, o piso vem antes\. Responder com o recomendado Abrir o chat"
-                         r" Se sim A pintura começa na quinta\. Se não O rodapé precisa ser refeito depois\. Resposta inteira Buscando O piso novo solta pó\. Trocar o piso @12 Tasks também pergunta Uso o rodapé branco\?$")
+        self.assertRegex(self.web.texto(".dc-uma"), r"^Tasks Espera há 1 dia Trocar Troco o piso antes da pintura\? Recomendado Sim, o piso vem antes\. Responder com o recomendado Abrir o chat Deixar para depois Descartar"
+                         r" Se sim A pintura começa na quinta\. Se não O rodapé precisa ser refeito depois\. Resposta inteira Buscando O piso novo solta pó\. Trocar o piso @12 Tasks também pergunta Uso o rodapé branco\? Deixar para depois Descartar$")
         self.web.clicar(".dc-tambem button")
         self.assentar()
         self.assertEqual(self.web.texto(".dc-uma h2"), "Uso o rodapé branco?")

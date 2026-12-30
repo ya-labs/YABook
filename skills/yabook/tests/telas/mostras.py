@@ -36,6 +36,7 @@ class Mostras:
         self.sempre_vencido = False
         self.ocupado = {}  # {"lista" ou id do arquivo: quantos pedidos ainda respondem 503, como com o registro preso}
         self.presa, self.livre = "", threading.Event()
+        self.cortados, self.sumidos = set(), set()  # textos de que só vai o começo; arquivos que somem depois da lista
 
     def por(self, id, agente, minutos=1, tipo="desenho", titulo="Como uma regra chega ao agente", conteudo=None, **campos):
         hora = (datetime.datetime.now().astimezone() - datetime.timedelta(minutes=minutos)).isoformat()
@@ -46,6 +47,9 @@ class Mostras:
             self.arquivos[id] = ("image/svg+xml", conteudo or esquema(entrega["largura"] or 840, entrega["altura"] or 680, entrega["menorLetra"] or 18))
         elif tipo == "tela" and not entrega["fonte"].startswith("http"):
             self.arquivos[id] = ("text/html; charset=utf-8", conteudo or TELA)
+        elif tipo == "texto" and not entrega["falha"]:
+            entrega["fonte"] = campos.get("fonte", "C:/exemplo/%s.md" % id)
+            self.arquivos[id] = ("text/plain; charset=utf-8", "# Um texto\n\nCom um parágrafo." if conteudo is None else conteudo)
         self.entregas.append(entrega)
         return entrega
 
@@ -105,8 +109,10 @@ class Mostras:
                     return None
                 if mostras.presa == id:
                     mostras.livre.wait(20)
+                if id in mostras.sumidos:
+                    return rota._error(404, "O arquivo não está mais aqui")
                 tipo, conteudo = mostras.arquivos[id]
-                return rota._send(200, conteudo, tipo)
+                return rota._send(200, conteudo, tipo, {"X-YABook-Cortado": "1"} if id in mostras.cortados else None)
             return get(rota)
 
         def do_post(rota):

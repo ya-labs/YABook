@@ -1,5 +1,6 @@
 // Painel Decisões do Tasks (@1131): o que espera uma resposta da pessoa, dentro da moldura de `paineis.js`.
 // Lê o que o app.js já guarda em `app.decisoes`. "Responder" copia a resposta e abre o chat: nada é enviado nem gravado.
+// "Deixar para depois" e "Descartar" gravam só a marca, pela mesma função da tela.
 "use strict";
 
 (() => {
@@ -133,6 +134,11 @@
       return h("small", {}, prazo ? (primeira ? "A mais urgente, " + prazo : prazo.startsWith("até") ? "Responder " + prazo : prazo.replace("v", "V")) : primeira ? "A mais antiga, " + quando : quando === "agora" ? "Chegou agora" : quando ? "Espera há " + quando : "");
     }
 
+    // Marca só a decisão, a aberta ou outra do mesmo coordenador. Não responde ao chat nem mexe no card.
+    const marcas = (item, foco = "") => h("div", { class: "dc-marcas", "data-chave": "marcas" }, [["depois", "Deixar para depois"], ["descartada", "Descartar"]].map(([marca, texto]) =>
+      h("button", { type: "button", class: foco ? null : "botao discreto", "data-a": "marcar", "data-k": item.chave, "data-marca": marca, "data-foco": marca + foco, "aria-label": foco ? `${texto}: ${assunto(item)}` : null }, texto)));
+    const saida = (item) => ({ depois: "Deixada para depois.", descartada: "Descartada." })[app.decisoes?.itens.find((outra) => outra.chave === item.chave)?.marca] || "Já não espera por você.";
+
     // Todo estado ocupa a mesma altura: ao responder, o que está embaixo não se move. "Abrir o chat" fica sempre à vista,
     // menos quando o botão principal já é ele; decisão sem chat não reserva o lugar.
     function resolver(item, saiu) {
@@ -145,9 +151,10 @@
       const sair = h("button", { type: "button", class: "botao discreto", "data-chave": "sair", "data-foco": "ir", "data-a": "recolher" }, grupos.length ? "Ver as outras" : "Fechar a decisão");
       const acao = (nome, texto) => h("button", { type: "button", class: "botao primario", "data-chave": "faz", "data-a": nome, "data-k": item.chave, "data-foco": "faz" }, texto);
       return [h("div", { class: "dc-resolve" }, recomendado,
-        saiu ? feito("Já não espera por você.") : copia === "ok" ? feito(certo("Copiada. " + colar(item, true))) : copia ? feito("Não copiou. Copie o texto acima.")
+        saiu ? feito(saida(item)) : copia === "ok" ? feito(certo("Copiada. " + colar(item, true))) : copia ? feito("Não copiou. Copie o texto acima.")
           : item.recomendacao ? acao("responder", "Responder com o recomendado") : onde ? acao("ir", "Responder no " + onde) : null),
       saiu || abrir ? h("div", { class: "dc-pe" }, saiu ? sair : abrir) : null,
+      saiu ? null : marcas(item),
       saiu || !chat ? null : chat.modo !== "comando" ? h("p", { class: "dc-nota" }, chat.texto) : h("div", { class: "dc-comando" }, h("small", {}, "O chat está no terminal. Para continuar nele:"), h("pre", {}, chat.texto),
         h("button", { type: "button", class: "botao", "data-a": "comando", "data-foco": "comando" }, comandoCopiado ? "Comando copiado" : "Copiar o comando"))];
     }
@@ -158,7 +165,7 @@
       const porque = sobre ? h("p", { class: "dc-sobre", "data-chave": "sobre" }, largo ? sobre : sobre.split(/(?<=[.!?])\s+/)[0]) : null, lado = [seja("Se sim", sim), seja("Se não", nao), largo ? porque : null].filter(Boolean);
       const outras = (grupoDe(item)?.itens || []).filter((outra) => outra.chave !== item.chave);
       const fim = [largo ? null : porque, item.tarefa && item.tarefa_titulo ? h("button", { type: "button", class: "dc-card", "data-a": "card", "data-k": item.tarefa, "data-foco": "card" }, h("b", {}, item.tarefa_titulo), item.numero ? h("span", {}, "@" + item.numero) : null) : null,
-        outras.length ? h("div", { class: "dc-tambem" }, h("p", {}, nomeDe(item) + " também pergunta"), outras.map((outra) => h("button", { type: "button", "data-chave": outra.chave, "data-a": "outra", "data-k": outra.chave, "data-foco": "o" + outra.chave }, desenho(SETA), h("span", {}, longa(outra) ? assunto(outra) : pergunta(outra))))) : null].filter(Boolean);
+        outras.length ? h("div", { class: "dc-tambem" }, h("p", {}, nomeDe(item) + " também pergunta"), outras.map((outra) => h("div", { "data-chave": outra.chave }, h("button", { type: "button", "data-a": "outra", "data-k": outra.chave, "data-foco": "o" + outra.chave }, desenho(SETA), h("span", {}, longa(outra) ? assunto(outra) : pergunta(outra))), marcas(outra, outra.chave)))) : null].filter(Boolean);
       const voltar = grupos.length > 1 || saiu || !fromTeam(item);
       return [h("header", { class: "dc-cab" }, balao(item, 42), h("div", { class: "dc-cab-t" }, h("b", {}, item.frente?.nome || !item.numero || !item.tarefa_titulo ? nomeDe(item) : "@" + item.numero), motivo(item)),  // sem coordenador, o título já está embaixo
         vizinhos(item).length > 1 ? h("button", { type: "button", class: "dc-trocar", "data-a": "trocar", "data-trocar": true, "data-foco": "trocar", "aria-haspopup": "menu", "aria-expanded": String(troca.aberta()) }, h("span", { class: "dc-quadros", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i")), "Trocar") : null,
@@ -426,6 +433,7 @@
         responder(item);
       },
       ir: () => ir(aberta.item),
+      marcar: (k, botao, e) => markDecisions([k], botao.dataset.marca, { keyboard: e.detail === 0, back: () => desenhar(aberta?.item.chave === k ? "q" : "o" + k) }),
       comando: copiarComando,
       card: (k) => { naAba(); openTask(k); },
       trocar(k, botao) {
@@ -445,7 +453,7 @@
       reler: () => ler(true),
       outros() { outros = !outros; desenhar("outros"); },
     };
-    const UMA_VEZ = ["abrir", "outra", "responder", "ir", "comando"];
+    const UMA_VEZ = ["abrir", "outra", "responder", "ir", "comando", "marcar"];
     raiz.addEventListener("click", (e) => {
       const botao = e.target.closest("[data-a]"), item = e.target.closest(".dc-item");
       apertou = 0;
@@ -501,6 +509,7 @@
         desenhar();
         const marcada = leitura.itens.find((outra) => outra.chave === chave)?.marca;
         return dizer(marcada === "depois" ? "Essa decisão foi deixada para depois: está na tela Decisões, em “Deixadas para depois”."
+          : marcada === "descartada" ? "Essa decisão foi descartada: está na tela Decisões, em “Descartadas”."
           : marcada ? "Essa decisão já foi marcada como resolvida: está na tela Decisões, em “Já resolvi”."
             : falhou ? "Não consegui ler as decisões. Tente de novo." : "Essa decisão já não espera por você.", true);
       }
@@ -509,6 +518,7 @@
       abrir(item, { cresce: false });
     }
     const conferir = () => { atender(); if (!doc.hidden && Date.now() - apertou > 5000 && (pendente && !segura() || visto.decisoes !== app.decisoes || visto.estado !== app.estado || Date.now() - visto.em > 60000)) desenhar(); };
+    window.addEventListener("decisoes:marcadas", () => desenhar());  // o aviso sai na aba do Tasks, esteja o painel onde estiver
     let medida = "", tamanho;
     const medir = () => {
       tamanho?.disconnect();
