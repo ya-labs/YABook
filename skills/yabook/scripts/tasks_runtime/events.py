@@ -20,12 +20,23 @@ def _path(root, machine, when):
     return Path(root) / "eventos" / ("%s-%s.jsonl" % (when.strftime("%Y-%m"), _machine(machine)))
 
 
-def _append(path, entry):
+def _append(path, *entries):
+    """Todas as linhas numa escrita só; se ela falhar, nenhuma fica."""
+    data = "".join(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n" for entry in entries).encode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8", newline="\n") as stream:
-        stream.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
-        stream.flush()
-        os.fsync(stream.fileno())
+    with path.open("a+b", buffering=0) as stream:
+        size = stream.seek(0, os.SEEK_END)
+        if size:
+            stream.seek(size - 1)
+            if stream.read(1) != b"\n":  # a linha cortada no fim não engole a nova
+                data = b"\n" + data
+        try:
+            if stream.write(data) != len(data):
+                raise OSError("Não coube no disco: " + str(path))
+            os.fsync(stream.fileno())
+        except OSError:
+            stream.truncate(size)
+            raise
 
 
 def _new_id(prefix, path, when, machine):
