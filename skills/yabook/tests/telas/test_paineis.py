@@ -600,6 +600,14 @@ class PaineisTest(unittest.TestCase):
         self.web.clicar(telhado + " .ap-recolher")
         self.assertEqual(self.web.js("[[...document.querySelectorAll('.ap-co')].filter((no) => no.textContent.includes('Telhado')).length, !!document.querySelector('.ap-parado[aria-label^=Telhado]')]"), [0, True])
 
+    def test_o_codigo_vem_antes_do_nome_e_com_mais_destaque(self):
+        self.web.js(ABRIR_OBRA)
+        for largura, onde in ((1100, ".ap-pessoa"), (356, ".ap-membro")):
+            with self.subTest(largura=largura):
+                self.largura(largura, (1366, 768))
+                lido = self.web.js("[...document.querySelectorAll('%s .ap-quem')].map((no) => [no.textContent.slice(0, 16), +getComputedStyle(no.firstElementChild).fontWeight > +getComputedStyle(no).fontWeight])" % onde)
+                self.assertEqual(lido[:2], [["$8 Desenvolvedor", True], ["$9 Desenvolvedor", True]])
+
     def test_a_altura_do_bloco_acompanha_o_cabecalho(self):
         self.largura(1100, (1920, 1080))
         self.equipe((2, 2), (1, 1))
@@ -1020,7 +1028,7 @@ class PaineisTest(unittest.TestCase):
         self.largura(740, (1440, 900))
         self.equipe((1, 1), (0, 0))
         self.web.js("app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').desenvolvedores[1].turno = true; app.equipe.esperas = [{ chave: 'z', frente: '+Obra', agente: '$22@casa', texto: 'Posso?', pergunta: 'Posso?', em: new Date().toISOString(), mais: 0 }]; document.dispatchEvent(new Event('visibilitychange'))")
-        self.assertRegex(self.web.texto(".ap-topo"), r"Desenvolvedor \$22.*precisa de você")
+        self.assertRegex(self.web.texto(".ap-topo"), r"\$22 Desenvolvedor.*precisa de você")
         self.assertEqual(self.web.js("[document.querySelectorAll('.ap-pessoa').length, document.querySelector('.ap-sf .ap-chat').getAttribute('href')]"), [1, "claude://exemplo/1"])
 
     def test_a_roda_no_fim_do_bloco_continua_no_painel(self):

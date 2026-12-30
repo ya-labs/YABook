@@ -241,6 +241,7 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap-quadro:is(.so, .baixo) .ap-cabs { top: calc(var(--presa, 0px) + var(--cab, 56px)); }
 .ap-pessoa { container: pessoa / inline-size; display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 4px 8px; min-width: 0; min-height: 54px; padding: 6px 8px; }
 .ap .ap-eu { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 40px; border-radius: 8px; }
+.ap-codigo { margin-right: 3px; color: var(--texto); font-size: 14.5px; font-weight: 700 !important; font-variant-numeric: tabular-nums; }
 .ap button.ap-eu:hover .ap-quem { text-decoration: underline; text-underline-offset: 3px; }
 .ap .ap-sf > .ap-eu { flex: none; }
 /* "na fila" só aparece quando o total desce para a linha de baixo, onde o número solto não diz o que é. */
