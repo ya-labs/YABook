@@ -739,7 +739,7 @@
     }
 
     // Peças
-    const pede = (pessoa) => modelo.esperas.some((espera) => !espera.parou && espera.agente === pessoa.referencia);
+    const pede = (pessoa) => modelo.esperas.some((espera) => espera.agente === pessoa.referencia && clearWait(espera));  // a regra da seção
     const equipeDe = ({ item }) => item.desenvolvedores.filter((pessoa) => pessoa.turno || pessoa.fila?.length || pede(pessoa) || recente(inter(pessoa)));
     function resumo(item) {
       const { total, etapas } = teamTotal(item);
@@ -783,13 +783,14 @@
 
     // Colunas com um título só por etapa: quem não tem card naquela faixa fica com o espaço vazio.
     function quadro(entrada, colunas) {
-      const so = colunas.length === 1, etapas = queueGroups([...new Map(colunas.flatMap((gente) => gente.cards).map((card) => [card.id, card])).values()]);
+      // Um card pode estar em etapas diferentes na fila de cada um: toda etapa de alguém tem a sua faixa.
+      const so = colunas.length === 1, etapas = queueGroups(colunas.flatMap((gente) => gente.cards));
       const cabs = h("div", { class: "ap-cabs", "data-chave": "cabs" }, colunas.map((gente) => h("div", { class: "ap-pessoa", "data-chave": gente.chave },
         identidade(entrada, gente, "ap-eu"), tamanho(gente), chatDe(gente.link, gente.quem, recente(gente.parada)))));
       const faixas = etapas.map(([etapa, todos]) => {
         const k = entrada.key + ":" + etapa, aberta = so || ui.faixas.has(k), daEtapa = (gente) => gente.cards.filter((card) => (card.fazendo ? "Fazendo" : card.etapa || "Sem etapa") === etapa);
         return h("section", { class: "ap-faixa", "data-chave": "f" + etapa, "data-etapa": situacao(etapa) },
-          h("h4", {}, ponto(situacao(etapa)), etapa, h("small", {}, todos.length),
+          h("h4", {}, ponto(situacao(etapa)), etapa, h("small", {}, new Set(todos.map((card) => card.id)).size),
             !so && ui.faixas.has(k) && colunas.some((gente) => daEtapa(gente).length > 3) ? h("button", { type: "button", class: "ap-menos", "data-a": "menos", "data-k": k, "data-foco": "f" + k }, "Mostrar menos") : null),
           h("div", { class: "ap-cels" }, colunas.map((gente) => {
             const lista = daEtapa(gente), vistos = aberta ? lista : lista.slice(0, 3);
@@ -891,7 +892,7 @@
       h("span", { class: "ap-nomes" }, modelo.pre.map((entrada) => shortFront(entrada.face.nome)).join(", ")))) : null);
 
     // "Parados", embaixo e sempre à vista: o total e os ícones; o nome aparece ao apontar ou com o teclado.
-    function parados(lista) {
+    function parados(lista, outros) {
       if (!lista.length) return null;
       const quantos = lista.filter((entrada) => recente(entrada.interrompido)).length;
       const um = (entrada) => {
@@ -902,7 +903,7 @@
         return h("div", { class: "ap-um", "data-chave": "l" + entrada.key }, botao, ui.parados ? chatDe(entrada.person?.link, nome, recente(parada)) : null);
       };
       return h("div", { class: "ap-linha-parados" + (ui.parados ? " todos" : "") },
-        h("h3", { class: "ap-sec" }, h("button", { type: "button", "data-a": "parados", "data-foco": "parados", "aria-expanded": String(ui.parados) }, ponto("para"), "Parados", h("small", {}, lista.length),
+        h("h3", { class: "ap-sec" }, h("button", { type: "button", "data-a": "parados", "data-foco": "parados", "aria-expanded": String(ui.parados) }, ponto("para"), outros ? "Outros parados" : "Parados", h("small", {}, lista.length),
           quantos ? h("span", { class: "ap-quantos" }, `· ${quantos} ${quantos > 1 ? "interrompidos" : "interrompido"}`) : null, seta())),
         lista.map(um),
         h("button", { type: "button", class: "ap-mais", "data-a": "parados", "data-foco": "mais", "data-chave": "mais", hidden: true }));
@@ -957,7 +958,7 @@
       return marca;
     }
 
-    // As seções, uma embaixo da outra, na ordem escolhida. O aberto aqui que parou fica no alto de "Trabalhando".
+    // As seções, uma embaixo da outra, na ordem escolhida. O aberto aqui que parou continua aberto, em "Parados", uma vez só.
     function secoes(leitura) {
       const m = modelo;
       // Com um só coordenador trabalhando, ele abre; com mais, só o que a pessoa abriu.
@@ -965,14 +966,18 @@
       ui.sozinha = coordenam.length === 1 && !ui.fechadas.has(coordenam[0].key) ? coordenam[0].key : null;
       const vistas = [...ui.abertas, ui.sozinha].filter((chave) => m.todos.get(chave)?.shown && !ui.fechadas.has(chave));
       const deFora = [...new Set(vistas)].filter((chave) => ui.daqui.has(chave) && !m.trab.some((entrada) => entrada.key === chave)).map((chave) => m.todos.get(chave));
-      const trabalhando = [...deFora, ...m.trab].map((entrada) => (vistas.includes(entrada.key) ? aberto(entrada) : linha(entrada)));
+      m.parouAberto = deFora.filter((entrada) => m.par.some((parado) => parado.key === entrada.key));
+      const trabalhando = [...deFora.filter((entrada) => !m.parouAberto.includes(entrada)), ...m.trab].map((entrada) => (vistas.includes(entrada.key) ? aberto(entrada) : linha(entrada)));
       const blocos = {};
       if (m.pre.length) blocos.pre = [titulo("pre", m.pre.length, "pede"), h("div", { class: "ap-pre-corpo" }, m.pre.map(esperando))];
-      if (trabalhando.length || !m.trab.length && !m.texto) blocos.trab = [titulo("trab", m.trab.length, "faz"), trabalhando.length ? trabalhando : h("p", { class: "ap-nota" }, "Ninguém trabalhando agora.")];
+      if (trabalhando.length || !m.trab.length && !m.texto) blocos.trab = [titulo("trab", trabalhando.length, "faz"), trabalhando.length ? trabalhando : h("p", { class: "ap-nota" }, "Ninguém trabalhando agora.")];
       if (m.outros.length) blocos.outros = outros(m.outros);
       if (!m.texto || m.falas.length) blocos.con = conversas(leitura);
       if (m.orq.length) blocos.orq = orquestradores();
       const lista = ui.ordem.filter((id) => blocos[id]).map((id) => h("div", { class: "ap-bloco", "data-chave": "sec" + id, "data-sec": id }, blocos[id]));
+      // "Parados" não muda de lugar: o bloco do aberto vem logo depois de "Trabalhando", sem alça.
+      if (m.parouAberto.length) lista.splice(lista.findIndex((bloco) => bloco.dataset.sec === "trab") + 1, 0, h("div", { class: "ap-bloco", "data-chave": "secpar", "data-sec": "par" },
+        h("div", { class: "ap-cab", "data-chave": "cabpar" }, h("h3", { class: "ap-sec" }, ponto("para"), "Parados", h("small", {}, m.parouAberto.length))), m.parouAberto.map(aberto)));
       return [presa(), lista, m.texto && !lista.length && !m.par.length ? h("p", { class: "ap-nota" }, "Nenhum agente ou conversa com esse texto.") : null];
     }
 
@@ -1003,20 +1008,36 @@
       if (!visivel || !leitura || arraste?.ficha && foco !== arraste) return;
       const alto = rola.scrollTop, tinha = [rola, paradas, uso].some((parte) => parte.contains(doc.activeElement)) ? doc.activeElement.dataset.foco : null;
       desenhada = raiz.offsetWidth;
+      const lendo = blocoLido();
       colunas = colunasPara(raiz.offsetWidth);
       raiz.dataset.col = colunas;
       patchChildren(rola, h("div", {}, conteudo(leitura)));
       medirPainel();
-      patchChildren(paradas, h("div", {}, modelo ? parados(modelo.par) : null));
+      const noPe = modelo?.par.filter((entrada) => !modelo.parouAberto?.includes(entrada));
+      patchChildren(paradas, h("div", {}, modelo ? parados(noPe, noPe.length < modelo.par.length) : null));
       patchChildren(uso, h("div", {}, rodape(teamAccounts(leitura.uso))));
       encaixar();
       rola.querySelectorAll(".ap-aberto > header").forEach((cabeca) => { medirCabeca(cabeca); olhar(cabecas, cabeca); });
       rola.querySelectorAll(".ap-cabs").forEach((nomes) => olhar(cabecas, nomes));
       rola.querySelectorAll(".agt-icone.gira").forEach((marca) => teamAway?.observe(marca));
       rola.scrollTop = alto;
+      voltarAo(lendo);
       olharPre();
       const alvo = typeof foco === "string" ? foco : tinha;
       if (alvo && doc.activeElement?.dataset?.foco !== alvo) raiz.querySelector(`[data-foco="${CSS.escape(alvo)}"]`)?.focus({ preventScroll: true });
+    }
+    // O bloco que a pessoa lê pode mudar de seção: fica no mesmo lugar da vista, com a rolagem da equipe.
+    function blocoLido() {
+      const vista = rola.getBoundingClientRect();
+      const bloco = [...rola.querySelectorAll(".ap-aberto")].find((item) => { const r = item.getBoundingClientRect(); return r.bottom > vista.top && r.top < vista.bottom; });
+      return bloco && { frente: bloco.dataset.frente, secao: bloco.closest("[data-sec]")?.dataset.sec, topo: bloco.getBoundingClientRect().top, dentro: bloco.querySelector(".ap-quadro")?.scrollTop || 0 };
+    }
+    function voltarAo(lido) {
+      const bloco = lido && rola.querySelector(`[data-frente="${CSS.escape(lido.frente)}"]`);
+      if (!bloco || bloco.closest("[data-sec]")?.dataset.sec === lido.secao) return;
+      rola.scrollTop += bloco.getBoundingClientRect().top - lido.topo;
+      const quadro = bloco.querySelector(".ap-quadro");
+      if (quadro) quadro.scrollTop = lido.dentro;
     }
     // O quadro da equipe ocupa o que o painel tem abaixo do primeiro coordenador; os títulos das faixas param abaixo dos nomes.
     function medirPainel() {

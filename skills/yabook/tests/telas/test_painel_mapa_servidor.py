@@ -106,6 +106,26 @@ class PainelMapaServidorTest(unittest.TestCase):
         self.assertEqual(itens, {"Um fluxo": (True, False), "Uma tela": (True, False), "Uma prévia": (True, False), "Uma prévia em IPv6": (True, False), "Um que sumiu": (True, True)})
         self.assertEqual(self.web.erros, [])
 
+    def test_texto_e_imagem_escrita_da_resposta_ao_painel(self):
+        obra = self.pasta / "yabook obra"
+        obra.mkdir()
+        (obra / "plano novo.md").write_bytes("# Plano\r\n\r\nAção de amanhã.\r\n\r\n![x](https://exemplo.com/x.png)<img src=x onerror='window.invadiu=1'>".encode("cp1252"))
+        (obra / "tela um.svg").write_text(esquema(840, 680, 18), encoding="utf-8")
+        conversa = self.pasta / "conversa.jsonl"
+        conversa.write_text(json.dumps(dict(type="user", origin=dict(kind="human"), message=dict(content="oi")), separators=(",", ":")) + "\n", encoding="utf-8")
+        resposta = "Escrevi o [plano](<plano novo.md>). A foto está em `%s`." % (obra / "tela um.svg")
+        self.assertEqual(shown.record(self.base.base, dict(machine="trabalho"), "s", "claude", "c", conversa, resposta, str(obra), "Conversa"), 2)
+        self.abrir()
+        for titulo in ("plano", "Desenho sem título"):
+            if self.web.js("document.querySelector('.mp-quem h3').textContent") != titulo:
+                self.web.clicar(".mp-linha", titulo)
+                self.web.ver(titulo, ".mp-quem")
+            self.carregada()
+            if titulo == "plano":
+                self.assertEqual(self.web.js("[document.querySelector('.mp-pagina h3').textContent, document.querySelectorAll('.mp-pagina img').length, Boolean(window.invadiu)]"), ["Plano", 0, False])
+                self.assertIn("Ação de amanhã.", self.web.texto(".mp-pagina"))
+        self.assertEqual(self.web.erros, [])
+
     def test_endereco_vencido_se_renova(self):
         for n, (tipo, nome, texto) in enumerate((("desenho", "a.svg", esquema(840, 680, 18)), ("tela", "a.html", TELA)), 1):
             with self.subTest(tipo):

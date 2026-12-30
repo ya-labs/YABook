@@ -103,7 +103,8 @@ class TelasTest(unittest.TestCase):
         self.web.ver("8 abertas · 1 épico")
         self.web.clicar(".grupo-espera-titulo", "Em espera")
         self.web.ver("Aguardando: Resposta da transportadora", "[data-coluna=backlog]")
-        self.web.clicar(".exibir-todas")
+        self.web.ver("Nada concluído hoje.", "[data-coluna=concluido]")  # os de exemplo não têm data de conclusão
+        self.web.clicar(".coluna-nada button", "Ver todas (7)")
         self.web.esperar("document.querySelectorAll('[data-coluna=concluido] .card').length === 7", "todas as concluídas")
         self.abrir_card("Trocar a vitrine")
         for texto in ("Mostrar os produtos novos", "Escolher as fotos", "exemplo/loja#11", "1h 30min", "Qual cor usar na vitrine?"):
