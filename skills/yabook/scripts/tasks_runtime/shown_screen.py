@@ -58,6 +58,7 @@ QUALIFIED = re.compile(r"\b%s(?:[ \t]*[(\[]|[ \t]+)[^\n:=|.,;]{1,40}?[:=][\s\"'`
 # Coluna de tabela ou título de lista que diz "Senha": o valor vem em outra linha.
 HEAD = re.compile(r"[^\n:=]{0,30}\b%s\b[^\n:=]{0,30}" % PASSWORD, re.I)
 BULLET = re.compile(r"[ \t>]*(?:[-*+•–]|\d{1,3}[.)])[ \t]+(?:[^\n:=]{1,60}?[ \t]*(?:[:=/–]|-[ \t])[ \t]*)?(?P<value>\S{4,80})[ \t]*")
+NAMED = re.compile(r"\w+(?:\.\w+)+|\w*(?:senha|password|passwd|pwd|token|key)\w*_\w*|\w+_\w*(?:senha|password|passwd|pwd|token|key)\w*|(?:argon|bcrypt|pbkdf|(?:var)?char)\S*", re.I)
 TABLE = re.compile(r"<t[dh]\b", re.I)
 # O que se diz de uma senha sem dizer qual é: "a senha é obrigatória", "a senha é gerada", "a senha é diferente".
 SAID = re.compile(r"\w*(?:[aeiou]d[ao]s?|[íi]d[ao]s?|[óoáa]ri[ao]s?|[aei]nte|[áaíi]ve(?:l|is)|[ui]ta|onal|curta|longa|fraca|forte|nova|velha|antiga|secreta|cert[ao]s?|errad[ao]s?"
@@ -196,19 +197,20 @@ def _known(text):
 
 
 def _strong(word):
-    """Letra com número ou símbolo no meio, fora medida, caminho e nome de padrão."""
-    from docs_guard import EXAMPLE, _plain_password
+    """Seis ou mais números, ou letra com número ou símbolo no meio, fora medida, caminho, nome de variável e de padrão. `Senha@123` conta."""
+    from docs_guard import EXAMPLE, ORDINARY, TALK
     from memory_runtime.secrets_filter import _strong as strong
     word = word.strip("\"'`*_()[]“”‘’.,;:")
-    return strong(word, False) and not EXAMPLE.fullmatch(word) and _plain_password(word)
+    return bool(re.fullmatch(r"\d{6,}", word)) or strong(word, False) and not (
+        EXAMPLE.fullmatch(word) or ORDINARY.fullmatch(word) or word.casefold() in TALK or NAMED.fullmatch(word))
 
 
 def _listed(text):
     """Se há senha numa coluna "Senha" (tabela ou CSV) ou na lista logo abaixo de "Senhas:"."""
-    column = None  # (separador, colunas); separador vazio é lista
+    column, before = None, ""  # (separador, colunas); separador vazio é lista
     for line in text.split("\n"):
-        clean = line.strip()
-        if len(clean) < 2000 and re.search(PASSWORD, clean, re.I):
+        clean, inside, before = line.strip(), "|" in before and "|" in line, line
+        if not inside and len(clean) < 2000 and re.search(PASSWORD, clean, re.I):  # numa tabela, só a primeira linha é cabeçalho
             for sign in "|;\t,":
                 cells = line.split(sign)
                 found = [number for number, cell in enumerate(cells) if len(cells) > 1 and HEAD.fullmatch(cell.strip()) and (sign != "," or len(cell.split()) == 1)]
@@ -287,7 +289,8 @@ def _rows(data):
     page = UNSEEN.sub(" ", data.decode(_codec(data), "replace").replace("\0", ""))
     if not TABLE.search(page):
         return ""
-    lines = re.sub(r"<tr\b[^<>]*>|</t(?:r|able)\s*>", "\n", re.sub(r"\s+", " ", page), flags=re.I)
+    lines = re.sub(r"<table\b[^<>]*>", "\n.\n", re.sub(r"\s+", " ", page), flags=re.I)  # a linha do meio separa uma tabela da outra
+    lines = re.sub(r"<tr\b[^<>]*>|</t(?:r|able)\s*>", "\n", lines, flags=re.I)
     lines = TAG.sub("", re.sub(r"<t[dh]\b[^<>]*>", "|", lines, flags=re.I))
     return html.unescape(re.sub(r"\n\s+", "\n", lines))
 
