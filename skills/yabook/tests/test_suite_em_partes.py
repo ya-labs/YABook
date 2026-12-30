@@ -56,6 +56,25 @@ class SplitSuiteTest(unittest.TestCase):
         for version in ('python: ["3.10"]\n', 'python: ["3.x"]\n'):
             self.assertEqual(self.text.count(version), 1)
 
+    def skipped(self, event, testar=""):
+        """Os jobs que a condição deles pularia, com o job `novo` tendo respondido `testar`."""
+        found = []
+        for name, block in re.findall(r"(?ms)^  (\w+):\n(.*?)(?=^  \w+:\n|\Z)", self.text.split("\njobs:\n")[1]):
+            for condition in re.findall(r"(?m)^    if: (.+)$", block):
+                for old, new in (("${{", ""), ("}}", ""), ("!cancelled()", "True"), ("always()", "True"), ("&&", "and"),
+                                 ("github.event_name", repr(event)), ("needs.novo.outputs.testar", repr(testar))):
+                    condition = condition.replace(old, new)
+                if not eval(condition.strip(), {"__builtins__": {}}):  # condição de outro tipo dá erro, e o teste cai
+                    found.append(name)
+        return found
+
+    def test_no_job_is_skipped_outside_the_schedule(self):
+        # Um job pulado poderia pular a publicação, que depende da suíte, sem ninguém ser avisado.
+        for event in ("pull_request", "push", "workflow_dispatch"):
+            self.assertEqual(self.skipped(event), [], event)
+        self.assertEqual(self.skipped("schedule"), ["atual"])
+        self.assertEqual(self.skipped("schedule", "false"), ["minimo", "atual"])
+
     def test_the_required_job_is_never_skipped(self):
         self.assertIn("    needs: [novo, minimo, atual]\n    if: always()\n", self.final)
         self.assertEqual(len(re.findall(r"(?m)^\s*(?:- )?if:", self.final)), 1)

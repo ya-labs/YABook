@@ -105,7 +105,7 @@ class WorkflowTest(unittest.TestCase):
         suite = job(text, "suite")
         self.assertIn("""github.event_name == 'schedule' && '["3.10"]' || '["3.10", "3.x"]'""", suite)
         self.assertIn("event=schedule&status=success", job(text, "novo"))
-        self.assertIn("    if: github.event_name == 'schedule'\n", job(text, "novo"))  # só ele dispensa os testes
+        self.assertIn("      - id: novo\n        if: github.event_name == 'schedule'\n", job(text, "novo"))  # só ele dispensa os testes
         self.assertIn("needs.novo.outputs.testar != 'false'", job(text, "minimo"))
         self.assertIn("github.event_name != 'schedule'", job(text, "atual"))
         self.assertIn("actions: read", job(workflow("release-plugin.yml"), "suite"))  # a chamada não recebe mais

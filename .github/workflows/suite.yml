@@ -16,15 +16,18 @@ permissions:
 
 jobs:
   # No agendamento, a dev sem commit novo desde a última suíte verde não roda de novo; vermelha roda todo dia.
+  # A condição fica no passo, e não no job: job pulado aqui poderia pular também a publicação depois do merge, sem aviso
+  # (actions/runner#2205). Fora do agendamento ele termina sem resposta, e as partes rodam; se falhar, também rodam.
   novo:
     name: Commit novo desde a última suíte verde
-    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       testar: ${{ steps.novo.outputs.testar }}
     steps:
       - id: novo
+        if: github.event_name == 'schedule'
+        name: Comparar com o último agendamento verde
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
