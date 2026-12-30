@@ -148,7 +148,7 @@ class RecordTest(Base):
         out = (".env.txt", "prod.env.txt", "id_rsa_backup.txt", "meus-acessos.txt", "logins-antigos.txt", "segredos/prod.txt", "senhas/casa/wifi.md",
                ".ssh/config.txt", "code-review-senhas.md", "notas-da-sessao-token.md", "session-id.md", "recovery-codes.md", "cookie-da-sessao.md")
         ok = ("code-review.md", "notas-da-sessao.md", "Resumo da Sessão.md", "ata-de-sessao.md", "session-notes.md", "session-summary.txt", "ambiente.md",
-              "auth/plano.md", "code/leia.md")
+              "auth/plano.md", "code/leia.md", "secretaria/ata.md", "secretaria.md")
         for name in (*out, *ok):
             self.file(name, b"# Oi")
         for name in out:
@@ -726,6 +726,33 @@ class ScreenTest(Base):
                      "Senha:\n```\nnpm test\n```", "usuário: leitura / escrita", "usuário e senha inválidos", "login sem senha antiga", "A senha é pedida, e o token some."):
             with self.subTest(text=text):
                 self.assertFalse(shown_screen._secret(text))
+
+    def test_password_with_a_qualifier_in_a_table_or_in_a_list(self):
+        table = "| Usuário | Senha |\n|---|---|\n| joao | %s |"
+        for text in ("Senha admin: Tigre#2031", "Senha root: Tigre#2031", "Senha wifi: Tigre2031", "**Senha provisória:** `Tigre#2031`", "Password (admin): Tigre#2031",
+                     "Senha do banco de testes = Tigre#2031", "Senha - Tigre#2031", table % "Tigre#2031", table % "`Tigre2031`", "Usuário | Senha\n--- | ---\njoao | Tigre#2031",
+                     "| Login / Senha |\n|---|\n| joao / Tigre#2031 |", "```\nusuario,senha\njoao,Tigre#2031\n```", "usuario;senha;perfil\njoao;Tigre#2031;admin",
+                     "Senhas:\n- Tigre#2031", "## Senhas\n\n1. painel: Tigre#2031"):
+            with self.subTest(text=text):
+                self.assertTrue(shown_screen._secret(text))
+                self.assertTrue(shown._voided(text))
+        for text in ("Senha nova: obrigatória", "Senha mínima: 8 caracteres", "Regras da senha: veja docs/regras2.md", "Trocar a senha - parte 2", table % "obrigatória",
+                     table % "8 a 64 letras", "| Campo | Senha |\n|---|---|\n| tipo | string |\n\n| Passo |\n| Tela2 |", "Senhas:\n- mínimo de 8 letras\n- usar bcrypt2",
+                     "nome, senha e e-mail\nnovo, Tela2", "Senhas:\nO passo2 vem depois.\n- item2"):
+            with self.subTest(text=text):
+                self.assertFalse(shown_screen._secret(text))
+        self.show(files=[self.file("usuarios-de-teste.md", (table % "Tigre#2031").encode())])
+        self.assertEqual(self.listing(), [])
+        self.assertEqual(self.content(self.items()[0]["id"])[0], 404)
+
+    def test_table_in_a_page_with_a_password(self):
+        page = "<table><tr><th>Usuário</th><th>Senha</th></tr>\n<tr>\n<td>joao</td>\n<td><b>%s</b></td></tr></table>"
+        for text, seen in ((page % "Tigre#2031", 0), ("<p>Senha provisória: <b>Tigre#2031</b></p>", 0), (page.replace("</td>", "") % "Tigre#2031", 0),
+                           (page % "obrigatória", 1)):
+            with self.subTest(text=text):
+                shown.path().unlink(missing_ok=True)
+                self.show(files=[self.file("a.html", text.encode())])
+                self.assertEqual(len(self.listing()), seen)
 
     def test_page_and_drawing_with_a_secret(self):
         blob = b"data:image/png;base64," + b"aB3d" * 2000

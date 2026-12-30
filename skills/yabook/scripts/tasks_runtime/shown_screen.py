@@ -52,6 +52,13 @@ LOOSE = (
     # "acesso: joao / Tigre#2031".
     re.compile(r"\b(?:acessos?|login|usu[aá]rio|user(?:name)?|conta|credencia(?:l|is))[ \t]*[:=][ \t]*[^\s/|]{1,80}[ \t]*[/|][ \t]*(?P<value>(?=\S{0,80}[\d@#$%&!*^+=])[^\s/|]{4,80})(?=[\s,;.]|$)", re.I),
 )
+# "Senha provisória: Tigre#2031", "Password (admin) = Tigre#2031" e, só com símbolo no valor, "senha - Tigre#2031".
+QUALIFIED = re.compile(r"\b%s(?:[ \t]*[(\[]|[ \t]+)[^\n:=|.,;]{1,40}?[:=][\s\"'`*_(“‘]{0,12}(?P<value>[^\s,;\"'`|<”’]{4,80})"
+                       r"|\b%s[^\n:=|.,;]{0,40}?[ \t][-–—]+>?[ \t]+[\"'`*_]{0,3}(?P<dashed>(?=[^\s,;\"'`|<]{0,80}[@#$%%&!*^+=])[^\s,;\"'`|<]{4,80})" % (PASSWORD, PASSWORD), re.I)
+# Coluna de tabela ou título de lista que diz "Senha": o valor vem em outra linha.
+HEAD = re.compile(r"[^\n:=]{0,30}\b%s\b[^\n:=]{0,30}" % PASSWORD, re.I)
+BULLET = re.compile(r"[ \t>]*(?:[-*+•–]|\d{1,3}[.)])[ \t]+(?:[^\n:=]{1,60}?[ \t]*(?:[:=/–]|-[ \t])[ \t]*)?(?P<value>\S{4,80})[ \t]*")
+TABLE = re.compile(r"<t[dh]\b", re.I)
 # O que se diz de uma senha sem dizer qual é: "a senha é obrigatória", "a senha é gerada", "a senha é diferente".
 SAID = re.compile(r"\w*(?:[aeiou]d[ao]s?|[íi]d[ao]s?|[óoáa]ri[ao]s?|[aei]nte|[áaíi]ve(?:l|is)|[ui]ta|onal|curta|longa|fraca|forte|nova|velha|antiga|secreta|cert[ao]s?|errad[ao]s?"
                   r"|(?:in)?corret[ao]s?|(?:in)?v[áa]lid[ao]s?|vazi[ao]s?|[úu]nica|outra|mesma|simples|aberta|feita|vista|required|optional|wrong|weak|strong|empty|invalid|stored|sent|hashed)", re.I)
@@ -188,10 +195,64 @@ def _known(text):
     return any(pattern.search(text) for pattern in KNOWN)
 
 
+def _strong(word):
+    """Letra com número ou símbolo no meio, fora medida, caminho e nome de padrão."""
+    from docs_guard import EXAMPLE, _plain_password
+    from memory_runtime.secrets_filter import _strong as strong
+    word = word.strip("\"'`*_()[]“”‘’.,;:")
+    return strong(word, False) and not EXAMPLE.fullmatch(word) and _plain_password(word)
+
+
+def _listed(text):
+    """Se há senha numa coluna "Senha" (tabela ou CSV) ou na lista logo abaixo de "Senhas:"."""
+    column = None  # (separador, colunas); separador vazio é lista
+    for line in text.split("\n"):
+        clean = line.strip()
+        if len(clean) < 2000 and re.search(PASSWORD, clean, re.I):
+            for sign in "|;\t,":
+                cells = line.split(sign)
+                found = [number for number, cell in enumerate(cells) if len(cells) > 1 and HEAD.fullmatch(cell.strip()) and (sign != "," or len(cell.split()) == 1)]
+                if found:
+                    column = sign, found
+                    break
+            else:
+                if HEAD.fullmatch(clean.rstrip(":*_ ")):
+                    column = "", []
+                elif column and not column[0] and not BULLET.fullmatch(line):
+                    column = None
+        if not column:
+            continue
+        sign, numbers = column
+        if not sign:
+            item = BULLET.fullmatch(line)
+            if item and _strong(item["value"]):
+                return True
+            if clean and not item and not HEAD.fullmatch(clean.rstrip(":*_ ")):
+                column = None
+        elif sign not in line:
+            column = None
+        else:
+            cells = line.split(sign)
+            words = [cells[number].replace("/", " ").split() for number in numbers if number < len(cells)]
+            if any(len(cell) < 4 and any(map(_strong, cell)) for cell in words):
+                return True
+    return False
+
+
 def _loose(text):
     from docs_guard import EXAMPLE, _plain_password
+    if any(_strong(found["value"] or found["dashed"]) for found in QUALIFIED.finditer(text)) or _listed(text):
+        return True
     return any(not EXAMPLE.fullmatch(word) and not SAID.fullmatch(word) and _plain_password(word)
                for pattern in LOOSE for found in pattern.finditer(text) for word in [found["value"].strip(".*_!-()")] if len(word) > 3)
+
+
+def _guarded_list(text):
+    """`_listed`, que não vale nos plugins separados."""
+    try:
+        return _listed(text)
+    except ImportError:
+        return False
 
 
 def _secret(text):
@@ -221,6 +282,16 @@ def _page_parts(data):
     return re.sub(r"[ \t]*\n\s*", "\n", "\n".join((*views, said))), whole
 
 
+def _rows(data):
+    """As tabelas de uma página, uma linha do texto por linha da tabela e as colunas separadas por "|"."""
+    page = UNSEEN.sub(" ", data.decode(_codec(data), "replace").replace("\0", ""))
+    if not TABLE.search(page):
+        return ""
+    lines = re.sub(r"<tr\b[^<>]*>|</t(?:r|able)\s*>", "\n", re.sub(r"\s+", " ", page), flags=re.I)
+    lines = TAG.sub("", re.sub(r"<t[dh]\b[^<>]*>", "|", lines, flags=re.I))
+    return html.unescape(re.sub(r"\n\s+", "\n", lines))
+
+
 def _is_page(path):
     return Path(path).suffix.lower() in (".svg", ".html", ".htm")
 
@@ -235,7 +306,7 @@ def _refusal(cfg, company):
 
 def _page_refused(data, refused, match):
     seen, whole = _page_parts(data)
-    return len(seen) > MAX_PAGE or _known(whole) or refused(seen) or match([whole[:MAX_SCRIPT]])
+    return len(seen) > MAX_PAGE or _known(whole) or refused(seen) or match([whole[:MAX_SCRIPT]]) or any(map(_guarded_list, _versions(_rows(data))))
 
 
 def _content_filter(cfg, company, pending, barred):

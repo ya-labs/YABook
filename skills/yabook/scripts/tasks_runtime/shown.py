@@ -43,7 +43,7 @@ WRITTEN = [re.compile(text % PICTURE, re.I) for text in (
 WRITTEN_MAX, WRITTEN_TEXT = 100, 100 * 1024  # caminhos que uma resposta confere no disco, e até onde se procura nela
 BARE = re.compile(r"https?://[^\s<>()\[\]\"'`*]+", re.I)
 # Nomes que costumam levar segredo, sem acento e em minúsculas. SECRET vale em qualquer parte do nome já sem separador.
-SECRET = re.compile(r"token|secret|segredo|passw|passphrase|senha|credential|credencia|signature|assinatura|session|sessao|bearer|jwt|cookie|saml"
+SECRET = re.compile(r"token|secret(?!ari)|segredo|passw|passphrase|senha|credential|credencia|signature|assinatura|session|sessao|bearer|jwt|cookie|saml"
                     r"|auth(?!or)|authori[sz]")
 # Estes só como palavra inteira ("monkey" e "zipcode" não são segredo) ou nos compostos usuais, como `apikey`; número no fim não muda (`key1`).
 WORD = re.compile(r"(?:(?:api|app|access|private|public|client|user|master|encryption|signing|ssh|sas)?keys?|(?:access|login|otp|mfa|sms|pin|invite|verification)?codes?"
@@ -56,7 +56,7 @@ ACCESS = re.compile(r"\W*(?:login|acesso|env)\W*\Z|.*(?:(?<![^\W_])(?:logins|ace
 # Expressões comuns com palavra da lista: saem do nome do arquivo, e o resto é julgado como sempre.
 USUAL = re.compile(r"(?<![^\W_])(?:code[\W_]review|(?:notas|resumo|ata)[\W_]d[ae][\W_]sessao|session[\W_](?:notes|summary))(?![^\W_])", re.I)
 # Pasta que guarda segredo. Menos nomes que os de arquivo: `auth`, `code` e `sessions` são pastas comuns de projeto.
-VAULT = re.compile(r".*(?:senha|segredo|secret|passw|credenc|credential)|\W*(?:ssh|gnupg|aws|env|tokens?|keys?|chaves?|acessos|logins)\W*\Z", re.I | re.S)
+VAULT = re.compile(r".*(?:senha|segredo|secret(?!ari)|passw|credenc|credential)|\W*(?:ssh|gnupg|aws|env|tokens?|keys?|chaves?|acessos|logins)\W*\Z", re.I | re.S)
 COMMON = re.compile(r"(?!.*[b-df-hj-np-tv-xz]{5})(?:(?=[a-zà-ü]*[aeiouyà-ü])[a-zà-ü]{1,16}(?:-(?=[a-z])|(?=\.|$)))+(?:\.html?)?")
 HIDDEN = re.compile(r"[\x00-\x1f\x7f-\x9f\xad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]")
 ARTIFACT = re.compile(r"^/(?:[\w-]+/)*artifacts?/[\w-]+", re.I)
