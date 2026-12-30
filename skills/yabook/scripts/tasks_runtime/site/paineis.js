@@ -1183,6 +1183,8 @@
       botoes.get(id).addEventListener("click", () => mesa.alternar(id, botoes.get(id)));
     }
     topo.querySelector(".projeto-acoes").prepend(olho, ...botoes.values());
+    // Pela largura da barra, e não da janela: os painéis fixos dos dois lados a estreitam.
+    new ResizeObserver(() => { if (topo.clientWidth) topo.classList.toggle("apertado", topo.clientWidth < 740); }).observe(topo);
     // A tela Conversas esconde o topo das outras: lá o botão fica no fim da barra dela.
     const porOlho = () => {
       const barra = document.documentElement.dataset.visao === "conversas" && app.chats?.node.querySelector(".chats-topo"), lugar = barra || topo.querySelector(".projeto-acoes");

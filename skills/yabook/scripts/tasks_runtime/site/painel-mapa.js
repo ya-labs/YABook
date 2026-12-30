@@ -5,8 +5,6 @@
 
 (() => {
   if (!window.Paineis) return;
-  // Até os dados entrarem no servidor, o painel só existe neste navegador com `?mapa=sim`. Depois, vale `true` e a trava sai.
-  const LIBERADO = false;
   const { criarTroca, forma, svg, tempo } = window.Paineis;
   const RELER = 15000, DENOVO = 2000, PRAZO = 10000, LEGIVEL = 12, PESO = 4 * 1024 * 1024, PONTOS = 40e6, CRESCE = 1.25, PASSO = 80, TIPOS = { desenho: "Desenho", imagem: "Imagem", tela: "Tela", texto: "Texto", link: "Link" };
   const VEZ = 2000, PARADO = 3 * 60000, PEDACO = 16 * 1024, ORIGINAL = "original", FILTROS = { tudo: "Tudo", textos: "Textos", visuais: "Visuais" };
@@ -158,7 +156,7 @@
     const palco = h("div", { class: "mp-texto", tabindex: "0", role: "region", "aria-label": item.titulo, "data-foco": "palco" }, pagina);
     const aviso = h("span", { role: "status" }, "Carregando o texto…"), espera = h("div", { class: "mp-espera" }, h("i", { class: "mp-osso" }), aviso);
     const no = h("div", { class: "mp-cena" }, palco, espera), corte = new AbortController();
-    const cena = { no, palco, texto: true, alvo: item.alvo, obra: { w: 0, h: 0 }, pronta: false, falhou: false, sumiu: false, ajustar: encher, minimapa() {}, parar: () => corte.abort() };
+    const cena = { no, palco, texto: true, alvo: item.alvo, obra: { w: 0, h: 0 }, pronta: false, falhou: false, sumiu: false, topo: inicio, ajustar: encher, minimapa() {}, parar: () => corte.abort() };
     let partes = null, cortado = false, quadro = 0;
     function encher() {
       if (!cena.pronta || !palco.clientWidth) return;
@@ -171,6 +169,7 @@
       }
       if (inicio) { palco.scrollTop = inicio; inicio = 0; }
       cena.obra.h = pagina.offsetHeight;
+      cena.topo = palco.scrollTop;
     }
     palco.addEventListener("scroll", () => { quadro ||= requestAnimationFrame(() => { quadro = 0; encher(); }); });
     palco.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === palco && !e.repeat && cena.pronta) { e.preventDefault(); aoTocar?.(); } });
@@ -328,7 +327,7 @@
     no.append(raiz);
     const troca = criarTroca(raiz);
 
-    let entregas = null, erro = false, recusada = false, atual = null, modo = "", nadaNovo = false, aviso = null, mostradas = [], cena = null, figuraDe = "", tentativa = 0, grande = null, pedida = null, alturaFixa = {};
+    let entregas = null, erro = false, recusada = false, atual = null, modo = "", nadaNovo = false, aviso = null, mostradas = [], cena = null, figuraDe = "", tentativa = 0, grande = null, pedida = null, parada = null, alturaFixa = {};
     let visivel = false, relogio = 0, pedido = 0, naLista = false, apertou = false, filtro = "tudo", tocou = false, mexeu = 0;
     const chegadas = new Map(), conhecidas = new Set(), vistas = new Set(), enviando = new Set(), tirados = new Set();
 
@@ -377,13 +376,14 @@
       entregas = lidas.filter((item) => !tirados.has(item.id));
       // O mesmo arquivo mandado de novo tem outro id: a versão nova entra no lugar da que está aberta.
       const agora = atual && (achar(atual.id) || entregas.find((item) => item.alvo && item.alvo === atual.alvo));
-      if (!agora) {
-        if (atual) dizer("O que você via saiu do Mapa.", true);
+      if (!agora || achar(pedida)) {
+        if (atual && !agora) dizer("O que você via saiu do Mapa.", true);
         destacar();
       } else {
         if (agora.id !== atual.id && !agora.quieto) { nadaNovo = false; dizer(`${agora.titulo} foi atualizado.`); }
         atual = agora;
       }
+      if (pedida && !primeira) { pedida = null; dizer("Essa entrega saiu do Mapa.", true); }
       if (!primeira) {
         const chegaram = entregas.filter((item) => !conhecidas.has(item.id) && novo(item) && item !== atual), abre = !lendo() && chegaram.find(passa), chegada = abre || chegaram[0];
         if (abre) [atual, modo, tocou, aviso] = [abre, "", false, null];
@@ -511,7 +511,8 @@
     function desenharFigura() {
       const pede = JSON.stringify([atual.id, atual.tipo, atual.fonte, atual.largura, atual.altura, atual.letra, atual.falha, Boolean(obraDe(atual)), tentativa]);
       if (pede !== figuraDe) {
-        const inicio = cena?.texto && cena.alvo && cena.alvo === atual.alvo ? cena.palco.scrollTop : 0;
+        const antes = cena || parada, inicio = antes?.texto && antes.alvo && antes.alvo === atual.alvo ? antes.topo : 0;
+        parada = null;
         cena?.parar?.();
         [figuraDe, cena] = [pede, null];
         if (obraDe(atual)) cena = (atual.tipo === "texto" ? criarTexto : criarCena)(atual, { renovar, aoTocar: ampliar, aoMudar: (qual) => { if (qual === cena) desenhar(); }, dica, inicio });
@@ -589,7 +590,7 @@
       patchChildren(velha, h("div", {}, velha.hidden ? null : [h("span", {}, "Mapa desatualizado: a leitura falhou."), acao("reler", "Tentar de novo", " discreto")]));
       corpo.hidden = parado || Boolean(entregas && !atual);
       vazio.hidden = !corpo.hidden;
-      if (!vazio.hidden) patchChildren(vazio, h("div", {}, desenho("mapa"), h("h3", {}, parado ? "O Mapa não foi lido" : "Nada por aqui ainda"), parado ? acao("reler", "Tentar de novo") : h("p", {}, "O que um agente quiser te mostrar aparece aqui sozinho.")));
+      if (!vazio.hidden) patchChildren(vazio, h("div", {}, desenho("mapa"), h("h3", {}, parado ? "O Mapa não foi lido" : "Nada por aqui ainda"), parado ? acao("reler", "Tentar de novo") : h("p", {}, "As telas, imagens e textos que os agentes mostrarem aparecem aqui.")));
       if (!entregas && !erro) { if (!figura.querySelector(".mp-osso")) ossos(); return; }
       if (corpo.hidden) { aviso = null; return desenharAviso(); }
       marcarVisto();
@@ -732,7 +733,8 @@
 
     return {
       acoes: [],
-      aoMostrar(sim) {
+      // `voltou`: estava aberto e oculto. Fica como a pessoa deixou, e o que chegou nesse meio tempo só avisa.
+      aoMostrar(sim, voltou) {
         visivel = sim;
         naLista = apertou = false;
         mexeu = Date.now();
@@ -742,13 +744,18 @@
           grande?.close();
           cena?.parar?.();
           for (const corte of cortes) corte.abort();
+          parada = cena;
           fill(figura);
           [cena, figuraDe] = [null, ""];
           return troca.fechar();
         }
-        [entregas, atual, aviso, erro, mostradas] = [null, null, null, false, []];
+        if (voltou && atual) tocou = true;
+        else {
+          [entregas, atual, aviso, erro, mostradas, parada] = [null, null, null, false, [], null];
+          if (voltou) pedida ||= pref("mapa.ultima", "");  // a página foi recarregada enquanto estava oculto
+          delete faixa.dataset.de;
+        }
         fill(figura);
-        delete faixa.dataset.de;
         desenhar();
         ler();
       },
@@ -760,13 +767,15 @@
         desenhar();
         return true;
       },
-      aoFocar(id) { if (entregas) escolher(id); else pedida = id; },  // aberto agora: a escolha espera a leitura
+      aoFocar(id) {  // a que ainda não foi lida espera a leitura
+        if (achar(id)) return escolher(id);
+        pedida = id;
+        if (entregas) ler();
+      },
       padrao() { modo = ""; desenhar(); },
     };
   }
 
   window.Paineis.painelMapa = painelMapa;
-  const chave = new URLSearchParams(location.search).get("mapa");
-  if (chave !== null) setPref("mapa", chave === "sim" ? "sim" : "nao");
-  if (LIBERADO || pref("mapa", "nao") === "sim") window.Paineis.conteudos.push({ id: "mapa", nome: "Mapa", montar: painelMapa, desenho: ICONES.mapa });
+  window.Paineis.conteudos.push({ id: "mapa", nome: "Mapa", montar: painelMapa, desenho: ICONES.mapa });
 })();

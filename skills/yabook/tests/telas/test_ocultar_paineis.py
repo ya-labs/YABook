@@ -200,14 +200,38 @@ class OcultarPaineisTest(unittest.TestCase):
 
     def test_na_tela_agentes_a_busca_nao_cobre_os_botoes(self):
         self.ir("agentes")
-        for largura in (1110, 1366, 1920):
-            for modo in ("livre", "dir"):
-                with self.subTest(largura=largura, modo=modo):
+        for largura in (800, 1101, 1110, 1366, 1920):
+            for modos in (dict(decisoes="livre"), dict(decisoes="dir"), dict(agentes="esq", mapa="dir")):
+                with self.subTest(largura=largura, modos=modos):
                     self.web.tamanho(largura)
                     self.web.js("Paineis.mesa.padrao()")
-                    self.abrir(decisoes=modo)
+                    self.abrir(**modos)
                     juntos = self.web.js("(() => { const busca = document.querySelector('.barra-filtro .filtro').getBoundingClientRect(); return [...document.querySelectorAll('.projeto h1, .projeto-acoes > :not([hidden])')].filter((no) => { const r = no.getBoundingClientRect(); return r.left < busca.right && busca.left < r.right && r.top < busca.bottom && busca.top < r.bottom; }).map((no) => no.className || no.id || no.tagName); })()")
                     self.assertEqual(juntos, [])
+
+    def test_topo_com_os_tres_botoes_nada_se_cobre_em_nenhuma_tela(self):
+        # O título conta pelo texto; o painel que passa por cima, sem largura para fixar, não conta.
+        juntos = """(() => { const nos = [...document.querySelectorAll('.projeto h1, .projeto-acoes > *, .barra-filtro .filtro, .barra-filtro > button, .chats-topo > *')].filter((no) => no.checkVisibility() && no.getBoundingClientRect().width > 1);
+          const caixas = nos.map((no) => { const r = no.getBoundingClientRect(); if (no.tagName !== "H1") return r; const faixa = document.createRange(); faixa.selectNodeContents(no); return faixa.getBoundingClientRect(); });
+          const nome = (no) => no.id || no.className || no.tagName, ruins = [];
+          nos.forEach((no, i) => { const a = caixas[i]; if (a.left < -1 || a.right > innerWidth + 1) ruins.push(nome(no) + " fora da tela");
+            nos.slice(i + 1).forEach((outro, n) => { const b = caixas[i + 1 + n]; if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) ruins.push(nome(no) + " x " + nome(outro)); }); });
+          return ruins; })()"""
+        self.do_servidor()
+        self.web.js("document.getElementById('sino').hidden = false")
+        telas = self.web.js("menuOrder()")
+        for largura, modos in ((800, {}), (800, dict(agentes="esq", mapa="dir")), (1101, {}), (1101, dict(agentes="esq", mapa="dir")), (1366, dict(agentes="esq", mapa="dir")),
+                               (1920, dict(agentes="esq", mapa="dir")), (1920, dict(agentes="esq", decisoes="dir", mapa="dir"))):
+            self.web.tamanho(largura)
+            self.web.js("Paineis.mesa.padrao()")
+            for painel, modo in modos.items():
+                self.web.js("Paineis.mesa.abrir('%s', { modo: '%s' })" % (painel, modo))
+            for tela in telas:
+                with self.subTest(largura=largura, modos=modos, tela=tela):
+                    self.web.js("location.hash = %s" % json.dumps(tela))
+                    self.web.esperar("app.view === %s" % json.dumps(tela), "a tela " + tela)
+                    self.web.js("new Promise((fim) => setTimeout(fim, 120))")
+                    self.assertEqual(self.web.js(juntos), [])
 
     def test_em_conversas_fica_no_fim_da_barra_e_nao_muda_o_resto(self):
         self.web.tamanho(1366)

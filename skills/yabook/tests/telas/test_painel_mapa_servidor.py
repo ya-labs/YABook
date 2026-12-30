@@ -54,7 +54,7 @@ class PainelMapaServidorTest(unittest.TestCase):
 
     def abrir(self):
         self.web.abrir(self.base.url)
-        self.web.js("localStorage['yabook.mapa'] = 'sim'; localStorage['yabook.mesa'] = %s" % json.dumps(json.dumps(
+        self.web.js("localStorage['yabook.mesa'] = %s" % json.dumps(json.dumps(
             dict(p=dict(mapa=dict(aberto=True, modo="livre", x=1480, y=120, l=400, a=760)), ordem=["mapa"]))))
         self.web.abrir("about:blank")
         self.web.erros.clear()

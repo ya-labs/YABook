@@ -108,7 +108,7 @@ class PaineisTest(unittest.TestCase):
 
     # Moldura
     def test_aparece_por_padrao_com_o_painel_fechado(self):
-        self.assertEqual(self.web.js("[localStorage['yabook.paineis'] ?? null, document.querySelectorAll('.pn-atalho').length, Paineis.mesa.lista().filter((item) => item.visivel).length]"), [None, 2, 0])
+        self.assertEqual(self.web.js("[localStorage['yabook.paineis'] ?? null, document.querySelectorAll('.pn-atalho').length, Paineis.mesa.lista().filter((item) => item.visivel).length]"), [None, 3, 0])
         self.assertEqual(self.web.js("performance.getEntriesByType('resource').filter((item) => item.name.includes('tela-agentes')).length"), 0)
         self.web.clicar(".pn-atalho")
         self.assertEqual(self.web.js("document.getElementById('pn-agentes').dataset.onde"), "livre")
@@ -121,7 +121,7 @@ class PaineisTest(unittest.TestCase):
         self.assertEqual(self.web.js("performance.getEntriesByType('resource').filter((item) => item.name.includes('tela-agentes')).length"), 0)
 
     def test_o_endereco_liga_e_desliga_neste_navegador(self):
-        for escolha, botoes in (("nao", 0), ("sim", 2)):
+        for escolha, botoes in (("nao", 0), ("sim", 3)):
             self.web.chamar("Page.navigate", url=self.base.url + "?paineis=" + escolha + "#quadro")
             self.web.esperar("document.readyState === 'complete' && !location.search && window.Paineis && document.querySelector('.card') && document.querySelectorAll('.pn-atalho').length === %d" % botoes, "os painéis em " + escolha)
 

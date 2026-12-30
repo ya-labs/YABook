@@ -79,15 +79,16 @@
 .pn-olho svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .chats-topo > .pn-olho { flex: none; margin-left: auto; }
 @media (max-width: 760px) { .chats-topo:has(> .pn-olho) > .chats-barra { order: 1; } }  /* a barra ocupa a linha de baixo: o botão fica na de cima */
-/* Na tela Agentes a busca sobe para a linha do título: aqui ela para antes dos botões dos painéis ou, com menos de 860 px, fica na linha dela. */
-@media (min-width: 1101px) { :root[data-visao="agentes"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (860px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 860px) * 999, 411px); } }
+/* Na tela Agentes a busca sobe para a linha do título: aqui ela para antes dos botões dos painéis ou, com menos de 980 px, fica na linha dela. */
+@media (min-width: 1101px) { :root[data-visao="agentes"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (980px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 980px) * 999, 515px); } }
 .pn-olho.marcado { border-color: var(--tema-linha-forte); background: var(--tema-hover); }
-@media (max-width: 480px) {  /* sem largura para o nome: fica o ícone, e o nome continua para o leitor de tela */
+/* Sem largura para o nome, como entre dois painéis fixos: fica o ícone, e o nome continua para o leitor de tela. */
+.projeto.apertado .pn-atalho { width: 34px; padding: 0; justify-content: center; }
+.projeto.apertado .pn-atalho > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 480px) {
   .pn-olho { min-width: 34px; padding: 0 6px; }
-  .pn-atalho { width: 34px; padding: 0; justify-content: center; }
   .projeto-acoes:has(.pn-atalho) { gap: 4px; }
   .projeto:has(.pn-atalho) > .projeto-titulo { min-width: 0; }  /* senão as ações descem uma linha */
-  .pn-atalho > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 .pn-atalho[aria-pressed="true"] { border-color: var(--tema-linha-forte); background: var(--tema-hover); }
 @container painel (max-width: 370px) { .pn-cab { gap: 1px; padding: 0 4px; } .pn-onde { margin: 0 2px 0 0; } .pn-onde button { width: 23px; } .pn-bt { width: 26px; } .pn-alca { width: 16px; } }
