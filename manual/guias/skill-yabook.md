@@ -792,12 +792,20 @@ avisa uma vez por limite. Não limpa nem troca a conversa.
 
 | Quem passou do limite | Quem recebe | Quando |
 |---|---|---|
-| Chat | O próprio chat | No pedido ou na ferramenta seguinte |
-| Ajudante | Quem o abriu | No próximo pedido ou ferramenta, depois que o ajudante para |
+| Chat | O próprio chat | No próximo pedido ou ferramenta da lista abaixo |
+| Ajudante | Quem o abriu | No próximo pedido ou ferramenta da lista, depois que o ajudante para |
+| Ajudante aberto por outro ajudante | O ajudante que o abriu; se ele não buscar o aviso em 10 minutos, o chat | Igual ao anterior |
 
-O limite volta a valer depois de compactar ou quando o contexto cai abaixo de 80% dele. Vale só para o Claude Code.
+No meio do turno, o aviso sai depois de `Bash`, `PowerShell`, `Monitor`, `Read`, `Edit`, `Write`, `MultiEdit` e
+`NotebookEdit`, quando terminam sem erro. Nas outras, como `Agent`, `Grep`, `WebFetch` e MCP, ele espera uma ferramenta da
+lista ou o próximo pedido.
+
+O limite volta a valer na primeira resposta depois de compactar ou quando o contexto cai abaixo de 80% dele. A compactação
+é procurada nos últimos 4 MB da gravação; se a resposta ficar mais longe que isso, ela não é vista nem registrada. Vale só
+para o Claude Code.
 
 Cada aviso, compactação e limpeza vira uma linha em `contexto-trocas.jsonl`, ao lado do config, só nesta máquina: hora
 de São Paulo, conversa, chat ou ajudante, tamanho antes e depois e o card, quando o YABook já o conhece. Nada do texto é
 gravado, e o arquivo gira aos 2 MB. No `/clear`, a conversa encerrada registra o `antes` e a nova, o `depois`, em linhas
-separadas: o Claude Code não informa a ligação entre as duas.
+separadas: o Claude Code não informa a ligação entre as duas. O Claude Code dá 1,5 segundo aos hooks do `/clear`; se a
+máquina demorar mais, o `antes` não é gravado.

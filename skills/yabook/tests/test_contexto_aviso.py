@@ -2,6 +2,8 @@
 import io
 import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -25,6 +27,9 @@ def resposta(total, **extra):
 
 COMPACTOU = dict(type="system", subtype="compact_boundary", isSidechain=False, uuid="c1", timestamp="2026-12-30T01:30:00.000Z",
                  compactMetadata=dict(preTokens=156_000, postTokens=12_000))
+
+
+ENCHER = dict(type="user", message=dict(content="x" * tokens.TAIL))  # sozinha, passa de 512 KB
 
 
 class Base(unittest.TestCase):
@@ -92,16 +97,16 @@ class TamanhoTest(Base):
         self.gravar(resposta(260_000), COMPACTOU)
         self.assertEqual(tokens.current(self.chat)[0], 0)
 
-    def test_reads_only_the_end_and_goes_back_once(self):
-        encher = dict(type="user", message=dict(content="x" * tokens.TAIL))
-        self.gravar(resposta(160_000), encher)
-        self.assertEqual(tokens.current(self.chat)[0], 160_000)
-        self.gravar(resposta(160_000), *[encher] * 10)
+    def test_reads_only_the_last_4_mb_once(self):
+        self.gravar(resposta(160_000), ENCHER, ENCHER)
+        for ajudante in (False, True):
+            self.assertEqual(tokens.current(self.chat, ajudante)[0], 160_000)
+        self.gravar(resposta(160_000), *[ENCHER] * 10)
         starts, original = [], tokens.entries
         with patch.object(tokens, "entries", side_effect=lambda path, start, marks: starts.append(start) or original(path, start, marks)):
             self.assertIsNone(tokens.current(self.chat)[0])
         size = self.chat.stat().st_size
-        self.assertEqual([size - start for start in starts], [tokens.TAIL, 8 * tokens.TAIL])
+        self.assertEqual([size - start for start in starts], [4 * 1024 * 1024])
 
     def test_missing_cut_empty_or_unknown_file_gives_no_notice_and_no_error(self):
         inteira = json.dumps(resposta(300_000))
@@ -146,6 +151,12 @@ class ChatTest(Base):
         self.assertEqual(self.com(60_000), "")
         self.assertTrue(self.com(151_000))
 
+    def test_limit_returns_only_below_80_percent(self):
+        self.assertTrue(self.com(151_000))
+        self.assertEqual((self.com(121_000), self.com(152_000)), ("", ""))
+        self.assertEqual(self.com(119_000), "")
+        self.assertTrue(self.com(152_000))
+
     def test_partial_drop_restores_only_the_limit_left_behind(self):
         self.assertTrue(self.com(260_000))
         self.assertEqual(self.com(170_000), "")
@@ -158,6 +169,15 @@ class ChatTest(Base):
         self.gravar(resposta(155_000), COMPACTOU, resposta(130_000), resposta(150_500))
         self.assertTrue(self.responder())
         self.assertEqual(self.responder(), "")
+
+    def test_compaction_far_from_the_next_answer_is_seen(self):
+        self.assertTrue(self.com(155_000))
+        depois = [COMPACTOU, ENCHER, ENCHER, resposta(130_000)]
+        self.gravar(resposta(155_000), *depois)
+        self.assertEqual(self.responder(), "")
+        self.gravar(resposta(155_000), *depois, resposta(151_000))
+        self.assertTrue(self.responder())
+        self.assertEqual([item["evento"] for item in self.registro()], ["aviso", "compactacao", "aviso"])
 
     def test_prompt_also_warns_and_keeps_the_event_name(self):
         self.gravar(resposta(160_000))
@@ -243,6 +263,34 @@ class AjudanteTest(Base):
         self.assertEqual(self.responder(agent_id="outro"), "")
         self.assertIn("(filho)", self.responder(agent_id="pai"))
 
+    def test_notice_the_opener_did_not_take_goes_to_the_chat(self):
+        self.parar(134_000, quem="filho", parentAgentId="pai")
+        guardado, = (self.home / "contexto").glob("*.pai.aviso")
+        os.utime(guardado, (time.time() - contexto.ESPERA - 60,) * 2)
+        self.assertEqual(self.responder(agent_id="outro"), "")
+        self.assertIn("(filho)", self.responder())
+        self.assertEqual((self.responder(), self.responder(agent_id="pai")), ("", ""))
+
+    def test_answer_far_from_the_end_of_the_helper_is_measured(self):
+        with patch.object(self, "gravar", side_effect=lambda linha, path: Base.gravar(self, linha, ENCHER, ENCHER, path=path)):
+            self.parar(134_000)
+        self.assertTrue(self.responder())
+
+    def test_notice_that_failed_to_be_saved_is_tried_again(self):
+        gravar = Path.write_text
+
+        def cheio(path, *args, **options):
+            if path.suffix == ".aviso":
+                raise OSError(28, "disco cheio")
+            return gravar(path, *args, **options)
+        pasta = self.home / "contexto"
+        evento = dict(session_id="s1", agent_id="a1", agent_transcript_path=str(self.gravar(resposta(134_000, isSidechain=True))))
+        with patch.object(Path, "write_text", cheio):
+            contexto.ajudante_parou(evento, dict(toolUseId="t"), self.config, pasta)
+        self.assertEqual(list(pasta.glob("*.aviso")), [])
+        contexto.ajudante_parou(evento, dict(toolUseId="t"), self.config, pasta)
+        self.assertEqual(len(list(pasta.glob("*.aviso"))), 1)
+
     def test_event_of_a_helper_does_not_measure_the_chat(self):
         self.gravar(resposta(260_000))
         self.assertEqual(self.responder(agent_id="a9"), "")
@@ -298,6 +346,15 @@ class RegistroTest(Base):
         self.assertEqual([(item["evento"], item["conversa"], item["antes"], item["depois"]) for item in self.registro()],
                          [("limpeza", "s1", 210_000, None), ("limpeza", "s2", None, 70_000)])
 
+    def test_registered_clear_hook_records_the_size(self):
+        self.gravar(resposta(210_000))
+        grupos = json.loads((ROOT / "hooks/claude.json").read_text(encoding="utf-8"))["hooks"]["SessionEnd"]
+        comando, = [item for grupo in grupos if re.fullmatch(grupo["matcher"], "clear") for item in grupo["hooks"]]
+        args = [arg.replace("${CLAUDE_PLUGIN_ROOT}", str(ROOT)) for arg in comando["args"]]
+        evento = dict(hook_event_name="SessionEnd", session_id="s1", reason="clear", transcript_path=str(self.chat))
+        subprocess.run([sys.executable, *args], input=json.dumps(evento), text=True, encoding="utf-8", timeout=60)
+        self.assertEqual([(item["evento"], item["antes"]) for item in self.registro()], [("limpeza", 210_000)])
+
     def test_known_card_goes_with_the_line(self):
         with patch.object(sombra, "card_ativo", return_value=("id", 42, 3)):
             self.com(160_000)
@@ -323,6 +380,22 @@ class LimpezaTest(Base):
         os.utime(velho, (time.time() - contexto.PRAZO - 60,) * 2)
         self.assertTrue(self.com(160_000))
         self.assertFalse(velho.exists())
+
+    def test_old_record_that_fails_does_not_take_the_notice_nor_stop_the_cleaning(self):
+        pasta = self.home / "contexto"; pasta.mkdir()
+        nomes = ("a.json", "b.json", "c.json")
+        for nome in nomes:
+            (pasta / nome).write_text("{}", encoding="utf-8")
+            os.utime(pasta / nome, (time.time() - contexto.PRAZO - 60,) * 2)
+        apagar = Path.unlink
+
+        def preso(path, *args, **options):
+            if path.name == "b.json":
+                raise PermissionError(13, "em uso")
+            return apagar(path, *args, **options)
+        with patch.object(Path, "unlink", preso):
+            self.assertTrue(self.com(160_000))
+        self.assertEqual([nome for nome in nomes if (pasta / nome).exists()], ["b.json"])
 
 
 if __name__ == "__main__":

@@ -132,30 +132,26 @@ def current(transcript, subagent=False):
 
     O tamanho é a entrada, o cache lido e o cache gravado da última resposta do Claude, sem somar a conversa: 0 quando ela
     foi compactada e ainda não respondeu, None sem resposta reconhecida. Cada compactação já seguida de resposta vira
-    (id, hora, antes, depois). Lê só o fim do arquivo. Na gravação do chat, linha de ajudante não conta; na do ajudante
-    (`subagent`), todas são dele, e o trecho já é o maior, porque ela só é medida quando ele para."""
-    size = offset(transcript)
-    for tail in (8 * TAIL,) if subagent else (TAIL, 8 * TAIL):  # o segundo só com um resultado enorme depois da resposta
-        found, falls, open_fall = None, [], None
-        try:
-            for _, entry in entries(transcript, max(0, size - tail), (b'"usage"', b'"compact_boundary"')):
-                if entry is None or not subagent and entry.get("isSidechain"):
-                    continue
-                if entry.get("subtype") == "compact_boundary":
-                    data = entry.get("compactMetadata")
-                    before = data.get("preTokens") if isinstance(data, dict) else None
-                    open_fall = (entry.get("uuid"), entry.get("timestamp"), before if type(before) is int else found)
-                    found = 0
-                elif entry.get("type") == "assistant" and isinstance(entry.get("message"), dict):
-                    if answer := _context(entry["message"].get("usage")):
-                        found = answer
-                        if open_fall:
-                            falls.append((*open_fall, answer))
-                            open_fall = None
-        except (OSError, TypeError):
-            return None, []
-        if found is not None or size <= tail:
-            break
+    (id, hora, antes, depois). Lê só os últimos 4 MB: a primeira resposta depois da compactação costuma ficar a mais de
+    512 KB da marca dela. Na gravação do chat, linha de ajudante não conta; na do ajudante (`subagent`), todas são dele."""
+    found, falls, open_fall = None, [], None
+    try:
+        for _, entry in entries(transcript, max(0, offset(transcript) - 8 * TAIL), (b'"usage"', b'"compact_boundary"')):
+            if entry is None or not subagent and entry.get("isSidechain"):
+                continue
+            if entry.get("subtype") == "compact_boundary":
+                data = entry.get("compactMetadata")
+                before = data.get("preTokens") if isinstance(data, dict) else None
+                open_fall = (entry.get("uuid"), entry.get("timestamp"), before if type(before) is int else found)
+                found = 0
+            elif entry.get("type") == "assistant" and isinstance(entry.get("message"), dict):
+                if answer := _context(entry["message"].get("usage")):
+                    found = answer
+                    if open_fall:
+                        falls.append((*open_fall, answer))
+                        open_fall = None
+    except (OSError, TypeError):
+        return None, []
     return found, falls
 
 

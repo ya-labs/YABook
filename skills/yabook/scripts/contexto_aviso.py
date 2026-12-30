@@ -6,7 +6,8 @@ O tamanho é o da última resposta gravada (`tasks_runtime.tokens.current`), lid
   turno longo passa do limite sem pedido novo. Nos dois, o `additionalContext` chega ao agente na resposta seguinte. No
   Stop, o mesmo campo faria o chat continuar em vez de parar.
 - Ajudante: medido quando ele para (SubagentStop). O texto devolvido ali iria para o próprio ajudante e o manteria
-  rodando; por isso o aviso fica guardado e sai no próximo pedido ou ferramenta de quem o abriu.
+  rodando; por isso o aviso fica guardado e sai no próximo pedido ou ferramenta de quem o abriu. Se quem abriu foi outro
+  ajudante e ele não o buscou em `ESPERA`, sai no chat: ele pode já ter parado.
 
 Cada limite avisa uma vez e volta a valer quando o chat compacta ou o contexto cai abaixo de `QUEDA` dele: sem essa folga,
 uma conversa que oscila perto do limite repetiria o aviso. Limpar abre outra sessão, que começa sem aviso dado.
@@ -33,6 +34,7 @@ QUEDA = 0.8
 POR_VEZ = 3  # avisos de ajudante por evento; o resto sai no seguinte
 ESPACO = 1_500  # caracteres que os avisos de um evento ocupam no máximo
 PRAZO = 30 * 86_400  # conversa sem aviso novo há mais tempo que isto perde o registro
+ESPERA = 600  # segundos que o aviso espera por um ajudante antes de ir para o chat
 PRINCIPAL = "principal"
 REGISTRO = "contexto-trocas.jsonl"
 
@@ -90,10 +92,22 @@ def _novo(path, medida, valores, guardar=None):
         if limite and guardar:
             guardar(limite)
         path.write_text(json.dumps(estado), encoding="utf-8")
-        for velho in path.parent.iterdir():
-            if velho.name != "trava" and velho.stat().st_mtime < time.time() - PRAZO:
-                velho.unlink(missing_ok=True)
+        _faxina(path.parent)
     return limite, novas, limpa
+
+
+def _faxina(pasta):
+    """Tira os registros vencidos. Erro não sai daqui: o estado já foi gravado e o aviso se perderia."""
+    try:
+        arquivos = list(pasta.iterdir())
+    except OSError:
+        return
+    for velho in arquivos:
+        try:
+            if velho.name != "trava" and velho.stat().st_mtime < time.time() - PRAZO:
+                velho.unlink()
+        except OSError:  # em uso, ou outro hook já o tirou
+            continue
 
 
 def _hora(carimbo=None):
@@ -157,14 +171,17 @@ def _chat(event, base, valores):
 
 
 def _dos_ajudantes(event, base):
-    """Avisos guardados para quem está rodando este evento: a conversa principal ou um ajudante que abriu outro."""
+    """Avisos guardados para quem está rodando este evento: a conversa principal ou um ajudante que abriu outro.
+
+    A conversa principal leva também os que um ajudante não buscou em `ESPERA`."""
     textos, dono = [], event.get("agent_id") or PRINCIPAL
     for path in sorted(base.parent.glob("%s-*.aviso" % base.name)):
         if len(textos) == POR_VEZ:
             break
-        if not path.name.endswith(".%s.aviso" % dono):
-            continue
         try:
+            if not path.name.endswith(".%s.aviso" % dono) and (
+                    dono != PRINCIPAL or path.stat().st_mtime > time.time() - ESPERA):
+                continue
             texto = path.read_text(encoding="utf-8")
             path.unlink()  # quem apaga entrega; o outro hook ao mesmo tempo falha aqui
         except OSError:
@@ -238,6 +255,8 @@ def ajudante_parou(event, dados, cfg, pasta, card=None):
 
 
 def main():
+    if sys.argv[1:] != ["--limpou"]:
+        return 2
     try:
         config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).expanduser()
         event = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
