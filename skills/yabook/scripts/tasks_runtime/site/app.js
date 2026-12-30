@@ -3015,6 +3015,7 @@ function leavePanel(restoreFocus) {
 // De onde saiu o último clique ou tecla: diz de que painel o card foi aberto.
 for (const name of ["click", "keydown"]) document.addEventListener(name, (event) => {
   app.gesto = event.target;
+  app.avisoEm = document;
   app.gestoVezes = event.detail || 0;
   if (app.gestoVezes < 2) app.folhaFechada = null;
 }, true);
@@ -7102,17 +7103,18 @@ function showMenuOrganizer() {
 
 // Com `undo`, o aviso traz "Desfazer" e fica mais tempo; com o mouse ou o foco nele, espera.
 function announce(message, undo, focus) {
-  const feedback = document.getElementById("feedback");
+  // Sai onde a pessoa mexeu por último: a janela própria de um painel tem o seu. Os relógios são sempre os da aba.
+  const onde = app.avisoEm?.defaultView ? app.avisoEm : document, feedback = onde.getElementById("feedback");
   if (!feedback) return;
-  clearTimeout(app.feedbackTimer);
+  clearTimeout(feedback.relogio);
   feedback.textContent = message;
   if (undo) {
     const button = h("button", { class: "botao pequeno", type: "button", onclick: (event) => { feedback.textContent = ""; undo(event.detail === 0); } }, "Desfazer");
     feedback.append(button);
     if (focus) button.focus({ preventScroll: true });
   }
-  app.feedbackTimer = setTimeout(function clear() {
-    if (undo && feedback.matches(":hover, :focus-within")) app.feedbackTimer = setTimeout(clear, 2000); else feedback.textContent = "";
+  feedback.relogio = setTimeout(function clear() {
+    if (undo && feedback.matches(":hover, :focus-within")) feedback.relogio = setTimeout(clear, 2000); else feedback.textContent = "";
   }, undo ? 10000 : 3500);
 }
 
@@ -7486,7 +7488,11 @@ function listen() {
   });
   // Aviso que chega com a aba escondida é atendido na volta.
   const chatsChanged = () => {
-    if (document.hidden) { app.conversasPerdidas = true; return; }
+    if (document.hidden) {
+      app.conversasPerdidas = true;
+      if (window.documentPictureInPicture?.window) refreshDecisions();  // um painel à vista em janela própria não espera
+      return;
+    }
     loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue();
   };
   const queueChanged = () => {

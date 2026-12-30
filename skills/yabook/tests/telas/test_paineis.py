@@ -44,6 +44,9 @@ ABRIR_OBRA = "[...document.querySelectorAll('.ap-co')].find((no) => no.textConte
 TRILHO = """(() => { const no = document.createElement('nav'), casa = document.querySelector('.conteudo'); no.className = 'borda-aviso';
   no.style.cssText = 'position: fixed; left: 248px; right: 0; bottom: 8px; height: 34px';
   const por = () => { if (!no.isConnected) casa.append(no); }; new MutationObserver(por).observe(casa, { childList: true }); por(); })()"""
+# A janela própria é outra página do navegador (Document Picture-in-Picture): `Navegador.janela` a dirige.
+MESA = "JSON.parse(localStorage['yabook.mesa']).p"
+ABRIU = "documentPictureInPicture.window"
 CAIXA = "(() => { const r = document.getElementById('pn-%s').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })()"
 
 
@@ -1084,6 +1087,169 @@ class PaineisTest(unittest.TestCase):
           return [botao.ownerDocument === no.ownerDocument, no.querySelectorAll(".ap-aberto").length, document.querySelectorAll("#pn-agentes .ap-aberto").length];
         })()"""), [True, 2, 1])
         self.web.js("document.querySelector('iframe').remove()")
+
+    def test_em_painel_baixo_saem_as_contas_e_cabe_um_agente_inteiro(self):
+        cabem = """(() => { const r = document.querySelector('#pn-agentes .ap-rola').getBoundingClientRect();
+          return [...document.querySelectorAll('#pn-agentes :is(.ap-co, .ap-espera)')].filter((item) => { const c = item.getBoundingClientRect(); return c.height && c.top >= r.top && c.bottom <= r.bottom; }).length; })()"""
+        contas = "getComputedStyle(document.querySelector('#pn-agentes .ap-uso')).display"
+        self.assertNotEqual(self.web.js(contas), "none")
+        for altura, esperado in ((300, "none"), (640, "block")):
+            self.web.js("(() => { document.getElementById('pn-agentes').style.height = '%dpx'; })()" % altura)
+            self.web.esperar("%s === '%s'" % (contas, esperado), "as contas em %d px" % altura)
+        for altura in (300, 223):
+            self.web.js("(() => { document.getElementById('pn-agentes').style.height = '%dpx'; })()" % altura)
+            self.web.esperar("%s === 'none'" % contas, "as contas saírem")
+            self.assertGreaterEqual(self.web.js(cabem), 1, altura)
+
+    # A janela própria
+    def soltar(self, painel="agentes"):
+        self.addCleanup(self.web.js, "documentPictureInPicture?.window?.close()")
+        self.web.clicar("#pn-%s [data-mais]" % painel)
+        self.web.clicar("#pn-%s .pn-menu button" % painel, "Abrir em janela própria")
+        self.web.esperar("%s?.document.getElementById('pn-%s')" % (ABRIU, painel), "o painel ir para a janela")
+
+    def janela(self):
+        janela = self.web.janela()
+        self.addCleanup(janela.fechar)
+        return janela
+
+    def test_o_painel_vai_para_a_janela_e_volta_ao_fechar_ela(self):
+        self.web.clicar("#pn-agentes [data-modo=dir]")
+        self.soltar()
+        janela = self.janela()
+        janela.ver("Fazendo", "#pn-agentes .ap-aberto")  # o que estava aberto continua aberto
+        self.assertEqual(self.web.js("[document.getElementById('pn-agentes'), document.querySelector('.area-trabalho').style.marginRight]"), [None, ""])
+        self.assertEqual(self.web.js("[%s.agentes.modo, %s.agentes.antes, document.querySelector('.pn-atalho').getAttribute('aria-pressed')]" % (MESA, MESA)), ["fora", "dir", "true"])
+        self.assertEqual(janela.js("(() => { const r = document.getElementById('pn-agentes').getBoundingClientRect(); return [r.left, r.top, r.width === innerWidth, r.height === innerHeight]; })()"), [0, 0, True, True])
+        self.assertEqual(janela.js("['.pn-alca', '.pn-onde', '.pn-borda'].map((item) => getComputedStyle(document.querySelector(item)).display)"), ["none"] * 3)
+        # O tema é o da aba, na abertura e na troca.
+        fundo = "getComputedStyle(document.querySelector('.pn')).backgroundColor"
+        for tema in ("dark", "light"):
+            self.web.js("Object.assign(document.documentElement.dataset, { theme: '%s', palette: 'verde' })" % tema)
+            janela.esperar("document.documentElement.dataset.theme === '%s'" % tema, "o tema chegar")
+            self.web.esperar("%s === %s.getComputedStyle(%s.document.querySelector('.pn')).backgroundColor" % ("'%s'" % janela.js(fundo), ABRIU, ABRIU), "a mesma cor")
+            self.assertEqual(janela.js("document.documentElement.dataset.palette"), "verde")
+        self.web.js("%s.close()" % ABRIU)
+        self.web.esperar("document.getElementById('pn-agentes')?.dataset.onde === 'fixo'", "o painel voltar ao lado direito")
+        self.assertEqual(self.web.js("[%s.agentes.modo, %s.agentes.aberto, document.querySelector('.area-trabalho').style.marginRight, document.querySelectorAll('#pn-agentes .ap-aberto').length]" % (MESA, MESA)),
+                         ["dir", True, "400px", 1])
+
+    def test_dentro_da_janela_menu_dica_foco_busca_e_esc(self):
+        self.soltar()
+        janela = self.janela()
+        janela.clicar("#pn-agentes [data-mais]")
+        self.assertEqual(janela.js("[...document.querySelectorAll('.pn-menu button')].map((item) => item.textContent)"), ["Voltar para o Tasks", "Voltar tudo ao padrão"])
+        self.assertEqual(janela.js("document.activeElement.textContent"), "Voltar para o Tasks")
+        janela.clicar(".ap-cab h3", "Trabalhando")  # clique fora fecha o menu
+        janela.esperar("document.querySelector('.pn-menu').hidden", "o menu fechar")
+        janela.js("document.querySelector('.ap-co button').focus({ focusVisible: true })")
+        janela.esperar("!document.querySelector('.ap-dica').hidden", "a dica aparecer")
+        janela.tecla("/")
+        janela.esperar("document.activeElement.type === 'search'", "a busca abrir")
+        janela.tecla("Escape")
+        janela.esperar("document.querySelector('.ap-busca').hidden", "a busca fechar antes do painel")
+        janela.js("document.getElementById('pn-agentes').focus()")
+        janela.js("setTimeout(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))")
+        self.web.esperar("document.getElementById('pn-agentes')?.hidden && !%s" % ABRIU, "o painel fechar e a janela com ele")
+        self.assertEqual(self.web.js("[%s.agentes.modo, %s.agentes.aberto]" % (MESA, MESA)), ["livre", False])
+
+    def test_o_segundo_painel_entra_na_mesma_janela_e_o_tamanho_so_vale_com_um(self):
+        self.soltar()
+        janela = self.janela()
+        janela.chamar("Emulation.setDeviceMetricsOverride", width=520, height=700, deviceScaleFactor=1, mobile=False)
+        self.web.esperar("%s.agentes.jl === 520 && %s.agentes.ja === 700" % (MESA, MESA), "guardar o tamanho da janela")
+        self.web.clicar(".pn-atalho", "Decisões")
+        self.soltar("decisoes")
+        caixas = "[...document.querySelectorAll('.pn')].map((item) => { const r = item.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })"
+        (em_cima, embaixo) = janela.js(caixas)  # um embaixo do outro, meio a meio
+        self.assertEqual([em_cima[0], embaixo[0], em_cima[2], embaixo[2], em_cima[1], embaixo[1]], [0, 0, 520, 520, 0, em_cima[3]])
+        self.assertAlmostEqual(em_cima[3], embaixo[3], delta=1)
+        janela.chamar("Emulation.setDeviceMetricsOverride", width=800, height=600, deviceScaleFactor=1, mobile=False)
+        janela.esperar("innerWidth === 800", "a largura nova")
+        esquerda, direita = janela.js(caixas)  # lado a lado, meio a meio
+        self.assertEqual([esquerda[0], esquerda[1], direita[1], direita[0], esquerda[3], direita[3]], [0, 0, 0, esquerda[2], 600, 600])
+        self.assertAlmostEqual(esquerda[2], direita[2], delta=1)
+        self.assertEqual(self.web.js("[%s.agentes.jl, %s.decisoes.jl ?? null]" % (MESA, MESA)), [520, None])
+        # "\" na aba não mexe no que está na janela; o menu traz um de volta e o outro fica.
+        self.web.tecla("\\")
+        self.assertEqual(janela.js("document.querySelectorAll('.pn:not([hidden])').length"), 2)
+        janela.clicar("#pn-decisoes [data-mais]")
+        janela.clicar("#pn-decisoes .pn-menu button", "Voltar para o Tasks")
+        self.web.esperar("document.getElementById('pn-decisoes')?.dataset.onde === 'livre'", "as Decisões voltarem")
+        self.assertEqual(self.web.js("[...%s.document.querySelectorAll('.pn')].map((item) => item.id)" % ABRIU), ["pn-agentes"])
+        janela.clicar("#pn-agentes [data-fechar]")
+        self.web.esperar("!%s" % ABRIU, "a janela fechar com o último painel")
+
+    def test_o_que_volta_da_janela_aparece_e_os_ocultos_continuam_ocultos(self):
+        self.web.clicar(".pn-atalho", "Decisões")
+        self.soltar("decisoes")
+        janela = self.janela()
+        self.web.tecla("\\")  # oculta o que está na aba: os Agentes
+        self.web.esperar("document.getElementById('pn-agentes').hidden", "os Agentes ocultos")
+        janela.clicar("#pn-decisoes [data-mais]")
+        janela.clicar("#pn-decisoes .pn-menu button", "Voltar para o Tasks")
+        self.web.esperar("document.getElementById('pn-decisoes')?.checkVisibility()", "as Decisões voltarem à vista")
+        self.assertTrue(self.web.js("document.getElementById('pn-agentes').hidden"))
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility()).textContent"), "Mostrar painéis1")
+
+    def test_recarregar_devolve_o_painel_ao_modo_de_antes(self):
+        self.web.clicar("#pn-agentes [data-modo=esq]")
+        self.soltar()
+        self.recarregar()
+        self.web.esperar("document.getElementById('pn-agentes').dataset.onde === 'fixo'", "o painel voltar")
+        self.assertEqual(self.web.js("[document.getElementById('pn-agentes').dataset.lado, Boolean(%s)]" % ABRIU), ["esq", False])
+
+    def test_atualiza_com_a_aba_escondida_e_o_link_sai_pela_aba(self):
+        self.soltar()
+        janela = self.janela()
+        self.web.js("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })")
+        self.addCleanup(self.web.js, "delete document.hidden")
+        self.web.js("window.abertos = []; document.addEventListener('click', (e) => { const link = e.target.closest?.('a[href^=\"claude:\"]'); if (link) { e.preventDefault(); window.abertos.push(link.getAttribute('href')); } }, true)")
+        janela.clicar(".ap-espera button", "Jardim")
+        self.web.esperar("window.abertos.length === 1", "a aba do Tasks seguir o link")
+        self.assertEqual(self.web.js("window.abertos"), ["claude://exemplo/56"])
+        self.assertTrue(self.web.js("Boolean(%s)" % ABRIU))
+        self.web.js("app.equipe.esperas = []; app.equipe.em = 0")
+        janela.js("document.dispatchEvent(new Event('visibilitychange'))")
+        janela.esperar("!document.querySelector('.ap-espera')", "a leitura nova aparecer")
+
+    def test_chrome_recusou_o_painel_fica_e_avisa(self):
+        self.web.js("documentPictureInPicture.requestWindow = () => Promise.reject(new DOMException('negado', 'NotAllowedError'))")
+        caixa = self.web.js(CAIXA % "agentes")
+        self.web.clicar("#pn-agentes [data-mais]")
+        self.web.clicar("#pn-agentes .pn-menu button", "Abrir em janela própria")
+        self.web.ver("O Chrome não abriu a janela", ".pn-recado")
+        self.assertEqual(self.web.js(CAIXA % "agentes"), caixa)
+        self.assertEqual(self.web.js("%s.agentes.modo" % MESA), "livre")
+
+    def test_dentro_de_outra_pagina_a_opcao_nao_aparece(self):
+        # Como na aba do VS Code: o navegador tem o recurso, mas só a página de fora pode usar.
+        self.web.js("""new Promise((fim) => { const quadro = document.createElement('iframe'); quadro.style.cssText = 'position:fixed;inset:0;width:1400px;height:800px;z-index:9999'; quadro.onload = fim; quadro.src = location.href; document.body.append(quadro); }).then(() => 0)""")
+        self.addCleanup(self.web.js, "document.querySelector('body > iframe')?.remove()")
+        dentro = "document.querySelector('body > iframe').contentDocument"
+        self.web.esperar("%s?.querySelector('#pn-agentes [data-mais]')?.checkVisibility()" % dentro, "o painel dentro da outra página")
+        self.web.js("%s.querySelector('#pn-agentes [data-mais]').click()" % dentro)
+        menu = self.web.js("%s.querySelector('#pn-agentes .pn-menu').textContent" % dentro)
+        self.assertIn("Voltar tudo ao padrão", menu)
+        self.assertNotIn("janela própria", menu)
+
+    def test_o_recado_de_cada_lugar_some_sozinho(self):
+        # Um relógio só deixava preso o recado do outro lugar.
+        self.soltar()
+        self.web.js("app.avisoEm = document; dispatchEvent(new CustomEvent('mesa:abrir', { detail: { id: 'decisoes', foco: 'nao-existe' } })); 0")
+        self.web.esperar("document.querySelector('.pn-recado.visivel')", "o recado na aba")
+        self.web.clicar("#pn-decisoes [data-mais]")
+        self.web.clicar("#pn-decisoes .pn-menu button", "Abrir em janela própria")
+        self.web.esperar("%s.document.getElementById('pn-decisoes')" % ABRIU, "as Decisões irem para a janela")
+        self.web.js("dispatchEvent(new CustomEvent('mesa:abrir', { detail: { id: 'decisoes', foco: 'nao-existe-2' } })); 0")
+        self.web.esperar("%s.document.querySelector('.pn-recado.visivel')" % ABRIU, "o recado na janela")
+        self.web.esperar("[document, %s.document].every((doc) => !doc.querySelector('.pn-recado.visivel'))" % ABRIU, "os dois sumirem", 9)
+
+    def test_sem_o_recurso_a_opcao_nao_aparece(self):
+        self.web.js("Object.defineProperty(window, 'documentPictureInPicture', { configurable: true, value: undefined }); 0")
+        self.addCleanup(self.web.js, "delete window.documentPictureInPicture")
+        self.web.clicar("#pn-agentes [data-mais]")
+        self.assertNotIn("janela própria", self.web.js("document.querySelector('#pn-agentes .pn-menu').textContent"))
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 "use strict";
 
 (() => {
-  const { criarTroca, forma, tempo, svg } = window.Paineis;
+  const { criarTroca, ouvirDe, relogioDe, forma, tempo, svg } = window.Paineis;
   const SETA = '<path d="m6 3.5 4.5 4.5L6 12.5"/>', CERTO = '<path d="M3 8.5 6.5 12 13 4.5"/>', DESCE = '<path d="m3.5 6 4.5 4.5L12.5 6"/>';
   const MOVE = { duration: 340, easing: "cubic-bezier(.3, .85, .25, 1)" };
   const LONGA = 180, CORPO = [[62, 23, 24], [110, 21, 22], [LONGA, 19, 20], [Infinity, 16.5, 17]];  // letra da pergunta: até quantos caracteres, painel estreito, painel largo
@@ -57,18 +57,20 @@
     return [...grupos.values()].sort((a, b) => a.fora - b.fora);
   }
 
-  function painelDecisoes(no, { dizer, contar }) {
-    const doc = no.ownerDocument, win = doc.defaultView, calmo = win.matchMedia("(prefers-reduced-motion: reduce)");
+  function painelDecisoes(no, { dizer, contar, ouvir = ouvirDe(no), naAba = () => {} }) {
+    let doc = no.ownerDocument, win = doc.defaultView;  // mudam com o painel na janela própria
+    const calmo = win.matchMedia("(prefers-reduced-motion: reduce)");
     const lista = h("div", { class: "dc-lista", role: "group", "aria-label": "Decisões esperando você" }), uma = h("section", { class: "dc-uma", hidden: true }), nota = h("div", { class: "dc-vazio", hidden: true });
     const mais = h("button", { type: "button", class: "dc-mais", "data-a": "mais", tabindex: "-1", "aria-hidden": "true" }), resto = h("div", { class: "dc-resto", hidden: true }, mais), velha = h("div", { class: "dc-velha", role: "status", hidden: true });
     const raiz = h("div", { class: "dc" }, velha, h("div", { class: "dc-area" }, lista, uma, nota), resto);
     mais.innerHTML = "Mais" + svg(DESCE);
     no.append(raiz);
-    const troca = criarTroca(raiz);
+    const troca = criarTroca(raiz, ouvir);
     // `aberta` guarda a decisão que a pessoa abriu, e não o lugar dela: se sair da lista, continua na tela, com o aviso.
-    let visivel = false, vigia = 0, grupos = [], aberta = null, tocada = "", visto = {}, fechando = null;
+    let visivel = false, grupos = [], aberta = null, tocada = "", visto = {}, fechando = null;
     let outros = false, pedida = "", buscando = false;  // "Outros chats" aberta; a decisão pedida de fora, ainda por abrir
     let naLista = false, apertou = 0, pendente = false;  // o mouse na lista, a hora em que apertou nela e se há novidade esperando
+    const vigia = relogioDe();
     const estados = new Map();  // por decisão: copia, copiando, abrindo, chat, busca, texto, erro, inteira
     // Pergunta nova com a mesma chave começa do zero, e o pedido que ainda volta grava no estado antigo, que ninguém lê.
     function estadoDe(item) {
@@ -398,7 +400,7 @@
     async function ir(item, aqui = () => true) {
       const estado = estadoDe(item);
       if (item.link) return seguir(item.link);
-      if (!item.chat) return item.tarefa ? openTask(item.tarefa) : null;
+      if (!item.chat) return item.tarefa ? (naAba(), openTask(item.tarefa)) : null;
       if (estado.abrindo) return;
       estado.abrindo = true;
       try {
@@ -433,7 +435,7 @@
       ir: () => ir(aberta.item),
       marcar: (k, botao, e) => markDecisions([k], botao.dataset.marca, { keyboard: e.detail === 0, back: () => desenhar(aberta?.item.chave === k ? "q" : "o" + k) }),
       comando: copiarComando,
-      card: (k) => openTask(k),
+      card: (k) => { naAba(); openTask(k); },
       trocar(k, botao) {
         if (!troca.aberta()) return abrirTroca(botao, { foco: true, prender: true });
         if (troca.presa()) return troca.fechar(true);
@@ -462,7 +464,7 @@
     });
     // Enquanto o botão está apertado, a leitura nova espera: o clique vale para o cartão que estava ali.
     lista.addEventListener("pointerdown", () => { apertou = Date.now(); });
-    for (const fim of ["pointerup", "pointercancel"]) win.addEventListener(fim, () => { if (apertou) setTimeout(() => { apertou = 0; }); }, true);
+    for (const fim of ["pointerup", "pointercancel"]) ouvir("janela", fim, () => { if (apertou) setTimeout(() => { apertou = 0; }); }, true);
     lista.addEventListener("pointerenter", (e) => { naLista = e.pointerType !== "touch"; });
     lista.addEventListener("pointerleave", () => { naLista = false; });
     raiz.addEventListener("pointerover", (e) => {
@@ -516,21 +518,37 @@
       abrir(item, { cresce: false });
     }
     const conferir = () => { atender(); if (!doc.hidden && Date.now() - apertou > 5000 && (pendente && !segura() || visto.decisoes !== app.decisoes || visto.estado !== app.estado || Date.now() - visto.em > 60000)) desenhar(); };
-    win.addEventListener("decisoes:marcadas", () => desenhar());
-    let medida = "";
-    new win.ResizeObserver(() => { const agora = raiz.clientWidth + "x" + raiz.clientHeight; if (visivel && agora !== medida) { medida = agora; desenhar(); atender(); } }).observe(raiz);
+    window.addEventListener("decisoes:marcadas", () => desenhar());  // o aviso sai na aba do Tasks, esteja o painel onde estiver
+    let medida = "", tamanho;
+    const medir = () => {
+      tamanho?.disconnect();
+      tamanho = new win.ResizeObserver(() => { const agora = raiz.clientWidth + "x" + raiz.clientHeight; if (visivel && agora !== medida) { medida = agora; desenhar(); atender(); } });
+      tamanho.observe(raiz);
+    };
+    medir();
 
     return {
       acoes: SNAPSHOT || !TOKEN ? [] : [decisionAlertButton("pn-bt")],
+      janela: true,
+      antesDeTrocarJanela() { troca.fechar(); },
+      aoTrocarJanela() {
+        vigia.parar();
+        parar();
+        doc = no.ownerDocument; win = doc.defaultView;
+        medir();
+        if (!visivel) return;
+        vigia.cada(win, conferir, 1000);
+        desenhar();
+      },
       aoMostrar(sim, voltou) {
-        clearInterval(vigia);
+        vigia.parar();
         visivel = sim;
         naLista = false;
         if (!sim) { troca.fechar(); pedida = ""; return parar(); }
         if (!voltou) outros = false;  // sempre fechada ao abrir; de volta de oculta, fica como estava
         grupos = agrupar();
         if (!voltou && aberta && !achar(aberta.item.chave)) aberta = null;  // saiu da lista com o painel fechado: não há o que avisar; oculto, avisa
-        vigia = setInterval(conferir, 1000);
+        vigia.cada(win, conferir, 1000);
         desenhar();
         ler();
         loadDecisionAlert();

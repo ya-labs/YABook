@@ -111,6 +111,76 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.js("Paineis.mesa.fechar('decisoes'); Paineis.mesa.abrir('decisoes')")
         self.web.esperar("document.querySelectorAll('.dc-item').length === 5", "a lista aparecer")
 
+    def test_a_janela_nao_desliga_os_relogios_da_aba(self):
+        # Cada janela numera os relógios a partir do 1: limpar na aba o número que a janela deu derruba um relógio do Tasks.
+        self.addCleanup(self.web.js, "documentPictureInPicture?.window?.close()")
+        self.web.clicar("#pn-decisoes [data-mais]")
+        self.web.clicar("#pn-decisoes .pn-menu button", "Abrir em janela própria")
+        self.web.esperar("documentPictureInPicture.window?.document.getElementById('pn-decisoes')", "o painel ir para a janela")
+        janela = self.web.janela()
+        self.addCleanup(janela.fechar)
+        janela.esperar("document.querySelectorAll('.dc-item').length === 5", "a lista chegar")
+        self.web.js("""(() => { window.alheios = []; const meus = new Set();
+          for (const nome of ["setTimeout", "setInterval"]) { const antes = window[nome]; window[nome] = (...a) => { const id = antes(...a); meus.add(id); return id; }; }
+          for (const nome of ["clearTimeout", "clearInterval"]) { const antes = window[nome]; window[nome] = (id) => { if (id && !meus.has(id) && id < 50) window.alheios.push(id); antes(id); }; }
+        })()""")
+        janela.clicar(".dc-item .dc-alvo")
+        janela.esperar("document.querySelector('#pn-decisoes [data-trocar]')", "o botão Trocar da decisão")
+        for _ in range(4):
+            janela.js("""(() => { const botao = document.querySelector('#pn-decisoes [data-trocar]');
+              botao.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); botao.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })); })()""")
+        janela.clicar("#pn-decisoes [data-fechar]")
+        self.web.esperar("!documentPictureInPicture.window", "a janela fechar")
+        self.assertEqual(self.web.js("window.alheios"), [])
+
+    def test_o_aviso_com_desfazer_sai_na_janela_em_que_a_pessoa_clicou(self):
+        self.addCleanup(self.web.js, "documentPictureInPicture?.window?.close()")
+        self.web.clicar("#pn-decisoes [data-mais]")
+        self.web.clicar("#pn-decisoes .pn-menu button", "Abrir em janela própria")
+        self.web.esperar("documentPictureInPicture.window?.document.getElementById('pn-decisoes')", "o painel ir para a janela")
+        janela = self.web.janela()
+        self.addCleanup(janela.fechar)
+        janela.esperar("document.querySelectorAll('.dc-item').length === 5", "a lista chegar")
+        janela.clicar(".dc-item .dc-alvo")
+        janela.esperar("document.querySelector('[data-marca=depois]')", "a decisão aberta")
+        self.web.js("window.chatRequest = async (caminho, corpo) => ({ marcas: Object.fromEntries(corpo.chaves.map((chave) => [chave, corpo.marca])) }); 0")
+        antes = self.web.js("app.decisoes.itens.filter((item) => item.marca === 'depois').length")
+        janela.clicar("[data-marca=depois]")
+        janela.esperar("document.getElementById('feedback').textContent.includes('Desfazer')", "o aviso na janela")
+        self.assertEqual(self.web.js("document.getElementById('feedback').textContent"), "")
+        janela.clicar("#feedback button", "Desfazer")
+        self.web.esperar("app.decisoes.itens.filter((item) => item.marca === 'depois').length === %d" % antes, "a marca sair")
+        # A falha e o sino também avisam lá; clicando na aba, o aviso é da aba.
+        self.web.js("window.chatRequest = async () => { throw new Error('sem rede'); }; 0")
+        janela.clicar(".pn-cab .aviso-decisoes")
+        janela.esperar("document.getElementById('feedback').textContent.includes('sem rede')", "a falha do sino na janela")
+        self.assertEqual(self.web.js("document.getElementById('feedback').textContent"), "")
+        self.web.js("document.body.click(); announce('Da aba')")
+        self.assertEqual(self.web.js("document.getElementById('feedback').textContent"), "Da aba")
+
+    def test_na_janela_propria_copia_la_le_a_novidade_e_abre_o_chat_pela_aba(self):
+        self.addCleanup(self.web.js, "documentPictureInPicture?.window?.close()")
+        self.web.clicar("#pn-decisoes [data-mais]")
+        self.web.clicar("#pn-decisoes .pn-menu button", "Abrir em janela própria")
+        self.web.esperar("documentPictureInPicture.window?.document.getElementById('pn-decisoes')", "o painel ir para a janela")
+        janela = self.web.janela()
+        self.addCleanup(janela.fechar)
+        janela.esperar("document.querySelectorAll('.dc-item').length === 5", "a lista chegar")
+        # Copiar é da janela que está com a pessoa: a da aba, sem foco, o navegador recusa.
+        janela.js("""Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (texto) => { window.copiado = texto; } } })""")
+        janela.clicar(".dc-item[data-chave=cor] .dc-bt")
+        janela.ver("Copiada", ".dc-item[data-chave=cor]")
+        self.assertEqual(janela.js("window.copiado"), "Sim, no tom claro.")
+        self.assertIsNone(self.web.js("window.copiado"))
+        self.web.esperar("window.abertos.length === 1", "a aba abrir o chat")
+        self.assertEqual(self.web.js("window.abertos"), ["claude://exemplo/cor"])
+        self.web.js("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })")
+        self.addCleanup(self.web.js, "delete document.hidden")
+        janela._mouse("mouseMoved", 5, 5)
+        janela.js("document.activeElement.blur()")
+        self.web.js("window.reler(window.lidas.filter((item) => item.chave !== 'muda'))")
+        janela.esperar("document.querySelectorAll('.dc-item').length === 4", "a leitura nova aparecer")
+
     # Lista
     def test_ordem_contagem_e_uma_entrada_por_coordenador(self):
         self.assertEqual(self.web.js(NOMES), ["Até amanhã Rotinas", "Docs", "Tasks +1", "Design", "Pede permissão IA"])
