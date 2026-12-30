@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.10", "3.x"]
-        parte: [1, 2, 3, 4]
+        parte: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
 
@@ -39,7 +39,7 @@ jobs:
           git config --global user.email "ci@yabook.invalid"
 
       - name: Suíte da skill
-        run: python .github/scripts/parte_da_suite.py ${{ matrix.parte }} 4
+        run: python .github/scripts/parte_da_suite.py ${{ matrix.parte }} 6
 
       # O resto de `suite.yml`, uma vez por versão do Python.
       - name: Orçamento de contexto
