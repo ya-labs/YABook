@@ -17,10 +17,11 @@ hora de São Paulo, conversa, chat ou ajudante, tamanho antes e depois e o card 
 identificadores. Limpar com `/clear` troca o identificador e o Claude Code não informa o anterior: a conversa que acabou
 grava só o `antes` (SessionEnd) e a nova, só o `depois`, na primeira resposta.
 
-Desligado por padrão. Para ligar, no config do YABook, com os limites opcionais:
-`"avisar_contexto": {"ligado": true, "chat": [150000, 250000], "ajudante": 120000}`
+Desligado por padrão. Para ligar, no config do YABook, com os limites opcionais (sem eles, valem `CHAT` e `AJUDANTE`):
+`"avisar_contexto": {"ligado": true, "chat": [250000, 300000], "ajudante": 200000}`
 Uso: python contexto_aviso.py --limpou   lê o evento SessionEnd da entrada (uso do hook)
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -29,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-CHAT, AJUDANTE = (150_000, 250_000), 120_000
+CHAT, AJUDANTE = (250_000, 300_000), 200_000  # padrão; o config troca os dois
 QUEDA = 0.8
 POR_VEZ = 3  # avisos de ajudante por evento; o resto sai no seguinte
 ESPACO = 1_500  # caracteres que os avisos de um evento ocupam no máximo
@@ -59,25 +60,36 @@ def faixa(tokens, valores, avisado):
 
 
 def _lido(path):
-    """Estado da conversa: maior limite avisado, compactações já registradas e se ela nasceu de uma limpeza."""
+    """Estado da conversa: maior limite avisado, hora da última compactação registrada e se ela nasceu de uma limpeza."""
     try:
         dados = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         dados = {}
     dados = dados if isinstance(dados, dict) else {}
-    avisado, quedas = dados.get("avisado"), dados.get("quedas")
-    return dict(avisado=avisado if type(avisado) is int else 0, quedas=quedas if isinstance(quedas, list) else [],
+    avisado, queda = dados.get("avisado"), dados.get("queda")
+    return dict(avisado=avisado if type(avisado) is int else 0, queda=queda if isinstance(queda, str) else "",
                 limpa=dados.get("limpa") is True)
 
 
 def _passo(estado, medida, valores):
-    """(limite a avisar ou 0, compactações novas, nasceu de limpeza, estado seguinte)."""
+    """(limite a avisar ou 0, compactações novas, nasceu de limpeza, estado seguinte).
+
+    Nova é a compactação depois da última registrada. A hora vem da gravação, sempre em UTC e no mesmo formato: a ordem
+    do texto é a do tempo, e vale mesmo quando a última já saiu do trecho lido ou outro hook leu antes dela."""
     tokens, quedas = medida
-    novas = [queda for queda in quedas if queda[0] not in estado["quedas"]]
+    novas = [queda for queda in quedas if isinstance(queda[1], str) and queda[1] > estado["queda"]]
     limite, avisado = faixa(tokens, valores, 0 if novas else estado["avisado"])
     limpa = estado["limpa"] and tokens > 0
     return limite, novas, limpa, dict(avisado=avisado, limpa=estado["limpa"] and not limpa,
-                                      quedas=(estado["quedas"] + [queda[0] for queda in novas])[-20:])
+                                      queda=max([estado["queda"], *(queda[1] for queda in novas)]))
+
+
+@contextlib.contextmanager
+def _trava(pasta):
+    """Um hook por vez na pasta dos avisos."""
+    from memory_runtime.file_lock import file_lock
+    with open(pasta / "trava", "a+b") as trava, file_lock(trava, timeout=0.5):
+        yield
 
 
 def _novo(path, medida, valores, guardar=None):
@@ -85,9 +97,8 @@ def _novo(path, medida, valores, guardar=None):
     antes = _lido(path)
     if _passo(antes, medida, valores)[3] == antes:
         return 0, [], False
-    from memory_runtime.file_lock import file_lock
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path.parent / "trava", "a+b") as trava, file_lock(trava, timeout=0.5):
+    with _trava(path.parent):
         limite, novas, limpa, estado = _passo(_lido(path), medida, valores)  # duas ferramentas juntas: só a primeira avisa
         if limite and guardar:
             guardar(limite)
@@ -164,7 +175,7 @@ def _chat(event, base, valores):
     if not limite:
         return ""
     quando = ("na primeira pausa segura: nada rodando, nada sem commit e nenhuma pergunta aberta"
-              if len(valores) > 1 and limite == valores[-1] else "quando concluir a etapa atual")
+              if len(valores) > 1 and limite == valores[-1] else "na próxima etapa concluída")
     return ("YABook: esta conversa está com cerca de %s tokens e passou do limite de %s. Troque por uma conversa nova, com "
             "uma passagem curta, %s. É só um aviso: continue o pedido e conte isto à pessoa em uma linha."
             % (_mil(atual), _mil(limite), quando))
@@ -173,20 +184,32 @@ def _chat(event, base, valores):
 def _dos_ajudantes(event, base):
     """Avisos guardados para quem está rodando este evento: a conversa principal ou um ajudante que abriu outro.
 
-    A conversa principal leva também os que um ajudante não buscou em `ESPERA`."""
+    A conversa principal leva também os que um ajudante não buscou em `ESPERA`. Lê e apaga dentro da trava: no Windows,
+    dois processos podem apagar o mesmo arquivo com sucesso. Trava ocupada: os avisos ficam para o próximo evento."""
     textos, dono = [], event.get("agent_id") or PRINCIPAL
-    for path in sorted(base.parent.glob("%s-*.aviso" % base.name)):
-        if len(textos) == POR_VEZ:
-            break
+
+    def cabe(path):
         try:
-            if not path.name.endswith(".%s.aviso" % dono) and (
-                    dono != PRINCIPAL or path.stat().st_mtime > time.time() - ESPERA):
-                continue
-            texto = path.read_text(encoding="utf-8")
-            path.unlink()  # quem apaga entrega; o outro hook ao mesmo tempo falha aqui
+            return path.name.endswith(".%s.aviso" % dono) or (
+                dono == PRINCIPAL and path.stat().st_mtime <= time.time() - ESPERA)
         except OSError:
-            continue
-        textos.append(texto)
+            return False
+    guardados = [path for path in sorted(base.parent.glob("%s-*.aviso" % base.name)) if cabe(path)]
+    if not guardados:
+        return textos
+    try:
+        with _trava(base.parent):
+            for path in guardados:
+                if len(textos) == POR_VEZ:
+                    break
+                try:
+                    texto = path.read_text(encoding="utf-8")
+                    path.unlink()
+                except OSError:  # outro hook já o entregou, ou o arquivo está em uso
+                    continue
+                textos.append(texto)
+    except OSError:
+        pass
     return textos
 
 
@@ -243,8 +266,8 @@ def ajudante_parou(event, dados, cfg, pasta, card=None):
             return
         base = _base(event, pasta)
         nome = " ".join(str(dados.get("description") or "").split())[:60]
-        texto = ("YABook: o ajudante %s(%s) parou com cerca de %s tokens e passou do limite de %s. Se precisar de mais "
-                 "trabalho dele, abra um novo com uma passagem curta." % ('"%s" ' % nome if nome else "", quem, _mil(atual), _mil(valores[1])))
+        texto = ("YABook: o ajudante %s(%s) parou com cerca de %s tokens e passou do limite de %s. Não mande "
+                 "outro pedido a ele: abra um novo com uma passagem curta." % ('"%s" ' % nome if nome else "", quem, _mil(atual), _mil(valores[1])))
         limite, novas, _ = _novo(
             base.with_name("%s-%s.json" % (base.name, quem)), (atual, quedas), valores[1:],
             lambda limite: base.with_name("%s-%s.%s.aviso" % (base.name, quem, dono)).write_text(texto, encoding="utf-8"))
