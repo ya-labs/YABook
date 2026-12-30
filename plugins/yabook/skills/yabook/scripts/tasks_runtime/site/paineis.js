@@ -8,6 +8,20 @@
   const svg = (desenho, classe = "") => `<svg class="${classe}" viewBox="0 0 16 16" aria-hidden="true">${desenho}</svg>`;
   const PONTOS = '<g class="cheio">' + [6, 10].flatMap((x) => [4, 8, 12].map((y) => `<circle cx="${x}" cy="${y}" r="1.2"/>`)).join("") + "</g>";
 
+  // `avisos.ouvir` para quem monta o conteúdo fora da moldura: o documento é o do nó.
+  // Cada janela numera os seus relógios a partir do 1: o número só vale na janela que o deu. Todo relógio de painel passa
+  // por aqui, para ser limpo nela mesmo depois de o painel mudar de documento.
+  function relogioDe() {
+    let dona = null, id = 0;
+    const parar = () => { if (id) dona.clearTimeout(id); id = 0; };  // limpa também o intervalo
+    return {
+      parar,
+      em(janela, funcao, ms) { parar(); dona = janela; id = janela.setTimeout(funcao, ms); },
+      cada(janela, funcao, ms) { parar(); dona = janela; id = janela.setInterval(funcao, ms); },
+    };
+  }
+  const ouvirDe = (no) => (alvo, tipo, funcao, captura) => (alvo === "janela" ? no.ownerDocument.defaultView : no.ownerDocument).addEventListener(tipo, funcao, captura);
+
   // Moldura -------------------------------------------------------------------------------------------------------------
   // `modo` é onde a pessoa pôs o painel: "esq" e "dir" (fixo, o Quadro se ajusta) ou "livre". Janela menor, pilha e
   // encolhimento mudam só o que se vê: o guardado só muda quando a pessoa arrasta, redimensiona ou escolhe.
@@ -38,18 +52,31 @@
     const base = padraoDe(largura), lido = guardado && typeof guardado === "object" ? guardado : {};
     for (const campo of ["x", "y", "l", "a", "lf", "lfEm", "doca"]) if (Number.isFinite(lido[campo])) base[campo] = lido[campo];
     if (base.y === null) base.x = null;
-    return { ...base, aberto: lido.aberto === true, modo: GLIFOS[lido.modo] ? lido.modo : "livre" };
+    for (const campo of ["jl", "ja"]) if (lido[campo] > 0) base[campo] = lido[campo];  // o tamanho da janela própria
+    if (lido.aVista === true) base.aVista = true;
+    // Quem estava na janela própria volta ao lugar de antes: a janela não sobrevive à aba.
+    const modo = lido.modo === "fora" ? lido.antes : lido.modo;
+    return { ...base, aberto: lido.aberto === true, modo: GLIFOS[modo] ? modo : "livre" };
   }
 
   const CAMPO = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
 
   /* const mesa = Mesa({ camada, nav, area, alto, trilho, rolagem, porCima, porJanela, coberto });
      mesa.painel({ id, nome, largura, montar });
-     `montar(no, avisos)` desenha dentro do nó recebido e devolve { acoes, aoEsc, aoMostrar, aoFocar, padrao }. */
+     `montar(no, avisos)` desenha dentro do nó recebido e devolve { acoes, aoEsc, aoMostrar, aoFocar, padrao }.
+
+     Janela própria: só tem a opção o conteúdo que devolve `janela: true`. O nó muda de documento com o painel nela, então:
+     `no.ownerDocument` vale na hora do uso; escuta de documento ou de janela vai por `avisos.ouvir("documento" | "janela",
+     tipo, funcao, captura)`, que acompanha a mudança; observador e relógio se refazem em `aoTrocarJanela`; e antes de abrir
+     algo na aba do Tasks chame `avisos.naAba()`. */
   function Mesa({ camada, nav, area, alto, trilho = () => null, rolagem = () => null, porCima = () => false, porJanela = porCima, coberto = () => false, aoMudar = () => {}, aoOcultar = () => {}, aoVoltar = () => {} }) {
     const doc = camada.ownerDocument, win = doc.defaultView;
     const pecas = new Map(), abriuDe = new Map(), E = lerMesa();
-    let caixas = {}, colunas = [], reserva = null, relogio = 0;
+    let caixas = {}, colunas = [], reserva = null;
+    const sumico = relogioDe();
+    // Janela própria (Document Picture-in-Picture): uma por aba. `propria` guarda o que só existe enquanto ela existe.
+    const solta = () => (win.top === win ? win.documentPictureInPicture : null);
+    let propria = null, pedindo = null;
 
     const el = (tag, atributos = {}, html) => {
       const no = doc.createElement(tag);
@@ -68,21 +95,23 @@
     andar.append(previa, ...zonas);
     camada.append(andar, recado, aviso);
 
-    // Para quem usa leitor de tela; com `visivel`, aparece embaixo por alguns segundos.
-    function dizer(texto, visivel) {
-      aviso.textContent = texto;
+    // Para quem usa leitor de tela; com `visivel`, aparece embaixo por alguns segundos. `id`: de qual painel é a fala.
+    function dizer(texto, visivel, id) {
+      const onde = id && fora(id) && propria ? propria : { recado, aviso, janela: win, sumico };
+      onde.aviso.textContent = texto;
       if (!visivel) return;
-      clearTimeout(relogio);
-      recado.textContent = texto;
-      recado.classList.add("visivel");
-      relogio = setTimeout(() => recado.classList.remove("visivel"), 3800);
+      onde.recado.textContent = texto;
+      onde.recado.classList.add("visivel");
+      onde.sumico.em(onde.janela, () => onde.recado.classList.remove("visivel"), 3800);
     }
 
     const P = (id) => E.p[id];
     const salvar = () => setPref("mesa", JSON.stringify(E));
+    const fora = (id) => P(id).modo === "fora";
     // Ocultar não fecha: `aberto` fica como estava, e `E.oculto` tira todos da vista até a pessoa pedir de volta.
-    const guardados = () => E.ordem.filter((id) => pecas.has(id) && P(id).aberto);
-    const abertos = () => (E.oculto ? [] : guardados());
+    const guardados = () => E.ordem.filter((id) => pecas.has(id) && P(id).aberto && !fora(id));  // os da aba
+    const escondidos = () => (E.oculto ? guardados().filter((id) => !P(id).aVista) : []);
+    const abertos = () => guardados().filter((id) => !escondidos().includes(id));
     let voltando = false, antes = null;
     const paraFrente = (id) => { E.ordem = [...E.ordem.filter((outro) => outro !== id), id]; };
     // No celular a navegação fica em cima, na largura toda: não tira espaço dos lados.
@@ -152,7 +181,7 @@
     }
 
     function aplicar(gravar = true) {
-      if (E.oculto && !guardados().length) E.oculto = false;
+      if (E.oculto && !escondidos().length) E.oculto = false;
       colunas = arrumarFixos();
       caixas = {};
       const fixos = new Map(colunas.flatMap((c) => c.ids.map((id, k) => [id, { c, k }]))), vistos = aVista();
@@ -168,10 +197,10 @@
       for (const id of E.ordem) {
         const peca = pecas.get(id);
         if (!peca) continue;
-        const p = P(id), { pn } = peca, some = !vistos.includes(id), fixo = fixos.get(id), mudou = some !== pn.hidden;
+        const p = P(id), { pn } = peca, some = !vistos.includes(id) && !(p.aberto && fora(id)), fixo = fixos.get(id), mudou = some !== pn.hidden;
         if (mudou && some) guardarRolagem(peca);
         pn.hidden = some;
-        if (!some) {
+        if (!some && !fora(id)) {
           // "cima": sem largura para fixar, passa por cima no mesmo lado, com a altura toda, e continua guardado como fixo.
           const onde = fixo ? "fixo" : p.modo === "livre" ? "livre" : "cima";
           pn.dataset.onde = onde;
@@ -205,6 +234,12 @@
         if (mudou) peca.conteudo?.aoMostrar?.(!some, voltando);
       }
 
+      for (const peca of pecas.values()) if (fora(peca.id)) {
+        Object.assign(peca.pn.dataset, { onde: "fora", lado: "", pilha: "" });
+        peca.pn.removeAttribute("style");
+        peca.pn.classList.remove("frente", "atras");
+      }
+
       // Frente e trás só se marcam quando um painel cobre outro.
       const z = (id) => Number(pecas.get(id).pn.style.zIndex);
       for (const id of vistos) {
@@ -219,7 +254,7 @@
     }
 
     // Os botões de ocultar e mostrar dependem também do trilho e da tela: muda o lugar deles, sem mexer nos painéis.
-    const avisar = () => aoMudar(lista(), { total: guardados().length, oculto: E.oculto, esquerda: larguraNav(), base: base(), alto: barras() });
+    const avisar = () => aoMudar(lista(), { total: E.oculto ? escondidos().length : guardados().length, oculto: E.oculto, esquerda: larguraNav(), base: base(), alto: barras() });
     const lista = () => [...pecas.values()].map(({ id, nome, pn }) => ({ id, nome, aberto: P(id).aberto, onde: P(id).aberto ? P(id).modo : null, visivel: !pn.hidden }));
 
     // Esconder um painel pode zerar a rolagem de dentro: guarda e devolve.
@@ -230,6 +265,7 @@
     function abrir(id, { modo, foco, de } = {}) {
       const p = P(id);
       if (de) abriuDe.set(id, de);
+      if (p.aberto && fora(id)) { propria?.janela.focus(); if (foco) pecas.get(id).pn.focus(); return; }
       if (E.oculto) mostrar();  // com os painéis ocultos, abrir um traz todos de volta, e o pedido fica na frente
       p.aberto = true;
       if (modo && modo !== p.modo) { p.modo = modo; p.doca = 0; }
@@ -241,8 +277,9 @@
     }
 
     function fechar(id) {
-      const { pn, fecharMenu } = pecas.get(id), tinhaFoco = pn.contains(doc.activeElement);
+      const { pn, fecharMenu } = pecas.get(id), estava = fora(id), tinhaFoco = estava || pn.contains(doc.activeElement);
       fecharMenu();
+      if (estava) recolher(id);
       P(id).aberto = false;
       aplicar();
       if (tinhaFoco && abriuDe.get(id)?.isConnected) abriuDe.get(id).focus({ preventScroll: true });
@@ -251,7 +288,7 @@
     // O atalho: abre; coberto por outro, traz para a frente; à vista, fecha.
     function alternar(id, de) {
       const { pn } = pecas.get(id);
-      if (P(id).aberto && !pn.hidden && !pn.classList.contains("atras")) return fechar(id);
+      if (P(id).aberto && !pn.hidden && !pn.classList.contains("atras")) return fechar(id);  // também o da janela própria
       abrir(id, { de, foco: true });  // com o foco dentro, Esc fecha também depois do mouse
     }
 
@@ -279,6 +316,7 @@
       }
       for (const id of ids) pecas.get(id).fecharMenu();
       E.oculto = true;
+      for (const id of ids) delete P(id).aVista;
       aplicar();
       if (!fica || de === doc.body || !de.checkVisibility()) aoOcultar();
       antes = fica && de !== doc.body ? { de, campo, para: doc.activeElement } : null;
@@ -299,7 +337,114 @@
       avisarPilha();
     }
 
+    // Janela própria --------------------------------------------------------------------------------------------------
+    // O painel muda de documento com o que estiver aberto nele: nada é montado de novo.
+    function mudarDeDocumento(id, destino) {
+      const peca = pecas.get(id);
+      guardarRolagem(peca);
+      peca.conteudo.antesDeTrocarJanela?.();
+      destino.append(peca.pn);
+      for (const escuta of peca.escutas) escutar(peca, escuta);
+      voltarRolagem(peca);
+      peca.conteudo.aoTrocarJanela?.();
+    }
+    function escutar(peca, escuta) {
+      const documento = peca.pn.ownerDocument, alvo = escuta.alvo === "janela" ? documento.defaultView : documento;
+      escuta.em?.removeEventListener(escuta.tipo, escuta.funcao, escuta.captura);
+      (escuta.em = alvo).addEventListener(escuta.tipo, escuta.funcao, escuta.captura);
+    }
+    // Tira um painel da janela e o devolve ao lugar de antes; sem nenhum, a janela fecha.
+    function recolher(id) {
+      const p = P(id);
+      p.modo = GLIFOS[p.antes] ? p.antes : "livre";
+      if (E.oculto) p.aVista = true;  // trazido da janela com os outros ocultos, ele aparece e os outros não
+      mudarDeDocumento(id, andar);
+      fecharSeVazia();
+    }
+    function fecharSeVazia() {
+      if (propria && ![...pecas.keys()].some(fora)) { const { janela, roupa } = propria; propria = null; roupa.disconnect(); janela.close(); }
+    }
+    // A janela foi fechada, pela pessoa ou pelo Chrome: os painéis voltam abertos.
+    function devolver(janela) {
+      if (propria?.janela !== janela) return;
+      for (const id of [...pecas.keys()].filter(fora)) recolher(id);
+      aplicar();
+    }
+    function preparar(janela) {
+      const la = janela.document, raiz = la.documentElement;
+      la.title = "Painéis · YABook Tasks";
+      for (const folha of doc.querySelectorAll('link[rel="stylesheet"], style')) {
+        const copia = la.importNode(folha, true);
+        if (folha.href) copia.href = folha.href;
+        la.head.append(copia);
+      }
+      // O tema é o da aba, e acompanha a troca.
+      const vestir = () => {
+        for (const nome of ["lang", "data-theme", "data-palette"]) {
+          const valor = doc.documentElement.getAttribute(nome);
+          if (valor === null) raiz.removeAttribute(nome); else raiz.setAttribute(nome, valor);
+        }
+      };
+      vestir();
+      raiz.classList.add("pn-janela");
+      const roupa = new win.MutationObserver(vestir);
+      roupa.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette"] });
+      const nova = { janela, roupa, sumico: relogioDe(), recado: el("div", { class: "pn-recado", "aria-hidden": "true" }), aviso: el("p", { class: "sr-only", role: "status" }) };
+      la.body.append(nova.recado, nova.aviso, el("div", { id: "feedback", class: "feedback", role: "status", "aria-live": "polite" }));
+      for (const nome of ["click", "keydown"]) la.addEventListener(nome, () => { app.avisoEm = la; }, true);
+      // Navegar fecharia a janela: o link é seguido pela aba do Tasks.
+      la.addEventListener("click", (e) => {
+        const link = e.target.closest?.("a[href]");
+        if (!link || e.defaultPrevented) return;
+        e.preventDefault();
+        const copia = el("a", { href: link.href, ...(link.target ? { target: link.target, rel: "noopener noreferrer" } : {}) });
+        doc.body.append(copia);
+        copia.click();
+        copia.remove();
+      });
+      // Só o tamanho que a pessoa deu à janela de um painel só: o Chrome também a ajusta ao abrir.
+      let inicial = "", mudou = false;
+      const medir = () => [janela.innerWidth, janela.innerHeight].join("x");
+      inicial = medir();
+      janela.addEventListener("resize", () => {
+        const [id, outro] = [...pecas.keys()].filter(fora);
+        if (!id || outro || (!mudou && medir() === inicial)) return;
+        mudou = true;
+        Object.assign(P(id), { jl: janela.innerWidth, ja: janela.innerHeight });
+        salvar();
+      });
+      janela.addEventListener("pagehide", () => devolver(janela));
+      return nova;
+    }
+    // Precisa do clique da pessoa: o pedido da janela sai antes de qualquer espera.
+    async function soltar(id) {
+      if (!solta() || fora(id)) return;
+      const p = P(id), caixa = caixas[id];
+      if (!propria) {
+        try {
+          pedindo ||= solta().requestWindow({ width: Math.round(p.jl || caixa.l), height: Math.round(p.ja || caixa.a) });
+          const janela = await pedindo;
+          propria ||= preparar(janela);
+        } catch (falha) {
+          return dizer("O Chrome não abriu a janela: o painel ficou onde estava.", true);
+        } finally { pedindo = null; }
+      }
+      if (fora(id) || !p.aberto) return fecharSeVazia();  // fechado enquanto o Chrome abria: não sobra janela vazia
+      Object.assign(p, { antes: p.modo, modo: "fora" });
+      mudarDeDocumento(id, propria.janela.document.body);
+      aplicar();
+      pecas.get(id).pn.focus();
+      dizer(`${pecas.get(id).nome} em janela própria`);
+    }
+    function trazerDeVolta(id) {
+      recolher(id);
+      paraFrente(id);
+      aplicar();
+      pecas.get(id).alca.focus();
+    }
+
     function padrao() {
+      for (const id of [...pecas.keys()].filter(fora)) recolher(id);
       for (const [id, peca] of pecas) { E.p[id] = padraoDe(peca.largura); peca.conteudo?.padrao?.(); }
       E.oculto = false;
       E.divisao = { esq: 0.5, dir: 0.5 };
@@ -335,9 +480,11 @@
       andar.append(pn);
 
       const fecharMenu = () => { menu.hidden = true; mais.setAttribute("aria-expanded", "false"); };
-      const peca = { id, nome, largura, pn, corpo, alca, modos, bordas, fecharMenu };
+      const peca = { id, nome, largura, pn, corpo, alca, modos, bordas, fecharMenu, escutas: [] };
       pecas.set(id, peca);
-      peca.conteudo = montar(corpo, { dizer, contar: (total) => { conta.textContent = total ? " " + total : ""; } }) || {};
+      const ouvir = (alvo, tipo, funcao, captura = false) => { const escuta = { alvo, tipo, funcao, captura }; peca.escutas.push(escuta); escutar(peca, escuta); };
+      peca.conteudo = montar(corpo, { dizer: (texto, visivel) => dizer(texto, visivel, id), contar: (total) => { conta.textContent = total ? " " + total : ""; },
+        ouvir, naAba: () => { if (fora(id)) win.focus(); } }) || {};
       cab.append(alca, titulo, ...(peca.conteudo.acoes || []), grupo, mais, x);
 
       function item(texto, acao, marcado) {
@@ -348,6 +495,7 @@
       }
       function abrirMenu() {
         const p = P(id), caixa = caixas[id], livre = pn.dataset.onde === "livre";
+        if (fora(id)) return mostrarMenu([item("Voltar para o Tasks", () => trazerDeVolta(id)), item("Voltar tudo ao padrão", padrao)]);
         const rotulo = el("p", { role: "presentation" });
         rotulo.textContent = "Largura";
         const larguras = [[MIN_L, "Mínima"], [400, "Estreita"], [560, "Média"], [760, "Larga"]].map(([valor, texto]) =>
@@ -358,7 +506,11 @@
           item("Levar para o meio", mover({ x: Math.round((win.innerWidth - caixa.l) / 2), y: Math.round((win.innerHeight - caixa.a) / 2) })),
           item("Ocupar a altura toda", mover({ x: caixa.x, y: 0, a: win.innerHeight })),
         ] : vizinhos.map((outro) => item(`Trocar de lugar com ${pecas.get(outro).nome}`, () => { [p.doca, P(outro).doca] = [P(outro).doca, p.doca]; aplicar(); }));
-        menu.replaceChildren(rotulo, ...larguras, el("hr"), ...lugares, item("Voltar tudo ao padrão", padrao));
+        const janela = solta() && peca.conteudo.janela ? [item("Abrir em janela própria", () => soltar(id))] : [];
+        mostrarMenu([rotulo, ...larguras, el("hr"), ...lugares, ...janela, item("Voltar tudo ao padrão", padrao)]);
+      }
+      function mostrarMenu(itens) {
+        menu.replaceChildren(...itens);
         menu.hidden = false;
         mais.setAttribute("aria-expanded", "true");
         menu.querySelector("button").focus();
@@ -366,7 +518,7 @@
       mais.onclick = () => (menu.hidden ? abrirMenu() : fecharMenu());
       x.onclick = () => fechar(id);
       alca.addEventListener("click", (e) => { if (e.detail === 0) abrirMenu(); });  // só o teclado: com o mouse, a alça arrasta
-      const trazer = () => { if (P(id).aberto && abertos().at(-1) !== id) { paraFrente(id); aplicar(); } };
+      const trazer = () => { if (P(id).aberto && !fora(id) && abertos().at(-1) !== id) { paraFrente(id); aplicar(); } };
       pn.addEventListener("pointerdown", trazer, true);
       pn.addEventListener("focusin", trazer);
 
@@ -382,21 +534,21 @@
       });
 
       menu.addEventListener("keydown", (e) => {
-        const itens = [...menu.querySelectorAll("button")], i = itens.indexOf(doc.activeElement);
+        const itens = [...menu.querySelectorAll("button")], i = itens.indexOf(menu.ownerDocument.activeElement);
         const vai = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: itens.length - 1 }[e.key];
         if (vai !== undefined) { e.preventDefault(); itens[(vai + itens.length) % itens.length].focus(); }
         if (e.key === "Tab") fecharMenu();
       });
-      doc.addEventListener("pointerdown", (e) => { if (!menu.hidden && !menu.contains(e.target) && !mais.contains(e.target)) fecharMenu(); }, true);
+      ouvir("documento", "pointerdown", (e) => { if (!menu.hidden && !menu.contains(e.target) && !mais.contains(e.target)) fecharMenu(); }, true);
 
       // Esc fecha uma coisa por vez: o detalhe aberto por cima, o menu, o que o conteúdo tiver aberto e, por fim, o painel.
       pn.addEventListener("keydown", (e) => {
-        if (e.key !== "Escape" || e.defaultPrevented || porCima()) return;
+        if (e.key !== "Escape" || e.defaultPrevented || !fora(id) && porCima()) return;
         e.preventDefault();
         if (!menu.hidden) { fecharMenu(); mais.focus(); } else if (!peca.conteudo.aoEsc?.()) fechar(id);
       });
 
-      cab.addEventListener("pointerdown", (e) => { if (e.button === 0 && (!e.target.closest("button") || e.target.closest(".pn-alca"))) arrastar(id, cab, e); });
+      cab.addEventListener("pointerdown", (e) => { if (e.button === 0 && !fora(id) && (!e.target.closest("button") || e.target.closest(".pn-alca"))) arrastar(id, cab, e); });
       for (const borda of bordas) puxarBorda(id, borda);
       return peca;
     }
@@ -539,20 +691,21 @@
       if (foco) pecas.get(id).conteudo.aoFocar?.(foco);
     });
 
-    return { painel, aplicar, abrir, fechar, alternar, tudo, definirModo, padrao, dizer, lista };
+    return { painel, aplicar, abrir, fechar, alternar, tudo, definirModo, soltar, padrao, dizer, lista };
   }
 
   // Trocar --------------------------------------------------------------------------------------------------------------
   // Peça única dos painéis: `trocar(botao, itens, aoEscolher)`, item { chave, icone, marca, nome, detalhe? }. O mouse abre
   // em 120 ms e fecha 400 ms depois de sair; o clique prende. Quem espera a pessoa leva a pausa laranja.
-  function criarTroca(raiz) {
-    const doc = raiz.ownerDocument, caixa = h("div", { class: "pn-troca", role: "menu", "aria-label": "Trocar", hidden: true });
-    let dono = null, preso = false, escolhe = null, abrindo = 0, fechando = 0;
+  function criarTroca(raiz, ouvir = (alvo, tipo, funcao, captura) => raiz.ownerDocument.addEventListener(tipo, funcao, captura)) {
+    const janela = () => raiz.ownerDocument.defaultView, caixa = h("div", { class: "pn-troca", role: "menu", "aria-label": "Trocar", hidden: true });
+    let dono = null, preso = false, escolhe = null;
+    const abrindo = relogioDe(), fechando = relogioDe();
     raiz.append(caixa);
 
     function trocar(botao, itens, aoEscolher, { foco = false, prender = false } = {}) {
-      clearTimeout(fechando);
-      clearTimeout(abrindo);  // o clique chega antes do tempo de espera do mouse: ele não pode remontar o menu
+      fechando.parar();
+      abrindo.parar();  // o clique chega antes do tempo de espera do mouse: ele não pode remontar o menu
       dono?.setAttribute("aria-expanded", "false");
       [dono, preso, escolhe] = [botao, prender, aoEscolher];
       caixa.classList.toggle("com-detalhe", itens.some((item) => item.detalhe));
@@ -568,8 +721,8 @@
       if (foco) (caixa.querySelector('[aria-checked="true"]') || caixa.firstChild)?.focus();
     }
     function fechar(devolver) {
-      clearTimeout(abrindo);
-      clearTimeout(fechando);
+      abrindo.parar();
+      fechando.parar();
       if (caixa.hidden) return false;
       caixa.hidden = true;
       dono.setAttribute("aria-expanded", "false");
@@ -577,26 +730,25 @@
       dono = null;
       return true;
     }
-    raiz.addEventListener("pointerover", (e) => { if (e.pointerType !== "touch" && caixa.contains(e.target)) clearTimeout(fechando); });
+    raiz.addEventListener("pointerover", (e) => { if (e.pointerType !== "touch" && caixa.contains(e.target)) fechando.parar(); });
     raiz.addEventListener("pointerout", (e) => {
       if (e.pointerType === "touch" || preso || !e.target.closest(".pn-troca, [data-trocar]") || e.relatedTarget?.closest?.(".pn-troca, [data-trocar]")) return;
-      clearTimeout(abrindo);
-      clearTimeout(fechando);
-      fechando = setTimeout(fechar, 400);
+      abrindo.parar();
+      fechando.em(janela(), fechar, 400);
     });
     caixa.addEventListener("click", (e) => {
       const chave = e.target.closest("[data-troca]")?.dataset.troca, escolher = escolhe;
       if (chave !== undefined) { fechar(); escolher(chave); }
     });
     caixa.addEventListener("keydown", (e) => {
-      const itens = [...caixa.children], i = itens.indexOf(doc.activeElement), n = itens.filter((item) => item.offsetTop === itens[0].offsetTop).length;
+      const itens = [...caixa.children], i = itens.indexOf(raiz.ownerDocument.activeElement), n = itens.filter((item) => item.offsetTop === itens[0].offsetTop).length;
       const vai = { ArrowDown: i + n, ArrowUp: i - n, ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: itens.length - 1 }[e.key];
       if (vai !== undefined) { e.preventDefault(); itens[lim(vai, 0, itens.length - 1)].focus(); }
       if (e.key === "Tab") fechar();
     });
-    doc.addEventListener("pointerdown", (e) => { if (!e.target.closest?.(".pn-troca, [data-trocar]")) fechar(); }, true);
+    ouvir("documento", "pointerdown", (e) => { if (!e.target.closest?.(".pn-troca, [data-trocar]")) fechar(); }, true);
     return { trocar, fechar, aberta: () => !caixa.hidden, dono: () => dono, prender: () => { preso = true; }, presa: () => preso, focar: () => (caixa.querySelector('[aria-checked="true"]') || caixa.firstChild)?.focus(),
-      espiar(abre) { clearTimeout(fechando); clearTimeout(abrindo); if (caixa.hidden) abrindo = setTimeout(abre, 120); } };
+      espiar(abre) { fechando.parar(); abrindo.parar(); if (caixa.hidden) abrindo.em(janela(), abre, 120); } };
   }
 
   // Agentes -------------------------------------------------------------------------------------------------------------
@@ -604,7 +756,7 @@
   // As seções que rolam, de cima para baixo. "Parados" não entra: tem lugar fixo, embaixo.
   const SECOES = { pre: "Precisam de você", trab: "Trabalhando", outros: "Outros agentes", con: "Conversas entre agentes", orq: "Orquestradores" };
   const ORDEM = Object.keys(SECOES);
-  const RELER = 45000, CURTAS = { dados: "/api/tela-agentes", esperas: "/api/tela-agentes/esperas", conversas: "/api/tela-agentes/conversas" };
+  const BAIXA = 320, RELER = 45000, CURTAS = { dados: "/api/tela-agentes", esperas: "/api/tela-agentes/esperas", conversas: "/api/tela-agentes/conversas" };
   // Desenhos dos cargos, em 24 por 24. O primeiro nome que aparece no cargo escolhe; sem nenhum, Desenvolvedor.
   const CARGOS = [
     ["analista", '<path d="M3 3.5h18v13.5h-9l-5 4v-4H3zM8 13.5v-3M12 13.5V7M16 13.5V9"/>'],
@@ -691,8 +843,8 @@
     return { abertas: lista(lido.abertas), fechadas: new Set(lista(lido.fechadas)) };
   };
 
-  function painelAgentes(no, { dizer }) {
-    const doc = no.ownerDocument, win = doc.defaultView;
+  function painelAgentes(no, { dizer, ouvir = ouvirDe(no), naAba = () => {} }) {
+    let doc = no.ownerDocument, win = doc.defaultView;  // mudam com o painel na janela própria
     const ui = { ...lerAbertas(), sozinha: null, membros: new Set(), faixas: new Set(), soltos: new Set(), conversas: false, todas: false, outros: false, orqs: false, parados: false, uso: false, longe: false, ordem: lerOrdem() };
     const campo = h("input", { type: "search", placeholder: "Buscar em agentes…", "aria-label": "Buscar em agentes", autocomplete: "off" });
     const busca = h("div", { class: "ap-busca", hidden: true }, campo), rola = h("div", { class: "ap-rola", tabindex: "-1" }), uso = h("div", { class: "ap-uso" }), paradas = h("div", { class: "ap-paradas" });
@@ -700,11 +852,12 @@
     const lupa = h("button", { type: "button", class: "pn-bt", title: "Buscar (/)", "aria-label": "Buscar em agentes", "aria-expanded": "false" });
     lupa.innerHTML = svg('<circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/>');
     no.append(raiz);
-    let visivel = false, relogio = 0, espera = 1000, lida = 0, modelo = null, colunas = 1, desenhada = 0, arraste = null, espiando = 0;
+    let visivel = false, espera = 1000, lida = 0, modelo = null, colunas = 1, desenhada = 0, arraste = null;
+    const releitura = relogioDe(), espiando = relogioDe();
 
     // Leitura: a mesma da tela Agentes, só com o painel à vista e a aba na frente.
     async function ler() {
-      clearTimeout(relogio);
+      releitura.parar();
       if (!visivel || doc.hidden) return;
       lida = Date.now();
       const leitura = loadTeam();
@@ -719,17 +872,17 @@
     // de novo, em 2 s e com espera crescente. Na tela Agentes é ela que pede.
     const atrasadas = () => Object.keys(CURTAS).filter((parte) => retries[CURTAS[parte]]);
     function agendar() {
-      clearTimeout(relogio);
+      releitura.parar();
       if (!visivel || doc.hidden) return;
       const falta = atrasadas().length > 0;
       espera = falta ? Math.min(espera * 2, RELER) : 1000;
-      // Uma parte que não vem não segura as outras: a leitura inteira continua a cada 45 s.
-      relogio = setTimeout(() => (falta && Date.now() - lida < RELER ? completar : reler)(), falta ? espera : RELER);
+      // Uma parte que não vem não segura as outras: a leitura inteira continua a cada 45 s. O relógio da janela à vista não atrasa.
+      releitura.em(win, () => (falta && Date.now() - lida < RELER ? completar : reler)(), falta ? espera : RELER);
     }
     async function completar() {
       if (!visivel || doc.hidden) return;
       const anotar = (grupo, parte, valor) => { app.equipe[grupo] = { ...app.equipe[grupo], [parte]: valor }; };
-      if (currentView() !== "agentes") await Promise.all(atrasadas().map((parte) => screenRead(CURTAS[parte], (lido) => { app.equipe[parte] = parte === "dados" ? lido : lido[parte]; },
+      if (currentView() !== "agentes" || document.hidden) await Promise.all(atrasadas().map((parte) => screenRead(CURTAS[parte], (lido) => { app.equipe[parte] = parte === "dados" ? lido : lido[parte]; },
         (falhou, em) => { anotar("falhas", parte, falhou); if (em) anotar("lidos", parte, em); }).catch(() => {})));
       desenhar();
       agendar();
@@ -738,7 +891,7 @@
       if (app.equipe && !app.equipe.andando) app.equipe.em = 0;
       ler();
     }
-    doc.addEventListener("visibilitychange", () => { if (!doc.hidden) reler(); });
+    ouvir("documento", "visibilitychange", () => { if (!doc.hidden) reler(); });
 
     // O modelo da tela Agentes, com a busca e as conversas deste painel no lugar das da tela.
     function montarModelo(leitura) {
@@ -1031,9 +1184,22 @@
       rola.querySelector(".ap-presa")?.classList.toggle("fora", ui.longe);
       rola.style.setProperty("--presa", ui.longe ? "34px" : "0px");
     }
-    const cabecas = new win.ResizeObserver((vistos) => { vistos.forEach(({ target }) => target.matches("header") && medirCabeca(target)); medirPainel(); });
+    let cabecas, largura, altura, olhados;
+    const observar = () => {  // de novo a cada mudança de documento: cada janela só vê o que é dela
+      for (const antes of [cabecas, largura, altura]) antes?.disconnect();
+      olhados = new WeakSet();
+      cabecas = new win.ResizeObserver((vistos) => { vistos.forEach(({ target }) => target.matches("header") && medirCabeca(target)); medirPainel(); });
+      largura = new win.ResizeObserver(() => {
+        if (!visivel || !raiz.offsetWidth) return;
+        raiz.classList.toggle("baixa", raiz.closest(".pn")?.offsetHeight < BAIXA);  // em painel baixo, a lista vale mais que o uso das contas
+        if (raiz.offsetWidth !== desenhada) return desenhar();  // quantas pessoas cabem lado a lado depende da largura
+        encaixar();
+      });
+      largura.observe(raiz);
+      altura = new win.ResizeObserver(() => { medirPainel(); olharPre(); });
+      altura.observe(rola);
+    };
     const medirCabeca = (cabeca) => cabeca.parentElement?.style.setProperty("--cab", cabeca.offsetHeight + "px");
-    const olhados = new WeakSet();
     const olhar = (observador, alvo) => { if (alvo && !olhados.has(alvo)) { olhados.add(alvo); observador.observe(alvo); } };
     // O que a pessoa acionou fica no lugar; só a releitura segura o bloco lido.
     let acionado = null;
@@ -1068,7 +1234,7 @@
       encaixar();
       rola.querySelectorAll(".ap-aberto > header").forEach((cabeca) => { medirCabeca(cabeca); olhar(cabecas, cabeca); });
       rola.querySelectorAll(".ap-cabs").forEach((nomes) => olhar(cabecas, nomes));
-      rola.querySelectorAll(".agt-icone.gira").forEach((marca) => teamAway?.observe(marca));
+      if (doc === document) rola.querySelectorAll(".agt-icone.gira").forEach((marca) => teamAway?.observe(marca));
       rola.scrollTop = alto;
       voltarAo(lendo);
       if (acionado?.foco) segurar(foco);
@@ -1171,11 +1337,11 @@
       outros: () => inverter("outros", "soutros"),
       uso: () => inverter("uso", "uso"),
       ir() { rola.scrollTop += rola.querySelector('[data-sec="pre"]').getBoundingClientRect().top - rola.getBoundingClientRect().top; },
-      card: (k) => openTask(k),
-      conversa: (k) => openTalk(modelo.falas.find((fala) => fala.chave === k)),
-      detalhe,
-      decisoes: (k) => showDecision(k),
-      espera: irParaPergunta,
+      card: (k) => { naAba(); openTask(k); },
+      conversa: (k) => { naAba(); openTalk(modelo.falas.find((fala) => fala.chave === k)); },
+      detalhe: (k) => { naAba(); detalhe(k); },
+      decisoes: (k) => { naAba(); showDecision(k); },
+      espera: (k) => { naAba(); irParaPergunta(k); },
     };
     raiz.addEventListener("click", (e) => {
       const alvo = e.target.closest("[data-a]");
@@ -1193,11 +1359,11 @@
       dica.style.left = lim(r.left - base.left + 52, 8, Math.max(8, base.width - dica.offsetWidth - 8)) + "px";
       dica.style.top = (abaixo + dica.offsetHeight > base.height ? Math.max(0, r.top - base.top - dica.offsetHeight - 2) : abaixo) + "px";
     }
-    function esconderDica() { clearTimeout(espiando); dica.hidden = true; }
+    function esconderDica() { espiando.parar(); dica.hidden = true; }
     raiz.addEventListener("pointerover", (e) => {
       if (e.pointerType === "touch") return;
       const alvo = e.target.closest("[data-dica]");
-      if (alvo) { clearTimeout(espiando); espiando = setTimeout(() => mostrarDica(alvo), 350); }
+      if (alvo) espiando.em(win, () => mostrarDica(alvo), 350);
     });
     raiz.addEventListener("pointerout", (e) => { const alvo = e.target.closest("[data-dica]"); if (alvo && !alvo.contains(e.relatedTarget)) esconderDica(); });
     raiz.addEventListener("focusin", (e) => { if (e.target.matches("[data-dica]:focus-visible")) mostrarDica(e.target); });
@@ -1212,7 +1378,7 @@
     }
     lupa.addEventListener("click", () => { if (busca.hidden) abrirBusca(true); else if (campo.value) campo.focus(); else abrirBusca(false); });
     campo.addEventListener("input", () => desenhar());
-    doc.addEventListener("keydown", (e) => {
+    ouvir("documento", "keydown", (e) => {
       if (e.key !== "/" || e.ctrlKey || e.altKey || e.metaKey || !no.parentElement.contains(doc.activeElement) || doc.activeElement === campo) return;
       e.preventDefault();
       e.stopPropagation();
@@ -1275,9 +1441,9 @@
         if (arraste !== a) return;
         const r = rola.getBoundingClientRect(), passo = a.ey < r.top + 36 ? -9 : a.ey > r.bottom - 36 ? 9 : 0;
         if (passo) { rola.scrollTop += passo; levar(a); }
-        requestAnimationFrame(rolar);
+        win.requestAnimationFrame(rolar);
       };
-      requestAnimationFrame(rolar);
+      win.requestAnimationFrame(rolar);
     }
     function levar(a) {
       const r = rola.getBoundingClientRect(), base = raiz.getBoundingClientRect(), x = a.ex - r.left, y = a.ey - r.top + rola.scrollTop - a.dy;
@@ -1314,19 +1480,24 @@
     const aoSoltar = () => largar(true), aoDesistir = () => largar(false);
     const aoTeclar = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); largar(false); } };
 
+    observar();
     rola.addEventListener("scroll", olharPre);
-    new win.ResizeObserver(() => {
-      if (!visivel || !raiz.offsetWidth) return;
-      if (raiz.offsetWidth !== desenhada) return desenhar();  // quantas pessoas cabem lado a lado depende da largura
-      encaixar();
-    }).observe(raiz);
-    new win.ResizeObserver(() => { medirPainel(); olharPre(); }).observe(rola);
 
     return {
       acoes: [lupa],
+      janela: true,
+      antesDeTrocarJanela() { esconderDica(); },
+      aoTrocarJanela() {
+        releitura.parar();
+        largar(false);
+        doc = no.ownerDocument; win = doc.defaultView;
+        observar();
+        desenhar();
+        ler();
+      },
       aoMostrar(sim) {
         visivel = sim;
-        if (sim) ler(); else { largar(false); esconderDica(); clearTimeout(relogio); espera = 1000; }
+        if (sim) ler(); else { largar(false); esconderDica(); releitura.parar(); espera = 1000; }
       },
       aoEsc() {
         if (!busca.hidden && !campo.value) { abrirBusca(false); return true; }
@@ -1507,7 +1678,7 @@
     return mesa;
   }
 
-  window.Paineis = { Mesa, criarTroca, painelAgentes, conteudos, forma, svg, colunasPara, grau, tempo, ligar };
+  window.Paineis = { Mesa, relogioDe, criarTroca, ouvirDe, painelAgentes, conteudos, forma, svg, colunasPara, grau, tempo, ligar };
   if (SNAPSHOT) return;  // a cópia estática não lê agentes
   document.addEventListener("DOMContentLoaded", () => {
     const pedido = new URL(location.href), escolha = pedido.searchParams.get("paineis");
