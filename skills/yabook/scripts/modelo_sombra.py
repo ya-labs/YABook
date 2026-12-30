@@ -15,7 +15,8 @@ quem escolheu (`escolha`: agente, pessoa, regra ou padrao), o `tool_use_id` e a 
 
 Para a conta de escolha de modelo (#1070), a abertura leva ainda `tipo_tarefa` (leitura, revisao, decisao, mecanico,
 edicao ou desconhecido, por regra fixa sobre o papel e a descrição), o tamanho do pedido (`pedido_chars`,
-`pedido_tokens` = chars/4), quantos caminhos e PRs ou issues ele cita, e o card ativo da conversa com o Size. Só
+`pedido_tokens` = chars/4), quantos caminhos e PRs ou issues ele cita, e o card ativo da conversa com o Size, que é só
+informação: o card em que o ajudante trabalhou é decidido no fim dele (#1273). Só
 números e categorias: o texto do pedido não sai daqui. O fim do subagente (SubagentStop, `--fim`) grava em
 `modelo-sombra-fim.jsonl` os tokens e o custo, ligados à abertura pelo `tool_use_id`. Com o Tasks configurado, o fim
 grava também a participação do ajudante no card (`tasks_runtime/participations.py`).
@@ -536,7 +537,8 @@ def medir(transcricao, dados, parou=False):
     """Modelo, esforço, tokens, custo, começo e como terminou, do registro do ajudante e da ficha dele. Sem texto."""
     item = dict(modelo=familia(dados.get("model")) if dados.get("model") else None, modelo_completo=dados.get("model"),
                 esforco=None, respostas=None, entrada=None, saida=None, cache_leitura=None, cache_escrita=None,
-                custo_usd=None, transcricao_grande=False, comeco=None, como_terminou=None, leitura_falhou=True)
+                custo_usd=None, transcricao_grande=False, comeco=None, como_terminou=None, leitura_falhou=True,
+                titulo=dados.get("description"), pasta=None, turnos=[])  # do card (#1273): texto só na memória, nunca no registro
     try:  # caminho vazio ou que não é arquivo: a linha sai com os campos nulos
         grande = transcricao.stat().st_size > TRANSCRICAO_MAX if transcricao.is_file() else None
     except OSError:
@@ -550,26 +552,54 @@ def medir(transcricao, dados, parou=False):
     return item
 
 
+CONTAGENS = dict(entrada="input_tokens", saida="output_tokens", cache_leitura="cache_read_input_tokens",
+                 cache_escrita="cache_creation_input_tokens")
+
+
+def _contar(mensagens):
+    """Respostas, tokens por tipo e modelo dessas mensagens; as de uso em formato inesperado ficam de fora."""
+    from tasks_runtime import tokens
+    soma, lidas = dict.fromkeys(CONTAGENS), []  # tipo que nenhuma resposta trouxe fica None, não zero
+    for mensagem in mensagens:
+        try:
+            achados = {campo: sum(valores) for campo, chave in CONTAGENS.items()
+                       if (valores := [parte[chave] for parte in tokens.parts(mensagem["usage"]) if parte.get(chave) is not None])}
+        except (AttributeError, TypeError):
+            continue
+        lidas.append(mensagem)
+        for campo, valor in achados.items():
+            soma[campo] = (soma[campo] or 0) + valor
+    modelos = [m["model"] for m in lidas if familia(m.get("model")) in MODELOS]
+    return dict(soma, respostas=len(lidas), modelo_completo=modelos[-1] if modelos else None), lidas
+
+
 def _ler(transcricao, parou):
-    """O que `medir` tira da transcrição."""
-    item, mensagens, esforco, cauda = dict(comeco=None), {}, None, deque(maxlen=20)
+    """O que `medir` tira da transcrição, no total e por turno."""
+    from tasks_runtime import accounts, helper_card  # a única tabela de preços; só aqui, fora da abertura
+    item, mensagens, esforco, cauda = dict(comeco=None), {}, {}, deque(maxlen=20)
+    turnos, dono = helper_card.Turns(como_terminou), {}  # a resposta é do turno em que começou, mesmo que venha em partes
     with transcricao.open(encoding="utf-8", errors="replace") as stream:
         for texto in stream:
             if not item["comeco"] and (achado := CARIMBO.search(texto)):
                 item["comeco"] = achado.group(1) + "+00:00"
-            if '"assistant"' not in texto:
-                if '"user"' in texto:
-                    cauda.append(texto)
+            resposta = '"assistant"' in texto
+            if not resposta and '"user"' not in texto:
                 continue
             cauda.append(texto)
+            if not resposta and not turnos.wants(texto):
+                turnos.skipped()
+                continue
             try:
                 linha_ = json.loads(texto)
                 mensagem = linha_["message"]
             except (ValueError, KeyError, TypeError):
                 continue
+            turnos.feed(linha_)
             if linha_.get("type") == "assistant" and isinstance(mensagem, dict) and mensagem.get("usage"):
-                mensagens[str(mensagem.get("id") or len(mensagens))] = mensagem  # a mesma resposta vem em partes
-                esforco = linha_.get("effort") or esforco
+                chave, atual = str(mensagem.get("id") or len(mensagens)), len(turnos.all)
+                mensagens[chave] = mensagem
+                dono.setdefault(chave, atual)
+                esforco[atual] = linha_.get("effort") or esforco.get(atual) or esforco.get(atual - 1)
     for texto in reversed(cauda):
         try:
             linha_ = json.loads(texto)
@@ -578,25 +608,25 @@ def _ler(transcricao, parou):
         if isinstance(linha_, dict) and linha_.get("type") in ("user", "assistant"):
             item["como_terminou"] = como_terminou(linha_, parou)
             break
-    from tasks_runtime import accounts, tokens  # a única tabela de preços; só aqui, fora da abertura
-    chaves = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-    soma, custo, lidas = dict.fromkeys(chaves), 0, []  # tipo que nenhuma resposta trouxe fica None, não zero
-    for mensagem in mensagens.values():
-        try:  # uso em formato inesperado: só essa resposta fica de fora
-            achados = {chave: sum(valores) for chave in chaves
-                       if (valores := [parte[chave] for parte in tokens.parts(mensagem["usage"]) if parte.get(chave) is not None])}
-            custo += accounts.cost(mensagem)
-        except (AttributeError, TypeError):
-            continue
-        lidas.append(mensagem)
-        for chave, valor in achados.items():
-            soma[chave] = (soma[chave] or 0) + valor
-    modelos = [m["model"] for m in lidas if familia(m.get("model")) in MODELOS]
-    item.update(respostas=len(lidas), entrada=soma["input_tokens"], saida=soma["output_tokens"],
-                cache_leitura=soma["cache_read_input_tokens"], cache_escrita=soma["cache_creation_input_tokens"],
-                custo_usd=round(custo, 4), esforco=esforco)
-    if modelos:
-        item.update(modelo=familia(modelos[-1]), modelo_completo=modelos[-1])
+    por_turno, custo = {}, 0
+    for chave, mensagem in mensagens.items():
+        por_turno.setdefault(dono[chave], []).append(mensagem)
+    for turno in turnos.all:
+        contado, lidas = _contar(por_turno.get(turno["turno"], ()))
+        turno.update(contado, esforco=esforco.get(turno["turno"]))
+        for mensagem in lidas:
+            try:
+                custo += accounts.cost(mensagem)
+            except (AttributeError, TypeError):
+                continue
+    # o total é a soma dos turnos: não há como um divergir do outro
+    soma = {campo: sum(valores) if (valores := [turno[campo] for turno in turnos.all if turno[campo] is not None]) else None
+            for campo in (*CONTAGENS, "respostas")}
+    modelo = next((turno["modelo_completo"] for turno in reversed(turnos.all) if turno["modelo_completo"]), None)
+    turnos.all[-1]["como_terminou"] = item.get("como_terminou")
+    item.update(soma, custo_usd=round(custo, 4), esforco=esforco.get(max(esforco, default=0)), pasta=turnos.folder, turnos=turnos.all)
+    if modelo:
+        item.update(modelo=familia(modelo), modelo_completo=modelo)
     return item
 
 
@@ -606,6 +636,8 @@ def fim(event, path=None):
     traz tokens: eles saem da transcrição do subagente, só até TRANSCRICAO_MAX. Depois, a participação no Tasks."""
     transcricao = Path(str(event.get("agent_transcript_path") or "")).expanduser()
     dados = ficha(transcricao)
+    from datetime import datetime
+    terminou = datetime.now().astimezone().isoformat(timespec="milliseconds")  # antes de ler: de dois fins, vale o que leu depois
     medido = medir(transcricao, dados, parou=True)
     try:
         return _anexar(Path(path or fim_path()), dict(
@@ -614,11 +646,12 @@ def fim(event, path=None):
             **{campo: medido[campo] for campo in ("modelo", "esforco", "respostas", "entrada", "saida", "cache_leitura",
                                                   "cache_escrita", "custo_usd", "transcricao_grande")}))
     finally:  # o registro local preso por outro processo não perde a participação
-        participacao(event, transcricao, dados, medido)
+        participacao(event, transcricao, dados, medido, terminou)
 
 
-def participacao(event, transcricao, dados, medido):
-    """Grava o ajudante no card. Sem o Tasks, ou sem o `tool_use_id` que o liga à abertura, não faz nada."""
+def participacao(event, transcricao, dados, medido, terminou):
+    """Grava o ajudante no card em que ele trabalhou, um por turno (`tasks_runtime/helper_card.py`). Sem o Tasks, ou sem o
+    `tool_use_id` que o liga à abertura, não faz nada."""
     config = registro_path().with_name("config.json")
     if not dados.get("toolUseId") or not config.is_file():
         return
@@ -626,16 +659,13 @@ def participacao(event, transcricao, dados, medido):
     tasks = cfg.get("tasks") or {}
     if not tasks.get("root") or not Path(tasks["root"], "quadro.yml").is_file():
         return
-    from datetime import datetime
-
     from tasks_runtime import participations
     from tasks_runtime.store import TaskStore
     store = TaskStore(tasks["root"], tasks.get("terms"))
     aberta = aberturas(dados["toolUseId"]).get(dados["toolUseId"], {})
-    participations.record(store, tasks.get("machine"), participations.build(
+    participations.record(store, tasks.get("machine"), participations.build_turns(
         store, dados["toolUseId"], event.get("session_id"), event.get("agent_type") or dados.get("agentType"),
-        chamada_do_pai(transcricao, dados, aberta), aberta, medido,
-        end=datetime.now().astimezone().isoformat(timespec="milliseconds")))
+        chamada_do_pai(transcricao, dados, aberta), aberta, medido, end=terminou))
 
 
 def aberturas(so=""):

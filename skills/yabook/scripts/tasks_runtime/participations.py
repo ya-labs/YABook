@@ -1,19 +1,26 @@
-"""Quem trabalhou em cada card (card @1139): uma linha por ajudante em `participacoes/AAAA-MM-<maquina>.jsonl`.
+"""Quem trabalhou em cada card (card @1139): uma linha por turno de ajudante em `participacoes/AAAA-MM-<maquina>.jsonl`.
 
-A linha é gravada quando o ajudante termina (`modelo_sombra.py --fim`) e trocada, nunca somada, quando ele é retomado
-e termina de novo. O mês é o do começo. Card, frente, cargo e tipo são os da abertura. O que não se sabe fica null.
+A linha é gravada quando o ajudante termina (`modelo_sombra.py --fim`) e traz só o gasto daquele turno: a soma dos turnos é o
+total dele. O fim repetido do mesmo turno troca a linha, nunca soma, e o turno que parou sem avisar entra no fim seguinte. O
+mês é o do começo do turno. O que não se sabe fica null.
+
+`tarefa` é o card em que ele trabalhou no turno (`helper_card.py`) e só vale com prova: `origem_card` diz qual foi.
+`card_do_chat` é o ativo na abertura, só informação. A linha antiga, sem `turno`, cobre o ajudante inteiro até ali e tem em
+`tarefa` esse card ativo: não é reescrita e não entra no gasto do card. Sem conseguir ler a gravação, a linha sai com `turno`
+null e sem tokens, e some quando os turnos dela são lidos. `motivo`, `prova_do_motivo` e `resultado` ainda não são preenchidos.
 
 Com a base ocupada, a linha espera em `local/participacoes/` e entra no próximo fim de ajudante ou hook da conversa.
 """
 import collections
 import contextlib
 import datetime
+import functools
 import hashlib
 import json
 import uuid
 from pathlib import Path
 
-from . import events
+from . import events, helper_card
 from .precommit_hook import find_terms
 from .store import atomic_write
 
@@ -24,9 +31,11 @@ NO_ROLE = "sem cargo"
 ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhista de telas", "yabook:pesquisador": "Pesquisador",
          "yabook:revisor-as-cegas": "Revisor", "yabook:critico": "Crítico", "yabook:provador-real": "Provador real",
          "yabook:conferente-de-docs": "Conferente de documentação", "yabook:analista-de-gravacoes": "Analista de gravações"}
-OPENING = ("tarefa", "sessao", "tool_use_id_pai", "frente", "cargo", "agent_type", "tipo_tarefa", "size", "comeco")
+OPENING = ("card_do_chat", "sessao", "tool_use_id_pai", "cargo", "agent_type", "papel", "tipo_tarefa", "comeco")
+DECIDED = ("tarefa", "origem_card", "pr", "frente", "size")
 COUNTS = ("entrada", "cache_leitura", "cache_escrita", "saida")
 MEASURED = COUNTS + ("modelo", "esforco")
+LABEL = 60  # tamanho da descrição na abertura (`modelo_sombra.DESCRICAO`)
 APPROVAL_DAYS = 7
 UNKNOWN = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)  # horário que não se conhece vem antes
 STAGES = ("ativo", "validacao", "concluido")  # papéis que contam: trabalho, revisão e conclusão
@@ -65,29 +74,69 @@ def _front(store, task):
         return None
 
 
-def build(store, tool_use_id, session, agent_type, parent, opening, measured, end=None):
-    """Linha do ajudante. `opening` é a da sombra ({} sem ela) e `measured`, a leitura do registro do ajudante."""
+def proven(row):
+    """O card da linha tem prova. Só essas entram no gasto por card."""
+    return bool(row.get("tarefa")) and row.get("origem_card") in helper_card.PROOF
+
+
+def _decide(store, title, folder, turn, before, known):
+    """O card e os PRs do turno; `before` é o card do anterior."""
+    signals = dict(titulo=title if turn.get("turno") in (None, 1) else None, pasta=folder, anterior=before,
+                   pedido=turn.get("pedido"), prs=turn.get("prs"))
+    try:
+        found = helper_card.decide(store, signals, known)
+    except (OSError, ValueError, TypeError):  # sem decisão: a participação é gravada mesmo assim
+        found = dict(tarefa=None, origem_card=None, size=None)
+    pulls = [name for name in helper_card.names(signals["prs"]) if not (store.terms and find_terms(name, store.terms))]
+    return dict(found, pr=pulls or None, frente=_front(store, found["tarefa"]))
+
+
+def build_turns(store, tool_use_id, session, agent_type, parent, opening, measured, end=None, known=None):
+    """Linhas do ajudante, uma por turno. `opening` é a da sombra ({} sem ela) e `measured`, a leitura do registro dele; `end`
+    é a hora do fim do último turno. Sem os turnos (gravação que não abriu, ou fork), uma linha só."""
+    fork = "fork" in (agent_type, opening.get("papel"))
+    known = known or functools.lru_cache(maxsize=None)(functools.partial(helper_card.links, store))
+    # Fork: só o título; a gravação dele pode repetir os pedidos, os PRs e os turnos do pai.
+    turns = [dict(turno=1)] if fork else measured.get("turnos") or [dict(turno=None)]
+    title = measured.get("titulo") or opening.get("descricao") or ""
+    if title == opening.get("descricao") and len(title) >= LABEL:
+        title = title.rpartition(" ")[0]  # a abertura corta o título: o último número pode estar pela metade
+    rows, before = [], None
+    for turn in turns:
+        decided = _decide(store, title, measured.get("pasta"), turn, before, known)
+        before = decided["tarefa"]
+        rows.append(build(store, tool_use_id, session, agent_type, parent, opening, dict(measured, **turn), end if turn is turns[-1]
+                          else turn["fim"], decided))
+    return rows
+
+
+def build(store, tool_use_id, session, agent_type, parent, opening, measured, end=None, decided=None):
+    """Uma linha. `measured` traz os números do turno, ou os do ajudante quando `turno` é null."""
     agent_type = agent_type or opening.get("papel") or None
     # Fork: não sabemos se o registro dele repete o histórico do pai, e os tokens e o começo do pai contariam de novo.
     fork = "fork" in (agent_type, opening.get("papel"))
-    began = None if fork else measured.get("comeco")
+    turn, began = measured.get("turno"), None if fork else measured.get("comeco")
     with contextlib.suppress(ValueError, TypeError):
         began = datetime.datetime.fromisoformat(began or opening.get("ts")).astimezone().isoformat(timespec="seconds")
-    task = opening.get("tarefa")
+    if end:
+        end = datetime.datetime.fromisoformat(end).astimezone().isoformat(timespec="milliseconds")
+    # nome de agente próprio de um projeto pode ter termo restrito, que pararia a sincronização inteira
+    shown, role = None if store.terms and find_terms(agent_type or "", store.terms) else agent_type, ROLES.get(agent_type, NO_ROLE)
+    reviews = role == ROLES["yabook:revisor-as-cegas"] or opening.get("tipo_tarefa") == "revisao"
     return dict(
-        tarefa=task, sessao=hashlib.sha256(session.encode()).hexdigest() if session else None,  # a mesma de `tokens/`
-        tool_use_id=tool_use_id, tool_use_id_pai=parent, frente=_front(store, task), cargo=ROLES.get(agent_type, NO_ROLE),
-        # nome de agente próprio de um projeto pode ter termo restrito, que pararia a sincronização inteira
-        agent_type=None if store.terms and find_terms(agent_type or "", store.terms) else agent_type,
-        tipo_tarefa=opening.get("tipo_tarefa"), size=opening.get("size"), modelo=measured.get("modelo_completo"),
+        **{field: (decided or {}).get(field) for field in DECIDED}, card_do_chat=opening.get("tarefa"), motivo=None, prova_do_motivo=None,
+        sessao=hashlib.sha256(session.encode()).hexdigest() if session else None,  # a mesma de `tokens/`
+        tool_use_id=tool_use_id, turno=turn, tool_use_id_pai=parent, cargo=role, agent_type=shown, papel=shown,
+        commit_revisado=helper_card.commit(measured.get("pedido")) if reviews else None, resultado=None,
+        tipo_tarefa=opening.get("tipo_tarefa"), modelo=measured.get("modelo_completo"),
         esforco=measured.get("esforco") or opening.get("esforco_real"), comeco=began, fim=end,
         como_terminou=measured.get("como_terminou"), fork=fork, leitura_falhou=bool(measured.get("leitura_falhou")),
         **{field: measured.get(field) if measured.get("respostas") and not fork else None for field in COUNTS}, versao=_version())
 
 
-def record(store, machine, row):
-    """Guarda a linha e tenta gravar na hora, sem esperar a trava: ocupada, a linha fica para depois."""
-    atomic_write(store.root / PENDING / (uuid.uuid4().hex + ".json"), json.dumps(row, ensure_ascii=False))
+def record(store, machine, rows):
+    """Guarda as linhas do ajudante e tenta gravar na hora, sem esperar a trava: ocupada, elas ficam para depois."""
+    atomic_write(store.root / PENDING / (uuid.uuid4().hex + ".json"), "\n".join(map(_dump, rows)))
     with contextlib.suppress(BlockingIOError):
         with store.lock(0):
             drain(store, machine)
@@ -97,7 +146,7 @@ def drain(store, machine):
     """Leva para a base as linhas guardadas. Pede a trava de quem chama; a que falhar fica para a próxima vez."""
     for path in (store.root / PENDING).glob("*.json"):
         with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
-            _put(store.root, machine, json.loads(path.read_text(encoding="utf-8")))
+            _put(store.root, machine, [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n")])
             path.unlink()
 
 
@@ -107,8 +156,8 @@ def _unread(row):
 
 
 def joined(left, right):
-    """Das duas linhas do mesmo ajudante, a de fim mais recente; no empate, a segunda. Se a leitura dela falhou e ela não
-    tem número nenhum, ficam os da outra."""
+    """Das duas linhas do mesmo turno, a de fim mais recente; no empate, a segunda. Se a leitura dela falhou e ela não tem
+    número nenhum, ficam os da outra."""
     at = lambda row: instant(row["fim"]) or UNKNOWN
     old, new = (left, right) if at(right) >= at(left) else (right, left)
     if _unread(new) and all(new.get(field) is None for field in COUNTS):
@@ -116,21 +165,55 @@ def joined(left, right):
     return new
 
 
-def _put(root, machine, row):
-    """Uma linha por ajudante nesta máquina: a que já existe é trocada no lugar e mantém os campos da abertura."""
-    folder, machine, key = root / DIRECTORY, events._machine(machine), row["tool_use_id"]
-    path = folder / ("%s-%s.jsonl" % ((row["comeco"] or row["fim"])[:7], machine))
-    mark = ('"tool_use_id":%s' % json.dumps(key)).encode()  # só a linha dele: quem ele abriu também cita a chamada
-    known = next((item for item in folder.glob("????-??-%s.jsonl" % machine) if mark in item.read_bytes()), path)
-    lines, found = (known.read_text(encoding="utf-8").split("\n")[:-1] if known.exists() else []), False
-    for index, line in enumerate(lines):
-        old = _parsed(line)
-        if old and old.get("tool_use_id") == key:
-            chosen = joined(old, row)
-            lines[index], found = _dump(dict(chosen, **{field: old.get(field) for field in OPENING})), True
-    if not found:
-        lines.append(_dump(row))
-    atomic_write(known, "\n".join(lines) + "\n")
+def identity(row):
+    """O que é uma linha só: ajudante e turno. 0 é a linha antiga, do ajudante inteiro; null, a de gravação que não abriu."""
+    return row["tool_use_id"], row.get("turno", 0)
+
+
+def _combined(rows):
+    """{turno: linha} de um ajudante, sem contar duas vezes: a antiga cobre os turnos começados antes do fim dela, e a que
+    não abriu some quando os turnos foram lidos depois."""
+    found = {}
+    for row in rows:
+        turn = identity(row)[1]
+        old = found.get(turn)
+        found[turn] = dict(joined(old, row), **{field: old.get(field) for field in OPENING}) if old else row
+    at = lambda row, field: instant(row.get(field)) or UNKNOWN
+    if 0 in found:
+        found = {turn: row for turn, row in found.items() if not turn or at(row, "comeco") >= at(found[0], "fim")}
+    if None in found and any(turn and at(row, "fim") >= at(found[None], "fim") for turn, row in found.items()):
+        del found[None]
+    return found
+
+
+def _put(root, machine, rows):
+    """Junta as linhas do ajudante às que ele já tem nesta máquina: cada turno é trocado no lugar e mantém a abertura."""
+    folder, machine, key = root / DIRECTORY, events._machine(machine), rows[0]["tool_use_id"]
+    mark = ('"tool_use_id":%s' % json.dumps(key)).encode()  # só as linhas dele: quem ele abriu também cita a chamada
+    files, places, known = {}, {}, []
+    for path in sorted(folder.glob("????-??-%s.jsonl" % machine)):
+        if mark in path.read_bytes():
+            files[path] = path.read_text(encoding="utf-8").split("\n")[:-1]
+            for index, line in enumerate(files[path]):
+                if (row := _parsed(line)) and row.get("tool_use_id") == key:
+                    places.setdefault(identity(row)[1], []).append((path, index))
+                    known.append(row)
+    final, changed = _combined(known + rows), set()
+    for turn, spots in places.items():
+        for path, index in spots:
+            line = _dump(final[turn]) if turn in final and final[turn] not in known else None if turn not in final else files[path][index]
+            if line != files[path][index]:
+                files[path][index] = line
+                changed.add(path)
+    for turn, row in final.items():
+        if turn not in places:
+            path = folder / ("%s-%s.jsonl" % ((row["comeco"] or row["fim"])[:7], machine))
+            if path not in files:
+                files[path] = path.read_text(encoding="utf-8").split("\n")[:-1] if path.exists() else []
+            files[path].append(_dump(row))
+            changed.add(path)
+    for path in changed:
+        atomic_write(path, "".join(line + "\n" for line in files[path] if line is not None))
 
 
 def _dump(row):
@@ -146,7 +229,7 @@ def _parsed(line):
 
 
 def _recorded(store, machine):
-    """{tool_use_id: linha} de todas as máquinas, com as que ainda esperam nesta."""
+    """{tool_use_id: {turno: linha}} de todas as máquinas, com as que ainda esperam nesta."""
     found = {}
     sources = [(path.stem[8:], path) for path in sorted((store.root / DIRECTORY).glob("*.jsonl"))]
     sources += [(events._machine(machine), path) for path in sorted((store.root / PENDING).glob("*.json"))]
@@ -156,49 +239,44 @@ def _recorded(store, machine):
         except OSError:
             continue
         for row in filter(None, map(_parsed, lines)):
-            key = row.get("tool_use_id")
-            if key and row.get("fim"):
-                old = found.get(key)
-                merged = dict(joined(old, row), **{field: old.get(field) for field in OPENING}) if old else row
-                found[key] = dict(merged, maquina=origin)
-    return found
+            if row.get("tool_use_id") and row.get("fim"):
+                found.setdefault(row["tool_use_id"], []).append(dict(row, maquina=origin))
+    return {key: _combined(rows) for key, rows in found.items()}
 
 
 def uses(store, machine=None):
     """{cargo: quantos ajudantes terminaram}. None enquanto nada foi gravado: a conta ainda não começou."""
-    found = collections.Counter(row.get("cargo") or NO_ROLE for row in _recorded(store, machine).values())
+    found = collections.Counter(next(iter(turns.values())).get("cargo") or NO_ROLE for turns in _recorded(store, machine).values())
     return dict(found) or None
 
 
 def of_task(store, task, machine=None):
-    """Participações do card, da mais antiga à mais nova.
+    """Turnos de ajudante no card, com prova (`proven`), do mais antigo ao mais novo.
 
-    O ajudante sem fim gravado (parado, com falha ou ainda trabalhando) aparece com `fim` null e os tokens lidos agora do
-    registro dele. Isso só existe no PC em que ele rodou. O que já tem linha gravada só é lido de novo se aquela leitura
+    O ajudante sem fim gravado (parado, com falha ou ainda trabalhando) aparece com o último `fim` null e os tokens lidos agora
+    do registro dele. Isso só existe no PC em que ele rodou. O que já tem linha gravada só é lido de novo se aquela leitura
     falhou."""
     recorded = _recorded(store, machine)
-    rows = [row for row in recorded.values() if row.get("tarefa") == task]
     try:
         import modelo_sombra
     except ImportError:  # plugins separados: sem o registro da abertura
         modelo_sombra = None
     if modelo_sombra:
         from .conversations import _homes
-        projects = _homes()
+        projects, links = _homes(), functools.lru_cache(maxsize=None)(functools.partial(helper_card.links, store))
         for key, opening in modelo_sombra.aberturas().items():
-            known = recorded.get(key)
-            if (known or opening).get("tarefa") != task or known and not _unread(known):
+            known = recorded.get(key, {})
+            if known and not (None in known and _unread(known[None])):
                 continue
             # Sem registro do ajudante, nada prova que ele abriu: a chamada pode ter sido recusada.
             with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):  # ficha estragada só esconde o próprio
                 if transcript := modelo_sombra.registro_do_ajudante(projects, opening.get("sessao"), key):
                     meta = modelo_sombra.ficha(transcript)
-                    row = build(store, key, opening.get("sessao"), meta.get("agentType"),
-                                modelo_sombra.chamada_do_pai(transcript, meta, opening), opening, modelo_sombra.medir(transcript, meta))
-                    if not known:
-                        rows.append(dict(row, maquina=events._machine(machine)))
-                    elif not _unread(row):
-                        known.update({field: row[field] for field in (*MEASURED, "como_terminou", "leitura_falhou")})
+                    rows = build_turns(store, key, opening.get("sessao"), meta.get("agentType"),
+                                       modelo_sombra.chamada_do_pai(transcript, meta, opening), opening,
+                                       modelo_sombra.medir(transcript, meta), known[None]["fim"] if known else None, links)
+                    recorded[key] = _combined([*known.values(), *(dict(row, maquina=events._machine(machine)) for row in rows)])
+    rows = [row for turns in recorded.values() for row in turns.values() if proven(row) and row["tarefa"] == task]
     return sorted(rows, key=lambda row: instant(row.get("comeco")) or instant(row.get("fim")) or UNKNOWN)
 
 

@@ -60,11 +60,20 @@ memória:
   somado desses registros de todas as máquinas, e quantos turnos ficaram sem dado.
 - `custo_ms`: custo do próprio cálculo.
 
-Cada subagente do Claude grava uma linha em `participacoes/AAAA-MM-<máquina>.jsonl`
-quando termina: card, cargo, tipo de agente, modelo, começo, fim, tokens e
-`como_terminou`. O cargo sai da tabela fechada de `participations.py`; tipo
-genérico fica `sem cargo`. Retomado, a linha é trocada, nunca somada.
-Fork leva `fork: true` e fica sem tokens.
+Cada subagente do Claude grava uma linha por turno em
+`participacoes/AAAA-MM-<máquina>.jsonl` quando termina: card, cargo, tipo de
+agente, modelo, começo, fim, tokens do turno e `como_terminou`. A soma dos turnos
+é o total do ajudante; o fim repetido do mesmo turno troca a linha. O cargo sai da
+tabela fechada de `participations.py`; tipo genérico fica `sem cargo`. Fork leva
+`fork: true` e fica sem tokens.
+
+O card (`tarefa`) só entra com prova, e `origem_card` diz qual: `pr_criado` (PR que
+ele abriu no turno), `titulo` (só no primeiro turno), `pedido` (primeiros 300
+caracteres) ou `turno_anterior` (retomado sem citar outro card). Dois cards no
+mesmo passo dão `ambiguo`; sem sinal, `nenhum`. `card_do_chat` é o card ativo de
+quem abriu, só informação. Linha antiga, sem `origem_card`, não entra no gasto do
+card. `commit_revisado` guarda o SHA do pedido de revisão quando ele é um só;
+`resultado`, `motivo` e `prova_do_motivo` ainda ficam vazios.
 
 O log bruto (`hook-stats.jsonl`) continua só na máquina.
 
