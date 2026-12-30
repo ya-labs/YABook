@@ -6,18 +6,21 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { createTasksPanel, allowedLink, allowedPlace, frameHtml, VIEW } = require('../lib/tasks-panel');
 
-function host(saved = {}, answer = () => undefined) {
+function host(saved = {}, answer = () => undefined, focused = () => true) {
   const made = [], opened = [], copied = [], warned = [], sent = [];
   let serializer;
   const panel = () => {
-    const item = { disposed: false, revealed: 0, webview: { html: '', onDidReceiveMessage: (fn) => { item.message = fn; }, postMessage: async (data) => sent.push(data) },
+    const item = { disposed: false, revealed: 0, webview: { html: '', onDidReceiveMessage: (fn) => { item.message = fn; }, postMessage: async (data) => {
+      if (data.tipo !== 'foco') return sent.push(data);
+      if (focused() !== undefined) await item.message({ yabook: 1, tipo: 'foco', id: data.id, sim: focused() });
+    } },
       reveal: () => { item.revealed += 1; }, onDidDispose: (fn) => { item.close = fn; }, dispose: () => { item.disposed = true; } };
     return item;
   };
   const vscode = {
-    ViewColumn: { Active: -1 }, Uri: { parse: (value) => value, joinPath: (...parts) => parts.join('/') },
+    ViewColumn: { Active: -1, One: 1 }, Uri: { parse: (value) => value, joinPath: (...parts) => parts.join('/') },
     env: { openExternal: async (url) => opened.push(url), clipboard: { writeText: async (text) => copied.push(text) } },
-    window: { createWebviewPanel: (view, title, column, options) => { const item = panel(); Object.assign(item, { view, options }); made.push(item); return item; },
+    window: { createWebviewPanel: (view, title, column, options) => { const item = panel(); Object.assign(item, { view, options, column }); made.push(item); return item; },
       showWarningMessage: async (text) => { warned.push(text); return answer(text); }, registerWebviewPanelSerializer: (_, value) => { serializer = value; return {}; } },
   };
   const context = { subscriptions: [], extensionUri: '/ext', globalState: { get: (key, other) => saved[key] ?? other, update: async (key, value) => { saved[key] = value; } } };
@@ -86,6 +89,59 @@ test('aba fechada durante a pergunta não gera erro', async () => {
   await tasks.open();
   await tasks.reload();
   assert.equal(tasks.isOpen(), false);
+});
+
+const settle = () => new Promise((done) => setTimeout(done, 400));
+
+test('aba em janela que não aparece volta para a principal, no card pedido', async () => {
+  for (const focused of [false, undefined]) {  // sem foco, ou a página nem responde
+    const at = host({}, (text) => (/já está aberto/.test(text) ? 'Trazer para cá' : 'Recarregar'), () => focused);
+    const tasks = createTasksPanel(at.vscode, at.context, async () => ({ port: 8765 }), undefined, 60);
+    await tasks.open();
+    await at.made[0].message({ yabook: 1, tipo: 'tela', caminho: '#prazos' });
+    await tasks.open('?tarefa=x');
+    await settle();
+    assert.deepEqual([at.made.length, at.made[0].disposed, at.made[1].column, tasks.isOpen()], [2, true, 1, true]);
+    assert.match(at.made[1].webview.html, /8765\/\?tarefa=x"/);
+    at.made[0].close();  // o aviso de fechamento da antiga chega depois
+    assert.equal(tasks.isOpen(), true);
+  }
+});
+
+test('aba à vista não pergunta nada, e recusar não desliga o aviso', async () => {
+  const seen = host(), one = createTasksPanel(seen.vscode, seen.context, async () => ({ port: 8765 }), undefined, 60);
+  await one.open(); await one.open(); await settle();
+  assert.deepEqual([seen.made.length, seen.warned], [1, []]);
+  const at = host({}, () => undefined, () => false);
+  const tasks = createTasksPanel(at.vscode, at.context, async () => ({ port: 8765 }), undefined, 60);
+  await tasks.open();
+  for (const times of [1, 2]) {
+    await tasks.open(); await settle();
+    assert.deepEqual([at.made.length, at.made[0].disposed, at.warned.length], [1, false, times]);
+  }
+});
+
+test('texto não salvo na janela escondida só se perde com o sim', async () => {
+  const at = host({}, (text) => (/já está aberto/.test(text) ? 'Trazer para cá' : undefined), () => false);
+  const tasks = createTasksPanel(at.vscode, at.context, async () => ({ port: 8765 }), undefined, 60);
+  await tasks.open(); await tasks.open(); await settle();
+  assert.match(at.warned[1], /não foi salvo/);
+  assert.deepEqual([at.made.length, at.made[0].disposed, tasks.isOpen()], [1, false, true]);
+});
+
+test('a página diz se recebeu o foco', async () => {
+  const code = frameHtml(8765, '', 'abc').match(/<script nonce="abc">([\s\S]*)<\/script>/)[1];
+  for (const focus of [true, false]) {
+    const sent = [], inner = [], on = {};
+    let now = 0;
+    const frame = { focus() {}, contentWindow: { postMessage: (data) => inner.push(data) } };
+    vm.runInNewContext(code, { acquireVsCodeApi: () => ({ postMessage: (data) => sent.push({ ...data }) }), Date: { now: () => (now += 400) }, setTimeout: (fn) => fn(),
+      document: { getElementById: () => frame, hasFocus: () => focus }, window: { origin: 'vscode-webview://a', addEventListener: (name, fn) => { on[name] = fn; } } });
+    on.message({ data: { yabook: 1, tipo: 'foco', id: 7 }, origin: 'https://fora.com', source: {} });
+    on.message({ data: { yabook: 1, tipo: 'foco', id: 7 }, origin: 'vscode-webview://a', source: {} });
+    on.message({ data: { yabook: 1, tipo: 'abrir' }, origin: 'vscode-webview://a', source: {} });
+    assert.deepEqual([sent, inner.length], [[{ yabook: 1, tipo: 'foco', id: 7, sim: focus }], 1]);
+  }
 });
 
 test('copia, abre link e avisa pela extensão', async () => {

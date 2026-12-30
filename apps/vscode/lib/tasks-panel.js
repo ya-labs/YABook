@@ -40,7 +40,12 @@ window.addEventListener('message', (event) => {
   const data = event.data;
   if (!data || data.yabook !== 1) return;
   if (event.source !== frame.contentWindow) {
-    if (event.origin === window.origin) frame.contentWindow.postMessage(data, origin);
+    if (event.origin !== window.origin) return;
+    if (data.tipo !== 'foco') return frame.contentWindow.postMessage(data, origin);
+    const limit = Date.now() + 1000;
+    const look = () => document.hasFocus() || Date.now() >= limit
+      ? vscode.postMessage({ yabook: 1, tipo: 'foco', id: data.id, sim: document.hasFocus() }) : setTimeout(look, 50);
+    look();
     return;
   }
   if (event.origin !== origin) return;
@@ -72,17 +77,18 @@ function createTasksPanel(vscode, context, start, own, patience = 4000) {
     look();
   });
 
+  async function ask(tipo) {
+    const id = ++asked;
+    Promise.resolve(panel.webview.postMessage({ yabook: 1, tipo, id })).catch(() => {});  // escondida, a aba pode nunca receber
+    const answer = await within(() => waiting.get(id));
+    waiting.delete(id);
+    return answer;
+  }
+
   // Trocar a página apaga o que não foi salvo nela: pergunta antes. Sem resposta, trata como se houvesse.
   async function mayReplace() {
     if (!framed) return true;
-    let pending = true;
-    if (alive) {
-      const id = ++asked;
-      await panel.webview.postMessage({ yabook: 1, tipo: 'pendente', id });
-      pending = await within(() => waiting.get(id));
-      waiting.delete(id);
-    }
-    if (pending === false) return true;
+    if (alive && await ask('pendente') === false) return true;
     const reload = 'Recarregar';
     return await vscode.window.showWarningMessage('YABook: recarregar o Tasks apaga o texto que ainda não foi salvo nele.', { modal: true }, reload) === reload;
   }
@@ -92,7 +98,7 @@ function createTasksPanel(vscode, context, start, own, patience = 4000) {
     if (message.tipo === 'tela') {
       alive = true;
       await context.globalState.update(PLACE, allowedPlace(message.caminho));
-    } else if (message.tipo === 'pendente') {
+    } else if (message.tipo === 'pendente' || message.tipo === 'foco') {
       waiting.set(message.id, message.sim !== false);
     } else if (message.tipo === 'link') {
       // A conversa é aberta por esta extensão: pela saída comum, o VS Code pediria permissão antes.
@@ -129,11 +135,26 @@ function createTasksPanel(vscode, context, start, own, patience = 4000) {
     panel.onDidDispose(() => { if (panel === created) { panel = undefined; alive = framed = false; } });
   }
 
-  async function open(suffix = '') {
+  // Ao reiniciar, o VS Code pode restaurar a aba numa janela separada que não aparece: mostrar a aba não basta (#1265).
+  async function offerBack(place) {
+    const target = panel;
+    if (await ask('foco') === true || panel !== target) return;
+    const back = 'Trazer para cá';
+    const choice = await vscode.window.showWarningMessage('YABook: o Tasks já está aberto. Se a janela dele não apareceu, traga a aba para a janela principal.', back);
+    if (choice !== back) return;
+    if (panel === target) {
+      if (!(await mayReplace())) return;
+      if (panel === target) { panel = undefined; alive = framed = false; }
+      target.dispose();
+    }
+    await open(place, vscode.ViewColumn.One);
+  }
+
+  async function open(suffix = '', column = vscode.ViewColumn.Active) {
     const place = allowedPlace(suffix);
     if (!panel) {
       // Escondida, a aba continua viva: o texto em edição não se perde. Fechada, libera a memória.
-      adopt(vscode.window.createWebviewPanel(VIEW, 'YABook Tasks', vscode.ViewColumn.Active, { enableScripts: true, localResourceRoots: [], retainContextWhenHidden: true }));
+      adopt(vscode.window.createWebviewPanel(VIEW, 'YABook Tasks', column, { enableScripts: true, localResourceRoots: [], retainContextWhenHidden: true }));
       return load(place || undefined);
     }
     panel.reveal();
@@ -141,6 +162,7 @@ function createTasksPanel(vscode, context, start, own, patience = 4000) {
     const board = await start();
     if (!panel || !board) return undefined;
     if (board.started) return await mayReplace() ? load(place || undefined) : undefined;
+    void offerBack(place);
     if (!place) return undefined;
     if (!(await within(() => alive || undefined))) {
       vscode.window.showWarningMessage('YABook: o quadro aberto é de uma versão anterior. Salve o que estiver editando e use "YABook: Reiniciar o quadro".');
