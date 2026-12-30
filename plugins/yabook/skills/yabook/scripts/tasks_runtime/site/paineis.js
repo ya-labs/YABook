@@ -1001,11 +1001,14 @@
       const semFila = [...gente.filter((alguem) => !alguem.cards.length),
         ...(item.agente?.ajudantes || []).map((ajuda, i) => ({ chave: "aj" + i, nome: helperRole(ajuda.tipo || ""), desenho: ajuda.tipo || "", turno: true, sub: "", quem: "", dica: ajuda.descricao || "Sem descrição do trabalho" }))];
       const abertos = ui.soltos.has(entrada.key);
-      const alto = semFila.length || soltos.length ? h("div", { class: "ap-topo", "data-chave": "topo" },
+      const decidir = item.decidir || [], kd = entrada.key + ":decidir", decidindo = ui.soltos.has(kd);
+      const alto = semFila.length || soltos.length || decidir.length ? h("div", { class: "ap-topo", "data-chave": "topo" },
         semFila.length ? h("span", { class: "ap-rotulo", "data-chave": "rotulo" }, "Sem fila") : null,
         semFila.map((alguem) => h("span", { class: "ap-sf", "data-chave": alguem.chave }, identidade(entrada, alguem, "ap-eu"), chatDe(alguem.link, alguem.quem, recente(alguem.parada)))),
-        quantos ? h("button", { type: "button", class: "ap-semdono", "data-chave": "semdono", "data-a": "soltos", "data-k": entrada.key, "data-foco": "s" + entrada.key, "aria-expanded": String(abertos) }, "Sem dono", h("small", {}, quantos), seta()) : null) : null;
-      const semDono = abertos && quantos ? h("div", { class: "ap-soltos", "data-chave": "soltos" }, soltos.map((plano, i) => {
+        quantos ? h("button", { type: "button", class: "ap-semdono", "data-chave": "semdono", "data-a": "soltos", "data-k": entrada.key, "data-foco": "s" + entrada.key, "aria-expanded": String(abertos) }, "Sem dono", h("small", {}, quantos), seta()) : null,
+        decidir.length ? h("button", { type: "button", class: "ap-semdono", "data-chave": "decidir", "data-a": "soltos", "data-k": kd, "data-foco": "s" + kd, "aria-expanded": String(decidindo), title: "Cards que não estão em nenhum plano nem ficaram para depois" }, "Falta decidir", h("small", {}, decidir.length), seta()) : null) : null;
+      const abertas = [...(abertos ? soltos : []), ...(decidindo && decidir.length ? [{ titulo: "Pôr em um plano ou deixar para depois", fila: decidir }] : [])];
+      const semDono = abertas.length ? h("div", { class: "ap-soltos", "data-chave": "soltos" }, abertas.map((plano, i) => {
         const k = entrada.key + ":dono:" + plano.titulo, todos = ui.faixas.has(k), vistos = todos ? plano.fila : plano.fila.slice(0, 6);
         return h("section", { "data-chave": i + plano.titulo },
           h("h4", {}, plano.titulo, h("small", {}, plano.fila.length), todos && plano.fila.length > 6 ? h("button", { type: "button", class: "ap-menos", "data-a": "menos", "data-k": k, "data-foco": "f" + k }, "Mostrar menos") : null),
