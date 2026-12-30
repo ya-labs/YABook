@@ -741,6 +741,7 @@ No PC, antes do PR, rode só os testes da parte alterada, a partir da raiz:
 ```bash
 python .github/scripts/testar.py            # escolhe, roda, espera e resume
 python .github/scripts/testar.py --listar   # só mostra a escolha
+python .github/scripts/testar.py unittest test_x.Classe   # como python -m unittest, dentro do limite do PC
 ```
 
 O comando escolhe pelos arquivos alterados na branch em relação à `dev`, com ou sem commit: os testes
@@ -757,6 +758,11 @@ como **instável**, com o nome e o erro. Termina com 1 se algum teste falhar, co
 houver instável e com 3 se um arquivo não tiver teste conhecido; nesse caso, escolha o
 teste à mão ou diga no PR que não há. Para desligar, grave `"testes": {"ligado": false}`
 no config do YABook.
+
+O número de processos de teste é um só para o PC, dividido entre todos os agentes: até 6, conforme os
+núcleos e a memória livre. Com o PC cheio, a rodada mostra a posição na fila e espera até 45 s; depois,
+começa com um processo. Arquivo de lista medida corre em até quatro lotes, conferidos teste a teste.
+No modo `unittest`, a falha não é repetida, e opção que ele não conhece, como `-k`, vai direto ao `unittest`.
 
 As telas do Tasks têm testes próprios, que usam o Chrome, o Edge ou o Chromium
 instalado com dados de exemplo. Ficam fora da suíte e levam de 1 a 2 minutos. O comando

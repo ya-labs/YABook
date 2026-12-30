@@ -23,11 +23,12 @@ PAST, WIDE = 600, 60  # entregas lidas no histórico; a que mexe em mais arquivo
 EXTENSION, BUDGET, SCREENS = "extensão do VS Code", "orçamento de contexto", "telas do Tasks no navegador"
 SCREEN_TESTS, SITE = TESTS + "telas/", "skills/yabook/scripts/tasks_runtime/site/"
 UNKNOWN = 3
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no Windows, nada pisca na tela nem tira o foco
 
 
 def git(root, *args, errors="strict"):
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True,
-                          encoding="utf-8", errors=errors).stdout
+                          encoding="utf-8", errors=errors, creationflags=NO_WINDOW).stdout
 
 
 def changed_files(base, root=ROOT):
