@@ -141,7 +141,7 @@ class Board:
         def mark():
             from . import decisions, duels, recorded
             marked = ""
-            for path in (decisions.STATE, recorded.PATH):
+            for path in (decisions.STATE, recorded.PATH, *sorted((store.root / decisions.DISCARDS).glob("*.jsonl"))):
                 try:  # `task answer` e `task decisao` só gravam aqui; pelo conteúdo, para uma regravação igual não contar
                     marked += hashlib.sha256((store.root / path).read_bytes()).hexdigest()
                 except OSError:

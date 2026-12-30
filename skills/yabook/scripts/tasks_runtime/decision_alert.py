@@ -116,7 +116,8 @@ class Watch:
             # Espera de chat só avisa depois de 10 minutos parado (#995); até lá não conta como vista.
             new = [item for item in items if item["chave"] in missed or item["chave"] not in (known or {}) and not waiting.young(item.get("espera_desde"))]
             # Trabalho local tem seção própria, e pergunta com coordenador é dele: nenhum dos dois avisa.
-            asked = [item for item in new if item["chave"] not in missed and item["origem"] != "entrega" and not waiting.relayed(item)]
+            # A descartada em outro computador chega já marcada e também não avisa.
+            asked = [item for item in new if item["chave"] not in missed and item["origem"] != "entrega" and item["marca"] != decisions.DISCARDED and not waiting.relayed(item)]
             ready = any(item["chave"] in self.waiting for item in asked)
             self.waiting = {item["chave"] for item in asked}
             saved = new if quiet or ready else [item for item in new if item not in asked]

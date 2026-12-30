@@ -845,6 +845,7 @@
           h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome), parada ? quando : h("small", {}, quando))),
           parada ? chat(person?.link, nome, "botao primario pequeno") : null,
           h("button", { type: "button", class: "ap-recolher", "data-a": "abrir", "data-k": entrada.key, "data-foco": "r" + entrada.key, "aria-expanded": "true", "aria-label": "Recolher " + nome, title: "Recolher" }, seta())),
+        !entrada.working && entrada.waits?.length ? pergunteiro(entrada, h("span", { class: "ap-curta" }, teamAsked(entrada.waits[0]))) : null,
         entrada.work.texto && (parada || entrada.working) ? h("p", { class: "ap-faz" }, parada ? "Estava em: " : null, entrada.work.texto) : null,
         h("div", { class: "ap-equipe" }, equipeAberta(entrada)));
     }
@@ -865,17 +866,20 @@
     }
 
     // A linha leva à pergunta em Decisões. A que não está lá abre o chat: nenhum clique fica sem efeito.
+    function pergunteiro(entrada, dentro, aoLado) {
+      const pergunta = entrada.waits[0];
+      // Na lista, o painel Decisões responde por ela, mesmo que saia até o clique. Fora dela, o destino é decidido no clique.
+      const conhecida = pergunta.chave && openDecisions().some((item) => item.chave === pergunta.chave);
+      return h("div", { class: "ap-espera", "data-chave": "w" + entrada.key },
+        h("button", { type: "button", "data-a": conhecida ? "decisoes" : "espera", "data-k": conhecida ? pergunta.chave : entrada.key, "data-foco": "w" + entrada.key }, dentro), aoLado);
+    }
     function esperando(entrada) {
       const pergunta = entrada.waits[0], nome = shortFront(entrada.face.nome), mais = teamMore(entrada.waits);
       const dentro = [icone(entrada, 40), h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome, h("small", {}, tempo(pergunta.em)), mais ? h("small", {}, "+" + mais) : null),
         h("span", { class: "ap-curta" }, teamAsked(pergunta)))];
       const quem = entrada.item?.desenvolvedores.find((pessoa) => pessoa.referencia === pergunta.agente) || entrada.person, parada = inter(quem);
       if (parada) dentro[1].append(textoParou(parada));
-      const chave = { "data-foco": "w" + entrada.key };
-      // Na lista, o painel Decisões responde por ela, mesmo que saia até o clique. Fora dela, o destino é decidido no clique.
-      const conhecida = pergunta.chave && openDecisions().some((item) => item.chave === pergunta.chave);
-      return h("div", { class: "ap-espera", "data-chave": "w" + entrada.key },
-        h("button", { type: "button", "data-a": conhecida ? "decisoes" : "espera", "data-k": conhecida ? pergunta.chave : entrada.key, ...chave }, dentro), parada ? chatDe(quem.link, nome) : null);
+      return pergunteiro(entrada, dentro, parada ? chatDe(quem.link, nome) : null);
     }
 
     // O título é a alça da seção: arrasta-se por ele; os seis pontos levam o teclado e o dedo.
@@ -936,11 +940,15 @@
         !modelo.texto && (ui.todas || total > falas.length) ? h("button", { type: "button", class: "botao discreto pequeno", "data-a": "todas", "data-foco": "todas" }, ui.todas ? "Mostrar só as últimas" : `Ver todas (${total})`) : null] : null];
     }
 
-    const orquestradores = () => [titulo("orq", modelo.orq.length, null, ui.orqs || Boolean(modelo.texto)), ui.orqs || modelo.texto ? h("div", { class: "ap-orqs" }, modelo.orq.map((chefe) => {
+    // O que a pessoa tem aberto continua à vista, com a seção recolhida ou não.
+    function orquestradores(abertos) {
+      const inteira = ui.orqs || Boolean(modelo.texto) || abertos.length > 0, fechados = modelo.orq.filter((chefe) => !abertos.includes(chefe));
+      return [titulo("orq", modelo.orq.length, null, inteira), abertos.map(aberto), inteira && fechados.length ? h("div", { class: "ap-orqs" }, fechados.map((chefe) => {
       const dentro = [icone(chefe, 24, { luz: false }), chefe.face.nome.replace(/^Orquestrador /, "")], sobre = [personState(chefe.person), chefe.person.fora ? "no outro PC" : "neste PC"].join(" · ");
       return chefe.person.fora ? h("span", { class: "ap-orq", "data-chave": chefe.key, "data-dica": sobre }, dentro)
         : h("button", { type: "button", class: "ap-orq", "data-chave": chefe.key, "data-a": "detalhe", "data-k": chefe.key, "data-foco": "q" + chefe.key, "data-dica": sobre }, dentro);
-    })) : null];
+      })) : null];
+    }
 
     // Uso das contas: 5 horas e semana, sempre no rodapé. Perto do limite muda a cor e ganha o triângulo.
     function rodape(contas) {
@@ -958,22 +966,24 @@
       return marca;
     }
 
-    // As seções, uma embaixo da outra, na ordem escolhida. O aberto aqui que parou continua aberto, em "Parados", uma vez só.
+    // As seções, uma embaixo da outra, na ordem escolhida. Cada um aparece numa só, a do estado atual, e o que a pessoa
+    // abriu continua aberto nela.
     function secoes(leitura) {
       const m = modelo;
       // Com um só coordenador trabalhando, ele abre; com mais, só o que a pessoa abriu.
       const coordenam = [...m.todos.values()].filter((entrada) => entrada.working && entrada.item && !m.chefes.includes(entrada));  // a busca não muda a conta
       ui.sozinha = coordenam.length === 1 && !ui.fechadas.has(coordenam[0].key) ? coordenam[0].key : null;
       const vistas = [...ui.abertas, ui.sozinha].filter((chave) => m.todos.get(chave)?.shown && !ui.fechadas.has(chave));
-      const deFora = [...new Set(vistas)].filter((chave) => ui.daqui.has(chave) && !m.trab.some((entrada) => entrada.key === chave)).map((chave) => m.todos.get(chave));
-      m.parouAberto = deFora.filter((entrada) => m.par.some((parado) => parado.key === entrada.key));
-      const trabalhando = [...deFora.filter((entrada) => !m.parouAberto.includes(entrada)), ...m.trab].map((entrada) => (vistas.includes(entrada.key) ? aberto(entrada) : linha(entrada)));
+      const abertosAqui = (lista) => lista.filter((entrada) => !entrada.working && ui.daqui.has(entrada.key) && vistas.includes(entrada.key));
+      m.parouAberto = abertosAqui(m.par);
+      const trabalhando = m.trab.map((entrada) => (vistas.includes(entrada.key) ? aberto(entrada) : linha(entrada)));
+      const perguntando = abertosAqui(m.pre);
       const blocos = {};
-      if (m.pre.length) blocos.pre = [titulo("pre", m.pre.length, "pede"), h("div", { class: "ap-pre-corpo" }, m.pre.map(esperando))];
-      if (trabalhando.length || !m.trab.length && !m.texto) blocos.trab = [titulo("trab", trabalhando.length, "faz"), trabalhando.length ? trabalhando : h("p", { class: "ap-nota" }, "Ninguém trabalhando agora.")];
+      if (m.pre.length) blocos.pre = [titulo("pre", m.pre.length, "pede"), h("div", { class: "ap-pre-corpo" }, m.pre.map((entrada) => (perguntando.includes(entrada) ? aberto(entrada) : esperando(entrada))))];
+      if (trabalhando.length || !m.trab.length && !m.texto) blocos.trab = [titulo("trab", m.trab.length, "faz"), trabalhando.length ? trabalhando : h("p", { class: "ap-nota" }, "Ninguém trabalhando agora.")];
       if (m.outros.length) blocos.outros = outros(m.outros);
       if (!m.texto || m.falas.length) blocos.con = conversas(leitura);
-      if (m.orq.length) blocos.orq = orquestradores();
+      if (m.orq.length) blocos.orq = orquestradores(abertosAqui(m.orq));
       const lista = ui.ordem.filter((id) => blocos[id]).map((id) => h("div", { class: "ap-bloco", "data-chave": "sec" + id, "data-sec": id }, blocos[id]));
       // "Parados" não muda de lugar: o bloco do aberto vem logo depois de "Trabalhando", sem alça.
       if (m.parouAberto.length) lista.splice(lista.findIndex((bloco) => bloco.dataset.sec === "trab") + 1, 0, h("div", { class: "ap-bloco", "data-chave": "secpar", "data-sec": "par" },
@@ -1008,7 +1018,7 @@
       if (!visivel || !leitura || arraste?.ficha && foco !== arraste) return;
       const alto = rola.scrollTop, tinha = [rola, paradas, uso].some((parte) => parte.contains(doc.activeElement)) ? doc.activeElement.dataset.foco : null;
       desenhada = raiz.offsetWidth;
-      const lendo = blocoLido();
+      const lendo = arraste ? null : blocoLido();
       colunas = colunasPara(raiz.offsetWidth);
       raiz.dataset.col = colunas;
       patchChildren(rola, h("div", {}, conteudo(leitura)));
@@ -1026,15 +1036,15 @@
       const alvo = typeof foco === "string" ? foco : tinha;
       if (alvo && doc.activeElement?.dataset?.foco !== alvo) raiz.querySelector(`[data-foco="${CSS.escape(alvo)}"]`)?.focus({ preventScroll: true });
     }
-    // O bloco que a pessoa lê pode mudar de seção: fica no mesmo lugar da vista, com a rolagem da equipe.
+    // O bloco que a pessoa lê (o que mais aparece) fica no mesmo lugar da vista, mude ele de seção ou mude o que há acima.
     function blocoLido() {
-      const vista = rola.getBoundingClientRect();
-      const bloco = [...rola.querySelectorAll(".ap-aberto")].find((item) => { const r = item.getBoundingClientRect(); return r.bottom > vista.top && r.top < vista.bottom; });
-      return bloco && { frente: bloco.dataset.frente, secao: bloco.closest("[data-sec]")?.dataset.sec, topo: bloco.getBoundingClientRect().top, dentro: bloco.querySelector(".ap-quadro")?.scrollTop || 0 };
+      const vista = rola.getBoundingClientRect(), aparece = (item) => { const r = item.getBoundingClientRect(); return Math.min(r.bottom, vista.bottom) - Math.max(r.top, vista.top); };
+      const bloco = [...rola.querySelectorAll(".ap-aberto")].filter((item) => aparece(item) > 0).sort((a, b) => aparece(b) - aparece(a))[0];
+      return bloco && { frente: bloco.dataset.frente, topo: bloco.getBoundingClientRect().top, dentro: bloco.querySelector(".ap-quadro")?.scrollTop || 0 };
     }
     function voltarAo(lido) {
       const bloco = lido && rola.querySelector(`[data-frente="${CSS.escape(lido.frente)}"]`);
-      if (!bloco || bloco.closest("[data-sec]")?.dataset.sec === lido.secao) return;
+      if (!bloco) return;
       rola.scrollTop += bloco.getBoundingClientRect().top - lido.topo;
       const quadro = bloco.querySelector(".ap-quadro");
       if (quadro) quadro.scrollTop = lido.dentro;

@@ -783,6 +783,64 @@ class PaineisTest(unittest.TestCase):
         self.parar("+Obra", "+Pintura")
         self.conferir_contas(["Obra"])
 
+    # A Obra (coordenador) e o primeiro orquestrador passam juntos por todos os estados, abertos e recolhidos.
+    ESTADO = """((estado) => { const d = app.equipe.dados, obra = d.coordenadores.find((item) => item.frente === '+Obra'), chefe = d.orquestradores[0], trabalha = estado === 'trabalhando';
+      obra.agente.turno = chefe.turno = trabalha; chefe.fora = false; obra.agente.ajudantes = []; obra.desenvolvedores.forEach((dev) => { dev.turno = false; dev.ajudantes = []; });
+      const em = new Date(Date.now() - 60000).toISOString();
+      app.equipe.esperas = estado === 'pergunta' || estado === 'interrompido' ? ['+Obra', 'Orquestrador'].map((frente) => ({ chave: 'x' + frente, frente, em, mais: 0,
+        texto: estado === 'pergunta' ? 'Posso pintar?' : '', parou: estado === 'interrompido' })) : [];
+      document.dispatchEvent(new Event('visibilitychange')); return ['f' + obra.numero, 'orq0']; })(%s)"""
+    ONDE = """(() => { const todos = [...document.querySelectorAll('.ap-aberto, .ap-co, .ap-espera, .ap-parado, .ap-orq')].filter((no) => !(no.matches('.ap-espera') && no.closest('.ap-aberto')));
+      return { onde: todos.map((no) => [(no.dataset.frente || no.dataset.chave).replace(/^[lw](?=f|orq)/, ''), no.closest('[data-sec]')?.dataset.sec || 'pe', no.matches('.ap-aberto')]),
+        contas: [...document.querySelectorAll('.ap-rola > .ap-bloco')].filter((no) => ['pre', 'trab', 'par', 'orq'].includes(no.dataset.sec))
+          .map((no) => [no.dataset.sec, Number(no.querySelector('.ap-sec small')?.textContent || 0), no.querySelectorAll('.ap-aberto, .ap-co, .ap-espera:not(.ap-aberto .ap-espera), .ap-orq').length]),
+        pe: [Number(document.querySelector('.ap-linha-parados h3 small')?.textContent || 0), document.querySelectorAll('.ap-parado').length] }; })()"""
+
+    def test_cada_um_uma_vez_so_em_todas_as_transicoes(self):
+        self.web.js("document.querySelector('[data-foco=sorq]').click()")  # orquestradores à vista, para contar
+        lugar = {"trabalhando": "trab", "parado": "parado", "pergunta": "pre", "interrompido": "parado"}
+        for aberto in (True, False):
+            for estado in ("trabalhando", "parado", "trabalhando", "pergunta", "trabalhando", "interrompido", "pergunta", "parado", "trabalhando"):
+                chaves = self.web.js(self.ESTADO % json.dumps(estado))
+                self.web.js("new Promise((fim) => setTimeout(fim, 250))")
+                if estado == "trabalhando":
+                    for chave in chaves:  # quem deve estar aberto está, e o contrário
+                        self.web.js("""((k, abrir) => { const no = document.querySelector(`.ap-recolher[data-k="${k}"]`); if (no && (no.getAttribute('aria-expanded') === 'true') !== abrir) no.click(); })(%s, %s)""" % (json.dumps(chave), json.dumps(aberto)))
+                v = self.web.js(self.ONDE)
+                with self.subTest(aberto=aberto, estado=estado):
+                    for i, chave in enumerate(chaves):
+                        vistos = [(sec, abre) for k, sec, abre in v["onde"] if k == chave]
+                        esperado = lugar[estado]
+                        if esperado == "parado":
+                            esperado = "orq" if i else "par" if aberto else "pe"
+                        self.assertEqual(vistos, [(esperado, aberto)], chave)
+                    for sec, conta, linhas in v["contas"]:
+                        self.assertEqual(conta, linhas, sec)
+                    self.assertEqual(v["pe"][0], v["pe"][1])
+
+    def test_o_bloco_lido_nao_pula_quando_o_de_cima_para(self):
+        self.largura(1100)
+        # Abertos nesta carga da página: a Obra volta aberta da anterior, então é fechada e aberta de novo.
+        self.web.esperar("document.querySelector('.ap-recolher[aria-expanded]')", "os coordenadores")
+        for nome in ("Obra", "Obra", "Pintura"):
+            self.web.js("""((nome) => [...document.querySelectorAll('.ap-aberto, .ap-co')].find((no) => no.querySelector('.ap-nome').textContent === nome).querySelector('.ap-recolher').click())(%s)""" % json.dumps(nome))
+        self.web.esperar("document.querySelectorAll('.ap-aberto').length === 2", "os dois abertos")
+        self.equipe((1, 8), (1, 8))
+        topo = "document.querySelectorAll('.ap-aberto')[%d].getBoundingClientRect().top - document.querySelector('.ap-rola').getBoundingClientRect().top"
+        self.web.esperar("document.querySelectorAll('.ap-aberto').length === 2", "os dois abertos")
+        self.web.js("""(() => { const c = app.equipe.dados.coordenadores, de = (f) => c.find((item) => item.frente === f);
+          de('+Pintura').desenvolvedores = de('+Obra').desenvolvedores.map((dev, i) => ({ ...dev, numero: 41 + i, referencia: '$' + (41 + i) + '@casa', turno: true, fila: dev.fila.map((card) => ({ ...card, id: 'p' + card.id })) }));
+          document.dispatchEvent(new Event('visibilitychange')); })()""")
+        self.web.esperar("document.querySelectorAll('.ap-aberto')[1].querySelectorAll('.ap-tarefa').length >= 6", "a equipe da Pintura")
+        # A Obra logo acima da vista, a Pintura no alto dela.
+        self.web.js("document.querySelector('.ap-rola').scrollTop += %s" % (topo % 1))
+        antes = self.web.js(topo % 1)
+        self.assertLess(self.web.js("document.querySelectorAll('.ap-aberto')[0].getBoundingClientRect().bottom - document.querySelector('.ap-rola').getBoundingClientRect().top"), 60)
+        self.parar("+Obra")
+        self.web.esperar("document.querySelector('.ap-bloco[data-sec=par]')", "a Obra ir para Parados")
+        pintura = "[...document.querySelectorAll('.ap-aberto')].find((no) => no.textContent.includes('Pintura')).getBoundingClientRect().top - document.querySelector('.ap-rola').getBoundingClientRect().top"
+        self.assertAlmostEqual(self.web.js(pintura), antes, delta=2)
+
     def test_recado_sem_pergunta_nao_marca_a_pessoa(self):
         self.equipe((1, 0), (1, 0))
         self.web.js("""(() => { const d = app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').desenvolvedores;
