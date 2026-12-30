@@ -743,16 +743,19 @@ Um repositório pode exigir revisão independente para juntar, com `.yabook/entr
   nos demais envios, só avisa que a revisão anterior não vale para o commit novo.
 - **Integração:** `--integrar N` exige os checks e a revisão que liberou o commit que entra. O veredito é a última linha
   da resposta do revisor, a mesma do registro de uso: `VEREDITO: passou | PR 12 | commit <sha> | barram 0`, ou `barrou` e
-  quantos apontamentos barram. Vale o mais novo do commit; linha contraditória não libera. Sem ele, o comando para, diz o
+  quantos apontamentos barram. Vale o mais novo do commit; linha torta ou contraditória não libera e derruba um `passou` anterior. Sem ele, o comando para, diz o
   motivo e mostra o pedido.
 
 O veredito sai das gravações do Claude Code neste PC, em `~/.claude/projects`: revisão feita em outro PC ou no Codex não é
 vista. Nesse caso, se ela liberou o commit que entra, junte pelo `gh`, com o ok da pessoa, e registre no corpo do PR quem
-revisou, o commit e o motivo. O `passou` não vale se o revisor fez commit ou push, em qualquer pasta, ou se a gravação está corrompida.
+revisou, o commit e o motivo. O `passou` só
+vale se um pedido daquela gravação citou o PR e o commit, e deixa de valer se há commit ou push nos comandos do revisor, em
+qualquer pasta, ou se a gravação está corrompida. Escrita por outro caminho, como `gh api`, não é vista. O `barrou` vale
+sempre, mesmo que a retomada do revisor não cite o PR.
 
 A configuração lida é a da base do PR no GitHub e, enquanto ela não tiver o arquivo, a do commit entregue. Para voltar atrás, grave
-`{"ligado": false}` ou apague o arquivo na base, por PR: o comando volta a esperar os checks e a juntar sem veredito. Sem o
-arquivo, nada disso existe. Com o GitHub fora do ar, o comando só para se o arquivo estiver no commit, na pasta de
+`{"ligado": false}` na base, por PR: o comando volta a esperar os checks e a juntar sem veredito. Apagar o arquivo não basta,
+porque o PR já aberto que ainda o traz continua com a revisão ligada. Sem o arquivo na base e no PR, nada disso existe. Com o GitHub fora do ar, o comando só para se o arquivo estiver no commit, na pasta de
 trabalho ou na cópia local da base; sem nenhum deles, segue como antes.
 
 Para o comando já mostrar o método de cada base, acrescente `"metodo": {"dev": "merge"}`.

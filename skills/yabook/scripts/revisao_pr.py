@@ -17,8 +17,9 @@ from repo_identity import identity
 CONFIG = ".yabook/entregar.json"
 REVIEWER = "revisor-as-cegas"
 PASSED, BLOCKED = "passou", "barrou"
-WRITES = re.compile(r"\bgit\b(?:\s+(?:(?:-[Cc]|--git-dir|--work-tree|--namespace)\s+\S+|--?[\w-]+(?:=\S+)?))*\s+(?:commit|push)(?![\w-])")
-INNER = re.compile(r"\b(?:sh|bash|zsh|pwsh|powershell)(?:\.exe)?\s[^\n;|&]*?-\w*c\w*\s+['\"]", re.I)  # o comando vem entre aspas
+WRITES = re.compile(r"\bgit(?:\.exe)?\b(?:\s+(?:(?:-[Cc]|--git-dir|--work-tree|--namespace)\s+\S+|--?[\w-]+(?:=\S+)?))*\s+(?:commit|push)(?![\w-])")
+INNER = re.compile(r"\b(?:sh|bash|zsh|pwsh|powershell|cmd)(?:\.exe)?\s[^\n;|&]*?[-/]\w*c\w*\s+['\"]", re.I)  # o comando vem entre aspas
+TRIED = re.compile(r"\bVEREDITO\b|\b(?i:veredito)\W+(?i:passou|barrou)\b")  # a linha que quis ser veredito
 ELSEWHERE = ("Revisão feita em outro PC ou no Codex não é vista daqui. Para seguir, peça a revisão neste PC com o pedido acima. "
              "Se ela já foi feita e aprovou este commit, junte pelo `gh`, com o ok da pessoa, e registre no corpo do PR quem "
              "revisou, o commit e o motivo")
@@ -74,35 +75,60 @@ def request(repo, number, commit):
             % (REVIEWER, REQUEST.format(repo=repo, number=number, commit=commit)))
 
 
+def _writes(command, executed):
+    return any(WRITES.search(text) for text in (command if INNER.search(command) else bare(command), executed(command)))
+
+
 def _read(path, title, repo, number):
-    """Vereditos de uma gravação sobre o PR, um por turno. `problema` diz por que o que não barra também não libera."""
+    """Vereditos de uma gravação sobre o PR, por turno, cada um com os commits a que se refere (nenhum: qualquer um).
+
+    Na dúvida, não libera: o `barrou` vale para o commit que a linha diz, e a linha torta ou contraditória vira `problema`,
+    peça a retomada o que pedir. Só o `passou` precisa de um pedido desta gravação que cite o PR e o commit."""
     text = path.read_text(encoding="utf-8", errors="replace")
-    if "VEREDITO: " not in text:
+    if "VEREDITO" not in text and "eredito" not in text:
         return []
     from modelo_sombra import como_terminou
     from tasks_runtime import helper_card, verdict
-    turns, times, problem, found = helper_card.Turns(como_terminou), {}, "", []
+    turns, times, said, problem, found, asked = helper_card.Turns(como_terminou), {}, {}, "", [], ""
     for line in filter(str.strip, text.split("\n")):  # o JSON pode trazer U+2028, que splitlines quebraria
         try:
             item = json.loads(line)
             turns.feed(item)
-            times[len(turns.all)] = item.get("timestamp") or times.get(len(turns.all)) or ""
-            content = item["message"].get("content") if item.get("type") == "assistant" else None
-            commands = [str(part["input"].get("command") or "") for part in content if part.get("type") == "tool_use"] if isinstance(content, list) else []
-            if any(WRITES.search(command if INNER.search(command) else bare(command)) for command in commands):
-                problem = "o revisor fez commit ou push"
+            turn = len(turns.all)
+            times[turn] = item.get("timestamp") or times.get(turn) or ""
+            if item.get("type") != "assistant":
+                continue
+            content = item["message"].get("content")
+            parts = [dict(type="text", text=content)] if isinstance(content, str) else content or []
+            for part in parts:
+                given = part["input"] if part.get("type") == "tool_use" else {}
+                said.setdefault(turn, []).append(str(part.get("text") or "handback" in str(part.get("name")).lower() and given.get("message") or ""))
+                if _writes(str(given.get("command") or ""), helper_card._executed):
+                    problem = "o revisor fez commit ou push"
         except (ValueError, AttributeError, KeyError, TypeError):
             problem = problem or "a gravação do revisor está corrompida"
+            said.setdefault(len(turns.all), []).append(line)
     for turn in turns.all:
-        asked = turn["pedido"] or ""
+        request, spoken = turn["pedido"] or "", said.get(turn["turno"], [])
+        asked += request + "\n"
+        lines = [line for text in spoken for line in verdict._own(text)]
+        strict = [match.groups() for match in map(verdict._LINE.fullmatch, lines) if match and int(match[2]) == number]
+        places = {place for place, cited in helper_card._keys(title + "\n" + asked) if cited == number} or {helper_card.place_of(turns.folder)}
+        if not strict and number not in verdict._pulls(title + "\n" + asked) or identity(repo) not in places and places != {None}:
+            continue  # de outro PR
+        add = lambda result, commits, reason="": found.append(
+            dict(quando=times.get(turn["turno"], ""), resultado=result, commits=commits, problema=reason))
+        blocked = {commit for result, _, commit, count in strict if result == BLOCKED and count != "0"}
         read = verdict.read(turn["entregas"].values(), title, asked, turns.folder)
-        if not read or number not in verdict._pulls(asked):
-            continue
-        result, commit = read["resultado"], read["commit_revisado"] or helper_card.commit(asked)
-        if result and (commit not in asked or read["pr_revisado"] not in ("#%d" % number, "%s#%d" % (identity(repo), number))):
-            continue
-        reason = problem if result == PASSED else "" if result else "a linha do veredito é contraditória ou não é a do pedido"
-        found.append(dict(quando=times.get(turn["turno"], ""), resultado=result, commit=commit or "", problema=reason))
+        tried = [line for text in spoken for line in text.split("\n") if TRIED.search(line)]
+        if blocked:
+            add(BLOCKED, blocked)
+        elif read and read["resultado"]:
+            if read["resultado"] == PASSED and read["pr_revisado"].endswith("#%d" % number):
+                tied = read["commit_revisado"] in asked and number in verdict._pulls(asked)
+                add(PASSED, {read["commit_revisado"]}, problem or ("" if tied else "o pedido ao revisor não cita o PR e o commit"))
+        elif tried:
+            add(None, set(helper_card._SHA.findall("\n".join([*tried, request]))), "a linha do veredito está fora do formato ou é contraditória")
     return found
 
 
@@ -126,9 +152,9 @@ def verdicts(repo, number, since):
 
 
 def judge(found, commit):
-    """("passou" | "barrou" | "", motivo) para o commit: vale o veredito mais novo. O contraditório não libera, mesmo
-    depois de um que passou; o `passou` que não vale é só ignorado."""
-    same = [item for item in found if item["commit"] == commit]
+    """("passou" | "barrou" | "", motivo) para o commit: vale o veredito mais novo. A linha torta não libera, mesmo depois
+    de um que passou; o `passou` que não vale é só ignorado."""
+    same = [item for item in found if commit in item["commits"] or not item["commits"]]
     valid = [item for item in same if not (item["problema"] and item["resultado"] == PASSED)]
     if valid and valid[-1]["resultado"]:
         return valid[-1]["resultado"], "a última revisão %s o commit %s" % (
@@ -137,5 +163,5 @@ def judge(found, commit):
         return "", "o veredito do commit %s não vale: %s" % (commit[:7], (valid or same)[-1]["problema"])
     if found:
         return "", "a última revisão neste PC é do commit %s e não vale para o %s. %s" % (
-            found[-1]["commit"][:7], commit[:7], ELSEWHERE)
+            sorted(found[-1]["commits"])[0][:7], commit[:7], ELSEWHERE)
     return "", "nenhuma revisão do commit %s foi encontrada neste PC. %s" % (commit[:7], ELSEWHERE)

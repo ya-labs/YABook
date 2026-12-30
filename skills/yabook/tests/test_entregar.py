@@ -415,6 +415,14 @@ class ReviewTest(DeliveryCase):
         path.with_suffix(".meta.json").write_text(json.dumps(dict(agentType=kind)), encoding="utf-8")
         return path
 
+    def resume(self, path, asked, final, hour):
+        """Outro pedido ao mesmo revisor, depois da parada."""
+        rows = [dict(type="user", origin=dict(kind="coordinator"), message=dict(role="user", content=asked)),
+                dict(type="assistant", timestamp="2026-01-02T%02d:00:00Z" % hour, message=dict(
+                    id="m%d" % hour, stop_reason="end_turn", content=[dict(type="text", text="Reli.\n\n" + final.replace("SHA", self.head))]))]
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write("\n".join(map(json.dumps, rows)) + "\n")
+
     def refused(self, reason, code=3):
         found, output = self.deliver(*self.merge)
         self.assertEqual((found, self.did("pr", "merge")), (code, []), output)
@@ -511,9 +519,63 @@ class ReviewTest(DeliveryCase):
                     self.record("VEREDITO: " + line, hour=2)
                     if before:
                         self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0", name="a2", hour=1)
-                    self.refused("não vale: a linha do veredito é contraditória")
+                    self.refused("não vale: a linha do veredito está fora do formato")
                     for path in (self.base / "claude").rglob("agent-a2*"):
                         path.unlink()
+
+    PASS, BLOCK = "VEREDITO: passou | PR 30 | commit SHA | barram 0", "VEREDITO: barrou | PR 30 | commit SHA | barram 1"
+
+    def test_resumed_reviewer_that_blocks_is_never_lost(self):
+        self.open()
+        for asked in ("Confira também o Windows e refaça a conclusão.", "Revise de novo o PR #30.", "Olhe o commit " + OTHER):
+            with self.subTest(asked):
+                self.resume(self.record(self.PASS, handback=False), asked, self.BLOCK, 5)
+                self.refused("barrou o commit", 1)
+
+    def test_resumed_twice_the_last_word_counts(self):
+        self.open()
+        path = self.record(self.PASS, handback=False)
+        self.resume(path, "Refaça a conclusão.", "Nada mudou.", 3)
+        self.resume(path, "E no Windows?", self.BLOCK, 4)
+        self.refused("barrou o commit", 1)
+        self.resume(path, "O apontamento 1 não procede, reavalie.", self.PASS, 5)
+        self.assertIn("integrado em main", self.deliver(*self.merge)[1])
+
+    def test_pass_of_a_commit_nobody_asked_about_does_not_release(self):
+        self.open()
+        path = self.record(self.PASS, asked="Revise o PR org/app#30.", handback=False)
+        self.refused("o pedido ao revisor não cita o PR e o commit")
+        self.resume(path, "Confira o commit " + self.head, self.PASS, 3)
+        self.assertIn("integrado em main", self.deliver(*self.merge)[1])
+
+    def test_line_out_of_format_overturns_an_older_pass(self):
+        self.open()
+        two = "Revise o PR org/app#30 no commit %s. O anterior era %s." % (self.head, OTHER)
+        for final, asked in (("**%s**" % self.BLOCK, None), ("```\n%s\n```" % self.BLOCK, None), ("Conclusão: " + self.BLOCK, None),
+                             ("Veredito: barrou, 2 apontamentos", None), ("VEREDITO: barrou", "Revise o PR org/app#30."),
+                             ("VEREDITO: barrou | PR 30 | commit SHA | barram 0", two), (self.PASS + "\n" + self.PASS, None)):
+            with self.subTest(final):
+                self.record(self.PASS, hour=1)
+                self.record(final, name="a2", asked=asked, hour=3)
+                self.refused("a linha do veredito está fora do formato")
+        self.record(self.PASS, name="a3", hour=4)  # outra revisão, na forma certa, resolve
+        self.assertIn("integrado em main", self.deliver(*self.merge)[1])
+
+    def test_block_whose_delivery_was_refused_still_counts(self):
+        self.open()
+        path = self.record(self.BLOCK, hour=2)
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(dict(type="user", message=dict(role="user", content=[
+                dict(type="tool_result", tool_use_id="t-SubagentHandback", is_error=True, content="recusada")]))) + "\n")
+        self.record(self.PASS, name="a2", hour=1)
+        self.refused("barrou o commit", 1)
+
+    def test_other_pull_requests_do_not_interfere(self):
+        self.open()
+        self.record(self.PASS, hour=1)
+        self.record("VEREDITO: barrou", name="a2", number=31, hour=3)
+        self.record("VEREDITO: barrou", name="a3", asked="Revise o PR outro/projeto#30.", hour=3)
+        self.assertIn("integrado em main", self.deliver(*self.merge)[1])
 
     def test_request_repeated_by_the_hook_keeps_the_verdict(self):
         import yabook_direto
@@ -540,6 +602,9 @@ class ReviewTest(DeliveryCase):
                                 ("commit ou push", dict(command="git push origin 12-entrega")),
                                 ("commit ou push", dict(command="git --git-dir /x/.git push")),
                                 ("commit ou push", dict(command='bash -lc "cd x; git push"')),
+                                ("commit ou push", dict(command="git.exe push origin x")),
+                                ("commit ou push", dict(command='out="$(git push origin x 2>&1)"; echo "$out"')),
+                                ("commit ou push", dict(command='cmd /c "git push"')),
                                 ("corrompida", dict(raw='{"type": "assist\n'))):
             self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0", **options)
             self.refused(reason)
