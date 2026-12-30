@@ -16,7 +16,7 @@ from . import agents, authors, conversations, decisions, interruptions, rounds, 
 from .company import WORK_MACHINE, Company as _Company
 
 try:
-    from . import fronts, team
+    from . import front_choice, fronts, team
 except ImportError:  # plugins separados: sem a parte de Agentes
     fronts = None
 CLOSED = ("concluido", "arquivado")
@@ -347,6 +347,7 @@ def cards(store, cfg, now=None):
                                 for person in board.bosses()]
     bosses += _away_bosses(store, board, bosses)
     used = {person["referencia"] for person in bosses}
+    undecided = front_choice.undecided(store, board.index) if fronts else {}
     opened, teams = _opened(board, identities), _teams(board, store)
     planned = {plan["agente"]: front for front, plans in teams.items() for plan in plans if plan["agente"]}
     for front in board.fronts:
@@ -374,7 +375,8 @@ def cards(store, cfg, now=None):
         developers.sort(key=lambda person: (person["turno"], bool(person["card"]), person["ultimo"]), reverse=True)
         face = fronts.face(front)
         coordinators.append(dict(frente=front["nome"], cor=face["cor"], numero=face["numero"], pausada=front["pausada"],
-                                 agente=_public(board.person(owner)), desenvolvedores=developers, fila=queue, filas_livres=free))
+                                 agente=_public(board.person(owner)), desenvolvedores=developers, fila=queue, filas_livres=free,
+                                 decidir=_queue(board, dict(cards=[dict(tarefa=data["id"]) for data in undecided.get(front["id"], ())]))))
     others = [_public(person) for ref in board.agents if ref not in used
               for person in [board.person(ref)] if person and person["ultimo"]]
     others.sort(key=lambda person: (person["turno"], person["ultimo"]), reverse=True)

@@ -19,6 +19,9 @@ tarefas. A etapa nunca é copiada; vem de cada card.
 | Pôr ou mover um card | `frente incluir +Tasks @n --posicao <número\|agora\|seguida\|fim>` |
 | Tirar um card | `frente retirar +Tasks @n`; ele volta ao Backlog |
 | Cards do assunto fora do plano | `frente sem-plano +Tasks` |
+| Criar já com o plano | `add` ou `issue criar` com `--plano 2` ou `--plano depois:1.1` |
+| Deixar um card para depois | `frente depois +Tasks @n [--texto 1.1]`; sai do plano, sem mudar de etapa |
+| Cards da frente que falta decidir | `frente decidir +Tasks` |
 | Renomear | `frente renomear +Antigo +Novo`; com `--previa`, mostra o que muda sem gravar |
 | Listar ou excluir | `frente list`; `frente excluir +Tasks`, que mantém os cards |
 
@@ -33,6 +36,10 @@ alterou e recusa plano.
 Todo card novo guarda em `frente_dona` o id fixo da frente do chat que o criou: a que ele
 coordena ou desenvolve ou, sem ela, a da equipe. O ajudante conta como o chat que o abriu;
 chat sem frente cria card sem dona. O card num plano é da frente do plano.
+
+Quem coordena decide cada card da frente: entra num plano ou fica para depois, com a
+versão em `fora_do_plano`. Sem escolha, a criação avisa e o painel Agentes conta em
+"Falta decidir", menos o que ainda está no Backlog. Frente sem card em plano não é cobrada.
 
 Formato do arquivo: `{"frente": "+Tasks", "agente": "$58", "assunto": "tasks",
 "documentos": ["tasks/README.md"], "cards": [{"card": 679}]}`.

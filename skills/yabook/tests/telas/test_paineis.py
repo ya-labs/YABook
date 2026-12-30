@@ -600,6 +600,15 @@ class PaineisTest(unittest.TestCase):
         self.web.clicar(telhado + " .ap-recolher")
         self.assertEqual(self.web.js("[[...document.querySelectorAll('.ap-co')].filter((no) => no.textContent.includes('Telhado')).length, !!document.querySelector('.ap-parado[aria-label^=Telhado]')]"), [0, True])
 
+    def test_o_total_de_tarefas_fica_ao_lado_do_nome_do_coordenador(self):
+        somas = "[...document.querySelectorAll('.ap-soma')].map((no) => no.parentElement.textContent)"
+        self.assertEqual(self.web.js(somas), ["Obra16 tarefas"])  # recolhido; quem não tem tarefa fica sem a conta
+        self.web.js(ABRIR_OBRA)
+        self.assertEqual(self.web.js(somas), ["Obra16 tarefas"])  # o card que está em duas filas conta uma vez
+        self.web.js("app.equipe.dados.coordenadores.find((item) => item.frente === '+Jardim').agente.fila = []; app.equipe.dados.coordenadores.find((item) => item.frente === '+Jardim').desenvolvedores = [{ ...app.equipe.dados.coordenadores[0].desenvolvedores[1] }]; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.esperar("document.querySelectorAll('.ap-soma').length === 2", "o total de quem pergunta")
+        self.assertRegex(self.web.js(somas)[0], r"^Jardim1 tarefa25 min")
+
     def test_o_codigo_vem_antes_do_nome_e_com_mais_destaque(self):
         self.web.js(ABRIR_OBRA)
         for largura, onde in ((1100, ".ap-pessoa"), (356, ".ap-membro")):
@@ -642,7 +651,7 @@ class PaineisTest(unittest.TestCase):
                 self.web.js("document.querySelector('.ap-co [data-a=abrir][data-k=%s]').click()" % chave)
                 self.assertEqual(self.web.js(self.LUGARES), antes)
 
-    ABERTOS = "[...document.querySelectorAll('.ap-aberto .ap-nome')].map((no) => no.textContent)"
+    ABERTOS = "[...document.querySelectorAll('.ap-aberto .ap-nome')].map((no) => no.firstChild.textContent)"
 
     def test_sem_escolha_com_dois_trabalhando_nenhum_abre(self):
         self.assertEqual(self.web.js(self.ABERTOS), [])
@@ -816,7 +825,7 @@ class PaineisTest(unittest.TestCase):
           document.dispatchEvent(new Event('visibilitychange')); })(%s)""" % json.dumps(list(frentes)))
 
     CONTAS = """(() => { const texto = (no) => no ? no.querySelector('.ap-sec small')?.textContent ?? null : null;
-      return { abertos: [...document.querySelectorAll('.ap-aberto .ap-nome')].map((no) => no.textContent),
+      return { abertos: [...document.querySelectorAll('.ap-aberto .ap-nome')].map((no) => no.firstChild.textContent),
         trab: texto(document.querySelector('.ap-bloco[data-sec=trab]')), par: texto(document.querySelector('.ap-bloco[data-sec=par]')),
         pe: document.querySelector('.ap-linha-parados h3 small')?.textContent ?? null, icones: document.querySelectorAll('.ap-parado').length,
         emTrab: document.querySelectorAll('.ap-bloco[data-sec=trab] :is(.ap-aberto, .ap-co)').length }; })()"""
@@ -952,7 +961,7 @@ class PaineisTest(unittest.TestCase):
         self.web.esperar("document.querySelector('.ap-aberto')", "a Obra aberta")
         self.parar("+Obra")
         self.web.esperar("document.querySelector('.ap-bloco[data-sec=par] .ap-aberto')", "a Obra continuar aberta, em Parados")
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-bloco[data-sec=par] .ap-nome')].map((no) => no.textContent)"), ["Obra"])
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-bloco[data-sec=par] .ap-nome')].map((no) => no.firstChild.textContent)"), ["Obra"])
 
     def test_o_foco_acompanha_quem_muda_de_secao(self):
         self.web.js("[...document.querySelectorAll('.ap-co')].find((no) => no.textContent.includes('Pintura')).querySelector('.ap-recolher').focus()")
@@ -1062,6 +1071,19 @@ class PaineisTest(unittest.TestCase):
                 else:
                     self.assertEqual((altura, por), (max(320, espaco), "auto"))
 
+    def test_falta_decidir_abre_a_lista_dos_cards_sem_plano(self):
+        self.assertNotIn("Falta decidir", self.web.js("document.querySelector('.ap-topo').textContent"))
+        self.web.js("app.equipe.dados.coordenadores[0].decidir = Array.from({ length: 8 }, (_, n) => ({ id: 'd' + n, numero: 300 + n, titulo: 'Card novo ' + n, etapa: 'Pronto para dev', fazendo: false })); document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.clicar("[data-chave=decidir]", "Falta decidir")
+        lista = "[...document.querySelectorAll('.ap-soltos section')].map((no) => [no.querySelector('h4').textContent, no.querySelectorAll('.ap-tarefa').length])"
+        self.assertEqual(self.web.js(lista), [["Pôr em um plano ou deixar para depois8", 6]])  # só ela: "Sem dono" continua fechado
+        self.web.clicar(".ap-soltos .ap-alem")
+        self.assertEqual(self.web.js(lista)[0][1], 8)
+        self.web.clicar("[data-chave=semdono]")
+        self.assertEqual(len(self.web.js(lista)), 3)
+        self.web.clicar("[data-chave=decidir]")
+        self.assertEqual(len(self.web.js(lista)), 2)
+
     def test_a_borda_de_baixo_aumenta_o_quadro_da_equipe(self):
         self.largura(740, (1366, 800))
         self.equipe((14, 9), (4, 3), (1, 5))
@@ -1105,7 +1127,7 @@ class PaineisTest(unittest.TestCase):
                 self.assertEqual(self.web.js("(() => { const lista = document.querySelector('.ap-rola'); return lista.scrollWidth - lista.clientWidth; })()"), 0)
 
     def test_pesos_de_letra_valem_sobre_a_regra_geral(self):
-        pesos = {".pn-nome": "600", ".ap-nome": "600", ".ap-dono b": "600", ".ap-sec > button": "500", ".ap-nome small, .ap-sec small": "400", ".ap-janela b": "400"}
+        pesos = {".pn-nome": "600", ".ap-nome": "600", ".ap-dono b": "600", ".ap-sec > button": "500", ".ap-nome small:not(.ap-soma), .ap-sec small": "400", ".ap-janela b": "400"}
         self.assertEqual(self.web.js("Object.fromEntries(%s.map((alvo) => [alvo, getComputedStyle(document.querySelector('#pn-agentes ' + alvo.replace(', ', ', #pn-agentes '))).fontWeight]))" % json.dumps(list(pesos))), pesos)
 
     def test_projetos_tem_o_desenho_dele(self):

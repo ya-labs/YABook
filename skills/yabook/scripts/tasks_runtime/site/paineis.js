@@ -923,6 +923,11 @@
       const { total, etapas } = teamTotal(item);
       return total ? `${total} ${total === 1 ? "tarefa" : "tarefas"}: ${etapas.map(([, texto]) => texto).join(", ")}` : "";
     }
+    // O total do coordenador, ao lado do nome: cada card conta uma vez, mesmo na fila de duas pessoas.
+    function soma(item) {
+      const total = item ? teamTotal(item).total : 0;
+      return total ? h("small", { class: "ap-soma" }, `${total} ${total === 1 ? "tarefa" : "tarefas"}`) : null;
+    }
     const tarefa = (card, dono, etapa) => h("button", { type: "button", class: "ap-tarefa", "data-a": "card", "data-k": card.id, "data-foco": "card" + card.id },
       h("span", { class: "ref" }, [card.numero ? "@" + card.numero : "", etapa].filter(Boolean).join(" · ")), h("span", {}, card.titulo), dono ? h("span", { class: "sr-only" }, ", de " + dono) : null);
     const itens = (cards, dono) => cards.map((card) => h("li", { "data-chave": card.id }, tarefa(card, dono)));
@@ -1001,11 +1006,14 @@
       const semFila = [...gente.filter((alguem) => !alguem.cards.length),
         ...(item.agente?.ajudantes || []).map((ajuda, i) => ({ chave: "aj" + i, nome: helperRole(ajuda.tipo || ""), desenho: ajuda.tipo || "", turno: true, sub: "", quem: "", dica: ajuda.descricao || "Sem descrição do trabalho" }))];
       const abertos = ui.soltos.has(entrada.key);
-      const alto = semFila.length || soltos.length ? h("div", { class: "ap-topo", "data-chave": "topo" },
+      const decidir = item.decidir || [], kd = entrada.key + ":decidir", decidindo = ui.soltos.has(kd);
+      const alto = semFila.length || soltos.length || decidir.length ? h("div", { class: "ap-topo", "data-chave": "topo" },
         semFila.length ? h("span", { class: "ap-rotulo", "data-chave": "rotulo" }, "Sem fila") : null,
         semFila.map((alguem) => h("span", { class: "ap-sf", "data-chave": alguem.chave }, identidade(entrada, alguem, "ap-eu"), chatDe(alguem.link, alguem.quem, recente(alguem.parada)))),
-        quantos ? h("button", { type: "button", class: "ap-semdono", "data-chave": "semdono", "data-a": "soltos", "data-k": entrada.key, "data-foco": "s" + entrada.key, "aria-expanded": String(abertos) }, "Sem dono", h("small", {}, quantos), seta()) : null) : null;
-      const semDono = abertos && quantos ? h("div", { class: "ap-soltos", "data-chave": "soltos" }, soltos.map((plano, i) => {
+        quantos ? h("button", { type: "button", class: "ap-semdono", "data-chave": "semdono", "data-a": "soltos", "data-k": entrada.key, "data-foco": "s" + entrada.key, "aria-expanded": String(abertos) }, "Sem dono", h("small", {}, quantos), seta()) : null,
+        decidir.length ? h("button", { type: "button", class: "ap-semdono", "data-chave": "decidir", "data-a": "soltos", "data-k": kd, "data-foco": "s" + kd, "aria-expanded": String(decidindo), title: "Cards que não estão em nenhum plano nem ficaram para depois" }, "Falta decidir", h("small", {}, decidir.length), seta()) : null) : null;
+      const abertas = [...(abertos ? soltos : []), ...(decidindo && decidir.length ? [{ titulo: "Pôr em um plano ou deixar para depois", fila: decidir }] : [])];
+      const semDono = abertas.length ? h("div", { class: "ap-soltos", "data-chave": "soltos" }, abertas.map((plano, i) => {
         const k = entrada.key + ":dono:" + plano.titulo, todos = ui.faixas.has(k), vistos = todos ? plano.fila : plano.fila.slice(0, 6);
         return h("section", { "data-chave": i + plano.titulo },
           h("h4", {}, plano.titulo, h("small", {}, plano.fila.length), todos && plano.fila.length > 6 ? h("button", { type: "button", class: "ap-menos", "data-a": "menos", "data-k": k, "data-foco": "f" + k }, "Mostrar menos") : null),
@@ -1023,7 +1031,7 @@
       const quando = parada ? textoParou(parada) : entrada.working ? tempo(entrada.workingSince) : person?.ultimo ? "parado " + ha(person.ultimo) : "sem chat neste PC";
       return h("article", { class: "ap-aberto", "data-chave": "b" + entrada.key, "data-frente": entrada.key },
         h("header", {}, h("button", { type: "button", class: "ap-titulo", "data-a": "detalhe", "data-k": entrada.key, "data-foco": "d" + entrada.key, title: "Ver detalhes" }, icone(entrada, 40),
-          h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome), parada ? quando : h("small", {}, quando))),
+          h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome, soma(entrada.item)), parada ? quando : h("small", {}, quando))),
           parada ? chat(person?.link, nome, "botao primario pequeno") : null,
           h("button", { type: "button", class: "ap-recolher", "data-a": "abrir", "data-k": entrada.key, "data-foco": "r" + entrada.key, "aria-expanded": "true", "aria-label": "Recolher " + nome, title: "Recolher" }, seta())),
         !entrada.working && entrada.waits?.length ? pergunteiro(entrada, h("span", { class: "ap-curta" }, teamAsked(entrada.waits[0]))) : null,
@@ -1040,7 +1048,7 @@
       const dica = [faz && (parada ? "Estava em: " + faz : faz), parada ? quandoParou(parada) : "Trabalhando " + ha(entrada.workingSince), resumo(entrada.item)].filter(Boolean).join("\n");
       return h("div", { class: "ap-co", "data-chave": "l" + entrada.key },
         h("button", { type: "button", "data-a": "detalhe", "data-k": entrada.key, "data-foco": "d" + entrada.key, "data-dica": dica },
-          icone(entrada, 40), h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome), parada ? textoParou(parada) : h("span", { class: "ap-oque" }, [tempo(entrada.workingSince), faz].filter(Boolean).join(" · ")))),
+          icone(entrada, 40), h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome, soma(entrada.item)), parada ? textoParou(parada) : h("span", { class: "ap-oque" }, [tempo(entrada.workingSince), faz].filter(Boolean).join(" · ")))),
         h("span", { class: "ap-ativos" }, equipe.slice(0, 4).map((um) => marcaDele(entrada, { ...um, desenho: um.papel })), equipe.length > 4 ? h("small", {}, "+" + (equipe.length - 4)) : null, h("span", { class: "sr-only" }, falado)),
         parada ? chatDe(entrada.person?.link, nome, true) : null,
         h("button", { type: "button", class: "ap-recolher", "data-a": "abrir", "data-k": entrada.key, "data-foco": "a" + entrada.key, "aria-expanded": "false", title: "Abrir" }, seta(), h("span", { class: "sr-only" }, "Abrir " + nome)));
@@ -1056,7 +1064,7 @@
     }
     function esperando(entrada) {
       const pergunta = entrada.waits[0], nome = shortFront(entrada.face.nome), mais = teamMore(entrada.waits);
-      const dentro = [icone(entrada, 40), h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome, h("small", {}, tempo(pergunta.em)), mais ? h("small", {}, "+" + mais) : null),
+      const dentro = [icone(entrada, 40), h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome, soma(entrada.item), h("small", {}, tempo(pergunta.em)), mais ? h("small", {}, "+" + mais) : null),
         h("span", { class: "ap-curta" }, teamAsked(pergunta)))];
       const quem = entrada.item?.desenvolvedores.find((pessoa) => pessoa.referencia === pergunta.agente) || entrada.person, parada = inter(quem);
       if (parada) dentro[1].append(textoParou(parada));

@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
 import yabook_tasks
 from tasks_runtime.description import description_issues, description_model
-from tasks_runtime import agents, capture, issueflow
+from tasks_runtime import agents, capture, fronts, issueflow
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 from test_tasks_store import GIT_ENV
@@ -989,6 +989,15 @@ class IssueFlowTest(unittest.TestCase):
                 self.assertIn("ficou sem épico", notice)
                 self.assertIn("task edit @", notice)
                 self.assertEqual(self.store.get(story)["data"]["coluna"], "concluido")
+
+    def test_issue_created_in_the_terminal_tells_the_front_to_choose_a_plan(self):
+        epic, _ = self.epic_with_stories((None,))
+        fronts.define(self.store, "+Loja")
+        with patch.object(Tasks, "front_owner", return_value=dict(frente_dona="loja")):
+            self.assertNotIn("fora dos planos", self.issue_in_conversation(epic)[1])  # frente que não usa plano
+            fronts.include(self.store, "+Loja", "issue-agenda")
+            task, notice = self.issue_in_conversation(epic, "org/app#901")
+        self.assertIn("@%d está fora dos planos da +Loja" % task["numero"], notice)
 
     def test_epic_without_issues_accepts_any_repository(self):
         epic, _ = self.epic_with_stories((None,))
