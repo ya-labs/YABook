@@ -710,6 +710,59 @@ class PaineisTest(unittest.TestCase):
             fila: Array.from({ length: fazendo + prontos }, (_, k) => ({ id: 'e' + ++n, numero: n, titulo: 'Passo ' + n + ' com um título que ocupa mais de uma linha na coluna', etapa: k < fazendo ? 'Fazendo' : 'Pronto para dev', fazendo: k < fazendo })) }));
           document.dispatchEvent(new Event('visibilitychange')); })(%s)""" % json.dumps(filas))
 
+    def parar(self, *frentes):
+        self.web.js("""((frentes) => { for (const item of app.equipe.dados.coordenadores) if (frentes.includes(item.frente)) { item.agente.turno = false; item.agente.ajudantes = []; item.desenvolvedores.forEach((dev) => { dev.turno = false; dev.ajudantes = []; }); }
+          document.dispatchEvent(new Event('visibilitychange')); })(%s)""" % json.dumps(list(frentes)))
+
+    CONTAS = """(() => { const texto = (no) => no ? no.querySelector('.ap-sec small')?.textContent ?? null : null;
+      return { abertos: [...document.querySelectorAll('.ap-aberto .ap-nome')].map((no) => no.textContent),
+        trab: texto(document.querySelector('.ap-bloco[data-sec=trab]')), par: texto(document.querySelector('.ap-bloco[data-sec=par]')),
+        pe: document.querySelector('.ap-linha-parados h3 small')?.textContent ?? null, icones: document.querySelectorAll('.ap-parado').length,
+        emTrab: document.querySelectorAll('.ap-bloco[data-sec=trab] :is(.ap-aberto, .ap-co)').length }; })()"""
+
+    def conferir_contas(self, abertos):
+        self.web.esperar("document.querySelector('.ap-bloco[data-sec=par]')", "o aberto ir para Parados")
+        v = self.web.js(self.CONTAS)
+        self.assertEqual((v["abertos"], int(v["par"]), int(v["trab"] or 0)), (abertos, len(abertos), v["emTrab"]))
+        self.assertEqual(int(v["pe"] or 0), v["icones"])
+        return v
+
+    def test_o_aberto_que_para_vai_para_parados_uma_vez_so(self):
+        self.assertEqual(self.web.js(self.ABERTOS), ["Obra"])
+        self.web.js("document.querySelector('.ap-aberto .ap-recolher').click()")
+        self.web.js("[...document.querySelectorAll('.ap-co')].find((no) => no.textContent.includes('Pintura')).querySelector('[data-a=abrir]').click()")
+        self.parar("+Pintura")
+        v = self.conferir_contas(["Pintura"])
+        self.assertEqual(self.web.js("document.querySelectorAll('.ap-parado[aria-label^=Pintura]').length"), 0)
+
+    def test_parando_todos_o_aberto_continua_uma_vez_so(self):
+        self.parar("+Obra", "+Pintura")
+        self.conferir_contas(["Obra"])
+
+    def test_recado_sem_pergunta_nao_marca_a_pessoa(self):
+        self.equipe((1, 0), (1, 0))
+        self.web.js("""(() => { const d = app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').desenvolvedores;
+          app.equipe.esperas = d.map((pessoa, i) => ({ chave: 'e' + i, frente: '+Obra', agente: pessoa.referencia, texto: ['Terminei a parede.', 'Posso pintar?'][i], em: new Date().toISOString(), mais: 0 }));
+          document.dispatchEvent(new Event('visibilitychange')); })()""")
+        self.web.esperar("document.querySelector('.ap-aberto .ap-equipe .ap-pausa')", "a marca de quem pergunta")
+        self.assertEqual(self.web.js("document.querySelectorAll('.ap-aberto .ap-equipe .ap-pausa').length"), 1)
+
+    def test_a_marca_do_aberto_ao_lado_fica_so_no_nome(self):
+        self.web.js("document.querySelector('.ap-aberto .ap-recolher').click()")
+        self.web.js("[...document.querySelectorAll('.ap-co')].find((no) => no.textContent.includes('Obra')).querySelector('[data-a=detalhe]').click()")
+        self.web.esperar("document.querySelector('#pn-agentes [aria-current]')", "a marca")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('#pn-agentes [aria-current]')].map((no) => no.dataset.a)"), ["detalhe"])
+
+    def test_toda_etapa_de_alguem_tem_a_sua_faixa(self):
+        self.largura(1100)
+        self.equipe((0, 1))
+        self.web.js("""(() => { const obra = app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra'), card = obra.desenvolvedores[0].fila[0];
+          card.etapa = 'Backlog'; obra.filas_livres = []; obra.fila = [{ ...card, etapa: 'Fazendo', fazendo: true }];
+          document.dispatchEvent(new Event('visibilitychange')); })()""")
+        self.web.esperar("[...document.querySelectorAll('.ap-faixa')].some((no) => no.dataset.chave === 'fBacklog')", "a faixa Backlog")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-faixa')].map((no) => [no.dataset.chave, no.querySelector('h4 small').textContent, no.querySelectorAll('.ap-tarefa').length])"),
+                         [["fFazendo", "1", 1], ["fBacklog", "1", 1]])  # o mesmo card nas duas filas
+
     def test_um_titulo_por_etapa_na_mesma_linha_para_todos(self):
         for largura, tela, tema in ((740, (1366, 630), "light"), (1100, (1920, 1080), "dark")):
             with self.subTest(largura=largura):

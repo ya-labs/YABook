@@ -3027,7 +3027,7 @@ function closeSame() {
 window.addEventListener("mesa:mudou", () => { placePanel(); markOpened(); });
 
 // Marca na lista de Agentes o coordenador ou o card aberto ao lado. A lista se refaz sozinha: enquanto há folha, a marca volta.
-const MARKED = '[data-a="detalhe"], .ap-co > button, .ap-parado, .ap-espera > button';
+const MARKED = '[data-a="detalhe"], .ap-co > button:not(.ap-recolher), .ap-parado, .ap-espera > button';
 let listWatch;
 function markOpened() {
   const panel = document.getElementById("painel"), list = document.getElementById("pn-agentes");
