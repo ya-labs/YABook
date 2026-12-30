@@ -1,7 +1,7 @@
 /* Painéis do Tasks (@1137): a moldura e a lista do painel Agentes. Só as cores do tema, que estão no app.css.
    O conteúdo segue a largura do painel, nunca a da janela. */
 .pn { --chao: light-dark(var(--tema-pagina), var(--tema-nav)); --fundo: var(--chao);
-  container: painel / inline-size; position: fixed; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chao); color: var(--texto); font-size: 13.5px; line-height: 1.5; }
+  container: painel / inline-size; position: fixed; box-sizing: border-box; padding-bottom: var(--pn-faixa-do-botao, 0px); display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chao); color: var(--texto); font-size: 13.5px; line-height: 1.5; }
 .pn:focus { outline: none; }
 .pn[hidden], .pn [hidden], .pn-zona[hidden], .pn-previa[hidden] { display: none !important; }
 .pn[data-onde="livre"] { border: 1px solid var(--tema-linha-forte); border-radius: 14px; box-shadow: var(--sombra-elevada); }
@@ -80,16 +80,17 @@
 .pn-olho[hidden], .pn-faixa[hidden] { display: none; }
 .pn-olho svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 
-/* Ocultar: acima dos painéis e do card aberto, abaixo dos avisos e do que abre em janela própria. */
-.pn-ocultar { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada); }
-:root[data-paineis="abertos"] :is(.conteudo:not(.quadro-ativo, [data-view="conversas"]), .painel) { padding-bottom: calc(24px + var(--pn-fim)); }
-:root[data-paineis="abertos"] :is(.quadro .itens, .chat-mensagens, .chats-lista) { padding-bottom: var(--pn-fim); }
-:root[data-paineis="abertos"] .ir-filhos { bottom: var(--pn-pe); }
-:root[data-paineis="abertos"] .feedback { bottom: var(--pn-pe); }
-:root[data-paineis="abertos"] .pn-recado { bottom: calc(var(--pn-pe) + var(--pn-mensagem, 0px)); }
+/* Embaixo, o ocultar e, com o card por cima da barra, o mostrar: acima dos painéis e do card, abaixo dos avisos e do que abre em janela própria. */
+.pn-ocultar, body > .pn-voltar { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada); }
+:root[data-olho="embaixo"] .conteudo:not(.quadro-ativo, [data-view="conversas"]) { padding-bottom: calc(24px + var(--pn-fim)); }
+:root[data-olho="embaixo"] .painel { padding-bottom: calc(24px + var(--pn-pe)); }  /* o card vai até o fim da janela */
+:root[data-olho="embaixo"] :is(.quadro .itens, .chat-mensagens, .chats-lista) { padding-bottom: var(--pn-fim); }
+:root[data-olho="embaixo"] .ir-filhos { bottom: var(--pn-pe); }
+:root[data-olho="embaixo"] .feedback { bottom: var(--pn-pe); }
+:root[data-olho="embaixo"] .pn-recado { bottom: calc(var(--pn-pe) + var(--pn-mensagem, 0px)); }
 @media (max-width: 1365px) {  /* os avisos da direita chegam ao centro */
-  :root[data-paineis="abertos"] .conteudo :is(.mapa-aviso, .doc-velha) { bottom: var(--pn-pe); }
-  :root[data-paineis="abertos"] .aviso-lembrete { bottom: calc(var(--pn-pe) + 52px); }
+  :root[data-olho="embaixo"] .conteudo :is(.mapa-aviso, .doc-velha) { bottom: var(--pn-pe); }
+  :root[data-olho="embaixo"] .aviso-lembrete { bottom: calc(var(--pn-pe) + 52px); }
 }
 
 /* Mostrar: no centro da barra de cima, sem ocupar lugar nela; em "linha", desce para a própria. */

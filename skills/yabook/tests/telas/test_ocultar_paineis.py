@@ -44,6 +44,32 @@ PRESOS = """(() => {
   }
   return presos;
 })()"""
+# Um temporizador dispara sem o arquivo na pilha: guarda a pilha de quem o ligou, para saber de quem é a leitura.
+QUEM_LE = """(() => {
+  window.leituras = 0; window.doApp = 0; window.ligou = '';
+  for (const nome of ['setTimeout', 'setInterval']) {
+    const real = window[nome];
+    window[nome] = (acao, ...resto) => {
+      const pilha = new Error().stack;
+      return real(typeof acao !== 'function' ? acao : (...valores) => { window.ligou = pilha; try { return acao(...valores); } finally { window.ligou = ''; } }, ...resto);
+    };
+  }
+  window.loadTeam = () => { window.leituras++; return app.equipe; };
+  window.loadDecisions = async () => { if (/painel-decisoes\\.js|paineis\\.js/.test(new Error().stack + window.ligou)) window.leituras++; else window.doApp++; };
+  window.loadDecisionAlert = async () => { window.leituras++; };
+})()"""
+# O que está de fato atrás do botão à vista, entre os controles e textos dos painéis e do card.
+ATRAS = """(() => {
+  const b = [...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility()).getBoundingClientRect();
+  return [...document.querySelectorAll('.pn:not([hidden]) .pn-corpo :is(button, a, input, p, small)')].filter((no) => no.checkVisibility({ visibilityProperty: true })).filter((no) => {
+    const r = no.getBoundingClientRect(), x = Math.max(r.left, b.left), y = Math.max(r.top, b.top), fx = Math.min(r.right, b.right), fy = Math.min(r.bottom, b.bottom);
+    if (fx - x < 1 || fy - y < 1) return false;
+    for (let corte = no.parentElement; corte && !corte.matches('.pn'); corte = corte.parentElement) if (getComputedStyle(corte).overflowY !== 'visible' && y >= corte.getBoundingClientRect().bottom - 1) return false;
+    return true;
+  }).map((no) => (no.className || no.tagName) + ': ' + no.innerText.slice(0, 40));
+})()"""
+LUGAR = "(() => { const r = [...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility()).getBoundingClientRect(); return [(r.left + r.right) / 2, r.top].map(Math.round); })()"
+NO_TOPO = "Boolean(document.querySelector('.pn-voltar').closest('.projeto'))"
 OCULTAR = [["ocultar", "Ocultar painéis", "Ocultar painéis (\\)", "Ocultar painéis"]]
 
 
@@ -168,11 +194,21 @@ class OcultarPaineisTest(unittest.TestCase):
         self.assertEqual(sorted(self.web.js(CAIXAS)), ["pn-agentes", "pn-decisoes"])
         self.assertEqual(self.olho(), OCULTAR)
 
+    def test_leitura_ligada_a_temporizador_conta_para_quem_o_ligou(self):
+        self.web.js(QUEM_LE)
+        for arquivo, conta in (("painel-decisoes.js", "leituras"), ("app.js", "doApp")):
+            with self.subTest(arquivo=arquivo):
+                self.web.js("window.leituras = 0; window.doApp = 0; window.relogio = 0")
+                self.web.js("(0, eval)(%s)" % json.dumps("window.relogio = setInterval(loadDecisions, 20)\n//# sourceURL=%s%s" % (self.base.url, arquivo)))
+                self.web.esperar("window.%s > 1" % conta, "a leitura do temporizador")
+                self.web.js("clearInterval(window.relogio)")
+
     def test_oculto_nao_le_e_ao_mostrar_vem_o_que_ja_estava_lido(self):
+        self.web.js(QUEM_LE)  # antes de abrir: pega também o temporizador que o painel liga ao aparecer
         self.abrir(agentes="livre", decisoes="livre")
         self.web.ver("Obra", "#pn-agentes")
         # As decisões também são lidas pelo app.js, para o número do menu, com ou sem painel: aqui contam só as leituras do painel.
-        self.web.js("window.leituras = 0; window.loadTeam = () => { window.leituras++; return app.equipe; }; window.loadDecisions = async () => { if (/painel-decisoes\\.js|paineis\\.js/.test(new Error().stack)) window.leituras++; else window.doApp = (window.doApp || 0) + 1; }; window.loadDecisionAlert = async () => { window.leituras++; }")
+        self.web.js("window.leituras = 0; window.doApp = 0")
         self.web.clicar(".pn-olho")
         self.web.js("document.dispatchEvent(new Event('visibilitychange'))")
         self.web.js("loadDecisions()")  # a releitura do app.js, que antes caía aqui por acaso
@@ -410,12 +446,143 @@ class OcultarPaineisTest(unittest.TestCase):
                 self.web.js(trazer)
                 self.assertFalse(self.web.js(aviso))
 
-    def test_card_aberto_no_quadro_continua_aberto(self):
-        self.abrir(agentes="livre")
+    def abrir_card(self):
         self.web.js("openTask(%s)" % json.dumps(self.base.id["vitrine"]))
-        self.web.esperar("!document.getElementById('painel').hidden", "o card abrir")
-        self.web.js("[...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility()).click()")
-        self.assertEqual((self.web.js(CAIXAS), self.web.js("document.getElementById('painel').hidden")), ({}, False))
+        self.web.esperar("document.querySelector('#painel.aberto .painel-principal')", "o card abrir")
+        self.web.js("new Promise((fim) => setTimeout(fim, 400))")
+
+    def fechar_card(self):
+        self.web.js("closePanel()")
+        self.web.esperar("document.getElementById('painel').hidden", "o card fechar")
+
+    def test_card_aberto_no_quadro_continua_aberto(self):
+        for largura in (400, 800, 1366, 1920):
+            with self.subTest(largura=largura):
+                self.web.tamanho(largura)
+                self.web.js("Paineis.mesa.padrao()")
+                self.abrir(agentes="livre")
+                caixas = self.web.js(CAIXAS)
+                self.abrir_card()
+                self.web.clicar(".pn-ocultar")  # clicar confere, com elementFromPoint, que nada cobre o meio do botão
+                self.assertEqual((self.web.js(CAIXAS), self.web.js("document.getElementById('painel').hidden")), ({}, False))
+                self.assertEqual(self.olho(), mostrar(1))
+                self.assertFalse(self.web.js(NO_TOPO))
+                self.assertGreater(self.web.js(LUGAR)[1], 700)
+                self.assertTrue(self.web.js("document.activeElement.matches('.pn-voltar')"))
+                self.web._ponto(".pn-voltar", None)
+                self.web.clicar(".pn-voltar")
+                self.assertEqual((self.web.js(CAIXAS), self.olho()), (caixas, OCULTAR))
+                self.assertTrue(self.web.js("document.activeElement.matches('.pn-ocultar')"))
+                self.web.clicar(".pn-ocultar")
+                self.fechar_card()
+                self.assertTrue(self.web.js(NO_TOPO))
+                self.web._ponto(".pn-voltar", None)
+                self.assertEqual(self.web.js("document.documentElement.dataset.olho || ''"), "")
+
+    def test_card_que_nao_cobre_o_mostrar_o_deixa_na_barra(self):
+        self.web.tamanho(1920)
+        self.abrir(agentes="livre")
+        self.web.clicar(".pn-ocultar")
+        self.web.js("setPref('card.largura', '400')")
+        self.abrir_card()
+        self.assertTrue(self.web.js(NO_TOPO))
+        self.web._ponto(".pn-voltar", None)
+        self.web.js("app.cardLargura = 1100; placePanel()")  # alargado até cobrir o botão: ele desce
+        self.web.esperar("!(%s)" % NO_TOPO, "o botão descer")
+        self.web._ponto(".pn-voltar", None)
+
+    def test_tecla_com_card_aberto(self):
+        for largura in (400, 1366):
+            with self.subTest(largura=largura):
+                self.web.tamanho(largura)
+                self.web.js("Paineis.mesa.padrao()")
+                self.abrir(agentes="livre")
+                caixas = self.web.js(CAIXAS)
+                self.abrir_card()
+                self.web.js("document.activeElement.blur()")
+                self.web.tecla("\\")
+                self.assertEqual((self.web.js(CAIXAS), self.olho()), ({}, mostrar(1)))
+                self.web._ponto(".pn-voltar", None)
+                self.assertTrue(self.web.js("document.activeElement.matches('.pn-voltar')"))
+                self.web.tecla("\\")
+                self.assertEqual((self.web.js(CAIXAS), self.olho()), (caixas, OCULTAR))
+                self.assertFalse(self.web.js("document.getElementById('painel').hidden"))
+                self.fechar_card()
+
+    def test_o_foco_nao_volta_para_um_painel_que_o_card_cobriu(self):
+        self.web.tamanho(400)
+        self.abrir(agentes="livre")
+        self.web.js("document.querySelector('#pn-agentes [data-fechar]').focus()")
+        self.web.tecla("\\")
+        self.web.js("openTask(%s)" % json.dumps(self.base.id["vitrine"]))
+        self.web.esperar("document.querySelector('#painel.aberto .painel-principal')", "o card abrir")
+        self.web.js("document.querySelector('.pn-voltar').focus()")
+        self.web.tecla("\\")
+        self.assertTrue(self.web.js("document.activeElement.matches('.pn-ocultar')"))
+
+    def test_quem_digita_no_card_nao_perde_o_campo_nem_o_rascunho(self):
+        for largura in (400, 1366):
+            with self.subTest(largura=largura):
+                self.web.tamanho(largura)
+                self.web.js("Paineis.mesa.padrao()")
+                self.abrir(agentes="livre")
+                self.abrir_card()
+                if largura == 400:  # na segunda volta o rascunho já reabre em edição
+                    self.web.clicar("#painel button", "Editar")
+                self.web.ver("Editar tarefa", "#painel")
+                self.web.escrever("#painel [name=proximo_passo]", "")
+                self.web.js("window.campo = document.activeElement; 0")
+                self.web.chamar("Input.insertText", text="meio do texto")
+                estado = "[document.activeElement === window.campo, window.campo.value, window.campo.selectionStart, window.campo.isConnected]"
+                antes = self.web.js(estado)
+                self.assertTrue(antes[0])
+                self.assertIn("meio do texto", antes[1])
+                for botao in (".pn-ocultar", ".pn-voltar"):
+                    self.web.clicar(botao)
+                    self.assertEqual(self.web.js(estado), antes)
+                self.web.tecla("\\")  # digitando, a tecla é texto
+                self.assertEqual(self.olho(), OCULTAR)
+                self.recarregar()
+
+    def test_campo_do_painel_recebe_o_foco_de_volta(self):
+        self.abrir(agentes="livre")
+        self.web.clicar("[aria-label='Buscar em agentes']")
+        self.web.chamar("Input.insertText", text="pint")
+        self.web.clicar(".pn-ocultar")
+        self.assertTrue(self.web.js("document.activeElement.matches('.pn-voltar')"))
+        self.web.clicar(".pn-voltar")
+        self.assertEqual(self.web.js("[document.activeElement.closest('.ap-busca') !== null, document.activeElement.value]"), [True, "pint"])
+
+    def test_painel_que_toma_a_tela_guarda_a_faixa_do_botao(self):
+        for altura in (900, 600):
+            self.web.tamanho(400, altura)
+            for painel in ("agentes", "decisoes"):
+                for modo in ("livre", "dir"):
+                    with self.subTest(altura=altura, painel=painel, modo=modo):
+                        self.web.js("Paineis.mesa.padrao()")
+                        self.abrir(**{painel: modo})
+                        if painel == "decisoes":
+                            self.web.clicar(".dc-item[data-chave=piso] .dc-alvo")
+                            self.web.ver("Deixar para depois", ".dc-uma")
+                            self.web.js("window.chega.piso?.('Uma linha longa da resposta.\\n\\n'.repeat(40))")  # o conteúdo cresce com o painel já aberto
+                        lugar = self.web.js(LUGAR)
+                        for fracao in (0, .3, .6, 1):
+                            self.web.js("(() => { for (const no of document.querySelectorAll('.pn:not([hidden]) *')) if (no.scrollHeight > no.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(no).overflowY)) no.scrollTop = (no.scrollHeight - no.clientHeight) * %s; return new Promise((fim) => setTimeout(fim, 60)); })()" % fracao)
+                            self.assertEqual((self.web.js(ATRAS), self.web.js(LUGAR)), ([], lugar))  # nada atrás, e o botão parado
+                        self.web._ponto(".pn-ocultar", None)
+
+    def test_painel_escondido_atras_do_card_nao_desvia_o_botao(self):
+        self.web.tamanho(400)
+        self.abrir(agentes="livre")
+        self.web.js("(() => { const mesa = JSON.parse(localStorage['yabook.mesa']); Object.assign(mesa.p.agentes, { x: 20, y: 560, a: 340, l: 360 }); localStorage['yabook.mesa'] = JSON.stringify(mesa); })()")
+        self.recarregar()
+        desviado = self.web.js(LUGAR)
+        self.abrir_card()
+        com_painel = self.web.js(LUGAR)
+        self.assertGreater(com_painel[1], desviado[1])
+        self.web.clicar(".pn-ocultar")
+        self.assertEqual(abs(self.web.js(LUGAR)[1] - com_painel[1]) <= 1, True)
+        self.assertLessEqual(abs(com_painel[0] - 200), 1)
 
 
 if __name__ == "__main__":

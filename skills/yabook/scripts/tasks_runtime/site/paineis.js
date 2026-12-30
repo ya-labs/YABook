@@ -41,10 +41,12 @@
     return { ...base, aberto: lido.aberto === true, modo: GLIFOS[lido.modo] ? lido.modo : "livre" };
   }
 
-  /* const mesa = Mesa({ camada, nav, area, alto, trilho, rolagem, porCima });
+  const CAMPO = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
+
+  /* const mesa = Mesa({ camada, nav, area, alto, trilho, rolagem, porCima, porJanela, coberto });
      mesa.painel({ id, nome, largura, montar });
      `montar(no, avisos)` desenha dentro do nó recebido e devolve { acoes, aoEsc, aoMostrar, aoFocar, padrao }. */
-  function Mesa({ camada, nav, area, alto, trilho = () => null, rolagem = () => null, porCima = () => false, aoMudar = () => {}, aoOcultar = () => {}, aoVoltar = () => {} }) {
+  function Mesa({ camada, nav, area, alto, trilho = () => null, rolagem = () => null, porCima = () => false, porJanela = porCima, coberto = () => false, aoMudar = () => {}, aoOcultar = () => {}, aoVoltar = () => {} }) {
     const doc = camada.ownerDocument, win = doc.defaultView;
     const pecas = new Map(), abriuDe = new Map(), E = lerMesa();
     let caixas = {}, colunas = [], reserva = null, relogio = 0;
@@ -262,14 +264,15 @@
       dizer("Painéis de volta");
     }
 
-    // Oculta todos ou mostra os mesmos, cada um como estava. Pela tecla, o foco só sai de onde estava se o lugar sumir, e volta.
+    // Oculta todos ou mostra os mesmos, cada um como estava. Pela tecla, ou para quem estava digitando, o foco só sai de onde
+    // estava se o lugar sumir, e volta. Ele nunca vai para um lugar coberto.
     function tudo(tecla) {
       const ids = guardados();
       if (!ids.length) return;
-      const de = doc.activeElement;
+      const de = doc.activeElement, campo = de.matches(CAMPO), fica = tecla || campo;
       if (E.oculto) {
         mostrar();
-        if (tecla && antes?.de.isConnected && [antes.para, doc.body].includes(doc.activeElement)) antes.de.focus({ preventScroll: true });
+        if ((fica || antes?.campo) && antes?.de.isConnected && !coberto(antes.de) && [antes.para, doc.body].includes(doc.activeElement)) antes.de.focus({ preventScroll: true });
         else if (de !== doc.body && !de.checkVisibility()) aoVoltar();  // o foco estava no botão que saiu
         antes = null;
         return;
@@ -277,8 +280,8 @@
       for (const id of ids) pecas.get(id).fecharMenu();
       E.oculto = true;
       aplicar();
-      if (!tecla || de === doc.body || !de.checkVisibility()) aoOcultar();
-      antes = tecla && de !== doc.body ? { de, para: doc.activeElement } : null;
+      if (!fica || de === doc.body || !de.checkVisibility()) aoOcultar();
+      antes = fica && de !== doc.body ? { de, campo, para: doc.activeElement } : null;
       dizer("Painéis ocultos. A tecla \\ traz de volta.", true);
     }
 
@@ -505,8 +508,9 @@
     // "\" oculta tudo ou traz de volta; F6 passa o foco entre os painéis e o Quadro.
     doc.addEventListener("keydown", (e) => {
       if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
-      if (porCima() || e.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
-      if (e.key === "\\") { e.preventDefault(); return tudo(true); }
+      if (porJanela() || e.target.closest?.(CAMPO)) return;
+      if (e.key === "\\") { e.preventDefault(); return tudo(true); }  // vale com o card aberto: o botão está por cima dele
+      if (porCima()) return;
       const ids = [...pecas.keys()].filter((id) => aVista().includes(id));
       if (e.key !== "F6" || !ids.length) return;
       e.preventDefault();
@@ -1158,10 +1162,12 @@
       botao.append(h("span", {}, nome));
       return [id, botao];
     }));
-    // Dois botões no mesmo centro, o da área sem o menu: ocultar embaixo, só com painel aberto; mostrar na barra de cima, só com oculto.
+    // Dois botões no mesmo centro, o da área sem o menu: ocultar embaixo, só com painel aberto; mostrar na barra de cima, só com
+    // oculto. Enquanto o card cobre o lugar do mostrar, ele fica embaixo também, por cima do card.
     const raiz = document.documentElement, contagem = h("span", { "aria-hidden": "true" });
     const botaoDeTudo = (classe, nome, risco) => {
-      const botao = h("button", { type: "button", class: "botao pn-olho " + classe, title: nome + " (\\)", hidden: true, onclick: (e) => { clique = e.detail ? e : null; mesa.tudo(); } });
+      const botao = h("button", { type: "button", class: "botao pn-olho " + classe, title: nome + " (\\)", hidden: true, onclick: (e) => { clique = e.detail ? e : null; mesa.tudo(); },
+        onmousedown: (e) => { if (document.activeElement.matches(CAMPO)) e.preventDefault(); } });  // quem digita não perde o campo nem o cursor
       botao.innerHTML = svg('<rect x="1.75" y="2.25" width="8.5" height="8" rx="1.5"/><path d="M12.75 5.75a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5h-5.5a1.5 1.5 0 0 1-1.5-1.5"/>' + risco);
       botao.append(h("span", { class: "pn-olho-nome" }, nome));
       return botao;
@@ -1184,28 +1190,47 @@
     const caixasDe = (nos) => [...nos].map((no) => no.getBoundingClientRect()).filter((r) => r.width && r.height);
     const FOLGA = 8, batem = (a, b) => a.left < b.right + FOLGA && b.left < a.right + FOLGA && a.top < b.bottom + FOLGA && b.top < a.bottom + FOLGA;
 
-    // Embaixo, no centro. Se um painel passa por ali, vai para o ponto livre mais perto; se o painel toma a tela toda, para um
-    // ponto dele sem botão nem rodapé.
-    function porOcultar({ esquerda, base, alto }) {
-      const l = ocultar.offsetWidth, a = ocultar.offsetHeight, fim = innerWidth - l - FOLGA;
+    // O card ocupa a altura toda. Pelo layout, sem a animação de entrada; saindo, já não conta.
+    const card = document.getElementById("painel");
+    const caixaDoCard = () => (card.hidden || card.classList.contains("fechando") ? null : { left: card.offsetLeft, right: card.offsetLeft + card.offsetWidth });
+    // O que o card deixa ver de uma caixa: nada, ela inteira ou o que sobra dos lados dele.
+    const descoberto = ({ left, right, top, bottom }) => {
+      const tampa = caixaDoCard();
+      if (!tampa) return [{ left, right, top, bottom }];
+      return [{ left, right: Math.min(right, tampa.left), top, bottom }, { left: Math.max(left, tampa.right), right, top, bottom }].filter((r) => r.left < r.right);
+    };
+
+    // Embaixo, no centro. Se um painel passa por ali, vai para o ponto livre mais perto. Se não há ponto livre, fica no centro, e
+    // o painel guarda uma faixa vazia no fim: nada dele passa atrás do botão, role ou mude o que for, e o botão não anda.
+    function porEmbaixo(botao, { esquerda, base, alto }) {
+      raiz.dataset.olho = "embaixo";
+      const l = botao.offsetWidth, a = botao.offsetHeight, fim = innerWidth - l - FOLGA;
       const casa = { x: Math.round((esquerda + innerWidth - l) / 2), y: base - a - (base < innerHeight ? FOLGA : 20) };
-      const perto = (obstaculos) => {
-        const xs = [casa.x, ...obstaculos.flatMap((r) => [Math.floor(r.left) - l - FOLGA, Math.ceil(r.right) + FOLGA])].filter((x) => x >= esquerda + FOLGA && x <= fim);
-        const ys = [casa.y, ...obstaculos.map((r) => Math.floor(r.top) - a - FOLGA)].filter((y) => y >= alto + FOLGA && y <= casa.y);
-        const livres = xs.flatMap((x) => ys.map((y) => ({ x, y }))).filter(({ x, y }) => !obstaculos.some((r) => batem({ left: x, top: y, right: x + l, bottom: y + a }, r)));
-        const longe = ({ x, y }) => Math.hypot(x - casa.x, y - casa.y);
-        return livres.sort((um, outro) => longe(um) - longe(outro))[0];
-      };
-      const { x, y } = perto(caixasDe(document.querySelectorAll(".pn:not([hidden])"))) || perto(caixasDe(document.querySelectorAll(".pn:not([hidden]) :is(button, a, input, .ap-uso)"))) || casa;
-      Object.assign(ocultar.style, { left: x + "px", top: y + "px" });
-      raiz.style.setProperty("--pn-pe", innerHeight - y + FOLGA + "px");  // os avisos ficam acima dele
-      raiz.style.setProperty("--pn-fim", base - y + FOLGA + "px");  // e a última linha da tela rola até passar dele
+      const paineis = [...document.querySelectorAll(".pn:not([hidden])")].map((no) => ({ no, partes: descoberto(no.getBoundingClientRect()) }));
+      const obstaculos = paineis.flatMap(({ partes }) => partes);
+      const xs = [casa.x, ...obstaculos.flatMap((r) => [Math.floor(r.left) - l - FOLGA, Math.ceil(r.right) + FOLGA])].filter((x) => x >= esquerda + FOLGA && x <= fim);
+      const ys = [casa.y, ...obstaculos.map((r) => Math.floor(r.top) - a - FOLGA)].filter((y) => y >= alto + FOLGA && y <= casa.y);
+      const bate = ({ x, y }) => (r) => batem({ left: x, top: y, right: x + l, bottom: y + a }, r), longe = ({ x, y }) => Math.hypot(x - casa.x, y - casa.y);
+      const lugar = xs.flatMap((x) => ys.map((y) => ({ x, y }))).filter((ponto) => !obstaculos.some(bate(ponto))).sort((um, outro) => longe(um) - longe(outro))[0] || casa;
+      for (const { no, partes } of paineis) {
+        const sob = partes.find(bate(lugar));
+        no.style.setProperty("--pn-faixa-do-botao", (sob ? Math.max(0, Math.ceil(sob.bottom) - lugar.y + FOLGA) : 0) + "px");
+      }
+      Object.assign(botao.style, { left: lugar.x + "px", top: lugar.y + "px" });
+      raiz.style.setProperty("--pn-pe", innerHeight - lugar.y + FOLGA + "px");  // os avisos ficam acima dele
+      raiz.style.setProperty("--pn-fim", base - lugar.y + FOLGA + "px");  // e a última linha da tela rola até passar dele
     }
 
     // No centro da barra de cima: com o nome, só com o ícone e a quantidade ou, se ainda bater em algo, numa linha própria.
     const vigiaAbas = new MutationObserver(() => porVoltar());
+    function levarVoltar(lugar) {
+      if (voltar.parentElement === lugar) return;
+      const foco = document.activeElement === voltar;
+      if (lugar === faixa) faixa.append(voltar); else ocultar.after(voltar);
+      if (foco) voltar.focus({ preventScroll: true });
+    }
     function porVoltar() {
-      if (faixa.hidden) return;
+      if (voltar.hidden) return;
       const barra = barraDasConversas(), lugar = barra || topo;
       if (faixa.parentElement !== lugar) {
         const foco = document.activeElement === voltar;
@@ -1214,20 +1239,29 @@
         vigiaAbas.disconnect();
         if (barra) vigiaAbas.observe(barra.querySelector(".chats-barra"), { childList: true });
       }
+      faixa.dataset.modo = "inteiro";  // a conta é sempre com o nome: o botão não fica indo e vindo
+      const { left, right } = lugar.getBoundingClientRect(), meio = (left + right) / 2, metade = voltar.offsetWidth / 2, tampa = caixaDoCard();
+      faixa.hidden = Boolean(tampa) && tampa.left < meio + metade && meio - metade < tampa.right;
+      levarVoltar(faixa.hidden ? document.body : faixa);
+      if (faixa.hidden) return porEmbaixo(voltar, ultimo);
+      delete raiz.dataset.olho;
       const outros = caixasDe(barra ? barra.querySelectorAll(":scope > button, .chats-recortes, .chat-aba") : document.querySelectorAll(".visao-icone, #visao-titulo, .projeto-acoes > *, .barra-filtro > *"));
       for (const modo of ["inteiro", "curto", "linha"]) {
         faixa.dataset.modo = modo;
         if (!outros.some((r) => batem(voltar.getBoundingClientRect(), r))) break;
       }
     }
+    let ultimo = null;
     const verBotoes = (todos) => {
-      const { total, oculto } = todos;
+      const { total, oculto } = ultimo = todos;
       ocultar.hidden = !total || oculto;
-      faixa.hidden = voltar.hidden = !total || !oculto;
+      voltar.hidden = !total || !oculto;
+      if (voltar.hidden) { levarVoltar(faixa); faixa.hidden = true; } else if (voltar.parentElement === faixa) faixa.hidden = false;
+      if (!total) delete raiz.dataset.olho;
       if (total) raiz.dataset.paineis = oculto ? "ocultos" : "abertos"; else delete raiz.dataset.paineis;
       contagem.textContent = total;
       voltar.setAttribute("aria-label", `Mostrar painéis: ${total} ${total === 1 ? "oculto" : "ocultos"}`);
-      if (!ocultar.hidden) porOcultar(todos);
+      if (!ocultar.hidden) porEmbaixo(ocultar, todos);
       porVoltar();
     };
     const fundoNoLayout = (no) => {  // sem a animação de entrada da tela, que desloca o que getBoundingClientRect vê
@@ -1238,18 +1272,22 @@
     // Até onde vão as barras de cima, sem contar o botão de mostrar: com ele fora, os painéis voltam do mesmo tamanho.
     const alturaDasBarras = () => {
       const { paineis } = raiz.dataset, { modo } = faixa.dataset;
-      if (!faixa.hidden) { faixa.dataset.modo = "inteiro"; delete raiz.dataset.paineis; }  // solto na barra: some da conta sem perder o foco
+      faixa.dataset.modo = "inteiro";  // solto na barra: some da conta sem perder o foco
+      delete raiz.dataset.paineis;
       const fundo = Math.max(...[topo, document.querySelector(".barra-filtro")].map((barra) => barra.getBoundingClientRect().bottom), fundoNoLayout(barraDasConversas()));
-      if (!faixa.hidden) { faixa.dataset.modo = modo || "inteiro"; raiz.dataset.paineis = paineis; }
+      if (modo) faixa.dataset.modo = modo;
+      if (paineis) raiz.dataset.paineis = paineis;
       return fundo;
     };
     document.body.append(ocultar);
+    const porJanela = () => Boolean(app.visualizador || document.querySelector("dialog[open], :popover-open"));
     const mesa = Mesa({ camada: document.body, nav: document.querySelector(".navegacao"), area: document.querySelector(".area-trabalho"), rolagem: () => document.querySelector(".quadro"),
       alto: alturaDasBarras,
       trilho: () => document.querySelector(".borda-aviso:not([hidden])"),
-      porCima: () => !document.getElementById("painel").hidden || Boolean(app.visualizador || document.querySelector("dialog[open], :popover-open")),
+      porJanela, porCima: () => !card.hidden || porJanela(),
+      coberto: (no) => { const r = no.getBoundingClientRect(); return !card.contains(no) && !descoberto(r).some((parte) => parte.right - parte.left >= r.width); },
       aoMudar: (paineis, todos) => { paineis.forEach(({ id, visivel }) => botoes.get(id)?.setAttribute("aria-pressed", String(visivel))); verBotoes(todos); },
-      aoOcultar: () => voltar.focus({ preventScroll: true }), aoVoltar: () => ocultar.focus({ preventScroll: true }) });
+      aoOcultar: () => { porVoltar(); voltar.focus({ preventScroll: true }); }, aoVoltar: () => ocultar.focus({ preventScroll: true }) });
     for (const { id, nome, montar } of conteudos) {
       mesa.painel({ id, nome, montar });
       botoes.get(id).addEventListener("click", () => mesa.alternar(id, botoes.get(id)));
@@ -1264,6 +1302,7 @@
       if (barraDasConversas()) crescer.observe(barraDasConversas());
       mesa.aplicar(false);
     }).observe(raiz, { attributeFilter: ["data-visao"] });
+    new MutationObserver(() => { if (ultimo) verBotoes(ultimo); }).observe(card, { attributeFilter: ["hidden", "class", "style"] });  // o card abriu, fechou ou mudou de largura
     const medir = new ResizeObserver(() => porVoltar());
     for (const no of [topo.querySelector(".projeto-acoes"), document.getElementById("visao-titulo")]) medir.observe(no);
     // O aviso do painel fica acima da mensagem do rodapé, quando as duas aparecem juntas.
