@@ -100,7 +100,9 @@ jobs:
     steps: *passos
 
   # O resultado de cada versão, com o nome que a `dev` exige no PR. Sem `always()`, uma parte vermelha pularia este job, e
-  # pulado conta como aprovado. Só `success` passa; sem testar, só o agendamento sem commit novo.
+  # pulado conta como aprovado. O resultado do conjunto não basta: a parte que ficou sem máquina sai cancelada, e o
+  # conjunto pode vir `success` (community/community#211624). Por isso cada parte é conferida na API, na tentativa atual;
+  # nela o GitHub inclui as partes que Re-run failed jobs não repetiu. Sem testar, só o agendamento sem commit novo.
   suite:
     name: Suíte · Python ${{ matrix.python }}
     needs: [novo, minimo, atual]
@@ -112,10 +114,25 @@ jobs:
       matrix:
         python: ${{ fromJSON(github.event_name == 'schedule' && '["3.10"]' || '["3.10", "3.x"]') }}
     steps:
-      - name: Todas as partes passaram
+      - name: As seis partes passaram
         env:
+          GH_TOKEN: ${{ github.token }}
           TESTAR: ${{ needs.novo.outputs.testar }}
-          PARTES: ${{ matrix.python == '3.10' && needs.minimo.result || needs.atual.result }}
+          CONJUNTO: ${{ matrix.python == '3.10' && needs.minimo.result || needs.atual.result }}
+          PYTHON: ${{ matrix.python }}
         run: |
-          echo "Partes: $PARTES" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$TESTAR" = false ] || [ "$PARTES" = success ]
+          fim() { echo "$2" | tee -a "$GITHUB_STEP_SUMMARY"; exit "$1"; }
+          [ "$TESTAR" != false ] || fim 0 "A dev não mudou desde a última suíte verde; nada a testar."
+          [ "$CONJUNTO" = success ] || fim 1 "As partes em Python $PYTHON não passaram: $CONJUNTO."
+          esperado="1=success 2=success 3=success 4=success 5=success 6=success"
+          for espera in 0 5 10 15; do  # a API pode atrasar
+            sleep "$espera"
+            if jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --jq '.jobs[] | "\(.conclusion) \(.name)"'); then
+              # O nome vem com o de quem chamou na frente: `Suíte do PR / Parte 1 · Python 3.10`.
+              partes=$(sed -nE "s,^([a-z_]+) (.* / )?Parte ([0-9]+) · Python $PYTHON\$,\3=\1,p" <<< "$jobs" | sort | xargs)
+              [ "$partes" != "$esperado" ] || fim 0 "As seis partes em Python $PYTHON passaram: $partes."
+            else
+              partes="a API do GitHub não respondeu"
+            fi
+          done
+          fim 1 "Não confirmei as seis partes em Python $PYTHON, uma vez cada: ${partes:-nenhuma encontrada}."
