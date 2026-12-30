@@ -599,6 +599,24 @@ class OcultarPaineisTest(unittest.TestCase):
                             self.assertEqual((self.web.js(ATRAS), self.web.js(LUGAR)), ([], lugar))  # nada atrás, e o botão parado
                         self.web._ponto(".pn-ocultar", None)
 
+    def test_paineis_na_largura_toda_usam_a_altura_e_o_botao_vai_para_a_barra(self):
+        no_topo = "Boolean(document.querySelector('.pn-ocultar').closest('.projeto'))"
+        faixas = "[...document.querySelectorAll('.pn:not([hidden])')].map((no) => parseFloat(getComputedStyle(no).paddingBottom))"
+        self.web.tamanho(1317, 800)
+        self.abrir(agentes="livre", mapa="livre", decisoes="livre")
+        self.web.js("""(() => { const mesa = JSON.parse(localStorage['yabook.mesa']), x = document.querySelector('.navegacao').offsetWidth, l = Math.floor((innerWidth - x) / 3);
+          ['decisoes', 'mapa', 'agentes'].forEach((id, n) => Object.assign(mesa.p[id], { x: x + n * l, y: 100, l, a: 700 })); localStorage['yabook.mesa'] = JSON.stringify(mesa); })()""")
+        self.recarregar()
+        self.web.esperar(no_topo, "o botão ir para a barra")
+        self.assertEqual((self.web.js(faixas), self.web.js(COBERTOS), self.web.js("document.documentElement.dataset.olho || ''")), ([0, 0, 0], [], ""))
+        self.web.clicar(".pn-ocultar")
+        self.assertEqual((self.web.js(CAIXAS), self.olho()), ({}, mostrar(3)))
+        self.web.clicar(".pn-voltar")
+        self.assertTrue(self.web.js(no_topo))
+        self.web.clicar("#pn-mapa [data-fechar]")  # abriu lugar no fim da tela: ele desce
+        self.web.esperar("!(%s)" % no_topo, "o botão descer")
+        self.assertEqual(self.web.js(COBERTOS), [])
+
     def test_painel_escondido_atras_do_card_nao_desvia_o_botao(self):
         self.web.tamanho(400)
         self.abrir(agentes="livre")

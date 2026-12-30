@@ -654,7 +654,7 @@ class PaineisTest(unittest.TestCase):
         self.assertEqual(self.web.js(self.ABERTOS), ["Obra"])
 
     SECOES = """(() => {
-      const faixas = [...document.querySelectorAll('.ap .ap-cab, .ap-paradas .ap-sec')].map((no) => no.getBoundingClientRect());
+      const faixas = [...document.querySelectorAll('.ap .ap-cab, .ap .ap-paradas .ap-sec')].map((no) => no.getBoundingClientRect());
       const blocos = [...document.querySelectorAll('.ap-rola > .ap-bloco')].map((no) => no.getBoundingClientRect());
       return [new Set(faixas.map((r) => Math.round(r.left) + ':' + Math.round(r.right))).size, blocos.every((r, i) => !i || r.top >= blocos[i - 1].bottom + 20), faixas.length >= 4];
     })()"""
@@ -679,7 +679,20 @@ class PaineisTest(unittest.TestCase):
         self.web.js("app.equipe.esperas = []; document.dispatchEvent(new Event('visibilitychange'))")
         self.assertEqual(self.web.js("document.querySelectorAll('.ap-presa, [data-sec=pre]').length"), 0)
 
-    def test_parados_ficam_embaixo_com_o_excedente_em_mais(self):
+    def test_parados_rolam_com_a_lista_e_o_uso_fica_em_uma_linha(self):
+        self.assertEqual(self.web.js("[document.querySelector('.ap-rola').lastElementChild.matches('.ap-paradas'), [...document.querySelector('.ap').children].map((no) => no.className)]"),
+                         [True, ["ap-busca", "ap-rola", "ap-uso", "ap-dica"]])
+        for largura in (356, 430, 1100):
+            with self.subTest(largura=largura):
+                self.largura(largura)
+                uso = "(() => { const topos = [...document.querySelectorAll('.ap-conta')].map((no) => Math.round(no.getBoundingClientRect().top)); return [topos.length > 1, new Set(topos).size, document.querySelectorAll('.ap-uso .agt-barra, .ap-renova').length > 0]; })()"
+                self.assertEqual(self.web.js(uso), [True, 1, False])
+                self.web.clicar("[data-a=uso]")
+                contas, linhas, barras = self.web.js(uso)
+                self.assertEqual((contas, linhas > 1, barras), (True, True, True))
+                self.web.clicar("[data-a=uso]")
+
+    def test_parados_no_fim_com_o_excedente_em_mais(self):
         self.web.js("""(() => { const c = app.equipe.dados.coordenadores, um = c.at(-1);
           for (let n = 0; n < 30; n++) c.push({ ...um, numero: 200 + n, frente: '+Parada' + n, agente: { ...um.agente, numero: 200 + n, referencia: '$' + (200 + n) + '@casa' } });
           document.dispatchEvent(new Event('visibilitychange')); })()""")
