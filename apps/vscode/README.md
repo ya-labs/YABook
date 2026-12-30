@@ -117,6 +117,8 @@ paralelo, com tema e preferências próprios.
 - Fechar a aba libera a memória dela. Escondida atrás de outra, ela continua
   viva, para não perder o texto em edição.
 - Com a aba aberta, os atalhos de card da extensão abrem nela.
+- Se a aba estiver numa janela separada que não apareceu, como pode acontecer ao
+  reiniciar o VS Code, abrir o Tasks oferece **Trazer para cá**.
 - O VS Code não mostra as caixas de confirmação da página: um aviso aparece, e
   clicar de novo no mesmo lugar confirma.
 - Antes de recarregar com texto não salvo, a extensão pergunta. O X da aba não
