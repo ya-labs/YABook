@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_tasks
-from tasks_runtime import issue_new, issueflow
+from tasks_runtime import fronts, issue_new, issueflow
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -80,6 +80,17 @@ class IssueNewTest(unittest.TestCase):
     def create(self, **changes):
         options = dict(title="Nova entrega", body=BODY, labels=["bug"], size=2, repo="org/app", register=self.register)
         return issue_new.create(self.store, self.cfg, self.base, **dict(options, **changes))
+
+    def test_the_plan_is_checked_first_and_applied_to_the_new_card(self):
+        with self.assertRaisesRegex(ValueError, "não tem frente"):
+            self.create(plan="1")
+        self.assertNotIn("create", self.github.calls)
+        fronts.define(self.store, "+Loja")
+        with patch.object(Tasks, "front_owner", return_value=dict(frente_dona="loja")):
+            fronts.include(self.store, "+Loja", self.tasks.add("tarefa", "Já no plano")["id"])
+            self.assertIn("fora dos planos da +Loja", self.create()["aviso_plano"])
+            self.assertNotIn("aviso_plano", self.create(ref="org/app#20", title=None, body=None, labels=(), plan="depois:1.1"))
+        self.assertEqual(issueflow.find(self.store, "org/app#20")["data"]["fora_do_plano"], "1.1")
 
     def test_creates_everything_in_one_call(self):
         result = self.create(parent=self.epic, assignee="pessoa")
