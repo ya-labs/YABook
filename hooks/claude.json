@@ -4,6 +4,7 @@
     "SubagentStart": [{"hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/yabook_direto.py", "subagente"], "timeout": 15}]}],
     "SubagentStop": [{"hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/modelo_sombra.py", "--fim"], "async": true, "timeout": 30}]}],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/recados.py", "--acordar"], "asyncRewake": true, "timeout": 900}]}],
+    "SessionEnd": [{"matcher": "clear", "hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/contexto_aviso.py", "--limpou"], "timeout": 5}]}],
     "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 10}]}],
     "Notification": [{"matcher": "permission_prompt", "hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 60}]}],
     "StopFailure": [{"matcher": "rate_limit", "hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 10}]}]
