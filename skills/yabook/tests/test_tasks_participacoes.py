@@ -262,7 +262,7 @@ class ParticipacoesTest(unittest.TestCase):
         self.abrir("t2"); self.registro("a2", "t2", 2); self.terminar("a2")
         rows = {row["tool_use_id"]: row for row in self.gravadas()}
         self.assertEqual((rows["t1"]["fork"], rows["t2"]["fork"], rows["t2"]["entrada"]), (True, False, 20))
-        self.assertEqual([rows["t1"][campo] for campo in participations.COUNTS], [None] * 4)
+        self.assertEqual([rows["t1"][campo] for campo in participations.COUNTS], [None] * 5)
         self.assertNotIn("2020", rows["t1"]["comeco"])  # o começo do pai também não vale
 
     def preso(self, *agentes):
@@ -293,7 +293,7 @@ class ParticipacoesTest(unittest.TestCase):
         nova = dict(tool_use_id="t1", fim="2026-12-10T11:00:00+00:00", entrada=None, saida=None, leitura_falhou=True)
         for ours, theirs in ((antiga, nova), (nova, antiga)):
             [row] = map(json.loads, sync_data._merge_participations(None, json.dumps(ours) + "\n", json.dumps(theirs) + "\n").splitlines())
-            self.assertEqual((row["entrada"], row["saida"], row["fim"]), (20, 10, nova["fim"]))
+            self.assertEqual((row["entrada"], row["saida"], row["fim"]), (20, 10, antiga["fim"]))
 
     def test_juncao_nao_troca_o_total_guardado_por_um_mais_antigo(self):
         antiga = dict(tool_use_id="t1", fim="2026-12-10T10:00:00+00:00", entrada=10, leitura_falhou=False)
@@ -309,7 +309,7 @@ class ParticipacoesTest(unittest.TestCase):
             self.terminar("a1")
         lida, grande = self.gravadas()
         self.assertEqual((lida["turno"], lida["entrada"], grande["turno"]), (1, 20, None))
-        self.assertEqual([grande[campo] for campo in participations.COUNTS], [None] * 4)
+        self.assertEqual([grande[campo] for campo in participations.COUNTS], [None] * 5)
         self.assertIs(grande["leitura_falhou"], False)
 
     def test_leitura_que_falhou_e_refeita_quando_o_registro_abre(self):
@@ -525,7 +525,7 @@ class ParticipacoesTest(unittest.TestCase):
             comando, saida, *erro = passo
             linhas.append(dict(type="assistant", message=dict(id="c%d" % n, model="claude-sonnet-5", usage=USO, content=[
                 dict(type="tool_use", id="u%d" % n, name="Bash", input=dict(command=comando))])))
-            linhas.append(dict(type="user", message=dict(content=[
+            linhas.append(dict(type="user", timestamp="2026-12-10T12:10:00.000Z", message=dict(content=[
                 dict(type="tool_result", tool_use_id="u%d" % n, is_error=bool(erro), content=saida)])))
         linhas.append(dict(type="assistant", message=dict(id="fim", model="claude-sonnet-5", usage=USO, content=[], stop_reason="end_turn")))
         path.write_text("".join(json.dumps(linha) + "\n" for linha in linhas), encoding="utf-8")
@@ -535,6 +535,8 @@ class ParticipacoesTest(unittest.TestCase):
 
     PAROU = dict(type="assistant", timestamp="2026-12-10T12:30:00.000Z", message=dict(id="parou", model="claude-sonnet-5", content=[], stop_reason="end_turn"))
 
+    PAROU_USO = dict(PAROU, message=dict(PAROU["message"], usage=USO))
+
     def recado(self, texto, tipo="coordinator", hora="13:00", **campos):
         return dict(type="user", isMeta=True, origin=dict(kind=tipo), timestamp="2026-12-10T%s:00.000Z" % hora, message=dict(
             content="The coordinator sent a message while you were working:\n" + texto), **campos)
@@ -543,6 +545,10 @@ class ParticipacoesTest(unittest.TestCase):
         return [(row["turno"], row["tarefa"], row["origem_card"], row["entrada"]) for row in self.gravadas() if row["tool_use_id"] == "t-" + agente]
 
     def decidido(self, agente="a1", **campos):
+        """Cada chamada é outra história: a linha que o ajudante já tinha sai antes."""
+        for path in (self.root / "participacoes").glob("*.jsonl"):
+            linhas = path.read_text(encoding="utf-8").splitlines(True)
+            path.write_text("".join(linha for linha in linhas if '"tool_use_id":"t-%s"' % agente not in linha), encoding="utf-8")
         self.gravacao(agente, **campos); self.terminar(agente, campos.get("tipo", "yabook:critico"))
         row = next(row for row in self.gravadas() if row["tool_use_id"] == "t-" + agente)
         return row["tarefa"], row["origem_card"], row["pr"]
@@ -555,10 +561,7 @@ class ParticipacoesTest(unittest.TestCase):
                  "https://github.com/o/app/pull/41"),
                 ("url=$(gh pr create --fill); echo \"PR: $url\"", "PR: https://github.com/o/app/pull/41"),
                 ("gh pr create --fill; gh pr checks", "https://github.com/o/app/pull/41\nSuíte\tfail", True),  # o que falhou veio depois
-                ("gh pr create --fill && git diff | cut -c1-80", "https://github.com/o/app/pull/41\n+ linha"),
-                ("python testes.py; gh pr create --fill; git diff | cut -c1-80", "OK\nhttps://github.com/o/app/pull/41\n+ linha"),
-                ("cat c.md; gh pr create --body \"$(cat c.md)\"", "corpo\nhttps://github.com/o/app/pull/41"),
-                ("git log -1 && gh pr create --fill 2>/dev/null && gh pr view --json url", "x\nhttps://github.com/o/app/pull/41"),
+                ("gh pr create --fill; git diff | cut -c1-80", "https://github.com/o/app/pull/41\n+ linha"),
                 ("python3 \"C:/x/yabook_entregar.py\" --base dev", "PR aberto em dev: https://github.com/o/app/pull/41\nChecks: 3")):
             with self.subTest(comando):
                 self.assertEqual(self.decidido(titulo="Fazer o @%d" % self.numero, pedido="card @%d" % self.numero,
@@ -579,20 +582,21 @@ class ParticipacoesTest(unittest.TestCase):
                 ("gh pr create --fill", "https://github.com/o/app/pull/40\n" + url),  # dois endereços, uma criação
                 ("python abrir_pr.py", url), ("python yabook_entregar.py", "PR #41 integrado em dev: abc " + url),
                 ("gh pr create --fill | tail -c 12", "o/app/pull/41"), ("gh pr create --fill | cut -c1-31", "https://github.com/o/app/pull/4"),
-                ("gh pr create --fill", "https://github.com/o/app/pull/4…"),
-                # a criação pode ter falhado calada, e o endereço ser do outro comando
-                ("gh pr create --fill 2>/dev/null; git log -1 --format=%b", url), ("gh pr create --fill || cat url.txt", url),
-                ("gh pr create --fill; git log -1 --format=%b", "aborted: you must first push\n" + url),
-                ("gh pr create --fill && echo ok || cat url.txt", url),
-                ("(cd x; gh pr create --fill; echo ok) 2>/dev/null; cat url.txt", url), ("gh pr create --fill; cat url.txt", "bash: gh: command not found\n" + url),
-                ("gh pr create --fill; cat texto.md", "veja " + url), ("gh pr create --fill >/dev/null && cat url.txt", url), ("cat url.txt; gh pr create --fill 2>/dev/null", url, True),
-                ("cat url.txt; gh pr create --fill 2>/dev/null | tail -1", url), ("x=$(gh pr create --fill) && cat url.txt", url),
-                ("gh pr create --fill 2>/dev/null && echo ok; cat url.txt", url), ("gh pr create --fill 2>$null\nGet-Content url.txt", url),
-                ("gh pr create --fill 2>/dev/null; echo \"$(cat url.txt)\"", url), ("gh pr create --fill 2>/dev/null | cat url.txt", url),
-                ("gh pr create --fill 2>/dev/null; cat url.txt 2>/dev/null", url),
-                ("(gh pr create --fill) 2>/dev/null; tail -1 url.txt", url)):
+                ("gh pr create --fill", "https://github.com/o/app/pull/4…")):
             with self.subTest(comando=comando, saida=saida):
                 self.assertEqual(self.decidido(passos=[(comando, saida, *erro)]), (None, "nenhum", None))
+
+    def test_hora_em_que_o_pr_apareceu_fica_gravada(self):
+        """Quem prova a criação é a hora do PR no GitHub, no relatório: o endereço de outro PR pode ligar aqui."""
+        depois = dict(type="user", timestamp="2026-12-10T12:20:00.5Z", message=dict(content=[
+            dict(type="tool_result", tool_use_id="z", content="https://github.com/o/app/pull/42")]))
+        criar = dict(type="assistant", message=dict(id="z", content=[dict(type="tool_use", id="z", name="Bash", input=dict(command="gh pr create --fill"))]))
+        for comando in ("gh pr create --fill || cat url.txt", "gh pr create --fill 2>/dev/null; git log -1 --format=%b"):
+            with self.subTest(comando):
+                self.gravacao("a1", passos=[(comando, "https://github.com/o/app/pull/41"), criar, depois, self.PAROU, self.recado("siga"), ("ls", "x")])
+                self.terminar("a1")
+                self.assertEqual([(row["pr"], row["pr_visto_em"]) for row in self.gravadas()], [
+                    (["o/app#41", "o/app#42"], ["2026-12-10T12:10:00.000000+00:00", "2026-12-10T12:20:00.500000+00:00"]), (None, None)])
 
     def test_numero_so_vale_no_repositorio_certo(self):
         certo = self.card_da("o/app#40", "PR aberto: https://github.com/o/app/pull/41", "Integrado no PR #42")
@@ -662,12 +666,12 @@ class ParticipacoesTest(unittest.TestCase):
 
     def test_dois_prs_em_dois_turnos_cada_gasto_no_seu_card(self):
         um, dois = self.dois_cards()
-        primeiro = [self.CRIAR(41), ("ls", "x"), self.PAROU]
+        primeiro = [self.CRIAR(41), ("ls", "x"), self.PAROU_USO]
         self.gravacao("a1", titulo="Fazer #40", passos=primeiro[:-1]); self.terminar("a1")
         self.assertEqual(self.turnos(), [(1, um, "pr_criado", 30)])
         self.gravacao("a1", titulo="Fazer #40", passos=[*primeiro, self.recado("Agora o outro"), self.CRIAR(51)]); self.terminar("a1")
-        self.assertEqual(self.turnos(), [(1, um, "pr_criado", 20), (2, dois, "pr_criado", 20)])  # a leitura nova do turno 1 vale
-        self.assertEqual([[row["entrada"] for row in participations.of_task(self.store, card, "casa")] for card in (um, dois)], [[20], [20]])
+        self.assertEqual(self.turnos(), [(1, um, "pr_criado", 30), (2, dois, "pr_criado", 20)])
+        self.assertEqual([[row["entrada"] for row in participations.of_task(self.store, card, "casa")] for card in (um, dois)], [[30], [20]])
         self.assertEqual([row["pr"] for row in self.gravadas()], [["o/app#41"], ["o/app#51"]])
         self.assertEqual(participations.uses(self.store, "casa"), {"Crítico": 1})  # dois turnos, um ajudante
 
@@ -811,14 +815,51 @@ class ParticipacoesTest(unittest.TestCase):
         self.assertEqual(self.decidido(tipo="fork", pedido="#40", passos=[("gh pr create --fill", "https://github.com/o/app/pull/41")]),
                          (None, "nenhum", None))
 
+    def relogio(self, segundos):
+        class Outro(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return super().now(tz) + datetime.timedelta(seconds=segundos)
+        return patch.object(datetime, "datetime", Outro)
+
+    def test_releitura_nao_apaga_a_decisao_boa(self):
+        cards = participations.helper_card
+        ler, lugar = cards._card, self.home / "repo"
+        notas = "PR aberto: https://github.com/o/app/pull/%d"
+        um, dois, tres = (self.card_da("o/app#%d" % n, notas % (n + 1)) for n in (40, 50, 60))
+
+        def preso(path):
+            if um in str(path):
+                raise PermissionError("em uso por outro programa")
+            return ler(path)
+        for agente, card, estrago, campos, passos in (
+                ("a1", um, lambda: patch.object(cards, "_card", preso), {}, [self.CRIAR(41)]),
+                ("a2", dois, lambda: self.card_da("o/app#50") and patch.dict({}), dict(titulo="Fazer #50"), []),
+                ("a3", tres, lambda: lugar.rename(self.home / "apagada") and cards.place_of.cache_clear() or patch.dict({}), dict(titulo="Fazer #60"), [])):
+            with self.subTest(agente):
+                self.gravacao(agente, passos=passos, **campos); self.terminar(agente)
+                antes = self.turnos(agente)
+                self.assertEqual(antes[0][1], card)
+                self.gravacao(agente, passos=[*passos, self.PAROU_USO, self.recado("siga"), ("ls", "x")], **campos)
+                with estrago():
+                    self.terminar(agente)
+                self.assertEqual(self.turnos(agente), [*antes, (2, card, "turno_anterior", 20)])
+
+    def test_ambiguo_so_vence_com_mais_respostas(self):
+        self.dois_cards()
+        self.gravacao("a1", passos=[self.CRIAR(41)]); self.terminar("a1")
+        self.gravacao("a1", passos=[self.CRIAR(41), self.CRIAR(51)]); self.terminar("a1")
+        self.assertEqual([linha[1:3] for linha in self.turnos()], [(None, "ambiguo")])
+
     def test_fim_incompleto_e_retomada_somam_o_total(self):
-        parou = dict(self.PAROU, message=dict(self.PAROU["message"], usage=USO))
+        parou = self.PAROU_USO
         path = self.gravacao("a1", passos=[("ls", "x"), parou])
         path.write_text("".join(path.read_text(encoding="utf-8").splitlines(True)[:-2]), encoding="utf-8")
         self.terminar("a1")  # a última resposta ainda não estava na gravação
         self.assertEqual([linha[3] for linha in self.turnos()], [10])
         path = self.gravacao("a1", passos=[("ls", "x"), parou, self.recado("siga"), ("ls", "x")])
-        self.terminar("a1")
+        with self.relogio(-3600):
+            self.terminar("a1")  # o relógio do PC voltou: a leitura com mais respostas vale assim mesmo
         total = sombra.medir(path, {}, True)["entrada"]
         self.assertEqual((sum(linha[3] for linha in self.turnos()), total), (40, 40))
         with self.preso("a1"):
@@ -835,16 +876,25 @@ class ParticipacoesTest(unittest.TestCase):
             self.terminar("a1")
         self.assertEqual([linha[1:3] for linha in self.turnos()], [(um, "pr_criado"), (um, "turno_anterior")])
 
-    def test_juncao_vale_a_leitura_mais_recente_em_qualquer_ordem(self):
-        base = dict(tool_use_id="t1", turno=1, leitura_falhou=False)
-        velha = dict(base, fim="2026-12-10T13:00:00+00:00", lido="2026-12-10T13:00:00+00:00", entrada=10)
-        nova = dict(base, fim="2026-12-10T12:59:00+00:00", lido="2026-12-10T14:00:00+00:00", entrada=20)
-        falhou = dict(base, fim="2026-12-10T15:00:00+00:00", lido="2026-12-10T15:00:00+00:00", entrada=None, leitura_falhou=True)
-        for ordem in itertools.permutations((velha, nova, falhou)):
-            junto = ""
-            for linha in ordem:
-                junto = sync_data._merge_participations(None, junto, json.dumps(linha) + "\n")
-            self.assertEqual([json.loads(texto)["entrada"] for texto in junto.splitlines()], [20])
+    def test_juncao_nao_depende_da_ordem(self):
+        hora = lambda n: "2026-12-10T%d:00:00+00:00" % n
+        def linha(fim, lido, respostas, origem="titulo", **campos):
+            return dict(dict(tool_use_id="t1", turno=1, fim=hora(fim), lido=lido and hora(lido), respostas=respostas, entrada=respostas and respostas * 10,
+                             origem_card=origem, tarefa=origem, leitura_falhou=respostas is None), **campos)
+        falhou = linha(15, 15, None, None)
+        for nome, linhas, esperado in (
+                ("mais respostas, com o relógio voltando", (linha(13, 13, 1), linha(12, 11, 2), falhou), (20, hora(12), "titulo")),
+                ("empate pela leitura", (linha(13, 13, 2), linha(12, 14, 2, "pr_criado"), falhou), (20, hora(12), "pr_criado")),
+                ("sem lido", (linha(10, None, None, None, entrada=1), linha(11, None, None, None, entrada=2), linha(12, None, None, None)), (2, hora(11), None)),
+                ("decisão que falhou", (linha(10, 11, 1, "pr_criado"), linha(10, 12, 1, "nenhum"), linha(10, 13, 1, None)), (10, hora(10), "pr_criado")),
+                ("ambíguo sem resposta nova", (linha(10, 11, 1), linha(10, 12, 1, "ambiguo"), linha(10, 13, 1, "nenhum")), (10, hora(10), "titulo"))):
+            for ordem in itertools.permutations(linhas):
+                junto = ""
+                for item in ordem:
+                    junto = sync_data._merge_participations(None, junto, json.dumps(item) + "\n")
+                with self.subTest(nome):
+                    row = json.loads(junto)
+                    self.assertEqual((row["entrada"], row["fim"], row["origem_card"]), esperado)
 
     def test_linha_antiga_sem_numeros_nao_cobre_turno(self):
         antiga = json.dumps(dict(tarefa="card-do-chat", tool_use_id="t-a1", agent_type="yabook:critico", comeco="2026-12-10T12:00:00+00:00", fim=

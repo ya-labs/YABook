@@ -92,7 +92,7 @@ def _merge_rows(base, ours, theirs):
 
 
 def _merge_participations(base, ours, theirs):
-    """Uma linha por turno de ajudante: no que os dois lados gravaram, vale a leitura mais recente que deu certo."""
+    """Uma linha por turno de ajudante: no que os dois lados gravaram, vale a leitura mais completa (`joined`)."""
     rows = {}
     for line in _lines(ours) + _lines(theirs):
         row = json.loads(line)

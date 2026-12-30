@@ -1,10 +1,12 @@
 """Quem trabalhou em cada card (card @1139): uma linha por turno de ajudante em `participacoes/AAAA-MM-<maquina>.jsonl`.
 
 A linha é gravada quando o ajudante termina (`modelo_sombra.py --fim`) e traz só o gasto daquele turno: a soma dos turnos é o
-total dele. O fim relê todos os turnos e troca a linha de cada um, nunca soma: vale a leitura mais recente (`lido`, a hora em
-que ela começou), e a que falhou não vence uma boa. O mês é o do começo do turno. O que não se sabe fica null.
+total dele. O fim relê todos os turnos e troca a linha de cada um, nunca soma: vale a leitura com mais `respostas` e, no
+empate, a mais recente (`lido`, a hora em que ela começou). A que falhou não vence uma boa. O mês é o do começo do turno. O que
+não se sabe fica null.
 
 `tarefa` é o card em que ele trabalhou no turno (`helper_card.py`) e só vale com prova: `origem_card` diz qual foi.
+`pr_visto_em` traz, na ordem de `pr`, a hora em que cada PR apareceu para ele, para conferir com a criação no GitHub.
 `card_do_chat` é o ativo na abertura, só informação. A linha antiga, sem `turno`, cobre o ajudante inteiro até ali, se tem
 números, e guarda em `tarefa` esse card ativo: não é reescrita e não entra no gasto do card. Sem conseguir ler a gravação, a
 linha sai com `turno` null e sem tokens, e some quando os turnos dela são lidos. `motivo`, `prova_do_motivo` e `resultado` ainda não são preenchidos.
@@ -32,8 +34,8 @@ ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhis
          "yabook:revisor-as-cegas": "Revisor", "yabook:critico": "Crítico", "yabook:provador-real": "Provador real",
          "yabook:conferente-de-docs": "Conferente de documentação", "yabook:analista-de-gravacoes": "Analista de gravações"}
 OPENING = ("card_do_chat", "sessao", "tool_use_id_pai", "cargo", "agent_type", "papel", "tipo_tarefa", "comeco")
-DECIDED = ("tarefa", "origem_card", "pr", "frente", "size")
-COUNTS = ("entrada", "cache_leitura", "cache_escrita", "saida")
+DECIDED = ("tarefa", "origem_card", "frente", "size")
+COUNTS = ("respostas", "entrada", "cache_leitura", "cache_escrita", "saida")
 LABEL = 60  # tamanho da descrição na abertura (`modelo_sombra.DESCRICAO`)
 APPROVAL_DAYS = 7
 UNKNOWN = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)  # horário que não se conhece vem antes
@@ -86,13 +88,15 @@ def _decide(store, title, folder, turn, before, known):
         found = helper_card.decide(store, signals, known)
     except (OSError, ValueError, TypeError):  # sem decisão: a participação é gravada mesmo assim
         found = dict(tarefa=None, origem_card=None, size=None)
-    pulls = [name for name in helper_card.names(signals["prs"]) if not (store.terms and find_terms(name, store.terms))]
-    return dict(found, pr=pulls or None, frente=_front(store, found["tarefa"]))
+    pulls = {name: seen for name, seen in zip(helper_card.names(signals["prs"]), (signals["prs"] or {}).values())
+             if not (store.terms and find_terms(name, store.terms))}
+    return dict(found, pr=list(pulls) or None, pr_visto_em=list(pulls.values()) or None, frente=_front(store, found["tarefa"]))
 
 
-def build_turns(store, tool_use_id, session, agent_type, parent, opening, measured, end=None, known=None):
+def build_turns(store, tool_use_id, session, agent_type, parent, opening, measured, end=None, known=None, recorded=None):
     """Linhas do ajudante, uma por turno. `opening` é a da sombra ({} sem ela) e `measured`, a leitura do registro dele; `end`
-    é a hora do fim do último turno. Sem os turnos (gravação que não abriu, ou fork), uma linha só."""
+    é a hora do fim do último turno; `recorded`, {turno: linha já gravada}, de onde o turno seguinte também herda. Sem os
+    turnos (gravação que não abriu, ou fork), uma linha só."""
     fork = "fork" in (agent_type, opening.get("papel"))
     known = known or functools.lru_cache(maxsize=None)(functools.partial(helper_card.links, store))
     # Fork: só o título; a gravação dele pode repetir os pedidos, os PRs e os turnos do pai.
@@ -100,12 +104,14 @@ def build_turns(store, tool_use_id, session, agent_type, parent, opening, measur
     title = measured.get("titulo") or opening.get("descricao") or ""
     if title == opening.get("descricao") and len(title) >= LABEL:
         title = title.rpartition(" ")[0]  # a abertura corta o título: o último número pode estar pela metade
+    if recorded is None:
+        recorded = _recorded(store, None, tool_use_id).get(tool_use_id, {}) if len(turns) > 1 else {}
     rows, before = [], None
     for turn in turns:
         decided = _decide(store, title, measured.get("pasta"), turn, before, known)
-        before = decided["tarefa"]
         rows.append(build(store, tool_use_id, session, agent_type, parent, opening, dict(measured, **turn), end if turn is turns[-1]
                           else turn["fim"], decided))
+        before = joined(recorded.get(turn["turno"], rows[-1]), rows[-1])["tarefa"]
     return rows
 
 
@@ -123,7 +129,7 @@ def build(store, tool_use_id, session, agent_type, parent, opening, measured, en
     shown, role = None if store.terms and find_terms(agent_type or "", store.terms) else agent_type, ROLES.get(agent_type, NO_ROLE)
     reviews = role == ROLES["yabook:revisor-as-cegas"] or opening.get("tipo_tarefa") == "revisao"
     return dict(
-        **{field: (decided or {}).get(field) for field in DECIDED}, card_do_chat=opening.get("tarefa"), motivo=None, prova_do_motivo=None,
+        **{field: (decided or {}).get(field) for field in (*DECIDED, "pr", "pr_visto_em")}, card_do_chat=opening.get("tarefa"), motivo=None, prova_do_motivo=None,
         sessao=hashlib.sha256(session.encode()).hexdigest() if session else None,  # a mesma de `tokens/`
         tool_use_id=tool_use_id, turno=turn, tool_use_id_pai=parent, cargo=role, agent_type=shown, papel=shown,
         commit_revisado=helper_card.commit(measured.get("pedido")) if reviews else None, resultado=None,
@@ -163,16 +169,23 @@ def _read(row):
     return instant(row.get("lido")) or instant(row.get("fim")) or UNKNOWN
 
 
+def _reading(row):
+    return not _failed(row), row.get("respostas") or 0, _read(row)
+
+
+def _decision(row):
+    """Card achado ou `ambiguo` vence `nenhum`, que vence a decisão que falhou. Entre os dois primeiros, a leitura com mais
+    respostas; no empate, o card."""
+    origin, answers = row.get("origem_card"), row.get("respostas") or 0
+    rank = 0 if not origin else 1 if origin in (helper_card.NOTHING, helper_card.INHERITED) else 2
+    return rank, answers, origin not in (helper_card.AMBIGUOUS, helper_card.NOTHING), _reading(row)
+
+
 def joined(left, right):
-    """Das duas linhas do mesmo turno, a de leitura mais recente; no empate, a segunda. A que falhou não vence uma boa: só o
-    fim dela conta, se for depois. A decisão do card que falhou também não apaga a que havia."""
-    old, new = (left, right) if _read(right) >= _read(left) else (right, left)
-    if _failed(old) != _failed(new):
-        good, bad = (old, new) if _failed(new) else (new, old)
-        return dict(good, fim=max(good["fim"], bad["fim"], key=lambda end: instant(end) or UNKNOWN))
-    if new.get("origem_card") is None and old.get("origem_card"):
-        return dict(new, **{field: old.get(field) for field in DECIDED})
-    return new
+    """Das duas linhas do mesmo turno, a melhor leitura (`_reading`) com a melhor decisão do card (`_decision`); no empate, a
+    segunda. A decisão guardada não diz de qual leitura veio: com três versões divergentes, ela pode mudar com a ordem."""
+    row, decided = (max(right, left, key=key) for key in (_reading, _decision))
+    return dict(row, **{field: decided[field] for field in DECIDED if field in decided})
 
 
 def identity(row):
@@ -243,8 +256,8 @@ def _parsed(line):
     return row if isinstance(row, dict) else None
 
 
-def _recorded(store, machine):
-    """{tool_use_id: {turno: linha}} de todas as máquinas, com as que ainda esperam nesta."""
+def _recorded(store, machine, only=""):
+    """{tool_use_id: {turno: linha}} de todas as máquinas, com as que ainda esperam nesta. `only`: as linhas que citam a chamada."""
     found = {}
     sources = [(path.stem[8:], path) for path in sorted((store.root / DIRECTORY).glob("*.jsonl"))]
     sources += [(events._machine(machine), path) for path in sorted((store.root / PENDING).glob("*.json"))]
@@ -253,7 +266,7 @@ def _recorded(store, machine):
             lines = path.read_text(encoding="utf-8").split("\n")
         except OSError:
             continue
-        for row in filter(None, map(_parsed, lines)):
+        for row in filter(None, map(_parsed, (line for line in lines if only in line))):
             if row.get("tool_use_id") and row.get("fim"):
                 found.setdefault(row["tool_use_id"], []).append(dict(row, maquina=origin))
     return {key: _combined(rows) for key, rows in found.items()}
@@ -292,7 +305,7 @@ def of_task(store, task, machine=None, inherited=False):
                     meta = modelo_sombra.ficha(transcript)
                     rows = build_turns(store, key, opening.get("sessao"), meta.get("agentType"),
                                        modelo_sombra.chamada_do_pai(transcript, meta, opening), opening,
-                                       modelo_sombra.medir(transcript, meta), failed and failed["fim"], links)
+                                       modelo_sombra.medir(transcript, meta), failed and failed["fim"], links, known)
                     recorded[key] = _combined([*known.values(), *(dict(row, maquina=events._machine(machine)) for row in rows)])
     rows = [row for turns in recorded.values() for row in turns.values() if proven(row, inherited) and row["tarefa"] == task]
     return sorted(rows, key=lambda row: instant(row.get("comeco")) or instant(row.get("fim")) or UNKNOWN)
