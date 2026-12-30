@@ -731,6 +731,27 @@ Rode a limpeza de fora da pasta que vai sair. Termina com 0 sem nada pendente, c
 falha, com 3 se faltar uma decisão e com 4 se os checks ainda rodam. Para desligar, grave
 `"entregar": {"ligado": false}` no config do YABook.
 
+Um repositório pode exigir revisão independente para juntar, com `.yabook/entregar.json` versionado:
+
+```json
+{"ligado": true}
+```
+
+- **Abertura:** `--publicar` termina ao abrir o PR, com 0, sem esperar os checks. A saída traz o pedido pronto para um
+  ajudante `yabook:revisor-as-cegas`, com o PR e o commit. Peça a revisão na hora.
+- **Correção:** `--publicar` num PR aberto envia os commits e termina. Se a última revisão reprovou, traz outro pedido;
+  nos demais envios, só avisa que a revisão anterior não vale para o commit novo.
+- **Integração:** `--integrar N` exige os checks e o aprovado para o commit que entra. O veredito é a última linha da
+  resposta do revisor, `VEREDITO: aprovado <sha>` ou `VEREDITO: reprovado <sha>`; vale o mais novo do commit. Sem ele, o
+  comando para, diz o motivo e mostra o pedido.
+
+O veredito sai das gravações do Claude Code neste PC, em `~/.claude/projects`: revisão feita em outro PC ou no Codex não é
+vista. O aprovado não vale se o revisor fez commit ou push, em qualquer pasta, ou se a gravação está corrompida.
+
+A configuração lida é a da base do PR e, enquanto ela não tiver o arquivo, a do commit entregue. Para voltar atrás, grave
+`{"ligado": false}` ou apague o arquivo na base, por PR: o comando volta a esperar os checks e a juntar sem veredito. Sem o
+arquivo, nada disso existe.
+
 No PC, antes do PR, rode só os testes da parte alterada, a partir da raiz:
 
 ```bash

@@ -7,6 +7,9 @@ PR N), `--limpar` (pasta e branches) e `--sincronizar` (plugin, só no repositó
 
 Termina com 0 (nada pendente), 1 (falhou), 3 (falta uma decisão, ou desligado) ou 4 (checks ainda rodando).
 
+No repositório com `.yabook/entregar.json` em `{"ligado": true}`, `--publicar` termina ao abrir o PR, com 0 e o pedido de
+revisão pronto, e `--integrar` exige o aprovado de um revisor para o commit que entra (`revisao_pr.py`).
+
 Desligar: `"entregar": {"ligado": false}` no config do YABook.
 Medição: evento `Entrega` no log local do hook. Pergunta: a mediana de chamadas do PR ao fim cai de 8 para 4 em 15
 entregas? Se não, ou se houver merge sem pedido, remover.
@@ -21,6 +24,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import revisao_pr as revisao  # noqa: E402
 import yabook_worktree as worktree  # noqa: E402
 from repo_identity import ADDRESSES, identity  # noqa: E402
 from stdio_utf8 import PYTHON, utf8_stdio  # noqa: E402
@@ -32,7 +36,7 @@ STEP, CHECKS_START = 10, 30  # entre consultas; até os checks aparecerem no Git
 CHECKS_LATE = 300  # o repositório tem workflow de PR, e o GitHub pode demorar a registrar os checks
 RELEASE = "release-plugin.yml"
 FIELDS = ("number,title,url,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,"
-          "mergeStateStatus,reviewDecision,statusCheckRollup,mergeCommit")
+          "mergeStateStatus,reviewDecision,statusCheckRollup,mergeCommit,createdAt")
 TYPED = re.compile(r"(feat|fix|docs|chore|refactor|ci|test|perf|style|build)(\([^)]*\))?!?:", re.I)
 
 TRUNK = re.compile(r"(main|master|dev|develop|release/.+)$")  # onde uma entrega costuma ser integrada
@@ -56,6 +60,8 @@ class Delivery:
             raise ValueError("o remoto origin não é do GitHub")
         self.repo, self.deadline = remote[1], time.monotonic() + args.espera
         self.pushed, self.replaced, self.stage, self.branch = False, None, "pr", ""
+        self.review = self.opened = False  # o repositório liga a revisão; o PR nasceu nesta chamada
+        self.sent = ""  # commit enviado agora, que o GitHub pode demorar a mostrar
 
     def gh(self, *args):
         result = worktree.run("gh", *args, "-R", self.repo)
@@ -141,6 +147,9 @@ class Delivery:
 
     def create(self, item, base):
         title = (self.args.titulo or "").strip()
+        self.review = revisao.enabled(self.main, base, item["commit"])
+        if self.review:
+            self.complete(title, base)
         body = Path(self.args.corpo).read_text(encoding="utf-8-sig") if self.args.corpo else ""
         if not title or not body.strip():
             raise ValueError("para abrir o PR, informe --titulo e --corpo com um arquivo preenchido")
@@ -151,7 +160,20 @@ class Delivery:
                       "--body-file", os.path.abspath(self.args.corpo)).split()[-1]
         print("PR aberto em %s: %s" % (base, url))
         self.card(lambda store, cfg, flow: self.card_opened(store, cfg, flow, item, url))
+        self.opened, self.sent = True, item["commit"]
         return int(url.rstrip("/").rsplit("/", 1)[-1])
+
+    def complete(self, title, base):
+        """Diz tudo o que falta para abrir o PR, com o comando já preenchido no que veio."""
+        path, missing = self.args.corpo, []
+        if not title:
+            missing.append("--titulo com o título do PR")
+        if not path or not Path(path).is_file():
+            missing.append("--corpo com um arquivo Markdown que exista")
+        if missing:
+            raise ValueError('falta %s. Comando: %s --publicar --titulo "%s" --corpo "%s" --base %s' % (
+                " e ".join(missing), self.command(), title or "<título>",
+                path if path and Path(path).is_file() else "<arquivo.md>", base))
 
     def push(self, item):
         if item["pasta"] and (changed := worktree.pending(item["pasta"])[0]):
@@ -181,7 +203,7 @@ class Delivery:
         if not self.args.publicar:
             raise Stop(DECISION, "a branch local tem commits que não estão no PR #%d: enviar" % self.number, "--publicar")
         self.push(item)
-        self.replaced = head
+        self.replaced, self.sent = head, commit
         print("Commits enviados ao PR #%d." % self.number)
 
     def have(self, commit, ref):
@@ -193,6 +215,33 @@ class Delivery:
         head = view["headRefOid"]
         self.have(head, "refs/pull/%d/head" % self.number)
         return not worktree.run("git", "-C", self.main, "grep", "-q", "-E", "^[^#]*pull_request", head, "--", ".github/workflows").returncode
+
+    # Revisão, só onde o repositório a liga
+    def ask(self, view=None):
+        """Depois de `--publicar`: o pedido pronto na abertura e na correção do que foi reprovado; nos outros envios, um aviso."""
+        commit, found = self.sent or view["headRefOid"], []
+        if view:
+            found = revisao.verdicts(self.number, view["createdAt"])
+            result, reason = revisao.judge(found, commit)
+            if result:
+                print("Revisão: %s." % reason)
+                return
+            if self.sent and not (found and found[-1]["resultado"] == revisao.REJECTED):
+                print("Aviso: a revisão anterior não vale para o commit novo, %s. Antes de juntar, peça outra." % commit[:7])
+                return
+        print(revisao.request(self.repo, self.number, commit))
+        print("Depois do aprovado e dos checks, com o ok da pessoa: %s --integrar %d --metodo <squash|merge>"
+              % (self.command(), self.number))
+
+    def reviewed(self, view):
+        """Para sem o aprovado de um revisor para o commit que vai entrar."""
+        commit = self.sent or view["headRefOid"]
+        result, reason = revisao.judge(revisao.verdicts(self.number, view["createdAt"]), commit)
+        if result == revisao.REJECTED:
+            raise Stop(FAILED, reason + "; corrija e envie com --publicar")
+        if not result:
+            print(revisao.request(self.repo, self.number, commit))
+            raise Stop(DECISION, "falta a revisão aprovada: " + reason)
 
     # Checks e merge
     def ready(self):
@@ -239,6 +288,9 @@ class Delivery:
             self.pause("os checks do PR #%d ainda não terminaram" % self.number)
 
     def integrate(self, view):
+        if self.review:  # de novo depois da espera: o commit pode ser outro, e um reprovado pode ter chegado
+            self.sent = ""
+            self.reviewed(view)
         if self.args.integrar != view["number"]:
             raise Stop(DECISION, "integrar o PR #%d (%s) em %s" % (view["number"], view["title"], view["baseRefName"]),
                        "--integrar %d --metodo <squash|merge>" % view["number"])
@@ -359,9 +411,19 @@ class Delivery:
         """Paradas da chamada: uma antes do merge; depois dele, limpeza e plugin não dependem um do outro."""
         try:
             self.number = self.number or self.find()
+            if self.review and self.opened:
+                self.ask()
+                return []
             view = self.view()
             if view["state"] == "OPEN":
+                self.review = revisao.enabled(self.main, view["baseRefName"], view["headRefOid"])
                 self.update(view)
+                if self.review and self.args.integrar:  # antes da espera: sem revisão, os checks não bastam
+                    self.stage = "revisao"
+                    self.reviewed(view)
+                elif self.review and self.args.publicar:
+                    self.ask(view)
+                    return []
                 self.stage = "checks"
                 view = self.ready()
             if view["state"] == "OPEN":
@@ -382,14 +444,16 @@ class Delivery:
                 stops.append(Stop(FAILED, str(error)))
         return stops
 
+    def command(self):
+        again = '%s "%s" --repo-dir "%s"' % (PYTHON, Path(__file__).resolve().as_posix(), Path(self.main).as_posix())
+        return again + (" --pr %d" % self.number if self.number else " " + self.branch)
+
     def report(self, stops):
         for stop in stops:
             print("%s: %s." % ({FAILED: "FALHOU", RUNNING: "RODANDO"}.get(stop.code, "FALTA DECIDIR"), stop))
         options = [stop.options for stop in stops if stop.options]
-        again = '%s "%s" --repo-dir "%s"' % (PYTHON, Path(__file__).resolve().as_posix(), Path(self.main).as_posix())
-        again += " --pr %d" % self.number if self.number else " " + self.branch
         if options:
-            print("Só com o ok da pessoa: %s %s" % (again, " ".join(options)))
+            print("Só com o ok da pessoa: %s %s" % (self.command(), " ".join(options)))
         elif any(stop.code == RUNNING for stop in stops):
             print("Para continuar, repita o comando com as mesmas opções.")
         codes = {stop.code for stop in stops}

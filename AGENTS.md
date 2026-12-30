@@ -74,6 +74,9 @@ Antes do PR, rode só os testes da parte alterada, com
 e resume; termina com 3 quando não conhece o teste de algum. A suíte inteira roda
 no CI em todo PR para a `dev`, antes do merge, todo dia na `dev` e na release.
 
+Abra e junte o PR com `skills/yabook/scripts/yabook_entregar.py` (`--publicar`, depois `--integrar N`) e peça a
+revisão na hora, com o pedido que ele mostra. Se o comando falhar, use o `gh` e registre o motivo no corpo do PR.
+
 PR para a `dev` entra por merge commit, inclusive o de issue individual. Squash só na
 publicação, da `dev` para a `main`; os passos estão em `manual/processos/release-do-plugin.md`.
 

@@ -22,7 +22,7 @@ BROKEN = dict(name="lint", status="COMPLETED", conclusion="FAILURE", detailsUrl=
 SLOW = dict(name="testes", status="IN_PROGRESS")
 
 
-class DeliveryTest(unittest.TestCase):
+class DeliveryCase(unittest.TestCase):
     """Git real em pasta temporária, com remoto local; o `gh` e a atualização do plugin são simulados."""
 
     def setUp(self):
@@ -117,6 +117,8 @@ class DeliveryTest(unittest.TestCase):
     def did(self, *command):
         return [call for call in self.calls if call[:len(command)] == command]
 
+
+class DeliveryTest(DeliveryCase):
     def test_without_authorization_each_call_stops_before_changing_anything(self):
         code, output = self.deliver()
         self.assertEqual((code, self.remote()), (3, ""))
@@ -362,6 +364,201 @@ class DeliveryTest(unittest.TestCase):
         self.config.write_text('{"entregar": {"ligado": false}}', encoding="utf-8")
         code, output = self.deliver("--publicar", "--titulo", "Entregar", "--corpo", str(self.body))
         self.assertEqual((code, self.calls, self.remote()), (3, [], ""))
+
+
+OPENED = "2026-01-01T00:00:00Z"
+OTHER = "b" * 40
+
+
+class ReviewTest(DeliveryCase):
+    """Repositório com `.yabook/entregar.json` ligado: pedido na abertura e aprovado exigido na integração."""
+
+    def setUp(self):
+        super().setUp()
+        home = patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.base / "claude"))
+        home.start(); self.addCleanup(home.stop)
+        self.new = ["--publicar", "--titulo", "Entregar", "--corpo", str(self.body)]
+        self.merge = ["--integrar", "30", "--metodo", "merge"]
+        self.configure('{"ligado": true}')
+
+    def configure(self, text):
+        (self.folder / ".yabook").mkdir(exist_ok=True)
+        (self.folder / ".yabook/entregar.json").write_text(text, encoding="utf-8")
+        self.git(self.folder, "add", ".yabook")
+        self.head = self.commit(self.folder, "chore: configuração")
+
+    def open(self, title="Entregar", **fields):
+        super().open(title, **dict(dict(createdAt=OPENED), **fields))
+
+    def record(self, final, commit=None, *, name="a1", number=30, kind="yabook:revisor-as-cegas", asked=None, hour=1,
+               command="git diff", handback=True, raw=""):
+        """Gravação de um ajudante no formato do Claude Code: pedido, um comando e a mensagem final."""
+        commit = commit or self.head
+        folder = self.base / "claude/projects/p/s/subagents"
+        folder.mkdir(parents=True, exist_ok=True)
+        text = "Achados: nenhum.\n\n" + final.replace("SHA", commit)
+        asked = asked if asked is not None else entregar.revisao.REQUEST.format(repo="org/app", number=number, commit=commit)
+        call = lambda tool, **given: dict(type="tool_use", name=tool, input=given)
+        rows = [dict(type="user", message=dict(role="user", content=asked)),
+                dict(type="assistant", message=dict(stop_reason="tool_use", content=[call("Bash", command=command)])),
+                dict(type="assistant", timestamp="2026-01-02T%02d:00:00Z" % hour, message=dict(
+                    stop_reason="tool_use" if handback else "end_turn",
+                    content=[call("SubagentHandback", message=text) if handback else dict(type="text", text=text)]))]
+        path = folder / ("agent-%s.jsonl" % name)
+        path.write_text(raw + "\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+        path.with_suffix(".meta.json").write_text(json.dumps(dict(agentType=kind)), encoding="utf-8")
+        return path
+
+    def refused(self, reason, code=3):
+        found, output = self.deliver(*self.merge)
+        self.assertEqual((found, self.did("pr", "merge")), (code, []), output)
+        self.assertIn(reason, output)
+        return output
+
+    def test_opening_ends_at_once_with_the_request_ready(self):
+        self.checks = [SLOW]
+        code, output = self.deliver(*self.new)
+        self.assertEqual((code, self.remote(), self.did("pr", "view")), (0, self.head, []), output)
+        self.assertIn("Revise o PR #30 de org/app no commit %s." % self.head, output)
+        self.assertIn("agora, sem esperar os checks, a um ajudante `yabook:revisor-as-cegas`", output)
+        for result in ("aprovado", "reprovado"):
+            self.assertIn("\nVEREDITO: %s %s\n" % (result, self.head), output)
+        self.assertRegex(output, r"--pr 30 --integrar 30 --metodo")
+
+    def test_what_is_missing_is_said_with_the_command_and_before_the_push(self):
+        code, output = self.deliver("--publicar", "--titulo", "Entregar", "--corpo", str(self.base / "nao-existe.md"))
+        self.assertEqual((code, self.remote()), (1, ""))
+        self.assertRegex(output, r'falta --corpo .*Comando: .* 12-entrega --publicar --titulo "Entregar" --corpo "<arquivo.md>" --base main')
+        self.assertIn("falta --titulo com o título do PR e --corpo", self.deliver("--publicar")[1])
+
+    def test_new_request_only_after_a_rejection(self):
+        self.open()
+        self.checks = [SLOW]
+        for final, asks in (("VEREDITO: aprovado SHA", False), ("VEREDITO: reprovado SHA", True)):
+            self.record(final)
+            self.head = self.commit(self.folder, "fix: correção")
+            code, output = self.deliver("--publicar")
+            self.assertEqual((code, self.remote()), (0, self.head), output)
+            self.assertEqual(("Revise o PR #30 de org/app no commit " + self.head in output, "não vale para o commit novo" in output),
+                             (asks, not asks))
+
+    def test_merge_needs_the_approval_of_the_commit(self):
+        self.open()
+        output = self.refused("nenhum veredito")
+        self.assertIn("VEREDITO: aprovado " + self.head, output)
+        for handback in (True, False):
+            self.open()
+            self.calls.clear()
+            self.record("VEREDITO: aprovado SHA", handback=handback)
+            self.assertIn("integrado em main", self.deliver(*self.merge)[1])
+            self.assertIn(self.head, self.did("pr", "merge")[0])
+
+    def test_approval_does_not_replace_the_checks(self):
+        self.open()
+        self.record("VEREDITO: aprovado SHA")
+        self.checks = [BROKEN]
+        self.refused("check falhou", 1)
+
+    def test_new_commit_invalidates_the_approval(self):
+        self.record("VEREDITO: aprovado SHA")
+        old, self.head = self.head, self.commit(self.folder, "fix: depois da aprovação")
+        self.open()
+        self.assertIn("no commit " + self.head, self.refused("é do commit %s e não vale para o %s" % (old[:7], self.head[:7])))
+
+    def test_newest_verdict_of_the_commit_wins(self):
+        self.open()
+        self.record("VEREDITO: aprovado SHA", hour=1)
+        self.record("VEREDITO: reprovado SHA", name="a2", hour=2)
+        self.refused("deu reprovado", 1)
+
+    def test_rejection_that_arrives_during_the_wait_stops_the_merge(self):
+        self.open()
+        self.record("VEREDITO: aprovado SHA")
+        ready = entregar.Delivery.ready
+
+        def late(delivery):
+            self.record("VEREDITO: reprovado SHA", name="a2", hour=2)
+            return ready(delivery)
+        with patch.object(entregar.Delivery, "ready", late):
+            self.refused("deu reprovado", 1)
+
+    def test_recordings_that_do_not_count(self):
+        self.open()
+        for case, final, options in (
+                ("outro PR", "VEREDITO: aprovado SHA", dict(number=31)),
+                ("número que só começa igual", "VEREDITO: aprovado SHA", dict(number=301)),
+                ("outro commit no pedido", "VEREDITO: aprovado SHA", dict(asked="Revise o PR #30 no commit " + OTHER)),
+                ("linha só no pedido", "Dá para juntar.", {}),
+                ("linha citada no meio", "VEREDITO: aprovado SHA\n\nFalta conferir a tela.", {}),
+                ("frase livre", "Veredito: aprovado, pode juntar SHA", {}),
+                ("commit curto", "VEREDITO: aprovado " + self.head[:7], {}),
+                ("não é revisor", "VEREDITO: aprovado SHA", dict(kind="general-purpose"))):
+            with self.subTest(case):
+                self.record(final, **options)
+                self.refused("nenhum veredito")
+
+    def test_reviewer_that_wrote_or_broken_recording_does_not_approve(self):
+        self.open()
+        for reason, options in (("commit ou push", dict(command='cd x && git -C "a b" commit -qm fim')),
+                                ("commit ou push", dict(command="git push origin 12-entrega")),
+                                ("corrompida", dict(raw='{"type": "assist\n'))):
+            self.record("VEREDITO: aprovado SHA", **options)
+            self.refused(reason)
+        self.record("VEREDITO: aprovado SHA", command="git log --grep 'git push'; git commit-tree x")  # só leitura
+        self.assertIn("integrado em main", self.deliver(*self.merge)[1])
+
+    def test_unreadable_card_and_old_recording_are_skipped(self):
+        self.open()
+        path = self.record("VEREDITO: aprovado SHA")
+        path.with_suffix(".meta.json").write_text("{", encoding="utf-8")
+        self.refused("nenhum veredito")
+        path = self.record("VEREDITO: aprovado SHA")
+        os.utime(path, (1, 1))  # parada antes da abertura do PR
+        self.refused("nenhum veredito")
+
+    def test_github_failure_never_merges(self):
+        self.open()
+        self.record("VEREDITO: aprovado SHA")
+        with patch.object(self, "answer", lambda args: "erro de rede"):
+            self.refused("gh pr view falhou", 1)
+
+    def test_configuration_of_the_base_wins_and_unreadable_one_stops(self):
+        for text, expected in (("{", 1), ("[]", 1), ("{}", 1), ('{"ligado": false}', 3)):
+            self.configure(text)
+            code, output = self.deliver(*self.new)
+            self.assertEqual((code, "ilegível" in output), (expected, expected == 1), output)
+            self.assertEqual(bool(self.did("pr", "create")), expected == 3)  # ilegível para antes do envio
+        self.git(self.repo, "update-ref", "refs/remotes/origin/main", self.git(self.folder, "rev-parse", "HEAD~4"))
+        self.pr["createdAt"] = OPENED
+        self.refused("nenhum veredito")  # a base liga; o PR não se desliga sozinho
+
+    def test_off_or_absent_changes_nothing(self):
+        self.record("VEREDITO: reprovado SHA")
+        outputs = []
+        for text in ('{"ligado": false}', None):
+            if text:
+                self.configure(text)
+            else:
+                self.git(self.folder, "rm", "-q", ".yabook/entregar.json")
+                self.commit(self.folder, "chore: sem configuração")
+            self.pr = None
+            self.git(self.origin, "update-ref", "-d", "refs/heads/12-entrega")
+            with patch.object(entregar.revisao, "verdicts", side_effect=AssertionError("não pode ler gravações")):
+                opened = self.deliver(*self.new)
+                self.assertEqual(opened[0], 3)
+                self.assertIn("integrar o PR #30", opened[1])  # esperou os checks, como antes
+                self.assertIn("informe --titulo e --corpo", self.missing())
+                merged = self.deliver(*self.merge)
+                self.assertIn("integrado em main", merged[1])
+            outputs.append((opened, merged[0]))
+        self.assertEqual(outputs[0], outputs[1])
+
+    def missing(self):
+        pr, self.pr = self.pr, None
+        try:
+            return self.deliver("--publicar")[1]
+        finally:
+            self.pr = pr
 
 
 if __name__ == "__main__":
