@@ -617,6 +617,28 @@ class OcultarPaineisTest(unittest.TestCase):
         self.web.esperar("!(%s)" % no_topo, "o botão descer")
         self.assertEqual(self.web.js(COBERTOS), [])
 
+    def test_paineis_por_cima_da_barra_levam_o_botao_para_o_menu_lateral(self):
+        no_menu = "Boolean(document.querySelector('.pn-ocultar').closest('.navegacao-acoes'))"
+        for menu, largura in (("compacta", 1373), ("expandida", 1600)):
+            with self.subTest(menu=menu):
+                self.web.tamanho(largura, 698)
+                self.web.js("Paineis.mesa.padrao()")
+                self.web.js("if (document.documentElement.dataset.nav !== '%s') document.getElementById('compactar').click()" % menu)
+                self.abrir(decisoes="esq", agentes="dir", mapa="livre")
+                self.web.js("""(() => { const mesa = JSON.parse(localStorage['yabook.mesa']), lado = (id) => document.getElementById('pn-' + id).getBoundingClientRect();
+                  const x = lado('decisoes').right + 4; Object.assign(mesa.p.mapa, { x, y: 0, l: lado('agentes').left - x - 4, a: innerHeight });
+                  localStorage['yabook.mesa'] = JSON.stringify(mesa); })()""")
+                self.recarregar()
+                self.web.esperar(no_menu, "o botão ir para o menu")
+                self.assertEqual(self.web.js("[...document.querySelectorAll('.pn:not([hidden])')].map((no) => [parseFloat(getComputedStyle(no).paddingBottom), Math.round(no.getBoundingClientRect().bottom) >= innerHeight - 10])"), [[0, True]] * 3)
+                self.assertEqual(self.web.js("(() => { const nav = document.querySelector('.navegacao'), b = document.querySelector('.pn-ocultar').getBoundingClientRect(), r = nav.getBoundingClientRect(); return [nav.scrollHeight <= nav.clientHeight + 1, b.left >= r.left && b.right <= r.right && b.bottom <= innerHeight, document.documentElement.dataset.olho || '']; })()"), [True, True, ""])
+                self.web.js("dispatchEvent(new Event('resize')); new Promise((fim) => setTimeout(fim, 300))")
+                self.assertTrue(self.web.js(no_menu))  # a mesma conta dá a mesma resposta
+                self.web.clicar(".pn-ocultar")
+                self.assertEqual((self.web.js(CAIXAS), self.olho()), ({}, mostrar(3)))
+                self.web.clicar(".pn-voltar")
+                self.assertTrue(self.web.js(no_menu))
+
     def test_painel_escondido_atras_do_card_nao_desvia_o_botao(self):
         self.web.tamanho(400)
         self.abrir(agentes="livre")
