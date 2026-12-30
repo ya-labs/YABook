@@ -8,7 +8,7 @@ PR N), `--limpar` (pasta e branches) e `--sincronizar` (plugin, só no repositó
 Termina com 0 (nada pendente), 1 (falhou), 3 (falta uma decisão, ou desligado) ou 4 (checks ainda rodando).
 
 No repositório com `.yabook/entregar.json` em `{"ligado": true}`, `--publicar` termina ao abrir o PR, com 0 e o pedido de
-revisão pronto, e `--integrar` exige o aprovado de um revisor para o commit que entra (`revisao_pr.py`).
+revisão pronto, e `--integrar` exige a revisão que liberou para o commit que entra (`revisao_pr.py`).
 
 Desligar: `"entregar": {"ligado": false}` no config do YABook.
 Medição: evento `Entrega` no log local do hook. Pergunta: a mediana de chamadas do PR ao fim cai de 8 para 4 em 15
@@ -218,19 +218,19 @@ class Delivery:
 
     # Revisão, só onde o repositório a liga
     def ask(self, base, view=None):
-        """Depois de `--publicar`: o pedido pronto na abertura e na correção do que foi reprovado; nos outros envios, um aviso."""
+        """Depois de `--publicar`: o pedido pronto na abertura e na correção do que foi barrado; nos outros envios, um aviso."""
         commit, found = self.sent or view["headRefOid"], []
         if view:
-            found = revisao.verdicts(self.number, view["createdAt"])
+            found = revisao.verdicts(self.repo, self.number, view["createdAt"])
             result, reason = revisao.judge(found, commit)
             if result:
                 print("Revisão: %s." % reason)
                 return
-            if self.sent and not (found and found[-1]["resultado"] == revisao.REJECTED):
+            if self.sent and not (found and found[-1]["resultado"] == revisao.BLOCKED):
                 print("Aviso: a revisão anterior não vale para o commit novo, %s. Antes de juntar, peça outra." % commit[:7])
                 return
         print(revisao.request(self.repo, self.number, commit))
-        print("Depois do aprovado e dos checks, com o ok da pessoa: %s --integrar %d --metodo %s"
+        print("Depois da revisão que liberar e dos checks, com o ok da pessoa: %s --integrar %d --metodo %s"
               % (self.command(), self.number, self.method(base)))
 
     def method(self, base):
@@ -239,14 +239,14 @@ class Delivery:
         return methods.get(base, "<squash|merge>") if isinstance(methods, dict) else "<squash|merge>"
 
     def reviewed(self, view):
-        """Para sem o aprovado de um revisor para o commit que vai entrar."""
+        """Para sem a revisão que liberou o commit que vai entrar."""
         commit = self.sent or view["headRefOid"]
-        result, reason = revisao.judge(revisao.verdicts(self.number, view["createdAt"]), commit)
-        if result == revisao.REJECTED:
+        result, reason = revisao.judge(revisao.verdicts(self.repo, self.number, view["createdAt"]), commit)
+        if result == revisao.BLOCKED:
             raise Stop(FAILED, reason + "; corrija e envie com --publicar")
         if not result:
             print(revisao.request(self.repo, self.number, commit))
-            raise Stop(DECISION, "falta a revisão aprovada: " + reason)
+            raise Stop(DECISION, "falta a revisão que libera: " + reason)
 
     # Checks e merge
     def ready(self):
@@ -293,7 +293,7 @@ class Delivery:
             self.pause("os checks do PR #%d ainda não terminaram" % self.number)
 
     def integrate(self, view):
-        if self.review:  # de novo depois da espera: o commit pode ser outro, e um reprovado pode ter chegado
+        if self.review:  # de novo depois da espera: o commit pode ser outro, e uma revisão pode ter barrado
             self.sent = ""
             self.reviewed(view)
         if self.args.integrar != view["number"]:

@@ -397,15 +397,15 @@ class ReviewTest(DeliveryCase):
         super().open(title, **dict(dict(createdAt=OPENED), **fields))
 
     def record(self, final, commit=None, *, name="a1", number=30, kind="yabook:revisor-as-cegas", asked=None, hour=1,
-               command="git diff", handback=True, raw=""):
+               command="git diff", handback=True, raw="", extra=()):
         """Gravação de um ajudante no formato do Claude Code: pedido, um comando e a mensagem final."""
         commit = commit or self.head
         folder = self.base / "claude/projects/p/s/subagents"
         folder.mkdir(parents=True, exist_ok=True)
         text = "Achados: nenhum.\n\n" + final.replace("SHA", commit)
         asked = asked if asked is not None else entregar.revisao.REQUEST.format(repo="org/app", number=number, commit=commit)
-        call = lambda tool, **given: dict(type="tool_use", name=tool, input=given)
-        rows = [dict(type="user", message=dict(role="user", content=asked)),
+        call = lambda tool, **given: dict(type="tool_use", id="t-" + tool, name=tool, input=given)
+        rows = [dict(type="user", message=dict(role="user", content=asked)), *extra,
                 dict(type="assistant", message=dict(stop_reason="tool_use", content=[call("Bash", command=command)])),
                 dict(type="assistant", timestamp="2026-01-02T%02d:00:00Z" % hour, message=dict(
                     stop_reason="tool_use" if handback else "end_turn",
@@ -425,10 +425,9 @@ class ReviewTest(DeliveryCase):
         self.checks = [SLOW]
         code, output = self.deliver(*self.new)
         self.assertEqual((code, self.remote(), self.did("pr", "view")), (0, self.head, []), output)
-        self.assertIn("Revise o PR #30 de org/app no commit %s." % self.head, output)
+        self.assertIn("Revise o PR org/app#30 no commit %s." % self.head, output)
         self.assertIn("agora, sem esperar os checks, a um ajudante `yabook:revisor-as-cegas`", output)
-        for result in ("aprovado", "reprovado"):
-            self.assertIn("\nVEREDITO: %s %s\n" % (result, self.head), output)
+        self.assertIn("\nVEREDITO: passou | PR 30 | commit %s | barram 0\n" % self.head, output)
         self.assertRegex(output, r"--pr 30 --integrar 30 --metodo")
 
     def test_what_is_missing_is_said_with_the_command_and_before_the_push(self):
@@ -440,68 +439,100 @@ class ReviewTest(DeliveryCase):
     def test_new_request_only_after_a_rejection(self):
         self.open()
         self.checks = [SLOW]
-        for final, asks in (("VEREDITO: aprovado SHA", False), ("VEREDITO: reprovado SHA", True)):
+        for final, asks in (("VEREDITO: passou | PR 30 | commit SHA | barram 0", False), ("VEREDITO: barrou | PR 30 | commit SHA | barram 2", True)):
             self.record(final)
             self.head = self.commit(self.folder, "fix: correção")
             code, output = self.deliver("--publicar")
             self.assertEqual((code, self.remote()), (0, self.head), output)
-            self.assertEqual(("Revise o PR #30 de org/app no commit " + self.head in output, "não vale para o commit novo" in output),
+            self.assertEqual(("Revise o PR org/app#30 no commit " + self.head in output, "não vale para o commit novo" in output),
                              (asks, not asks))
 
     def test_merge_needs_the_approval_of_the_commit(self):
         self.open()
         output = self.refused("nenhuma revisão do commit")
-        self.assertIn("VEREDITO: aprovado " + self.head, output)
+        self.assertIn("VEREDITO: passou | PR 30 | commit %s | barram 0" % self.head, output)
         for handback in (True, False):
             self.open()
             self.calls.clear()
-            self.record("VEREDITO: aprovado SHA", handback=handback)
+            self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0", handback=handback)
             self.assertIn("integrado em main", self.deliver(*self.merge)[1])
             self.assertIn(self.head, self.did("pr", "merge")[0])
 
     def test_approval_does_not_replace_the_checks(self):
         self.open()
-        self.record("VEREDITO: aprovado SHA")
+        self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0")
         self.checks = [BROKEN]
         self.refused("check falhou", 1)
 
     def test_new_commit_invalidates_the_approval(self):
-        self.record("VEREDITO: aprovado SHA")
+        self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0")
         old, self.head = self.head, self.commit(self.folder, "fix: depois da aprovação")
         self.open()
         self.assertIn("no commit " + self.head, self.refused("neste PC é do commit %s e não vale para o %s. Revisão feita em outro PC" % (old[:7], self.head[:7])))
 
     def test_newest_verdict_of_the_commit_wins(self):
         self.open()
-        self.record("VEREDITO: aprovado SHA", hour=1)
-        self.record("VEREDITO: reprovado SHA", name="a2", hour=2)
-        self.refused("deu reprovado", 1)
+        self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0", hour=1)
+        self.record("VEREDITO: barrou | PR 30 | commit SHA | barram 2", name="a2", hour=2)
+        self.refused("barrou o commit", 1)
 
     def test_rejection_that_arrives_during_the_wait_stops_the_merge(self):
         self.open()
-        self.record("VEREDITO: aprovado SHA")
+        self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0")
         ready = entregar.Delivery.ready
 
         def late(delivery):
-            self.record("VEREDITO: reprovado SHA", name="a2", hour=2)
+            self.record("VEREDITO: barrou | PR 30 | commit SHA | barram 2", name="a2", hour=2)
             return ready(delivery)
         with patch.object(entregar.Delivery, "ready", late):
-            self.refused("deu reprovado", 1)
+            self.refused("barrou o commit", 1)
 
     def test_recordings_that_do_not_count(self):
         self.open()
         for case, final, options in (
-                ("outro PR", "VEREDITO: aprovado SHA", dict(number=31)),
-                ("número que só começa igual", "VEREDITO: aprovado SHA", dict(number=301)),
-                ("outro commit no pedido", "VEREDITO: aprovado SHA", dict(asked="Revise o PR #30 no commit " + OTHER)),
+                ("outro PR", "VEREDITO: passou | PR 30 | commit SHA | barram 0", dict(number=31)),
+                ("número que só começa igual", "VEREDITO: passou | PR 30 | commit SHA | barram 0", dict(number=301)),
+                ("outro commit no pedido", "VEREDITO: passou | PR 30 | commit SHA | barram 0", dict(asked="Revise o PR #30 no commit " + OTHER)),
                 ("linha só no pedido", "Dá para juntar.", {}),
-                ("linha citada no meio", "VEREDITO: aprovado SHA\n\nFalta conferir a tela.", {}),
-                ("frase livre", "Veredito: aprovado, pode juntar SHA", {}),
-                ("commit curto", "VEREDITO: aprovado " + self.head[:7], {}),
-                ("não é revisor", "VEREDITO: aprovado SHA", dict(kind="general-purpose"))):
+                ("linha citada no meio", "VEREDITO: passou | PR 30 | commit SHA | barram 0\n\nFalta conferir a tela.", {}),
+                ("frase livre", "Veredito: passou, pode juntar SHA", {}),
+                ("commit curto", "VEREDITO: passou | PR 30 | commit %s | barram 0" % self.head[:7], {}),
+                ("não é revisor", "VEREDITO: passou | PR 30 | commit SHA | barram 0", dict(kind="general-purpose"))):
             with self.subTest(case):
                 self.record(final, **options)
-                self.refused("nenhuma revisão do commit")
+                self.refused("falta a revisão que libera")
+
+    def test_contradictory_line_does_not_release_not_even_after_a_pass(self):
+        self.open()
+        for line in ("passou | PR 30 | commit SHA | barram 1", "barrou | PR 30 | commit SHA | barram 0",
+                     "passou | PR 31 | commit SHA | barram 0", "passou | PR 30 | commit %s | barram 0" % OTHER):
+            for before in (False, True):
+                with self.subTest(line, depois_de_passar=before):
+                    self.record("VEREDITO: " + line, hour=2)
+                    if before:
+                        self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0", name="a2", hour=1)
+                    self.refused("não vale: a linha do veredito é contraditória")
+                    for path in (self.base / "claude").rglob("agent-a2*"):
+                        path.unlink()
+
+    def test_request_repeated_by_the_hook_keeps_the_verdict(self):
+        import yabook_direto
+        self.open()
+        added = dict(type="attachment", attachment=dict(type="hook_additional_context", content=[yabook_direto.PEDIDO_VEREDITO]))
+        self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0", extra=[added])
+        self.assertIn("integrado em main", self.deliver(*self.merge)[1])
+
+    def test_without_the_reader_installed_nothing_is_released(self):
+        self.open()
+        self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0")
+        with patch.dict(sys.modules, {"tasks_runtime.verdict": None}):
+            tasks = sys.modules["tasks_runtime"]
+            kept = tasks.__dict__.pop("verdict", None)
+            try:
+                self.refused("a leitura do veredito não está instalada", 1)
+            finally:
+                if kept:
+                    tasks.verdict = kept
 
     def test_reviewer_that_wrote_or_broken_recording_does_not_approve(self):
         self.open()
@@ -510,23 +541,23 @@ class ReviewTest(DeliveryCase):
                                 ("commit ou push", dict(command="git --git-dir /x/.git push")),
                                 ("commit ou push", dict(command='bash -lc "cd x; git push"')),
                                 ("corrompida", dict(raw='{"type": "assist\n'))):
-            self.record("VEREDITO: aprovado SHA", **options)
+            self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0", **options)
             self.refused(reason)
-        self.record("VEREDITO: aprovado SHA", command="git log --grep 'git push'; git commit-tree x")  # só leitura
+        self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0", command="git log --grep 'git push'; git commit-tree x")  # só leitura
         self.assertIn("integrado em main", self.deliver(*self.merge)[1])
 
     def test_unreadable_card_and_old_recording_are_skipped(self):
         self.open()
-        path = self.record("VEREDITO: aprovado SHA")
+        path = self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0")
         path.with_suffix(".meta.json").write_text("{", encoding="utf-8")
         self.refused("nenhuma revisão do commit")
-        path = self.record("VEREDITO: aprovado SHA")
+        path = self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0")
         os.utime(path, (1, 1))  # parada antes da abertura do PR
         self.refused("nenhuma revisão do commit")
 
     def test_github_failure_never_merges(self):
         self.open()
-        self.record("VEREDITO: aprovado SHA")
+        self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0")
         with patch.object(self, "answer", lambda args: "erro de rede"):
             self.refused("gh pr view falhou", 1)
 
@@ -582,7 +613,7 @@ class ReviewTest(DeliveryCase):
         self.configure('{"ligado": true, "metodo": {"main": "merge"}}')
         self.assertIn("--integrar 30 --metodo merge\n", self.deliver(*self.new)[1])
         self.pr["createdAt"] = OPENED
-        self.record("VEREDITO: aprovado SHA")
+        self.record("VEREDITO: passou | PR 30 | commit SHA | barram 0")
         self.assertIn("--integrar 30 --metodo merge\n", self.deliver()[1])
         self.configure('{"ligado": true, "metodo": "merge"}')
         self.assertIn("--metodo <squash|merge>\n", self.deliver("--publicar")[1] + self.deliver("--publicar")[1])
@@ -597,7 +628,7 @@ class ReviewTest(DeliveryCase):
         self.assertIn("nenhuma revisão do commit", output)
 
     def test_off_or_absent_changes_nothing(self):
-        self.record("VEREDITO: reprovado SHA")
+        self.record("VEREDITO: barrou | PR 30 | commit SHA | barram 2")
         outputs = []
         for text in ('{"ligado": false}', None):
             if text:
