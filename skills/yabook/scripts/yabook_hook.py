@@ -2,6 +2,7 @@
 """Eventos YABook com protocolo nativo ou ponte neutra para qualquer agente."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import mmap
@@ -17,6 +18,7 @@ from pathlib import Path
 
 import aviso_entrega
 import contexto_aviso
+import continuacao
 import friction
 from diff_runtime import capture as diff_capture
 from background import launch, run_apart
@@ -1970,6 +1972,7 @@ def session_of(event, path, root):
 OPENING_LIMIT = 9.0  # segundos desde o início do processo; o plugin já instalado é cancelado em 15 s
 PROMPT_TIME = 11.0  # o mesmo para o pedido, também cancelado em 15 s
 TASKS_WAIT = 3.0  # espera pela trava dos cards
+CHAT_WAIT = continuacao.PRAZO  # o mesmo limite para tudo que lê os registros do aplicativo
 CATCH_UP_WAIT = 1.0  # a mesma espera depois de cada ferramenta, só quando há pedido adiado
 PROMPT_LIMIT = 9_800  # o Claude entrega até 10.000 caracteres por hook
 LATE_PROMPT = "YABook: computador ocupado; parte das pistas deste pedido não ficou pronta a tempo. Se precisar, use retrieve."
@@ -2269,6 +2272,8 @@ def answer_prompt(event, deadline):
     SESSION["id"] = session_key(path)
 
     def work():
+        if not by_subagent(event) and cfg.get("tasks") and os.environ.get("CLAUDE_CODE_HOST_SESSION_ID"):
+            ready["card"] = tasks_capture("continue_card", path.stem, lambda: chat_before(event), CATCH_UP_WAIT)
         ready["resposta"] = run(dict(event, limpar=clean, direto_guardado=held), ready)
         if pending:
             finish_opening(event, pending, ready)
@@ -2284,6 +2289,8 @@ def answer_prompt(event, deadline):
         role = cfg.get("tasks") and not by_subagent(event) and "registrado" not in found and asks_role(own_prompt(event.get("prompt")))
         output = context("UserPromptSubmit", "\n".join(filter(None, (role and LATE_ROLE, found.get("pedido"), LATE_PROMPT))), result="prazo")
     after = []
+    if found.get("card"):
+        output = with_text(output, found["card"])
     if held:
         output = with_text(output, held)
     if pending:
@@ -2386,6 +2393,26 @@ def tasks_record(event, prompt):
             friction.own_text(own_prompt(prompt))]
 
 
+def chat_before(event):
+    """Chave do estado da conversa em que este chat do aplicativo estava antes (#1304), ou None."""
+    found = {}
+    within(time.monotonic() + CHAT_WAIT, lambda: found.update(last=continuacao.ultima(event.get("session_id"))), {})
+    return state_path(dict(event, session_id=found["last"])).stem if found.get("last") else None
+
+
+def left_by_chat(event):
+    """O que as conversas anteriores do chat deixaram para esta, com prazo: falha ou demora valem como sem vínculo."""
+    session, found = event.get("session_id"), {}
+
+    def look():
+        found["deixada"] = continuacao.situacao(session) == "deixada"
+        found["outras"] = continuacao.conversas(session, recados.tem_fila, ramo=True)
+        found["passagem"] = continuacao.passagem(session)
+    with contextlib.suppress(Exception):
+        within(time.monotonic() + CHAT_WAIT, look, {})
+    return dict(dict(deixada=False, passagem=("", None), outras=[]), **found)
+
+
 def respond(event, age):
     """Saída do evento e o que fazer depois de entregá-la."""
     name = event.get("hook_event_name")
@@ -2409,9 +2436,16 @@ def respond(event, age):
     output = with_size(output, event)
     if by_subagent(event):
         return output, after
+    chat = left_by_chat(event)
+    if chat["deixada"]:  # turno de uma conversa que o chat já trocou: ninguém o lê, e a fila espera a nova
+        return output, after
     built = (output.get("hookSpecificOutput") or {}).get("additionalContext") or ""
+    line, spent = chat["passagem"]
+    if line and len(built) + len(line) < PROMPT_LIMIT:
+        output, built = with_text(output, line), line + "\n" + built
+        after = [*after, spent]
     try:  # o host corta o hook inteiro em 10.000: a fila só usa o que o turno deixou livre
-        kept, confirm = recados.tomar(event.get("session_id"), PROMPT_LIMIT - len(built) - 1)
+        kept, confirm = recados.tomar(event.get("session_id"), PROMPT_LIMIT - len(built) - 1, outras=chat["outras"])
     except (OSError, ValueError):  # sem sessão, pasta inacessível ou trava ocupada: fica para o próximo turno
         kept, confirm = "", None
     if kept:  # o que ficou guardado entra junto deste turno, seja de quem for

@@ -8,7 +8,7 @@ Um destino por lembrete: `maquina:<nome|qualquer>` (início de sessão),
 filhos), `agente:$n` (próxima interação do chat vinculado ao agente, em Claude
 ou Codex; com número repetido, `agente:$n@máquina`; `agente:<provedor>` ainda
 vale para qualquer conversa do provedor) ou
-`conversa:<provedor>:<id>` (só nessa conversa). Prefira `agente:$n` a `conversa:`
+`conversa:<provedor>:<id>` (só nessa conversa e na que o aplicativo pôs no lugar dela). Prefira `agente:$n` a `conversa:`
 quando a frente puder trocar de chat. `--data` adia o aviso em todos os destinos,
 até o início do dia ou a hora informada, no fuso desta máquina; `--tarefa` só
 informa a origem. Sem vínculo confirmado, o lembrete fica pendente.

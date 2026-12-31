@@ -9,7 +9,7 @@ Destinos (um por lembrete):
 - `tarefa:<id>` e `epico:<id>` — ao iniciar ou retomar o item (o épico vale também para os filhos);
 - `agente:$n[@máquina]` — próxima interação do chat vinculado ao agente `$n`, em Claude ou Codex (#694);
   `agente:<provedor>` (legado) — qualquer conversa daquele provedor;
-- `conversa:<provedor>:<id>` — só nessa conversa exata.
+- `conversa:<provedor>:<id>` — só nessa conversa ou, no aplicativo do Claude, na que continuou o mesmo chat (#1304).
 
 `data` adia o aviso em todos os destinos: dia (vale desde o início dele) ou dia e hora com deslocamento (#820).
 """
@@ -286,18 +286,18 @@ def for_task(root, chain_ids, now=None):
     return found
 
 
-def for_agent(root, agent, conversation="", now=None, agent_id=None, agent_ref=None, former=()):
+def for_agent(root, agent, conversation="", now=None, agent_id=None, agent_ref=None, former=(), others=()):
     """Pendentes do agente deste chat (`$n@máquina`; `$n` nos antigos), do provedor (legado) e os exclusivos
-    desta conversa exata."""
+    desta conversa ou das `others`, que são do mesmo chat."""
     now = now or _now()
     agent = (agent or "").lower()
     if not agent or agent == "desconhecido":
         return []  # sem vínculo confirmado, fica pendente sem redirecionar
     names = {agent} | ({"$%d" % agent_id} if agent_id else set()) | ({agent_ref} if agent_ref else set()) | set(former)
-    exact = "%s:%s" % (agent, conversation) if conversation else None
+    exact = {"%s:%s" % (agent, item) for item in (conversation, *others) if item}
     return [item for item in pending(root) if is_due(item, now) and (
         (item["destino"]["tipo"] == "agente" and item["destino"]["valor"] in names)
-        or (exact and item["destino"]["tipo"] == "conversa" and item["destino"]["valor"] == exact))]
+        or (item["destino"]["tipo"] == "conversa" and item["destino"]["valor"] in exact))]
 
 
 def record_shown(root, machine, items, to=None):
@@ -390,9 +390,22 @@ def chain_ids(store, identifier):
     return [item["id"] for item in tree.chain(index[identifier], index)] if identifier in index else [identifier]
 
 
+def _same_chat(waiting, agent, conversation):
+    """As conversas anteriores do chat do aplicativo com lembrete à espera."""
+    if agent != "claude" or not conversation:
+        return ()
+    targets = {item["destino"]["valor"] for item in waiting if item["destino"]["tipo"] == "conversa"} - {"claude:" + conversation}
+    try:
+        import continuacao
+        return continuacao.conversas(conversation, lambda item: "claude:" + item in targets) if targets else ()
+    except Exception:  # sem o vínculo, vale só a conversa exata
+        return ()
+
+
 def deliver(store, machine, *, task=None, agent="", conversation="", already=(), agent_id=None, now=None):
     """Lembretes de tarefa/épico, agente e conversa ainda não avisados neste evento; grava a exibição."""
-    if not any(item["destino"]["tipo"] != "maquina" for item in pending(store.root)):
+    waiting = [item for item in pending(store.root) if item["destino"]["tipo"] != "maquina"]
+    if not waiting:
         return []  # caminho de cada prompt: sem ler o quadro quando não há lembrete de contexto
     from .agents import current_number, find_chat, former_refs, reference
     owner = find_chat(store, agent, conversation)
@@ -401,7 +414,8 @@ def deliver(store, machine, *, task=None, agent="", conversation="", already=(),
         agent_id = current_number(store, agent_id)
         former = former_refs(store, agent_id) | {"$%d" % agent_id}
     found = for_task(store.root, chain_ids(store, task), now) + for_agent(
-        store.root, agent, conversation, now, agent_id=agent_id, agent_ref=reference(owner) if owner else None, former=former)
+        store.root, agent, conversation, now, agent_id=agent_id, agent_ref=reference(owner) if owner else None, former=former,
+        others=_same_chat([item for item in waiting if item["id"] not in already], agent, conversation))
     fresh, seen = [], set(already)
     for item in found:
         if item["id"] not in seen:
