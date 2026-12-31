@@ -79,6 +79,12 @@ def role_of(kind, action=None):
     return ACTION_ROLES.get(CARGOS.get(kind) or action, "")
 
 
+def shown_role(company, kind, action=None):
+    """`role_of` com a barreira das telas (`company.Company`), no tipo como foi gravado e no nome pronto. None: não aparece."""
+    role = role_of(kind, action)
+    return None if company.text(kind, role) else role
+
+
 def instant(value):
     """O instante de um horário com fuso; None quando ele é inválido ou não diz o fuso."""
     try:
@@ -341,13 +347,14 @@ def uses_by_machine(store, machine=None):
     return found
 
 
-def by_card(store, machine=None):
-    """{card: [(cargo ou "", conversa que abriu, em sha256)]} dos ajudantes que terminaram, só com prova do card."""
+def by_card(store, company, machine=None):
+    """{card: [(cargo ou "", conversa que abriu, em sha256)]} dos ajudantes que terminaram, só com prova do card. O cargo que
+    `company` esconde sai ""."""
     found = {}
     for turns in _recorded(store, machine).values():
         for row in turns.values():
             if proven(row):
-                who = role_of(row.get("agent_type"), row.get("acao") if row.get("origem_acao") else row.get("tipo_tarefa")), row.get("sessao")
+                who = shown_role(company, row.get("agent_type"), row.get("acao") if row.get("origem_acao") else row.get("tipo_tarefa")) or "", row.get("sessao")
                 found.setdefault(row["tarefa"], []).append(who)
     return found
 

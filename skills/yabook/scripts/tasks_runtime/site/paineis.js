@@ -777,10 +777,11 @@
     comite: "M12 3.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM4.5 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM19.5 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM3 13h18v3.5H3zM6 16.5V21M18 16.5V21",
     projetos: "M7 7l-4 5 4 5M17 7l4 5-4 5M14 5l-4 14",
   };
+  const NEUTRO = '<path d="M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0zM4.5 20.5v-1a7.5 7.5 0 0 1 15 0v1"/>';  // uma pessoa: o subagente sem cargo conhecido
   const semAcento = (texto) => texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
   function cargo(nome, cor, vivo) {
-    const texto = semAcento(nome), desenho = (CARGOS.find(([chave]) => texto.includes(chave)) || CARGOS.at(-1))[1];
+    const texto = semAcento(nome), desenho = (CARGOS.find(([chave]) => texto.includes(chave)) || (texto.includes("subagente") ? [null, NEUTRO] : CARGOS.at(-1)))[1];
     const marca = h("span", { class: "ap-cargo" + (vivo ? " vivo" : ""), "aria-hidden": "true", ...frontColor({ cor }) });
     marca.innerHTML = `<svg viewBox="0 0 24 24">${desenho}</svg>`;
     return marca;
@@ -1001,14 +1002,14 @@
     }
 
     // O ajudante do coordenador: com card, é uma coluna como as outras.
-    const ajudante = (ajuda, i) => ({ chave: "aj" + i, nome: helperRole(ajuda), desenho: ajuda.cargo || "", turno: true, sub: helperNote(ajuda), quem: ajuda.descricao || "subagente",
+    const ajudante = (ajuda, i) => ({ chave: "aj" + i, nome: helperRole(ajuda), desenho: helperRole(ajuda), turno: true, sub: helperNote(ajuda), quem: ajuda.descricao || "subagente",
       area: ajuda.cards?.length ? ajuda.descricao || "" : "", cards: ajuda.cards || [], dica: ajuda.descricao || "Sem descrição do trabalho" });
 
     // Concluídas: um grupo por pessoa, com os últimos cards. O servidor só é lido quando a pessoa abre.
     const FEITAS = 5, MAIS_FEITAS = 20, FEITAS_VELHAS = 30000;
     function quemFez(grupo) {
       const { tipo, numero, frente } = grupo;
-      if (tipo === "subagente") return ["", helperRole(grupo), grupo.cargo || ""];
+      if (tipo === "subagente") return ["", helperRole(grupo), helperRole(grupo)];
       if (tipo === "sem") return ["", "Sem registro", null];
       if (tipo === "orquestrador") return ["$" + numero, "Orquestrador", null];
       if (tipo === "coordenador") return ["%" + numero, "Coordenador", "coordenador"].map((texto, i) => (i === 1 && frente ? texto + " · " + shortFront(frente) : texto));
@@ -1019,7 +1020,7 @@
       const k = entrada.key, { dados, falhou } = ui.feitas.get(k) || {}, nome = shortFront(entrada.face.nome);
       const falha = falhou ? h("div", { class: "ap-falha", role: "alert", "data-chave": "falha" }, "Não foi possível ler as concluídas. ", h("button", { type: "button", class: "botao pequeno", "data-a": "relerFeitas", "data-k": k, "data-foco": "t" + k }, "Tente de novo")) : null;
       const corpo = !dados ? falhou ? null : h("div", { class: "ap-carrega", "aria-busy": "true", "data-chave": "lendo" }, h("p", { class: "ap-nota", role: "status" }, "Lendo as concluídas…"), Array.from({ length: 3 }, () => h("div", {}, h("i"), h("b"))))
-        : !dados.total ? h("p", { class: "ap-nota", "data-chave": "nada" }, "Nenhuma tarefa concluída por esta equipe ainda.")
+        : !dados.grupos.length ? h("p", { class: "ap-nota", "data-chave": "nada" }, "Nenhuma tarefa concluída por esta equipe ainda.")
           : dados.grupos.map((grupo) => {
             const chave = grupo.tipo + (grupo.referencia || grupo.cargo || ""), kg = k + "|" + chave, limite = ui.vistas.get(kg) || FEITAS, resto = grupo.cards.length - limite;
             const [codigo, quem, desenho] = quemFez(grupo);
@@ -1034,7 +1035,7 @@
       const antes = ui.feitas.get(k);
       if (antes?.lendo || antes?.dados && !antes.falhou && Date.now() - antes.em < FEITAS_VELHAS) return;
       ui.feitas.set(k, { ...antes, lendo: true, falhou: false });
-      try { ui.feitas.set(k, { dados: await chatRequest("/api/tela-agentes/concluidas/" + modelo.todos.get(k).item.numero), em: Date.now() }); }
+      try { ui.feitas.set(k, { dados: await chatRequest("/api/tela-agentes/concluidas/" + encodeURIComponent(modelo.todos.get(k).item.referencia)), em: Date.now() }); }
       catch (erro) { ui.feitas.set(k, { ...antes, lendo: false, falhou: true }); }
       desenhar();
     }

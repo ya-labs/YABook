@@ -315,6 +315,28 @@ class FilaTest(unittest.TestCase):
         self.message("um", "Card: @%d" % self.data(self.b)["numero"], "Trocar o piso")
         self.assertEqual(self.on_screen("um")[::2], ("Trocar o piso", ["Trocar o piso"]))
 
+    def test_the_resume_counts_even_when_the_stop_is_written_after_the_message(self):
+        base = datetime.datetime.now().astimezone()
+        at = lambda seconds: (base + datetime.timedelta(seconds=seconds)).isoformat(timespec="milliseconds")
+        note = lambda text, moment: helper_queue.told(self.store, helper_queue.load(self.store, "toolu_um"), dict(message="Veja.", summary=text), at(moment))
+        self.run_helper("um", self.a)
+        note("Corredor", 5), helper_queue.stopped(self.store, self.cfg, "toolu_um", at(4)), helper_queue.working(self.store, self.cfg, "toolu_um", "um", at(6))
+        self.assertEqual(self.on_screen("um"), ("Corredor", "", [], True))  # a primeira parada dele
+        stop, start = (lambda moment: helper_queue.stopped(self.store, self.cfg, "toolu_um", at(moment))), (lambda moment: helper_queue.working(self.store, self.cfg, "toolu_um", "um", at(moment)))
+        note("Cor da tinta", 100)  # chegou no meio do turno, que só terminou bem depois
+        stop(200)
+        self.assertEqual(self.on_screen("um")[0], "Corredor")
+        for moment, order in ((300, (note, stop, start)), (400, (note, start, stop)), (500, (start, note, stop))):
+            with self.subTest(moment):
+                steps = {note: lambda: note("Porta %d" % moment, moment), stop: lambda: stop(moment - 1), start: lambda: start(moment + 1)}
+                for step in order:
+                    steps[step]()
+                self.assertEqual(self.on_screen("um"), ("Porta %d" % moment, "", [], True))
+        stop(600), start(601), note("Janela", 602), note("Mais tinta", 700)
+        self.assertEqual(self.on_screen("um")[0], "Janela")
+        note("Telhado", 800), stop(801), start(802)  # a parada saiu depois, mas ele recomeçou logo: o recado o retomou
+        self.assertEqual(self.on_screen("um")[0], "Telhado")
+
     def test_a_record_from_the_previous_version_still_shows(self):
         self.run_helper("um", self.a)
         path = self.store.root / "local/ajudantes/toolu_um.json"

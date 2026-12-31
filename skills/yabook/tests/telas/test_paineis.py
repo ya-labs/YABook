@@ -20,7 +20,7 @@ AGENTES = """(() => {
   const card = (n, titulo, etapa) => ({ id: "c" + n, numero: n, titulo, etapa, fazendo: etapa === "Fazendo" });
   const pessoa = (numero, turno, minutos, mais = {}) => ({ numero, referencia: "$" + numero + "@casa", turno, proprio: turno, desde: turno ? atras(minutos) : null, ultimo: atras(minutos),
     abertos: [], ajudantes: [], card: null, area: "", titulo: "", link: "claude://exemplo/" + numero, fila: [], campos: [], mensagem: { texto: "Feito.", em: atras(minutos) }, ...mais });
-  const frente = (numero, nome, cor, agente, desenvolvedores = [], fila = [], filas_livres = []) => ({ numero, frente: nome, cor, agente, desenvolvedores, fila, filas_livres });
+  const frente = (numero, nome, cor, agente, desenvolvedores = [], fila = [], filas_livres = []) => ({ numero, frente: nome, referencia: agente.referencia, cor, agente, desenvolvedores, fila, filas_livres });
   const dividido = card(12, "Trocar o piso", "Fazendo");
   window.loadTeam = () => app.equipe;
   app.equipe = { em: Date.now(), primeira: Promise.resolve(), tudo: Promise.resolve(), andando: false, falhas: {}, lidos: { dados: atras(0) },
@@ -1122,7 +1122,7 @@ class PaineisTest(unittest.TestCase):
         self.web.tecla("Enter")
         self.web.ver("Sem registro", ".ap-feitas")
         self.assertEqual(self.web.js("(() => { const no = document.querySelector('%s'); return [no.textContent, no.getAttribute('aria-expanded'), document.activeElement === no, pedidos]; })()" % chave),
-                         ["Concluídas32", "true", True, ["/api/tela-agentes/concluidas/58"]])
+                         ["Concluídas32", "true", True, ["/api/tela-agentes/concluidas/%2458%40casa"]])
         self.assertEqual(self.web.js(self.FEITAS), [["%58 Coordenador", "1", 1], ["$8 Desenvolvedor · telas", "30", 5], ["Revisor · subagente", "2", 2], ["Subagente", "1", 1], ["Sem registro", "1", 1]])
         self.assertRegex(self.web.texto(".ap-feitas .ap-tarefa"), "@101 · há 15 min Tarefa feita 1")
         self.assertIn("sem data", self.web.texto(".ap-feitas > section:last-of-type"))
@@ -1164,6 +1164,21 @@ class PaineisTest(unittest.TestCase):
         self.web.clicar(".ap-feitas button", "Tente de novo")
         self.web.ver("Nenhuma tarefa concluída por esta equipe ainda.", ".ap-feitas")
         self.assertEqual(self.web.js("[document.querySelector('.ap-feitas [role=alert]'), document.activeElement.dataset.a, pedidos.length]"), [None, "feitas", 2])
+
+    def test_concluidas_sem_grupos_mostram_o_aviso_de_vazio(self):
+        self.web.js(self.CONCLUIDAS)
+        self.web.js("window.feitas = () => Promise.resolve({ total: 1, grupos: [] })")
+        self.web.clicar(".ap-aberto [data-a=feitas]")
+        self.web.ver("Nenhuma tarefa concluída por esta equipe ainda.", ".ap-feitas")
+
+    def test_o_subagente_sem_cargo_tem_desenho_neutro(self):
+        desenhos = self.web.js("""(() => { const de = (nome) => Paineis.cargo(nome, 'azul').innerHTML;
+          return ['Desenvolvedor', 'Desenvolvedor · subagente', 'Subagente', 'Mestre de obras · subagente', 'Revisor · subagente', 'Revisor'].map(de); })()""")
+        self.assertEqual((desenhos[0] == desenhos[1], desenhos[2] == desenhos[3], desenhos[2] != desenhos[0], desenhos[4] == desenhos[5]), (True, True, True, True))
+        self.web.js(self.AJUDANTES)
+        self.web.ver("Subagente", ".ap-aberto .ap-topo")
+        neutro = "[...document.querySelectorAll('.ap-aberto .ap-sf')].find((no) => no.textContent.includes('Subagente')).querySelector('.ap-cargo').innerHTML"
+        self.assertEqual(self.web.js(neutro), desenhos[2])
 
     def test_concluidas_cabem_em_toda_largura_e_o_texto_tem_contraste(self):
         contraste = """(() => { const no = document.createElement('canvas').getContext('2d', { willReadFrequently: true });

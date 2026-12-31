@@ -114,6 +114,7 @@ def working(store, cfg, key, agent, moment, recording=None):
         record.update(agente=agent, gravacao=str(recording or record["gravacao"] or ""))
         if record["estado"] != "trabalhando" and not (record["fim"] and _at(moment) < _at(record["fim"])):
             record.update(estado="trabalhando", inicio=moment, prova=False, fazer="comecar", falha=None)
+            _resumed(record)
     return _change(store, key, change) and apply(store, cfg, key)
 
 
@@ -124,13 +125,17 @@ def stopped(store, cfg, key, moment, prs=(), proof=False, agent=None, recording=
         new = [url for url in prs if url not in record["prs"]]
         record.update(prs=record["prs"] + new, novos=record["novos"] + new, agente=agent or record["agente"],
                       gravacao=str(recording or record["gravacao"] or ""))
-        if record["inicio"] and _at(moment) < _at(record["inicio"]):
+        if record["inicio"] and _at(moment) < _at(record["inicio"]):  # ele já recomeçou: a hora da parada só serve ao recado
+            if record.get("recado"):
+                record["fim"] = max(record["fim"] or moment, moment, key=_at)
+                _resumed(record)
             return
         if record["estado"] == "pedido":  # o começo se perdeu
             record["fazer"] = "comecar"
         record.update(estado="parou", fim=max(record["fim"] or moment, moment, key=_at))
         if proof and not record["prova"]:
             record.update(prova=True, fazer="marcar")
+        _resumed(record)
     return _change(store, key, change) and apply(store, cfg, key)
 
 
@@ -146,9 +151,20 @@ def redeclared(store, cfg, record, text):
     return _change(store, record["chamada"], change) and apply(store, cfg, record["chamada"])
 
 
+def _resumed(record):
+    """Passa o último recado para `agora` quando foi ele que retomou o ajudante: chegou depois da parada ou junto do novo começo.
+    Conferido no recado, na parada e no começo, que chegam em qualquer ordem. O recado do meio do turno não muda nada."""
+    note, now_ = record.get("recado"), record.get("agora")
+    if not note or not record["fim"] or now_ and _at(now_["em"]) >= _at(record["fim"]):
+        return
+    told_, began = _at(note["em"]), record["estado"] == "trabalhando" and _at(record["inicio"])
+    if abs((told_ - began).total_seconds()) < RESUMED if began and began >= _at(record["fim"]) else told_ >= _at(record["fim"]):
+        record.update(agora=note, recado=None)
+
+
 def told(store, record, args, moment):
-    """O trabalho de agora do ajudante que recebeu recado, só para a tela: a fila continua com `cards`. O recado que o retoma, ou
-    que troca o card, vale no lugar do pedido inteiro. O que ele não diz fica vazio: o do primeiro pedido não serve."""
+    """O trabalho de agora do ajudante que recebeu recado, só para a tela: a fila continua com `cards`. O recado que o retoma
+    (`_resumed`), ou que troca o card, vale no lugar do pedido inteiro. O que ele não diz fica vazio: o do primeiro pedido não serve."""
     from modelo_sombra import acao_da_chamada
     from . import helper_card
     if not record:
@@ -163,11 +179,13 @@ def told(store, record, args, moment):
     def change(current):
         before = current.get("agora")
         shown_ = before["cards"] if before else current["cards"]
-        resumed = (current["fim"] and (not before or _at(before["em"]) < _at(current["fim"]))
-                   and (current["estado"] == "parou" or abs((_at(moment) - _at(current["inicio"])).total_seconds()) < RESUMED))
-        if resumed or cards and shown_ and cards != shown_:
-            kept = (before or current).get("acao") if said and said == shown_ else None
-            current["agora"] = dict(em=moment, descricao=title, cards=said, acao=action if origin else kept)
+        kept = (before or current).get("acao") if said and said == shown_ else None
+        current["recado"] = dict(em=moment, descricao=title, cards=said, acao=action if origin else kept)
+        _resumed(current)
+        if not current["recado"]:
+            return
+        if cards and shown_ and cards != shown_:
+            current.update(agora=current["recado"], recado=None)
         elif cards and before:
             current["agora"] = dict(before, cards=cards)
     _change(store, record["chamada"], change)

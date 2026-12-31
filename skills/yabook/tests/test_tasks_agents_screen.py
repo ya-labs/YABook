@@ -126,6 +126,27 @@ class AgentsScreenTest(unittest.TestCase):
         found = agents_screen.cards(self.store, self.cfg)
         self.assertEqual([sorted(person["numero"] for person in people) for people in (found["coordenadores"][0]["desenvolvedores"], found["outros"])], [[7, 8], [9]])
 
+    def crews(self):
+        found = agents_screen.cards(self.store, self.cfg)
+        return dict({item["frente"]: sorted(person["numero"] for person in item["desenvolvedores"]) for item in found["coordenadores"]}, outros=sorted(person["numero"] for person in found["outros"]))
+
+    def test_each_developer_is_in_one_team_by_role_current_card_opener_and_first_card(self):
+        """Nesta ordem: o cargo gravado com frente, o card de agora, quem abriu o chat e o primeiro card."""
+        guide, work, loose = self.card("Do Guia"), self.card("Da Obra"), self.card("Solto")
+        for number in (2, 3, *range(7, 16)):
+            self.chat(number, "Faço.")
+        fronts.define(self.store, "+Guia", agent="$2"), fronts.define(self.store, "+Obra", agent="$3")
+        fronts.include(self.store, "+Guia", guide), fronts.include(self.store, "+Obra", work)
+        role = lambda front: dict(equipe=dict(cargo="desenvolvedor", frente=front))
+        for number, changes in {7: dict(frente=guide, tarefas=[guide, work]), 8: dict(frente=guide, tarefas=[guide], **role("obra")), 9: dict(frente=loose, tarefas=[loose, work]),
+                                10: dict(frente=loose, tarefas=[loose], **role("obra")), 11: dict(frente=guide, tarefas=[]), 12: dict(frente=guide, tarefas=[guide]),
+                                13: dict(frente=loose, tarefas=[loose]), 14: dict(frente=loose, tarefas=[loose], **role("sumiu")), 15: dict(frente=work, tarefas=[work], **role("guia"))}.items():
+            agents.save(self.store, dict(agents.get(self.store, number), **changes))
+        self.assertEqual(self.crews(), {"+Guia": [11, 12, 15], "+Obra": [7, 8, 9, 10], "outros": [13, 14]})
+        opened = {"$%d@casa" % number: "$2@casa" for number in (7, 8, 13)} | {"$12@casa": "$3@casa", "$11@casa": "$3@casa"}
+        with patch.object(agents_screen, "_opened", return_value=opened):
+            self.assertEqual(self.crews(), {"+Guia": [12, 13, 15], "+Obra": [7, 8, 9, 10, 11], "outros": [14]})
+
     # Concluídas ------------------------------------------------------
     def finish(self, title, *numbers, hour=0, planned=True, **extra):
         """Card concluído há `hour` horas, com a rodada de cada chat e no plano da frente +Guia."""
@@ -153,7 +174,7 @@ class AgentsScreenTest(unittest.TestCase):
             stream.write(json.dumps(row) + "\n")
 
     def groups(self, **cfg):
-        found = agents_screen.done(self.store, dict(self.cfg, **cfg), "2")
+        found = agents_screen.done(self.store, dict(self.cfg, **cfg), "$2@casa")
         return found["total"], [(item["tipo"], item.get("numero") or item.get("cargo") or "", [card["titulo"] for card in item["cards"]]) for item in found["grupos"]]
 
     def team(self):
@@ -178,7 +199,7 @@ class AgentsScreenTest(unittest.TestCase):
         self.tasks.move(alone, "ativo")
         self.assertEqual(self.groups()[0], 2)
         with self.assertRaises(KeyError):
-            agents_screen.done(self.store, self.cfg, "77")
+            agents_screen.done(self.store, self.cfg, "$77@casa")
 
     def test_a_finished_card_without_front_belongs_to_the_team_that_worked_on_it(self):
         self.team()
@@ -196,8 +217,56 @@ class AgentsScreenTest(unittest.TestCase):
         agents.save(self.store, dict(agents.get(self.store, 8), tarefas=[self.card("Da empresa", demanda="887766")]))
         self.store.terms = ["loja-beta"]
         self.assertEqual(self.groups(), (1, [("desenvolvedor", 7, ["Livre"])]))
-        self.assertNotRegex(json.dumps(agents_screen.done(self.store, self.cfg, "2"), ensure_ascii=False), "9988|beta|Alfa|oculto")
+        self.assertNotRegex(json.dumps(agents_screen.done(self.store, self.cfg, "$2@casa"), ensure_ascii=False), "9988|beta|Alfa|oculto")
         self.assertEqual(self.groups(machine="trabalho")[0], 4)
+
+    def test_the_same_barrier_applies_to_the_role_in_the_queue_and_in_the_finished(self):
+        self.team()
+        card = self.finish("Livre")
+        self.helped(card, "um", "obra:loja-beta"), self.helped(card, "dois", "obra:casa-gama")
+        self.store.terms = ["loja-beta", "casa gama"]
+        self.assertEqual(self.groups(), (1, [("subagente", "", ["Livre"])]))
+        self.assertNotRegex(json.dumps(agents_screen.done(self.store, self.cfg, "$2@casa"), ensure_ascii=False).lower(), "beta|gama")
+        turn = dict(desde=NOW.isoformat(), passo="", subagentes=[dict(tipo=kind, descricao="Pintar") for kind in ("obra:loja-beta", "obra:casa-gama", "Explore")])
+        with patch.object(rounds, "running", return_value={CHAT % 7: turn}):
+            person = agents_screen._Board(self.store, dict(self.cfg)).person("$7@casa")
+        self.assertEqual([helper["cargo"] for helper in person["ajudantes"]], ["", "", "Pesquisador"])
+        self.assertNotRegex(json.dumps(person["ajudantes"]).lower(), "beta|gama")
+
+    def test_the_same_barrier_applies_to_the_count(self):
+        self.team()
+        self.finish("Livre", 7)
+        self.tasks.edit(self.finish("Visita alfa", 7), dict(titulo="Visita"))
+        personal, company = self.card("Pessoal"), self.card("Da empresa", demanda="887766")
+        self.finish("Do oito", 8)
+        agents.save(self.store, dict(agents.get(self.store, 8), frente=company, tarefas=[company, personal]))
+        self.store.terms = ["alfa"]
+        found = agents_screen.done(self.store, self.cfg, "$2@casa")
+        self.assertEqual((found["total"], len({card["id"] for group in found["grupos"] for card in group["cards"]})), (2, 2))
+        self.assertEqual([(group["numero"], group["chamado"], [card["titulo"] for card in group["cards"]]) for group in found["grupos"]], [(7, None, ["Livre"]), (8, None, ["Do oito"])])
+        self.assertNotRegex(json.dumps(found), "887766|alfa")
+
+    def test_fronts_whose_coordinators_have_the_same_number_keep_their_own_finished(self):
+        self.chat(2, "Coordeno.")
+        other = {key: value for key, value in agents.get(self.store, 2).items() if key != "_arquivo"}
+        agents.save(self.store, dict(other, maquina="trabalho", chats=[]))
+        fronts.define(self.store, "+Guia", agent="$2@casa"), fronts.define(self.store, "+Obra", agent="$2@trabalho")
+        for front in ("+Guia", "+Obra"):
+            card = self.finish("Da " + front[1:], planned=False)
+            fronts.include(self.store, front, card)
+        found = {item["frente"]: item["referencia"] for item in agents_screen.cards(self.store, self.cfg)["coordenadores"]}
+        self.assertEqual({front: [card["titulo"] for group in agents_screen.done(self.store, self.cfg, ref)["grupos"] for card in group["cards"]] for front, ref in found.items()},
+                         {"+Guia": ["Da Guia"], "+Obra": ["Da Obra"]})
+
+    def test_the_conclusion_follows_the_instant_and_not_the_text_of_the_hour(self):
+        self.team()
+        card = self.finish("Fuso", 7)
+        path, = (self.store.root / "eventos").glob("*.jsonl")
+        rows = [row for row in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if row.get("tarefa") != card]
+        for index, (stamp, before, after) in enumerate((("2026-01-30T20:00:00-03:00", "ativo", "concluido"), ("2026-01-31T01:00:00+00:00", "concluido", "ativo"), ("2026-01-30T23:30:00-03:00", "ativo", "concluido"))):
+            rows.append(dict(id="ev-x-%d" % index, ts=stamp, acao="mover", tarefa=card, de=before, para=after))
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        self.assertEqual(agents_screen.done(self.store, self.cfg, "$2@casa")["grupos"][0]["cards"][0]["em"], "2026-01-30T23:30:00-03:00")
 
     def test_the_finished_section_reads_no_conversation(self):
         self.team()
