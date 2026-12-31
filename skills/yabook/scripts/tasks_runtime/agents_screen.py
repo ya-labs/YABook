@@ -322,7 +322,9 @@ def _teams(board, store):
     if not fronts:
         return teams
     owners = {front["id"]: front["agente"] or "" for front in board.fronts}
-    for plan in fronts.board_plans(store, [dict(data=data) for data in board.index.values()]):
+    # A pergunta que a tela não mostra não faz o card dela aparecer à espera.
+    shown = [dict(data=data) for data in board.index.values() if data.get("tipo") != "pergunta" or not (board.company.card(data["id"]) or board.company.text(data.get("titulo")))]
+    for plan in fronts.board_plans(store, shown):
         front = plan["id"].partition(":")[0]
         title, ref, area = plan.get("titulo") or "", None, ""
         if (match := OWNER.match(title)) and front in owners:
@@ -444,6 +446,7 @@ def cards(store, cfg, now=None):
     used = {person["referencia"] for person in bosses}
     undecided = front_choice.undecided(store, board.index) if fronts else {}
     teams = _teams(board, store)
+    placed = {card["tarefa"] for plans in teams.values() for plan in plans for card in plan["cards"]} | {data["id"] for cards_ in undecided.values() for data in cards_}
     for front, owner, crew in _crews(store, board, teams, used):
         plans, more = teams.get(front["id"], []), []
         developers = [dict(_public(person), area="", cargo=team.shown(board.agents[person["referencia"]], front["id"]), fila=[]) for person in map(board.person, crew) if person and person["ultimo"]]
@@ -464,21 +467,24 @@ def cards(store, cfg, now=None):
         developers.sort(key=lambda person: (person["turno"], bool(person["card"]), person["ultimo"]), reverse=True)
         face, agent = fronts.face(front), _public(board.person(owner))
         choose = _queue(board, dict(cards=[dict(tarefa=data["id"]) for data in undecided.get(front["id"], ())]))
-        # O card em que alguém está e que não é de nenhum plano daqui.
+        # O card em que alguém está e que não é de nenhum plano daqui; o de quem parou, só se não for de outra frente.
         known = {card["id"] for cards_ in (queue, more, choose, *(plan["fila"] for plan in free), *(person["fila"] for person in developers)) for card in cards_}
-        current = {person["card"]["id"] for person in (agent, *developers) if person and person["card"] and (person["turno"] or person["interrompido"])}
+        current = {person["card"]["id"] for person in (agent, *developers) if person and person["card"]
+                   and (person["turno"] or person["interrompido"] or person["card"]["id"] not in placed)}
         more += _queue(board, dict(cards=[dict(tarefa=card) for card in sorted(current - known)]))
         worked = {}
         for person in developers:
             for card in board.agents[person["referencia"]].get("tarefas") or ():
                 worked.setdefault(card, []).append(person["referencia"])
+        filled = set()  # plano sem nenhum card que a tela mostre não sai
         for card in (card for cards_ in (queue, more, choose, *(plan["fila"] for plan in free), *(person["fila"] for person in developers)) for card in cards_):
+            filled.add(card.get("plano"))
             if card["id"] in worked and (card["fazendo"] or card.get("interrompido") or card.get("testes")):
                 card["quem"] = worked[card["id"]]
         coordinators.append(dict(frente=front["nome"], referencia=owner, cor=face["cor"], numero=face["numero"], pausada=front["pausada"],
                                  agente=agent, desenvolvedores=developers, fila=queue, filas_livres=free, decidir=choose, avulsos=more,
                                  planos=[dict(chave=plan["chave"], titulo="" if board.company.text(plan["titulo"]) else plan["titulo"], dono=plan["agente"] == owner)
-                                         for plan in plans]))
+                                         for plan in plans if plan["chave"] in filled]))
     skipped, hidden = _skipped(store, board)
     shown = clean(board.company, coordinators)[0]  # quem cita a empresa sai inteiro aqui, e entra na conta
     hidden, coordinators = hidden + len(coordinators) - len(shown), shown
@@ -578,17 +584,19 @@ def done(store, cfg, reference, now=None):
     result = [dict(seen(face(*key)), cards=sorted(cards_, key=lambda card: at(card["em"]), reverse=True)) for key, cards_ in groups.items()]
     order = lambda group: (group["tipo"] == "sem", -at(group["cards"][0]["em"]), str(group.get("numero") or group.get("cargo")))
     return dict(total=len({card["id"] for group in result for card in group["cards"]}), grupos=sorted(result, key=order),
-                planos=_progress(store, board, front, teams, ended))
+                planos=_progress(store, board, front, teams, {card["id"] for group in result for card in group["cards"]}))
 
 
-def _progress(store, board, front, teams, ended):
-    """[{chave, prontas, total}] de cada plano: as entregues, com as arquivadas, e as abertas, só com o que a tela mostra."""
+def _progress(store, board, front, teams, listed):
+    """[{chave, prontas, total}] de cada plano: as concluídas da lista (`listed`), com as arquivadas, e as abertas, só com o que
+    a tela mostra. Sem nenhuma das duas, o plano não sai."""
     first = {card["tarefa"] for item in board.fronts for card in item["cards"]}  # o principal vale mais, como em `board_plans`
     cards_ = {plan["id"].rpartition("-")[2]: {card["tarefa"] for card in plan["cards"]} - first for plan in fronts._plan_groups(store).get(front["id"], ())}
     cards_["1"], found = {card["tarefa"] for card in front["cards"]}, []
     for plan in teams.get(front["id"], ()):
-        ready = len(cards_.get(plan["chave"], set()) & ended.keys())
-        found.append(dict(chave=plan["chave"], prontas=ready, total=ready + len(_queue(board, plan))))
+        ready = len(cards_.get(plan["chave"], set()) & listed)
+        if total := ready + len(_queue(board, plan)):
+            found.append(dict(chave=plan["chave"], prontas=ready, total=total))
     return found
 
 

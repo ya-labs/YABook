@@ -248,7 +248,7 @@ function columnName(id) {
 }
 
 function roleOf(id) {
-  const column = app.estado.colunas.find((c) => c.id === id);
+  const column = app.estado?.colunas.find((c) => c.id === id);  // os painéis desenham antes de o quadro chegar
   return column ? column.papel : "";
 }
 
@@ -7322,7 +7322,9 @@ async function readState() {
     const state = await reading;
     if (request !== app.refreshRequest) return app.refreshing;
     retryLater("estado", false);
+    const first = !app.estado;
     app.estado = state;
+    if (first) document.dispatchEvent(new Event("yabook:quadro"));  // o painel que abriu antes dele desenha de novo
     app.cache = {};
     app.formulario?.sync();
     generation += 1;

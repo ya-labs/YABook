@@ -864,10 +864,11 @@
       if (!visivel || doc.hidden) return;
       lida = Date.now();
       const leitura = loadTeam();
-      desenhar();
-      await leitura.primeira;
-      desenhar();
-      agendar();
+      try {
+        desenhar();
+        await leitura.primeira;
+        desenhar();
+      } finally { agendar(); }  // um erro no desenho não para as próximas leituras
       await leitura.tudo;
       desenhar();
       lerConcluidas();
@@ -888,14 +889,14 @@
       const anotar = (grupo, parte, valor) => { app.equipe[grupo] = { ...app.equipe[grupo], [parte]: valor }; };
       if (currentView() !== "agentes" || document.hidden) await Promise.all(atrasadas().map((parte) => screenRead(CURTAS[parte], (lido) => { app.equipe[parte] = parte === "dados" ? lido : lido[parte]; },
         (falhou, em) => { anotar("falhas", parte, falhou); if (em) anotar("lidos", parte, em); }).catch(() => {})));
-      desenhar();
-      agendar();
+      try { desenhar(); } finally { agendar(); }
     }
     function reler() {
       if (app.equipe && !app.equipe.andando) app.equipe.em = 0;
       ler();
     }
     ouvir("documento", "visibilitychange", () => { if (!doc.hidden) reler(); });
+    document.addEventListener("yabook:quadro", () => desenhar());
 
     // O modelo da tela Agentes, com a busca e as conversas deste painel no lugar das da tela.
     function montarModelo(leitura) {
@@ -980,7 +981,7 @@
     // O próprio coordenador, só quando o card é dele: com um ajudante no card, quem aparece é o ajudante.
     function proprio({ item: { agente: chefe }, face }) {
       const parada = inter(chefe), espera = Boolean(chefe) && pede(chefe), ativo = itself(chefe) || espera || recente(parada), codigo = (face.papel === "orquestrador" ? "$" : "%") + face.numero, nome = face.papel === "orquestrador" ? "Orquestrador" : "Coordenador";
-      return { chave: "chefe", espera: chefe?.referencia, nome, codigo, desenho: "coordenador", quem: nome + " " + codigo, turno: itself(chefe), parada, pede: espera, ativo, desde: chefe?.ultimo, link: chefe?.link, cards: [], com: ativo && chefe?.card ? [chefe.card.id] : [] };
+      return { chave: "chefe", espera: chefe?.referencia, nome, codigo, desenho: "coordenador", quem: nome + " " + codigo, turno: itself(chefe), parada, pede: espera, ativo, desde: chefe?.ultimo, link: chefe?.link, cards: [], atual: chefe?.card?.id, com: ativo && chefe?.card ? [chefe.card.id] : [] };
     }
 
     // O quadro já calcula desde quando o card está na etapa (`coluna_desde`): nada é pedido ao servidor.
@@ -999,8 +1000,8 @@
       for (const card of abertosDe(item)) {
         const nele = [...pessoas, ...ajudantes].filter((gente) => gente.com.includes(card.id));
         if (!nele.length && chefe.com.includes(card.id)) nele.push(chefe);
-        // Sem ninguém nele agora: quem trabalhou no card, quem o tem na fila ou o coordenador dono do plano.
-        const donos = nele.length ? nele : [pessoas.filter((gente) => card.quem?.includes(gente.ref)), pessoas.filter((gente) => gente.cards.some((dele) => dele.id === card.id)),
+        // Sem ninguém nele agora: quem trabalhou no card (do coordenador, só o card de agora), quem o tem na fila ou o coordenador dono do plano.
+        const donos = nele.length ? nele : [[...pessoas.filter((gente) => card.quem?.includes(gente.ref)), ...(chefe.atual === card.id ? [chefe] : [])], pessoas.filter((gente) => gente.cards.some((dele) => dele.id === card.id)),
           planos.some((plano) => plano.dono && plano.chave === card.plano) ? [chefe] : []].find((lista) => lista.length) || [];
         const mexe = nele.some((gente) => gente.turno), noCard = noQuadro(card.id);
         const tipo = nele.some((gente) => gente.pede) ? "pede" : card.testes ? "testes" : mexe ? "faz" : card.interrompido || nele.length ? "int" : card.fazendo ? "parado" : null;
@@ -1107,12 +1108,12 @@
       if (!visivel || doc.hidden) return;
       for (const { dataset: { frente } } of rola.querySelectorAll(".ap-aberto")) if (modelo.todos.get(frente)?.face.papel === "coordenador") lerFeitas(frente, 120000);
     }
-    async function lerFeitas(k, velhas = FEITAS_VELHAS) {
+    async function lerFeitas(k, velhas) {
       const antes = ui.feitas.get(k);
-      if (antes?.lendo || antes?.dados && !antes.falhou && Date.now() - antes.em < velhas) return;
+      if (antes?.lendo || Date.now() - antes?.em < velhas) return;
       ui.feitas.set(k, { ...antes, lendo: true, falhou: false });
       try { ui.feitas.set(k, { dados: await chatRequest("/api/tela-agentes/concluidas/" + encodeURIComponent(modelo.todos.get(k).item.referencia)), em: Date.now() }); }
-      catch (erro) { ui.feitas.set(k, { ...antes, lendo: false, falhou: true }); }
+      catch (erro) { ui.feitas.set(k, { ...antes, lendo: false, falhou: true, em: Date.now() }); }  // falhou: a leitura de fundo também espera o intervalo
       desenhar();
     }
 
@@ -1427,9 +1428,9 @@
         fixar(ui.sozinha);
         ui.vendo[ui.vendo.has(k) ? "delete" : "add"](k);
         desenhar("s" + k);
-        if (ui.vendo.has(k)) lerFeitas(k);
+        if (ui.vendo.has(k)) lerFeitas(k, ui.feitas.get(k)?.falhou ? 0 : FEITAS_VELHAS);
       },
-      relerFeitas(k) { lerFeitas(k); desenhar("s" + k); },
+      relerFeitas(k) { lerFeitas(k, 0); desenhar("s" + k); },
       // Os que chegam aparecem embaixo do último lido: segurar o botão no lugar passaria por eles.
       maisFeitas(k) { ui.vistas.set(k, (ui.vistas.get(k) || FEITAS) + MAIS_FEITAS); acionado = {}; desenhar("g" + k); if (doc.activeElement?.dataset?.foco !== "g" + k) desenhar("f" + k); },
       menosFeitas(k) { ui.vistas.delete(k); desenhar("g" + k); },

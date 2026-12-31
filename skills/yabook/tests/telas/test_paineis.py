@@ -1079,6 +1079,15 @@ class PaineisTest(unittest.TestCase):
         self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-cartao')].map((no) => [...no.querySelectorAll('.ap-codigo')].map((item) => item.textContent))"), [["$8", "$9"]])
         self.assertEqual(self.web.js("new Set([...document.querySelectorAll('.ap-equipe [data-foco]')].map((no) => no.dataset.foco)).size - document.querySelectorAll('.ap-equipe [data-foco]').length"), 0)
 
+    def test_o_coordenador_parado_no_proprio_card_aparece_nele(self):
+        for dono, ajudantes in (("false", "[]"), ("true", "[]"), ("false", "[{ tipo: 'a', cargo: 'Revisor', descricao: 'Ler', cards: [] }]")):
+            with self.subTest(dono=dono, ajudantes=ajudantes):
+                self.mudar("""obra.desenvolvedores = []; obra.filas_livres = []; obra.planos = [{ chave: 'a1', titulo: 'Cozinha', dono: %s }];
+                  Object.assign(obra.agente, { card: { id: 'u1', numero: 500, titulo: 'Meu' }, proprio: false, turno: %s, ajudantes: %s, ultimo: new Date(Date.now() - 720000).toISOString() });
+                  obra.fila = [{ id: 'u1', numero: 500, titulo: 'Meu', etapa: 'Fazendo', fazendo: true, plano: 'a1' }]""" % (dono, "true" if "Revisor" in ajudantes else "false", ajudantes))
+                self.assertRegex(self.web.texto(".ap-cartao"), r"%58 Coordenador.*Meu.*Parado há 12 min.*@500")
+                self.assertTrue(self.web.js("!!document.querySelector('.ap-cartao .ap-cargo svg') && !document.querySelector('.ap-cartao .ap-marca .gira')"))
+
     def test_mais_de_oito_em_agora_ficam_atras_de_mais(self):
         self.equipe((6, 0), (4, 0))
         contar = "[document.querySelectorAll('.ap-cartao').length, document.querySelector('[data-a=todos]').textContent]"
@@ -1244,6 +1253,62 @@ class PaineisTest(unittest.TestCase):
         self.web.clicar(".ap-feitas button", "Tente de novo")
         self.web.ver("Nenhuma tarefa concluída por esta equipe ainda.", ".ap-feitas")
         self.assertEqual(self.web.js("[document.querySelector('.ap-feitas [role=alert]'), document.activeElement.dataset.a, pedidos.length]"), [None, "feitas", 2])
+
+    def test_depois_de_falha_as_concluidas_esperam_o_intervalo(self):
+        self.web.js(self.CONCLUIDAS)
+        self.web.js("window.feitas = () => Promise.reject(new Error('x'))")
+        for _ in range(4):
+            self.web.js("document.dispatchEvent(new Event('visibilitychange')); new Promise((fim) => setTimeout(fim, 100))")
+        # A leitura de fundo tem 40 s: o intervalo de 2 minutos ainda não passou. Só quem abre ou pede de novo lê antes.
+        self.web.js("(() => { const agora = Date.now; Date.now = () => agora() + 130000; })()")
+        for _ in range(4):
+            self.web.js("document.dispatchEvent(new Event('visibilitychange')); new Promise((fim) => setTimeout(fim, 100))")
+        self.assertEqual(self.web.js("pedidos.length"), 1)
+        self.web.js("window.feitas = () => Promise.resolve(resposta)")
+        self.web.clicar(".ap-aberto [data-a=feitas]")
+        self.web.ver("Sem registro", ".ap-feitas")
+        self.assertEqual(self.web.js("pedidos.length"), 2)
+
+    def test_abre_antes_de_o_quadro_chegar_e_erro_no_desenho_nao_para_a_releitura(self):
+        aberto = "[...document.querySelectorAll('#pn-agentes .ap-cartao')].map((no) => no.innerText)"
+        self.assertRegex(" ".join(self.web.js(aberto)), "Fazendo")
+        self.web.js("window.quadro = app.estado; app.estado = null; app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').desenvolvedores[0].fila[0].titulo = 'Trocar a pia'; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.ver("Trocar a pia", "#pn-agentes")
+        self.web.js("app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').desenvolvedores[0].fila[0].titulo = 'Trocar o ralo'; app.estado = quadro; document.dispatchEvent(new Event('yabook:quadro'))")
+        self.web.ver("Trocar o ralo", "#pn-agentes")
+        # Um dado estragado faz o desenho falhar; consertado, a releitura seguinte desenha sem a pessoa fazer nada.
+        self.web.js("""(() => { const relogio = window.setTimeout; window.marcados = 0; window.setTimeout = (f, em, ...m) => { if (em >= 1000) { marcados += 1; window.releitura = f; } return relogio(f, em, ...m); };
+          window.obra = app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra'); window.equipe = obra.desenvolvedores; obra.desenvolvedores = null; addEventListener('unhandledrejection', (e) => e.preventDefault());
+          document.dispatchEvent(new Event('visibilitychange')); return new Promise((fim) => relogio(fim, 200)); })()""")
+        self.assertGreater(self.web.js("marcados"), 0)
+        self.web.js("obra.desenvolvedores = equipe; equipe[0].fila[0].titulo = 'Trocar o sifão'; releitura()")
+        self.web.ver("Trocar o sifão", "#pn-agentes")
+        self.web.erros.clear()
+
+    def test_o_quadro_que_demora_nao_prende_o_painel_na_leitura(self):
+        script = self.web.chamar("Page.addScriptToEvaluateOnNewDocument", source="const f0 = window.fetch; window.fetch = async (u, ...m) => { if (String(u).includes('/api/estado')) await new Promise((f) => { window.soltar = f; }); return f0(u, ...m); }")["identifier"]
+        try:
+            self.web.abrir("about:blank")
+            self.web.abrir(self.base.url)
+            self.web.esperar("window.soltar && typeof app !== 'undefined' && document.querySelector('#pn-agentes .ap-rola')", "o painel antes do quadro")
+            self.web.js(AGENTES)
+            self.web.js("Paineis.mesa.fechar('agentes'); Paineis.mesa.abrir('agentes')")
+            self.web.ver("Trocar o piso", "#pn-agentes")
+            self.assertFalse(self.web.js("!!app.estado"))
+            self.web.js("window.desenhos = 0; document.addEventListener('yabook:quadro', () => { desenhos += 1; }); soltar()")
+            self.web.ver("Trocar a vitrine")
+            self.assertEqual(self.web.js("desenhos"), 1)
+            self.web.ver("Trocar o piso", "#pn-agentes")
+        finally:
+            self.web.chamar("Page.removeScriptToEvaluateOnNewDocument", identifier=script)
+
+    def test_titulo_de_plano_sem_espaco_nao_passa_da_borda(self):
+        for largura in (340, 400):
+            with self.subTest(largura=largura):
+                self.largura(largura)
+                self.mudar("obra.planos.forEach((plano) => { plano.titulo = 'Umtítulodeplanomuitocompridosemnenhumespaçoparaquebraralinha'; })")
+                self.web.js("document.querySelector('.ap-plano').click()")
+                self.assertEqual(self.web.js("(() => { const fim = document.querySelector('.ap-rola').getBoundingClientRect().right; return [...document.querySelectorAll('.ap-equipe *')].filter((no) => no.getBoundingClientRect().right > fim + 1).map((no) => no.parentElement.tagName); })()"), [])
 
     def test_concluidas_sem_grupos_mostram_o_aviso_de_vazio(self):
         self.web.js(self.CONCLUIDAS)

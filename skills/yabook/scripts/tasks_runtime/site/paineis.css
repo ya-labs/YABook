@@ -312,7 +312,7 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap-barra.lendo { visibility: hidden; }
 .ap-barra i { display: block; height: 100%; border-radius: 3px; background: light-dark(oklch(from rgb(var(--c-blue)) .5 c h), rgb(var(--c-blue))); }
 .ap-planos > .ap-lista { grid-column: 1 / -1; padding: 8px; border-radius: 12px; background: color-mix(in oklab, var(--texto) 5%, transparent); }
-.ap .ap-lista h5 { display: flex; align-items: baseline; gap: 6px; margin: 0 2px 6px; font-size: 13px; font-weight: 600 !important; }
+.ap .ap-lista h5 { display: flex; align-items: baseline; gap: 6px; margin: 0 2px 6px; font-size: 13px; font-weight: 600 !important; overflow-wrap: anywhere; }
 .ap-lista .ap-de .ap-cargo { width: 22px; height: 22px; }
 .ap .ap-alem { display: block; width: 100%; min-height: 30px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--fio-f, var(--tema-linha-forte)); color: var(--tema-texto-2); font-size: 12px; text-align: center; }
 .ap .ap-menos { margin-left: auto; min-height: 26px; padding: 0 8px; border-radius: 7px; color: var(--tema-texto-2); font-size: 12px; }

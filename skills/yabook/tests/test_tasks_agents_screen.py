@@ -269,6 +269,50 @@ class AgentsScreenTest(unittest.TestCase):
         self.store.terms = ["loja-beta"]
         self.assertEqual(agents_screen.done(self.store, self.cfg, "$2@casa")["planos"], [dict(chave="1", prontas=1, total=2)])
 
+    def test_the_ready_ones_of_each_plan_are_the_same_the_list_shows(self):
+        self.team()
+        self.finish("Livre", 7), self.finish("Só do oculto", 8)
+        agents.save(self.store, dict(agents.get(self.store, 8), tarefas=[self.card("Da empresa", demanda="887766")]))
+        fronts.include(self.store, "+Guia", self.card("Aberto"))
+        fronts.create_plan(self.store, "+Guia", "Só oculto")
+        fronts.link(self.store, "+Guia", 2, self.finish("Outro do oculto", 8, planned=False))
+        agents.save(self.store, dict(agents.get(self.store, 8), tarefas=[self.card("Da empresa", demanda="887766")]))
+        found = agents_screen.done(self.store, self.cfg, "$2@casa")
+        self.assertEqual((found["total"], found["planos"]), (1, [dict(chave="1", prontas=1, total=2)]))
+
+    def test_a_plan_without_any_card_the_screen_shows_stays_out_of_both_routes(self):
+        self.team()
+        for number, title, extra in ((2, "Migrar o portal", dict(demanda="887766")), (3, "Vazio", None), (4, "Pintura", {})):
+            fronts.create_plan(self.store, "+Guia", title)
+            if extra is not None:
+                fronts.link(self.store, "+Guia", number, self.card("Coisa", **extra))
+        front, = agents_screen.cards(self.store, self.cfg)["coordenadores"]
+        found = agents_screen.done(self.store, self.cfg, "$2@casa")["planos"]
+        self.assertEqual([plan["titulo"] for plan in front["planos"]], ["Pintura"])
+        self.assertEqual(found, [dict(chave=front["planos"][0]["chave"], prontas=0, total=1)])
+
+    def test_a_question_the_screen_hides_does_not_mark_the_card_as_waiting(self):
+        self.team()
+        card = self.card("Livre")
+        fronts.include(self.store, "+Guia", card)
+        self.tasks.ask("Pergunta da loja-beta?", about=card)
+        waits = lambda: agents_screen.cards(self.store, self.cfg)["coordenadores"][0]["fila"][0].get("espera", False)
+        self.assertTrue(waits())
+        self.store.terms = ["loja-beta"]
+        self.assertFalse(waits())
+
+    def test_a_card_in_progress_outside_every_plan_stays_when_the_person_stops(self):
+        self.team()
+        loose, mine, other = (self.tasks.add("tarefa", title, coluna="andamento")["id"] for title in ("Fora", "Do coordenador", "Da outra frente"))
+        fronts.define(self.store, "+Outra")
+        fronts.include(self.store, "+Outra", other)
+        self.chat(9, "Faço.")
+        for number, card in ((7, loose), (2, mine), (9, other)):
+            agents.save(self.store, dict(agents.get(self.store, number), tarefas=[card], **(dict(equipe=dict(cargo="desenvolvedor", frente="guia")) if number != 2 else {})))
+        front, = agents_screen.cards(self.store, self.cfg)["coordenadores"]
+        self.assertFalse(any(person["turno"] for person in (front["agente"], *front["desenvolvedores"])))
+        self.assertEqual(sorted((card["titulo"], card["fazendo"]) for card in front["avulsos"]), [("Do coordenador", True), ("Fora", True)])
+
     def test_the_same_barrier_applies_to_the_role_in_the_queue_and_in_the_finished(self):
         self.team()
         card = self.finish("Livre")
