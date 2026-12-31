@@ -149,11 +149,14 @@ def build_parser():
                           help="agente quando criado sem pedido da pessoa")
     reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
     routine = sub.add_parser("rotina", help="Rotinas: o que se repete, com a próxima e a última vez; não agenda nem dispara")
-    routine.add_argument("acao", nargs="?", default="lista", choices=["lista", "definir", "registrar", "decidir", "itens"])
+    routine.add_argument("acao", nargs="?", default="lista", choices=["lista", "definir", "registrar", "decidir", "itens", "disparo"])
     routine.add_argument("nome", nargs="?", help="Nome da rotina; em decidir, o id da vez ou do item; em itens, a frente ou pessoa")
-    routine.add_argument("--quando", help='"todo-dia 07:00", "qua 16:00", "seg,ter 22:30-06:30", "sab", "entregas", "sem-dia" ou "" com horário a definir')
+    routine.add_argument("--quando", help='"todo-dia 07:00", "qua 16:00", "seg,ter 22:30-06:30", "sab", "a-cada 5min", "entregas", "sem-dia" ou "" com horário a definir')
     routine.add_argument("--quem", choices=["pessoa", "pedido", "agente"], help="pedido: o agente, quando a pessoa pede")
-    routine.add_argument("--onde", help="Onde acontece, como casa ou trabalho")
+    routine.add_argument("--onde", help="Onde acontece, como casa ou trabalho; em disparo, o agendador: windows, claude ou github")
+    routine.add_argument("--frente", help='Frente que cuida da rotina; "" tira')
+    routine.add_argument("--desligada", action="store_true", help="Em disparo: o agendador está com ela desligada")
+    routine.add_argument("--proxima", help="Em disparo: a próxima vez que o agendador mostra, AAAA-MM-DD HH:MM")
     routine.add_argument("--situacao", choices=["ativa", "desligada", "proposta", "encerrada"],
                          help="desligada: existe, mas falta ligar; só a ativa entra na semana")
     routine.add_argument("--nota", help="Observação curta")
@@ -166,7 +169,7 @@ def build_parser():
     routine.add_argument("--tarefas", nargs="+", help="Cards que nasceram desta vez: @n ou id")
     routine.add_argument("--documento", help="Endereço http(s) do documento; com --confidencial, o arquivo deste computador")
     routine.add_argument("--confidencial", action="store_true", help="Guarda o arquivo só na base confidencial desta máquina")
-    routine.add_argument("--data", help="Quando aconteceu: AAAA-MM-DD ou AAAA-MM-DD HH:MM; padrão agora")
+    routine.add_argument("--data", help="Quando aconteceu: AAAA-MM-DD ou AAAA-MM-DD HH:MM; em disparo, quando foi conferida; padrão agora")
     routine.add_argument("--resposta", help="O que a pessoa decidiu; em item: aceito, descartado ou depois")
     routine.add_argument("--itens", help="Arquivo JSON com a lista do que a vez trouxe")
     routine.add_argument("--rodada", help="Identificador da rodada; repetir a mesma não grava de novo")
@@ -1021,7 +1024,9 @@ def run(args):
         machine = cfg.get("machine")
         if args.acao == "definir":
             return routines.define(store, machine, args.nome, args.quando, args.quem, args.onde, args.situacao, args.nota,
-                                   parse_date(args.inicio) if args.inicio else args.inicio, args.marcada)
+                                   parse_date(args.inicio) if args.inicio else args.inicio, args.marcada, args.frente)
+        if args.acao == "disparo":
+            return routines.dispatch(store, machine, args.nome, args.onde, not args.desligada, args.proxima, args.data)
         if args.acao == "registrar":
             return routines.register(store, machine, args.nome, args.resultado, args.pendente, args.data, args.falhou,
                                      args.tarefas, args.decisao, args.documento, args.confidencial, cfg,
