@@ -3,7 +3,7 @@
 e o que a regra teria escolhido. Não muda nada no que é aberto; ligar a escolha depende do duelo do `%96`.
 
 Roda como hook próprio do Claude (`hooks/claude.json`, só para Agent, Task e start_session), fora do hook principal:
-nunca devolve texto, nunca bloqueia e não grava o texto do pedido.
+nunca bloqueia e não grava o texto do pedido. Só fala quando falta o card num ajudante de desenvolvimento (abaixo).
 
 A ação (`acao`: ler, programar, revisar, provar, decidir, planejar, criticar, escrever ou "não sei") sai do cargo, por
 tabela fechada, ou da linha `tipo_tarefa: revisar` sozinha no começo do pedido (#1309). O texto livre nunca decide.
@@ -22,9 +22,13 @@ números e categorias: o texto do pedido não sai daqui. O fim do subagente (Sub
 abertura pelo `tool_use_id`; o retomado troca a sua. Com o Tasks configurado, o fim
 grava também a participação do ajudante no card (`tasks_runtime/participations.py`).
 
+A fila dos ajudantes (`tasks_runtime/helper_queue.py`) usa os mesmos eventos: a abertura lê a linha `Card: @123` do pedido, o
+`--andamento` acompanha o começo e o `--fim`, a parada.
+
 Uso: python modelo_sombra.py [--dias 7] [--json]   soma o registro local por ação
      python modelo_sombra.py --hook                 lê o evento PreToolUse da entrada (uso do hook)
      python modelo_sombra.py --fim                  lê o evento SubagentStop da entrada (uso do hook)
+     python modelo_sombra.py --andamento            lê SubagentStart e a resposta de Agent, TaskStop e SendMessage (hook)
      python modelo_sombra.py --retroativo [--json]  aplica a mesma regra aos subagentes já gravados pelo Claude
                                                     (só leitura; mostra quantos, quantos editaram e o custo Opus)
 """
@@ -40,7 +44,7 @@ from pathlib import Path
 # Ação: (modelo, esforço) mais barato que já passou em prova. Vazia: nenhum passou, e vale o de hoje.
 PROVADAS = {}
 NUNCA_DESCE = ("revisar", "decidir", "planejar", "criticar")
-REGRA = 2  # versão gravada em cada linha; muda junto com CARGOS, com o campo do pedido ou com a escolha
+REGRA = 3  # versão gravada em cada linha; muda junto com CARGOS, com o campo do pedido ou com a escolha
 # Cargo que já diz a ação. Fora desta tabela, e nos genéricos (general-purpose, claude, fork), só o campo do pedido diz.
 CARGOS = {"yabook:revisor-as-cegas": "revisar", "yabook:critico": "criticar", "yabook:provador-real": "provar",
           "yabook:pesquisador": "ler", "yabook:analista-de-gravacoes": "ler", "yabook:conferente-de-docs": "ler",
@@ -53,7 +57,8 @@ ACOES = {"ler": "leitura", "programar": "edicao", "escrever": "edicao", "revisar
 HERDADO = "herdado"  # campo ausente ou ignorado: vale o modelo ou o esforço de quem abriu
 MODELOS = ("haiku", "sonnet", "opus", "fable")
 ESFORCOS = ("low", "medium", "high", "xhigh", "max")
-CAMPO = re.compile(r"\s*tipo_tarefa:[ \t]*([a-z]+)[ \t]*(?:\r?\n|$)")  # só a primeira linha escrita, sem mais nada nela
+# Só no começo do pedido, sozinho na linha; antes dele, no máximo a linha do card (`Card: @123`).
+CAMPO = re.compile(r"(?:\s*|(?:(?: {0,3}Cards?:[^\n]*|[^\S\n]*)\n)+ {0,3})tipo_tarefa:[ \t]*([a-z]+)\.?[ \t]*(?:\r?\n|$)", re.I)
 PEDIDOS = ("prompt", "background", "brief")
 LIMITE = 2_000_000
 CARIMBO = re.compile(r'"timestamp":\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)')
@@ -84,8 +89,8 @@ def acao_da_chamada(tool_input):
     if (cargo := tool_input.get("subagent_type") or "") in CARGOS:
         return CARGOS[cargo], "cargo"
     for campo in PEDIDOS:
-        if (achado := CAMPO.match(str(tool_input.get(campo) or ""))) and achado[1] in ACOES:
-            return achado[1], "campo"
+        if (achado := CAMPO.match(str(tool_input.get(campo) or ""))) and achado[1].lower() in ACOES:
+            return achado[1].lower(), "campo"
     return NAO_SEI, None
 
 
@@ -724,8 +729,11 @@ def fim(event, path=None):
         return None
     dados = ficha(transcricao)
     medido = medir(transcricao, dados, parou=True)
-    return _gravar_fim(path, transcricao, dados, medido, event.get("session_id", ""), event.get("agent_id"),
-                       event.get("agent_type"), medido["lido"])
+    try:
+        return _gravar_fim(path, transcricao, dados, medido, event.get("session_id", ""), event.get("agent_id"),
+                           event.get("agent_type"), medido["lido"])
+    finally:
+        parada(event, dados, medido)
 
 
 def _gravar_fim(path, transcricao, dados, medido, sessao, agent_id, agent_type, quando):
@@ -739,6 +747,21 @@ def _gravar_fim(path, transcricao, dados, medido, sessao, agent_id, agent_type, 
         return _trocar(path, item) if item["tool_use_id"] else _anexar(path, item)
     finally:  # o registro local preso por outro processo não perde a participação
         participacao(sessao, agent_type, transcricao, dados, medido, quando)
+
+
+def parada(event, dados, medido):
+    """O ajudante parou: a fila confere os PRs que ele criou e o card dele."""
+    store, tasks = quadro()
+    if not store:
+        return
+    from tasks_runtime import helper_queue
+    registro = helper_queue.of_event(store, event)
+    if not registro:
+        return
+    prs = list(dict.fromkeys(url for turno in medido["turnos"] for url in turno["prs"]))
+    if helper_queue.stopped(store, tasks, registro["chamada"], medido["lido"], prs, agent=event.get("agent_id"),
+                            recording=helper_queue.transcript(event, event.get("agent_id"))):
+        agendar(tasks)
 
 
 def recolher(event, path=None):
@@ -767,20 +790,74 @@ def recolher(event, path=None):
 def participacao(sessao, agent_type, transcricao, dados, medido, quando):
     """Grava o ajudante no card em que ele trabalhou, um por turno (`tasks_runtime/helper_card.py`). Sem o Tasks, ou sem o
     `tool_use_id` que o liga à abertura, não faz nada."""
-    config = registro_path().with_name("config.json")
-    if not dados.get("toolUseId") or not config.is_file():
-        return
-    cfg = json.loads(config.read_text(encoding="utf-8"))
-    tasks = cfg.get("tasks") or {}
-    if not tasks.get("root") or not Path(tasks["root"], "quadro.yml").is_file():
+    store, tasks = quadro()
+    if not dados.get("toolUseId") or not store:
         return
     from tasks_runtime import participations
-    from tasks_runtime.store import TaskStore
-    store = TaskStore(tasks["root"], tasks.get("terms"))
     aberta = aberturas(dados["toolUseId"]).get(dados["toolUseId"], {})
     participations.record(store, tasks.get("machine"), participations.build_turns(
         store, dados["toolUseId"], sessao, agent_type or dados.get("agentType"),
         chamada_do_pai(transcricao, dados, aberta), aberta, medido, end=quando))
+
+
+def config_path():
+    return Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).expanduser()
+
+
+def pasta_do_quadro():
+    """(pasta da base do Tasks, configuração dela); (None, {}) sem o Tasks neste PC."""
+    config = config_path()
+    if not config.is_file():
+        return None, {}
+    tasks = json.loads(config.read_text(encoding="utf-8-sig")).get("tasks") or {}
+    if not tasks.get("root") or not Path(tasks["root"], "quadro.yml").is_file():
+        return None, tasks
+    if (pasta := str(Path(__file__).resolve().parent)) not in sys.path:
+        sys.path.insert(0, pasta)
+    return Path(tasks["root"]).expanduser().resolve(), tasks
+
+
+def quadro():
+    """(base do Tasks aberta, configuração dela)."""
+    root, tasks = pasta_do_quadro()
+    if not root:
+        return None, tasks
+    from tasks_runtime.store import TaskStore
+    return TaskStore(root, tasks.get("terms")), tasks
+
+
+def agendar(tasks):
+    """O card mudou fora do turno: vai para a outra máquina na próxima sincronização."""
+    from tasks_runtime import sync_worker
+    sync_worker.schedule(tasks, config_path())
+
+
+def pedido_do_card(event):
+    """Aviso a quem pediu desenvolvimento sem card, ou ''. Guarda o pedido para a fila."""
+    if event.get("tool_name") not in ("Agent", "Task") or not event.get("tool_use_id"):
+        return ""
+    # A conversa espera este hook: só a pasta, sem importar o Tasks inteiro. Na suíte, a trava da base real vem com ele.
+    root = quadro()[0] and pasta_do_quadro()[0] if os.environ.get("YABOOK_TESTE_BASE_REAL") else pasta_do_quadro()[0]
+    if not root:
+        return ""
+    from types import SimpleNamespace
+    from tasks_runtime import helper_request
+    return helper_request.asked(SimpleNamespace(root=root), event, acao_da_chamada(event.get("tool_input") or {})[0])
+
+
+def hook_andamento(stream):
+    try:
+        from datetime import datetime
+        momento = datetime.now().astimezone().isoformat(timespec="milliseconds")  # antes de tudo: a ordem é a dos eventos
+        event = json.loads(stream.read().decode("utf-8", "replace") or "{}")
+        store, tasks = quadro()
+        if store:
+            from tasks_runtime import helper_queue
+            if helper_queue.changed(store, tasks, event, momento):
+                agendar(tasks)
+    except Exception:  # nunca atrapalha o ajudante; o que não foi aplicado fica no registro dele
+        pass
+    return 0
 
 
 def aberturas(so=""):
@@ -851,6 +928,9 @@ def hook(stream):
         gravar(event.get("tool_name"), event.get("tool_input"), event.get("session_id", ""),
                tool_use_id=event.get("tool_use_id"), transcript_path=event.get("transcript_path"),
                agente=event.get("agent_id"))
+        if aviso := pedido_do_card(event):
+            saida = dict(hookSpecificOutput=dict(hookEventName="PreToolUse", additionalContext=aviso))
+            print(json.dumps(saida))  # sem acento cru: a saída do Windows não é UTF-8
     except Exception:  # o hook nunca falha a ferramenta
         pass
     return 0
@@ -860,6 +940,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["--hook"]:  # antes do argparse: o hook roda a cada abertura de agente
         return hook(sys.stdin.buffer)
+    if argv == ["--andamento"]:
+        return hook_andamento(sys.stdin.buffer)
     if argv == ["--fim"]:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         return hook_fim(sys.stdin.buffer)

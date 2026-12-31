@@ -86,6 +86,24 @@ O arquivo opcional `papeis.md`, ao lado do config do YABook, acrescenta linhas
 que começam com `-` sob um título `## Coordenador`, `## +Frente`,
 `## Desenvolvedor +Frente` ou `## $n`.
 
+## Card no pedido ao ajudante
+
+Pedido de desenvolvimento a um ajudante (ferramenta Agent) leva o card em uma linha
+só dela: `Card: @123` ou, com vários, `Cards: @123, @124`. Dentro de código a linha não
+conta, e duas linhas com cards diferentes não movem nenhum. Sem a linha, com card que
+não existe ou já fechado, quem pediu recebe um aviso; mandar a linha ao ajudante por
+`SendMessage` corrige.
+
+O card vai para o papel ativo quando o ajudante começa, para validação com o PR aberto
+e para concluído com o PR juntado. Parar sem entregar não muda o card: ele pode estar
+esperando um teste. `interrompido` aparece só quando o ajudante foi encerrado, pelo
+`TaskStop` ou com a conversa que o abriu. Revisor, pesquisador e crítico nunca movem o
+card; a linha `tipo_tarefa: ler`, `revisar` ou `decidir` no começo do pedido, antes ou depois
+da linha do card, faz o mesmo com o ajudante genérico.
+
+A issue criada pelo ajudante vai para o card do pedido quando o texto dela cita o card
+(`@123`). Sem a citação, ela fica sem card e sai um aviso.
+
 ## Vários planos
 
 Uma frente pode ter mais de um plano, identificado pelo nome sem `+` e o número

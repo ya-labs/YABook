@@ -323,6 +323,7 @@ function badges(task, options = {}) {
     items.push(pill(fmtDate(task.prazo), days < 0 ? "red" : days <= 2 ? "orange" : "gray", { icon: "calendario", title: "Prazo" }));
   }
   if (task.aguardando && !CLOSED.includes(task.papel)) items.push(waitingPill(task));
+  if (task.interrompido) items.push(pill("Interrompido", "gray", { title: stoppedTitle(task) }));
   if (task.perguntas_abertas && !options.compacto) items.push(pill(`${task.perguntas_abertas} pergunta${task.perguntas_abertas > 1 ? "s" : ""}`, "blue", { icon: "pergunta" }));
   if (task.confidencial === "disponivel" && (!options.compacto || options.confidencial)) items.push(pill("Confidencial", "red", { icon: "cadeado", title: "Referência confidencial disponível nesta máquina" }));
   if (task.confidencial === "bloqueado" && (!options.compacto || options.confidencial)) items.push(pill("Confidencial", "red", { icon: "cadeado", title: "Base confidencial ausente nesta máquina" }));
@@ -341,6 +342,9 @@ function badges(task, options = {}) {
 function waitingDays(task) {
   return task.aguardando_desde ? Math.max(0, -daysUntil(task.aguardando_desde)) : 0;
 }
+
+// O ajudante foi encerrado antes de entregar; a etapa continua a mesma.
+const stoppedTitle = (task) => `O ajudante foi interrompido em ${fmtDate(task.interrompido.slice(0, 10))}`;
 
 function waitingPill(task) {
   const days = waitingDays(task);
@@ -1060,6 +1064,7 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
     selos.push(h("span", { class: "card-espera" + (days >= 3 ? " longa" : ""), role: "img", title: waitTitle, "aria-label": waitTitle },
       icon("ficha")));
   }
+  if (task.interrompido) selos.push(h("span", { class: "selo neutro", title: stoppedTitle(task) }, "Interrompido"));
   const age = CLOSED.includes(task.papel) ? 0 : statusAge(task);
   if (age >= 1) {
     const ageTitle = `No status atual há ${age} dia${age === 1 ? "" : "s"}`;
@@ -4155,13 +4160,18 @@ const helperRole = (type) => (PLAIN_HELPERS.includes(type.toLowerCase()) ? "Ajud
 const itself = (person) => Boolean(person?.turno && person.proprio !== false);  // o chat dele trabalha, e não só os ajudantes
 
 const teamHelpers = (person) => (person?.ajudantes || []).map((helper, index) => h("div", { class: "agt-membro", "data-chave": "aj" + index },
-  h("b", {}, helperRole(helper.tipo)), h("span", { class: "agt-oque" }, helper.descricao || "Sem descrição do trabalho"), h("span", { class: "agt-selo azul" }, "trabalhando")));
+  h("b", {}, helperRole(helper.tipo)), h("span", { class: "agt-oque" }, helper.descricao || "Sem descrição do trabalho"), h("span", { class: "agt-selo azul" }, "trabalhando"),
+  helper.cards?.length ? h("div", { class: "agt-dentro" }, teamQueue(helper.cards)) : null, helperNote(helper) ? h("span", { class: "agt-tempo" }, helperNote(helper)) : null));
+// O que falta ao ajudante: o card no pedido ou o registro, que o programa tenta de novo.
+const helperNote = (helper) => (helper.sem_card ? "Sem card" : helper.falha ? "Registro pendente" : "");
 
-// A fila por etapa: o que está sendo feito primeiro, depois "Pronto para dev" e as outras; em cada uma, a ordem do plano.
+// A fila por etapa: o que está sendo feito primeiro, depois o interrompido, "Pronto para dev" e as outras; em cada uma, a ordem do plano.
+const queueStage = (card) => (card.interrompido ? "Interrompido" : card.fazendo ? "Fazendo" : card.etapa || "Sem etapa");
+
 function queueGroups(cards) {
-  const groups = new Map(), rank = (name) => (name === "Fazendo" ? 0 : name === "Pronto para dev" ? 1 : 2);
+  const groups = new Map(), rank = (name) => (["Fazendo", "Interrompido", "Pronto para dev"].indexOf(name) + 4) % 4;
   for (const card of cards) {
-    const name = card.fazendo ? "Fazendo" : card.etapa || "Sem etapa";
+    const name = queueStage(card);
     groups.set(name, [...(groups.get(name) || []), card]);
   }
   return [...groups].sort(([a], [b]) => rank(a) - rank(b));
@@ -4188,7 +4198,8 @@ const looseQueues = (item) => [...(item.fila?.length ? [{ titulo: "Fila do coord
 
 // O total da equipe e quantas em cada etapa, uma vez por tarefa.
 function teamTotal(item) {
-  const cards = [...new Map([...item.desenvolvedores.flatMap((person) => person.fila || []), ...looseQueues(item).flatMap((plan) => plan.fila)].map((card) => [card.id, card])).values()];
+  const cards = [...new Map([...item.desenvolvedores.flatMap((person) => person.fila || []), ...looseQueues(item).flatMap((plan) => plan.fila),
+    ...(item.agente?.ajudantes || []).flatMap((helper) => helper.cards || [])].map((card) => [card.id, card])).values()];
   const stage = (name, many) => (name === "Pronto para dev" ? `${many} ${many === 1 ? "pronta" : "prontas"} para dev` : `${many} ${name.toLowerCase()}`);
   return { total: cards.length, etapas: queueGroups(cards).map(([name, list]) => [name, stage(name, list.length)]) };
 }
