@@ -19,7 +19,8 @@ turno; chat ocupado espera a resposta acabar. Só aceita chat com a função lig
 - `acordar`: só abre um turno com `texto`. Não vence.
 Tipo que este programa não conhece fica na caixa, sem travar os outros, e aparece em `estado`.
 
-Os pedidos saem um por vez, em ordem, e cada um só deixa a caixa depois de o turno dele começar. O texto vai marcado
+Os pedidos saem um por vez, em ordem; só o `trocar` que espera uma resposta completa (conversa reaberta, turno cortado)
+deixa passar à frente o `acordar`, cuja resposta o destrava. Cada um só deixa a caixa depois de o turno dele começar. O texto vai marcado
 como do YABook, nunca como da pessoa, com o identificador: se tudo cair depois do envio, é a gravação da conversa que
 diz se o turno começou, e só o que não começou sai de novo.
 
@@ -263,6 +264,26 @@ def ligado(chat, conversa):
         return bool(agent) and team.own_front(agent, fronts.listing(store)) in data["frentes"]
     except Exception:  # na dúvida, desligado
         return False
+
+
+def _desligado(chat):
+    """Desligado de propósito, e não só por ninguém ter ligado."""
+    return (_ler(_marca_geral()).get("chats") or {}).get(chat) is False
+
+
+def _passar_chave(chat, conversa):
+    """A chave posta pela conversa passa ao endereço do chat, ligada ou desligada: a conversa muda no próximo /clear."""
+    if chat == conversa or _indice(conversa).exists():
+        return
+    if conversa in (_ler(_marca_geral()).get("chats") or {}):
+        with _trava("geral"):
+            data = _ler(_marca_geral())
+            if conversa in (data.get("chats") or {}):
+                own = data["chats"].pop(conversa)
+                data["chats"].setdefault(chat, own)
+                _gravar(_marca_geral(), data)
+    if _desligado(chat):  # para quem o ligar de fora pela conversa achar o endereço
+        _gravar(_indice(conversa), dict(chat=chat))
 
 
 def mudar_chave(valor, chat=None, frente=None):
@@ -666,14 +687,9 @@ def situacao(dados):
         elif chat != dados.get("endereco"):
             chat = "%s@%d" % (conversa, time.time())
             _gravar(_indice(conversa), dict(chat=chat))
+    _passar_chave(chat, conversa)
     if not ligado(chat, conversa):
         return dict(ligado=False)
-    if chat != conversa and not _indice(conversa).exists() and conversa in (_ler(_marca_geral()).get("chats") or {}):
-        with _trava("geral"):
-            data = _ler(_marca_geral())
-            own = data["chats"].pop(conversa, None)
-            data["chats"].setdefault(chat, own)
-            _gravar(_marca_geral(), data)
     with _trava(_nome(chat)):
         if _estado(chat).get("conversa") != conversa:
             _juntar(chat, conversa)
@@ -702,7 +718,9 @@ def proximo(dados):
     conversa, nada = dados["conversa"], dict(acao="nada")
     chat = chat_de(conversa, dados.get("endereco"))
     with _trava(_nome(chat)):
-        pedido = next((item for item in pedidos(chat) if item["tipo"] in TIPOS), None)
+        fila = [item for item in pedidos(chat) if item["tipo"] in TIPOS]
+        # O já enviado vem antes: o `acordar` que passou à frente não divide a vez com o `trocar`.
+        pedido = next((item for item in fila if item["fase"] == "enviado"), fila[0] if fila else None)
         if not pedido:
             _sinalizar(chat)
             return nada
@@ -718,14 +736,17 @@ def proximo(dados):
             _desfazer(andamento)
             _tirar(chat, pedido, "recusou", motivo)
             return dict(acao="avisar", motivo=motivo)
-        falta = ""
         if dados.get("parou"):  # o Claude Code recusa tudo até chegar mensagem
             falta = "depois do Stop, só com uma mensagem nova"
-        elif pedido["tipo"] == "trocar" and dados.get("rodando") is None and not limpou:
-            falta = "só depois de uma resposta completa dá para saber se há algo em segundo plano"
-        if falta:
             _anotar(chat, pedido, "espera", falta)
             return dict(acao="avisar", espera=True, ate_mensagem=True, motivo=falta)
+        if pedido["tipo"] == "trocar" and dados.get("rodando") is None and not limpou:
+            falta = "só depois de uma resposta completa dá para saber se há algo em segundo plano"
+            if not any(item["pedido"] == pedido["id"] and item["motivo"] == falta for item in _estado(chat).get("historico") or []):
+                _anotar(chat, pedido, "espera", falta)  # uma vez, e não a cada tentativa
+            pedido = next((item for item in fila if item["tipo"] == "acordar"), None)  # a resposta dele destrava a troca
+            if not pedido:
+                return dict(acao="avisar", espera=True, motivo=falta)
         if pedido["fase"] == "enviado" and _comecou(pedido):
             _concluir(chat, pedido)
             return nada
@@ -872,12 +893,19 @@ def mensagem(prompt):
 
 
 def seguir(dados):
-    """A própria pessoa limpou um chat ligado: ele continua ligado e, como no aplicativo, leva recados, lembretes e card."""
+    """A própria pessoa limpou: o chat ligado continua ligado e, como no aplicativo, leva recados, lembretes e card. O
+    desligado de propósito só continua desligado."""
     antiga, nova = dados["antiga"], dados["conversa"]
     chat = chat_de(antiga, dados.get("endereco"))
-    if ligado(chat, antiga) and _estado(chat).get("conversa") == antiga:
+    _passar_chave(chat, antiga)
+    known = _estado(chat).get("conversa")
+    if known == antiga and ligado(chat, antiga):
         with _trava(_nome(chat)):
             _seguir(chat, antiga, nova)
+    elif known in (None, antiga) and _desligado(chat):
+        with _trava(_nome(chat)):
+            _juntar(chat, antiga)
+            _juntar(chat, nova)
     return situacao(dados)
 
 
