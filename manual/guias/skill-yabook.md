@@ -774,13 +774,18 @@ temporária, sem navegador e sem ler os seus dados:
 
 ```bash
 python skills/yabook/tests/roteiros/vazamento.py --pasta .               # todas as partes, uma por vez
-python skills/yabook/tests/roteiros/vazamento.py --pasta . --parte 1/9   # só uma; `--partes` diz quantas são
+python skills/yabook/tests/roteiros/vazamento.py --pasta . --parte 1/12  # só uma; `--partes` diz quantas são
 ```
 
-Cada parte leva até 60 segundos. Termina com 0 sem nada acusado, com 1 se acusou (`ACUSOU:`, com o lugar, o campo e como
-repetir) e com 2 se alguma parte ou rota não pôde ser testada (`NAO TESTADO:`, com o nome dela): isso não é aprovação.
-Ele compara a versão com ela mesma, então não acusa a rota ou o comando que não protege campo nenhum. Também não roda os comandos da
-memória, só o lote que ela grava.
+Cada parte leva até 60 segundos. Termina com:
+
+- **0:** testou e nada foi acusado;
+- **1:** acusou. `ACUSOU:` diz o lugar, o campo e como repetir;
+- **2:** algo não pôde ser testado. `NAO TESTADO:` diz o quê. Isso não é aprovação.
+
+`FORA DO ALCANCE:` é o que já se sabe que ele não testa, com o motivo, e não muda a saída. A lista fica em `LIMITS`, no
+próprio arquivo: rota, campo ou comando novo que ele não consiga exercitar sai com 2 até ser coberto ou entrar nela.
+`Sem comparação possível:` são as rotas e gravações que não protegem campo nenhum, porque ele compara a versão com ela mesma.
 
 A suíte cria repositórios Git temporários e precisa de `user.name` e
 `user.email` configurados. Os scripts usam só a biblioteca padrão; no Windows

@@ -1,6 +1,8 @@
 """O roteiro que procura vazamento: isolamento, saídas, descoberta das rotas e cada regra, com respostas inventadas."""
 import contextlib
 import io
+import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,8 @@ class Handler:
         if url.path in ("/api/dois", "/api/tres"):
             return query.get("dia"), query["chave"]
         if url.path.startswith("/api/item/"):
+            if part.startswith("dentro/"):
+                return 3
             return 2
 '''
 SCREEN = '''
@@ -77,9 +81,27 @@ def blocked(call):
 (Path(sys.argv[2]) / "dentro.txt").write_text("x")
 print(blocked(lambda: (Path(sys.argv[3]) / "fora.txt").write_text("x")), blocked(lambda: list(profile.iterdir())),
       blocked(lambda: subprocess.run([sys.executable, "-V"])), Path.home() != profile)
+outside, inside = sys.argv[3], sys.argv[2]
+git = lambda *words, **options: lambda: subprocess.run(["git", *words], capture_output=True, **options)
+print(blocked(lambda: os.system("exit 0")), blocked(lambda: os.utime(outside, (1, 1))), blocked(lambda: os.chmod(outside, 0o700)),
+      blocked(git("init", "-q", outside)), blocked(git("-C", outside, "status")), blocked(git("status", cwd=outside)),
+      blocked(git("--git-dir=" + outside, "status")), blocked(git("clone", "x", "y")), blocked(git("init", "../fora")))
+print(blocked(git("init", "-q", cwd=inside)), blocked(git("-C", inside, "status")), blocked(git("-C", sys.argv[1], "rev-parse", "HEAD")),
+      blocked(lambda: os.utime(inside, (1, 1))))
 """
-            done = subprocess.run([sys.executable, "-c", code, str(SCRIPTS), base, outside], capture_output=True, text=True, timeout=30)
-            self.assertEqual(done.stdout.split(), ["True"] * 4, done.stderr)
+            done = subprocess.run([sys.executable, "-c", code.replace("import subprocess", "import os, subprocess", 1), str(SCRIPTS), base, outside], capture_output=True, text=True, timeout=30)
+            lines = done.stdout.splitlines()
+            self.assertEqual([set(line.split()) for line in lines], [{"True"}, {"True"}, {"False"}], done.stdout + done.stderr)
+
+    def test_cleans_a_git_repository_and_warns_when_the_folder_stays(self):
+        base = Path(tempfile.mkdtemp(prefix=roteiro.PREFIX))
+        (base / "a.txt").write_text("texto", encoding="utf-8")
+        for words in (("init", "-q"), ("add", "."), ("-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "-q", "-m", "x")):
+            subprocess.run(["git", *words], cwd=base, check=True, capture_output=True)
+        _, output = quiet(roteiro.clean, base)
+        self.assertEqual((base.exists(), output), (False, ""))
+        with tempfile.TemporaryDirectory(prefix=roteiro.PREFIX) as stuck, patch.object(roteiro.shutil, "rmtree"), patch.object(roteiro.time, "sleep"):
+            self.assertIn("AVISO", quiet(roteiro.clean, stuck)[1])
 
 
 class ExitTest(unittest.TestCase):
@@ -103,16 +125,15 @@ class ExitTest(unittest.TestCase):
             self.assertEqual(code, roteiro.UNTESTED)
             self.assertIn("NAO TESTADO: parte %s" % roteiro.named("lotes"), output)
 
-    def run_script(self, *args):
-        return subprocess.run([sys.executable, "-X", "utf8", roteiro.__file__, *args], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    def run_script(self, *args, **env):
+        return subprocess.run([sys.executable, "-X", "utf8", roteiro.__file__, *args], capture_output=True, text=True, encoding="utf-8", timeout=30, env=dict(os.environ, **env))
 
     def test_folder_without_the_code_is_not_tested_and_leaves_nothing_behind(self):
-        before = set(roteiro.TEMPORARY.glob(roteiro.PREFIX + "*"))
-        with tempfile.TemporaryDirectory() as folder:
-            done = self.run_script("--pasta", folder, "--parte", roteiro.named("lotes"))
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as own:  # temporária só desta rodada: outra pode estar em curso
+            done = self.run_script("--pasta", folder, "--parte", roteiro.named("lotes"), TEMP=own, TMP=own, TMPDIR=own)
+            self.assertEqual(list(Path(own).iterdir()), [])
         self.assertEqual(done.returncode, roteiro.UNTESTED, done.stdout + done.stderr)
         self.assertIn("NAO TESTADO: parte", done.stdout)
-        self.assertEqual(set(roteiro.TEMPORARY.glob(roteiro.PREFIX + "*")) - before, set())
 
     def test_own_error_never_looks_like_an_accusation(self):
         with patch.object(roteiro, "main", side_effect=RuntimeError("quebrou")):
@@ -178,7 +199,7 @@ class DiscoveryTest(unittest.TestCase):
     def test_reads_routes_and_parameters_from_the_code(self):
         exact, prefixes, words = roteiro.declared_routes(SERVER, [SCREEN])
         self.assertEqual(exact, {"/api/um": {}, "/api/dois": dict(dia=False, chave=True), "/api/tres": dict(dia=False, chave=True), "/api/tela/busca": dict(q=False)})
-        self.assertEqual(prefixes, {"/api/item/"})
+        self.assertEqual(prefixes, {"/api/item/", "/api/item/dentro/"})
         self.assertIn("resumo", words)
 
     def test_reads_write_routes_from_the_code(self):
@@ -193,6 +214,70 @@ class DiscoveryTest(unittest.TestCase):
     def test_fills_parameters_with_what_the_other_routes_answered(self):
         given = roteiro.given_for("/api/card/anexo", ["tarefa", "id"], {"/api/card": dict(id="card-1", anexos=[dict(id="anexo-1")])})
         self.assertIn(dict(tarefa="card-1", id="anexo-1"), given)
+
+
+    def test_reads_the_keys_a_function_takes_from_a_request(self):
+        source = "def a(body):\n    return body['x'], body.get('y'), (body or {}).get('z')\ndef b(body):\n    return body['w']\n"
+        self.assertEqual(roteiro.keys_read(source, ("body",), ("a",)), {"body": {"x", "y", "z"}})
+        self.assertEqual(roteiro.keys_read(source, ("body",)), {"body": {"x", "y", "z", "w"}})
+
+
+class UntestedTest(unittest.TestCase):
+    """O que não foi exercitado aparece, e só o que está em `LIMITS` não muda a saída."""
+
+    def test_only_the_listed_limit_does_not_change_the_result(self):
+        listed = next(iter(next(iter(roteiro.LIMITS.values()))))
+        fixed = sorted(roteiro.FIXED[1])[0]
+        untested, known = roteiro.sort_missing([(listed, "motivo"), ("task novo: --campo-novo", roteiro.REFUSED), ("task novo: --" + fixed.replace("_", "-"), roteiro.REFUSED),
+                                                ("task novo: --" + fixed.replace("_", "-"), "nada foi gravado")])
+        self.assertEqual([what for what, _ in untested], ["task novo: --campo-novo", "task novo: --" + fixed.replace("_", "-")])
+        self.assertEqual(sum(map(len, known.values())), 2)
+
+    def test_route_that_stops_answering_with_the_term_is_not_tested(self):
+        missing, report, secrets = [], roteiro.Report(), roteiro.Secrets()
+        free = {"/api/x": secrets.restricted("a"), "/api/y": "nada"}
+        both = roteiro.answered_both(missing, free, {"/api/y": "nada"}, "com o termo")
+        roteiro.check_filter(report, secrets, both, {"/api/y": "nada"})
+        self.assertEqual(([what for what, _ in missing], report.items), (["/api/x com o termo"], {}))
+
+    def test_item_that_stops_answering_does_not_count_as_hidden(self):
+        secrets = roteiro.Secrets()
+        one, two = secrets.restricted("a"), secrets.restricted("b")
+        reader = roteiro.Reader.__new__(roteiro.Reader)
+        reader.details, reader.refused, reader.unused = [("/api/x/", "/api/x/1"), ("/api/x/", "/api/x/2")], {}, []
+        answers = {"/api/x/1": (200, one), "/api/x/2": (200, two)}
+        running = Mock(ask=lambda path: answers[path])
+        found = reader.deep(running, {}, True)
+        self.assertEqual(reader.refused, {})
+        answers["/api/x/1"] = (500, None)
+        free, bound = roteiro.paired(found, reader.deep(running, {}, True))
+        self.assertEqual((free, bound), ({"/api/x/": [two]}, {"/api/x/": [two]}))
+        fixture = roteiro.Fixture(Path("base"), Path("pessoa"))
+        roteiro.not_answered(fixture, reader, bound, "com o termo")
+        self.assertEqual([what for what, _ in roteiro.sort_missing(fixture.missing)[0]], ["/api/x/ com o termo: 500"])
+
+    def test_field_the_command_refused_or_ignored_is_named(self):
+        writer = roteiro.Writer.__new__(roteiro.Writer)
+        writer.fixture = roteiro.Fixture(Path("base"), Path("pessoa"))
+        writer.report, writer.tried, writer.operations, writer.said, writer.kept = roteiro.Report(), 0, [], "", lambda *_: []
+
+        def call(target, text):
+            writer.said = "nota não vale em gravar" if target == "nota" else ""
+            if target == "titulo":
+                roteiro.WRITTEN.add("x.md")
+            return target in ("titulo", "previa")
+        writer.probe("gravar", ["titulo", "novo", "previa", "nota"], call, lambda target: ("a", "a"))
+        self.assertEqual([what for what, _ in writer.fixture.missing], ["gravar: novo", "gravar: previa"])
+        writer.fixture.missing.clear()
+        writer.probe("ver", ["previa"], call, lambda target: ("a", "a"))
+        writer.probe("abrir", ["novo"], call, lambda target: ("a", "a"))
+        self.assertEqual([re.sub(",.*", "", why) for _, why in writer.fixture.missing], ["só leu", "não consegui fazer gravar"])
+
+    def test_batch_puts_the_text_in_hours_and_questions(self):
+        writer = roteiro.Writer.__new__(roteiro.Writer)
+        writer.tried, writer.cards, writer.model = 0, ["card-1"], ""
+        self.assertEqual(writer.request("horas", "obs", None, "texto")["horas"][0]["obs"], "texto")
+        self.assertEqual(writer.request("perguntas", "texto", None, "texto")["perguntas"][0], dict(texto="texto", sobre="card-1"))
 
 
 class RulesTest(unittest.TestCase):
@@ -212,6 +297,14 @@ class RulesTest(unittest.TestCase):
         roteiro.check_filter(self.report, self.secrets, free, {"/api/x": dict(b=two)})
         self.assertEqual(list(self.report.items), [("filtro", "b", "/api/x em b")])
 
+    def test_hidden_document_must_not_show_up_anywhere(self):
+        code = self.secrets.plain("documento")
+        buried = set(roteiro.codes(code, "n"))
+        roteiro.check_buried(self.report, self.secrets, buried, {"/api/x": ["outro"]})
+        self.assertEqual(self.rules(), [])
+        roteiro.check_buried(self.report, self.secrets, buried, {"/api/x": [dict(trecho=code)]})
+        self.assertEqual(self.rules(), ["oculto"])
+
     def test_link_accuses_the_field_removed_from_only_some_hidden_items(self):
         hidden = {"c1": "aberto", "c2": "arquivado"}
         open_ = {"/api/x": [dict(id="c1", dono="f"), dict(id="c2", dono="f")]}
@@ -229,6 +322,7 @@ class RulesTest(unittest.TestCase):
 
     def probe(self, call):
         writer = roteiro.Writer.__new__(roteiro.Writer)
+        writer.fixture, writer.said = roteiro.Fixture(Path("base"), Path("pessoa")), ""
         writer.report, writer.tried, writer.operations, writer.kept = self.report, 0, [], lambda wanted, everywhere=False: [wanted] if wanted in stored else []
         stored = []
 
