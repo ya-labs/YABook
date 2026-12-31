@@ -287,6 +287,32 @@ class AssumeTest(Base):
                 self.assertEqual(self.names("siga", engine="Nome da pessoa"), (None, "$2 Nome da pessoa"))
                 self.assertEqual(self.names("siga", engine="Nome da pessoa"), (None, None))
 
+    def test_app_request_of_the_role_survives_a_hook_that_ended_right_after_saving_it(self):
+        """O processo sai no prazo com o cargo gravado; a pessoa repete o comando, como o aviso manda."""
+        self.app(title="Nome da pessoa", titleSource="user")
+
+        class Ended(BaseException):
+            pass
+        with patch.object(role_sheet, "render", side_effect=Ended), self.assertRaises(Ended):
+            hook.run(dict(session_id="c-dev", cwd=str(self.repo), hook_event_name="UserPromptSubmit",
+                          prompt="YABook assume desenhista", session_title="Nome da pessoa"))
+        self.assertEqual(self.saved(self.worker)["equipe"]["cargo"], "desenhista")
+        self.assertEqual(self.names("YABook assume desenhista", engine="Nome da pessoa"), (None, "$2 Nome da pessoa"))
+        self.assertEqual(self.names("YABook assume desenhista", engine="Nome da pessoa"), (None, None))
+
+    def test_app_role_that_was_refused_leaves_nothing_waiting(self):
+        self.app(title="Nome da pessoa", titleSource="user")
+        self.say("c-dev", "YABook assume desenhista")
+        self.names("siga", engine="Nome da pessoa")
+        real = team.assume
+        busy = lambda *args, **more: (_ for _ in ()).throw(BlockingIOError())
+        for prompt, answer in (("YABook assume coordenador do +Nada", real), ("YABook assume desenhista", real),
+                               ("YABook assume desenvolvedor", busy)):
+            with self.subTest(prompt), patch.object(team, "assume", answer):
+                self.assertEqual(self.names(prompt, engine="Nome da pessoa"), (None, None))
+                self.assertNotIn("cargo_sem_nome", hook.read_json(hook.state_path(dict(session_id="c-dev"))))
+                self.assertEqual(self.names("siga", engine="Nome da pessoa"), (None, None))
+
     def test_app_role_asks_again_for_a_name_already_asked_before(self):
         self.app(title="Nome", titleSource="tool")
         self.assertEqual(self.names("siga", engine="Nome"), (None, "$2 Nome"))
@@ -311,8 +337,13 @@ class AssumeTest(Base):
         self.assertEqual(capture.app_name({}, "c-dev"), ("user", "Nome"))
         with patch.object(capture, "APP_RECORD_LIMIT", 10, create=True):
             self.assertEqual(capture.app_name({}, "c-dev"), ("ilegivel", ""))
-        with patch.object(capture, "APP_TIME", -1.0, create=True):
+        with patch.object(capture, "APP_TIME", -1.0):  # a listagem gastou o prazo: o mais novo é lido assim mesmo
+            self.assertEqual(capture.app_name({}, "c-dev"), ("user", "Nome"))
+            newer = self.home / "app/claude-code-sessions/a/b/local_2.json"
+            newer.write_text("{}", encoding="utf-8")
+            os.utime(newer, (4e9, 4e9))
             self.assertEqual(capture.app_name({}, "c-dev"), ("ilegivel", ""))
+            newer.unlink()
         self.app(text="[" * 200000 + '"c-dev"')
         self.assertEqual(capture.app_name({}, "c-dev"), ("ilegivel", ""))
 

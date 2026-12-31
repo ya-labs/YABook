@@ -882,8 +882,8 @@ def app_name(cfg, conversation, current=""):
     `current`: o nome no motor, para o chat sem registro."""
     found, own, unread, until = None, False, False, time.monotonic() + APP_TIME
     paths = [path for folder in agents.app_folders() for path in folder.glob("claude-code-sessions/*/*/local_*.json")]
-    for path in sorted(paths, key=_modified, reverse=True):  # o chat em uso está entre os mais novos
-        if time.monotonic() > until:
+    for position, path in enumerate(sorted(paths, key=_modified, reverse=True)):  # o chat em uso está entre os mais novos
+        if position and time.monotonic() > until:  # o mais novo é lido até quando a listagem gastou o prazo
             unread = True
             break
         try:

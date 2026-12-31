@@ -2495,10 +2495,15 @@ def run(event, ready=None):
         # O Tasks vem antes da busca, que é a parte lenta: o registro do pedido não depende dela.
         ready["registro"] = tasks_record(with_time(event), prompt)
         tasks_text = tasks_capture("prompt", path.stem, *ready["registro"], TASKS_WAIT)
+        # O nome do cargo fica pendente antes de assumir: o prazo pode acabar com o cargo já gravado (#1294).
+        waits = claude_app(host(event)) and asks_role(prompt) and not state.get("cargo_sem_nome")
+        if waits:
+            state["cargo_sem_nome"] = True
+            session.save(state)
         if team_text := team_prompt(event, path.stem, prompt, ready):  # depois do registro: o agente do chat já existe
             lines.append(team_text)
-        if ready.get("cargo") and claude_app(host(event)):  # já gravado: o prazo ou a trava podem adiar o nome
-            state["cargo_sem_nome"] = True
+        if waits and not ready.get("cargo"):  # recusado, repetido ou com os dados em uso
+            state.pop("cargo_sem_nome")
             session.save(state)
 
         def so_far():
