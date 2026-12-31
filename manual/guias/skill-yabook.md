@@ -774,12 +774,13 @@ temporária, sem navegador e sem ler os seus dados:
 
 ```bash
 python skills/yabook/tests/roteiros/vazamento.py --pasta .               # todas as partes, uma por vez
-python skills/yabook/tests/roteiros/vazamento.py --pasta . --parte 1/10  # só uma; `--partes` diz quantas são
+python skills/yabook/tests/roteiros/vazamento.py --pasta . --parte 1/9   # só uma; `--partes` diz quantas são
 ```
 
 Cada parte leva até 60 segundos. Termina com 0 sem nada acusado, com 1 se acusou (`ACUSOU:`, com o lugar, o campo e como
 repetir) e com 2 se alguma parte ou rota não pôde ser testada (`NAO TESTADO:`, com o nome dela): isso não é aprovação.
-Ele compara a versão com ela mesma, então não acusa a rota ou o comando que não protege campo nenhum.
+Ele compara a versão com ela mesma, então não acusa a rota ou o comando que não protege campo nenhum. Também não roda os comandos da
+memória, só o lote que ela grava.
 
 A suíte cria repositórios Git temporários e precisa de `user.name` e
 `user.email` configurados. Os scripts usam só a biblioteca padrão; no Windows

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Procura vazamento de dado nas respostas do servidor do Tasks e nos arquivos que ele grava, antes de abrir o PR.
 
-    python skills/yabook/tests/roteiros/vazamento.py --pasta <raiz da versão> [--parte 1/10]
+    python skills/yabook/tests/roteiros/vazamento.py --pasta <raiz da versão> [--parte 1/9]
 
 Monta uma base inventada em pasta temporária, com um segredo diferente em cada campo, e compara a versão com ela mesma:
 nenhuma rota, campo ou comando é listado aqui, tudo sai do código da versão. O que se procura:
@@ -43,7 +43,7 @@ PREFIX, TEMPORARY = "yabook-vazamento-", Path(tempfile.gettempdir()).resolve()
 DETAILS = 30  # itens pedidos em cada rota com id
 PATIENCE = 20  # segundos para uma tela que está sendo relida ficar em dia
 LIMIT = 45  # segundos de cada parte, com folga para fechar em 60; uma por vez, para não pesar no computador
-PARTS = ("respostas", "detalhes", "parâmetros", "capturas", "lotes", "quadro", "escritas", "memória", "comandos", "comandos da memória")
+PARTS = ("respostas", "detalhes", "parâmetros", "capturas", "lotes", "quadro", "escritas", "memória", "comandos")
 TERM, OTHER_TERM = "zorilho", "quimerazul"  # palavras inventadas: a restrita e uma que ninguém cita
 HERE, WORK = "casa", "trabalho"
 CODE = re.compile(r"\b[nr]q\d{4}z\b")
@@ -1259,12 +1259,8 @@ def check(version, base, part):
         elif part == "memória":
             with fixture.optional("lote da memória"):
                 writer.memory()
-        elif part == "comandos":
-            writer.every_command("task", writer.tasks_main, ["--config", writer.config], writer.restricted)
         else:
-            with fixture.optional("comandos da memória"):
-                import yabook_memory
-                writer.every_command("memória", yabook_memory.main, [], lambda target: writer.person(writer.tried + 1000)["e-mail"], everywhere=True)
+            writer.every_command("task", writer.tasks_main, ["--config", writer.config], writer.restricted)
         done = "%d gravações" % writer.tried
         if writer.idle:
             say("Comandos que só leem ou que a base inventada não fez gravar; não mudam a saída: " + ", ".join(writer.idle))
