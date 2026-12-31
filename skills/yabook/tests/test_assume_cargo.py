@@ -119,6 +119,53 @@ class CommandTest(Base):
             team.role("coordenador do +Vendas e +Compras", names)
 
 
+class ChatNameTest(Base):
+    """O nome montado do zero (#1294): emoji, número e frente do dono; número e cargo dos demais."""
+
+    def name(self, data, title=""):
+        return role_sheet.chat_name(self.store, self.saved(data), title)
+
+    def test_owner_has_the_percent_sign_and_the_front_whatever_the_name_was(self):
+        number = self.owner["numero"]
+        plain = "%%%d · +Vendas" % number
+        self.assertEqual(self.name(self.owner), plain)
+        fronts.define(self.store, "+Vendas", emoji="\U0001F4CA")
+        for title in ("", "$%d Tela" % number, "$%d \U0001F9E1 %%%d · +Vendas" % (number, number), "$99 X", "\U0001F4CA %7 · +Outra", "Meu nome"):
+            found = self.name(self.owner, title)
+            self.assertEqual(found, "\U0001F4CA " + plain, title)
+            self.assertNotIn("$", found)
+        self.assertEqual(agents.numbered(self.store, self.owner, found), found)  # a regra atual não estraga o nome novo
+        self.assertFalse(agents.OLD_TITLE.match(found))
+        fronts.rename(self.store, "+Vendas", "+Loja")
+        self.assertEqual(self.name(self.owner), "\U0001F4CA %%%d · +Loja" % number)
+
+    def test_the_others_have_the_number_and_the_role_without_an_icon(self):
+        fronts.define(self.store, "+Vendas", emoji="\U0001F4CA")
+        loose = agents.create(self.store, "claude", "casa", "c-solto", None)
+        self.assertEqual(self.name(loose), "$%d Agente" % loose["numero"])
+        self.assertEqual(self.name(self.worker), "$%d Desenvolvedor" % self.worker["numero"])  # trabalha num card da frente
+        self.say("c-dev", "/yabook assume desenhista de telas")
+        self.assertEqual(self.name(self.worker), "$%d Desenhista de telas" % self.worker["numero"])
+        self.say("c-solto", "/yabook assume desenvolvedor")
+        self.assertEqual(self.name(loose), "$%d Desenvolvedor" % loose["numero"])
+        fronts.define(self.store, "+Compras")
+        self.say("c-solto", "/yabook assume +Compras")
+        self.assertEqual(self.name(loose), "%%%d · +Compras" % loose["numero"])  # mesmo número, outro sinal
+        for data in (loose, self.worker):
+            self.assertEqual(agents.numbered(self.store, self.saved(data), self.name(data)), self.name(data))
+
+    def test_orchestrator_and_ticket_keep_the_name(self):
+        title = "\U0001F9ED >%d · Orquestrador" % self.owner["numero"]
+        for kept in (title, "\U0001F9ED Orquestrador"):
+            self.assertEqual(self.name(self.owner, kept), kept)
+        ticket = Tasks(self.store, dict(machine="casa")).add("demanda", "Comissão por produto", demanda="101")
+        chat = agents.create(self.store, "claude", "casa", "c-chamado", ticket["id"])
+        self.assertEqual(self.name(chat, "101 Comissão por produto"), "101 Comissão por produto")
+        self.assertEqual(self.name(chat), "101 Comissão por produto")
+        self.say("c-chamado", "/yabook assume desenvolvedor")
+        self.assertEqual(self.name(chat), "$%d Desenvolvedor" % chat["numero"])  # com cargo, o número volta, como nas telas
+
+
 class AssumeTest(Base):
     def test_designer_keeps_number_and_front_and_gets_the_sheet_now_and_after_compact(self):
         text = self.say("c-dev", "YABook assume desenhista de telas")

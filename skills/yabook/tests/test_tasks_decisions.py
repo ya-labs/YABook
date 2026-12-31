@@ -537,6 +537,18 @@ class DecisionsTest(unittest.TestCase):
                 self.assertEqual(plain_title(variant + " $58 Tasks"), "$58 Tasks", ascii(variant))
         self.assertEqual(plain_title("\U0001F49C"), "\U0001F49C")
 
+    def test_any_front_emoji_before_the_number_leaves_the_chat_name(self):
+        from chat_title import plain_title
+        for mark in ("\U0001F4CA", "\u2699\ufe0f", "\u2139\ufe0f", "1\ufe0f\u20e3", "\U0001F1E7\U0001F1F7", "\U0001F44D\U0001F3FD",
+                     "\U0001F469\u200d\U0001F4BB", "\u2764\ufe0f \U0001F4CA"):
+            for name in ("%96 · +Métricas", "$88 Desenhista de telas", ">3 · Orquestrador"):
+                self.assertEqual(plain_title(mark + " " + name), name, ascii(mark))
+        for name in ("\U0001F4CA Relatório", "- $5 de desconto", "— $5", "12 $5", "+Métricas %96", "%96 · +Métricas"):
+            self.assertEqual(plain_title(name), name)  # sem o número, o emoji pode ser do nome da pessoa
+        started = time.monotonic()
+        plain_title("\U0001F44D\U0001F3FD\U0001F1E7" * 500 + "x")
+        self.assertLess(time.monotonic() - started, 1)
+
     def test_left_for_later_keeps_the_first_date_and_never_alerts(self):
         watch, shown = self.watch()
         watch.tick()

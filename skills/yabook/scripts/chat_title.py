@@ -12,11 +12,24 @@ _known = {}  # {arquivo: (marca, títulos)}: as telas pedem o nome de todos os c
 # número, nunca a marca: duas frentes podem usar o mesmo coração.
 MARKS = re.compile(r"^[\U0001F534\U0001F535\U0001F7E0-\U0001F7EB\u26AA\u26AB\u2B1B\u2B1C"
                    r"\U0001F499\U0001F49A\U0001F49C\U0001F90D\U0001F90E\U0001FA75-\U0001FA77\u2764\uFE0F\U0001F9ED\s]+")
+# Um emoji pelo bloco do Unicode, sem lista fixa: tecla (1️⃣), bandeira, ou desenho com cor de pele e junções. As partes
+# não se sobrepõem, para um nome cheio de emojis não travar a busca.
+_DRAWING = (r"[\u00A9\u00AE\u203C\u2049\u2122\u2139\u2190-\u21FF\u231A-\u23FF\u24C2\u25AA-\u27BF\u2934\u2935\u2B00-\u2BFF"
+            r"\u3030\u303D\u3297\u3299\U0001F000-\U0001F1E5\U0001F200-\U0001F3FA\U0001F400-\U0001FAFF]"
+            r"\uFE0F?[\U0001F3FB-\U0001F3FF]?")
+EMOJI = r"(?:[0-9#*]\uFE0F?\u20E3|[\U0001F1E6-\U0001F1FF]{2}|%s(?:\u200D%s)*)" % (_DRAWING, _DRAWING)
+# O emoji da frente (#1294) sai quando vem antes do número do agente; sem o número, pode ser do nome que a pessoa deu.
+FRONT_MARK = re.compile(r"^\s*(?:%s\s*)+(?=[$%%>]\d)" % EMOJI)
+
+
+def is_emoji(text):
+    """Um emoji só, sem mais nada."""
+    return bool(re.fullmatch(EMOJI, str(text or "")))
 
 
 def plain_title(title):
     """Nome do chat sem o emoji do começo; um nome só de emoji fica como está."""
-    return title and (MARKS.sub("", title) or title)
+    return title and (FRONT_MARK.sub("", MARKS.sub("", title)) or title)
 
 
 def chat_titles(transcript_path, previous=None):

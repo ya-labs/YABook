@@ -191,6 +191,46 @@ class FrontsTest(unittest.TestCase):
         self.assertEqual([color for color in automatic if color.startswith("limao")], [])
         self.assertEqual(fronts.define(self.store, "+F0", color="limao")["cor"], "limao")
 
+    def saved_front(self, name="tasks"):
+        return json.loads((self.root / "frentes" / (name + ".json")).read_text(encoding="utf-8"))
+
+    def test_emoji_is_kept_and_the_one_of_another_front_is_refused(self):
+        code, result, _ = self.run_cli("frente", "definir", "+Tasks", "--emoji", " \U0001F4CB ")
+        self.assertEqual((code, result["emoji"], self.saved_front()["emoji"]), (0, "\U0001F4CB", "\U0001F4CB"), result)
+        fronts.define(self.store, "+Tasks", emoji="\U0001F4CB", cares="cards")  # o próprio emoji de novo
+        fronts.define(self.store, "+Tasks", emoji="\u2699")
+        for same in ("\u2699", "\u2699\ufe0f"):  # com ou sem o seletor de cor, é o mesmo desenho na tela
+            with self.assertRaisesRegex(ValueError, "já é da frente \\+Tasks"):
+                fronts.define(self.store, "+Docs", emoji=same)
+        self.assertEqual([item["nome"] for item in fronts.listing(self.store)], ["+Tasks"])  # a recusa não cria a frente
+        self.assertNotEqual(self.run_cli("frente", "mostrar", "+Tasks", "--emoji", "\U0001F4CB")[0], 0)
+        fronts.define(self.store, "+Tasks", emoji="-")
+        self.assertNotIn("emoji", self.saved_front())
+        self.assertEqual(fronts.define(self.store, "+Docs", emoji="\u2699\ufe0f")["emoji"], "\u2699\ufe0f")
+
+    def test_only_one_emoji_and_never_the_compass(self):
+        for wrong in ("x", "%", "$", "1", ":)", "métricas", "\U0001F4CA\U0001F4CB", "\U0001F4CA x", "\ufe0f", "\u00b7"):
+            with self.assertRaisesRegex(ValueError, "um emoji só", msg=ascii(wrong)):
+                fronts.define(self.store, "+Tasks", emoji=wrong)
+        for compass in ("\U0001F9ED", "\U0001F9ED\ufe0f"):  # faria o chat passar pelo Orquestrador
+            with self.assertRaisesRegex(ValueError, "Orquestrador"):
+                fronts.define(self.store, "+Tasks", emoji=compass)
+        for right in ("\U0001F4CA", "\u2139\ufe0f", "1\ufe0f\u20e3", "\U0001F1E7\U0001F1F7", "\U0001F469\u200d\U0001F4BB", "\U0001F44D\U0001F3FD"):
+            self.assertEqual(fronts.define(self.store, "+Tasks", emoji=right)["emoji"], right)
+
+    def test_a_version_that_does_not_know_the_emoji_keeps_it(self):
+        fronts.define(self.store, "+Tasks", emoji="\U0001F4CB")
+        known = fronts.listing
+        older = lambda store: [{key: value for key, value in item.items() if key != "emoji"} for item in known(store)]
+        with patch.object(fronts, "listing", older):  # a 0.100.0 lê a frente sem o campo e a regrava
+            fronts.include(self.store, "+Tasks", str(self.numbers[3]))
+            fronts.define(self.store, "+Tasks", cares="cards")
+            fronts.rename(self.store, "+Tasks", "+Quadro")
+        self.assertEqual({key: self.saved_front()[key] for key in ("nome", "cuida", "emoji")},
+                         dict(nome="+Quadro", cuida="cards", emoji="\U0001F4CB"))
+        fronts.rename(self.store, "+Quadro", "+Tasks")
+        self.assertEqual(self.saved_front()["emoji"], "\U0001F4CB")
+
     def test_front_saved_before_the_color_gets_a_free_one(self):
         path = self.root / "frentes" / "tasks.json"
         path.write_text(json.dumps(dict(nome="+Tasks", cards=[])), encoding="utf-8")

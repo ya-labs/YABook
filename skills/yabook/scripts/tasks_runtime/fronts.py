@@ -15,6 +15,7 @@ import subprocess
 import unicodedata
 from pathlib import Path
 
+from chat_title import is_emoji
 from . import agents, events, subjects, team, tree
 from .choice import finished
 from .precommit_hook import find_terms
@@ -63,6 +64,7 @@ def listing(store):
         items.append(dict(id=path.stem, nome=data["nome"], agente=data.get("agente"), desenvolvedor=data.get("desenvolvedor"),
                           pausada=data.get("pausada") is True, assunto=data.get("assunto"),
                           cuida=data.get("cuida") if isinstance(data.get("cuida"), str) else None,
+                          emoji=data.get("emoji") if isinstance(data.get("emoji"), str) else None,
                           documentos=[str(item) for item in data.get("documentos") or []],
                           nomes_antigos=[str(item) for item in data.get("nomes_antigos") or []],
                           fechado_em=data.get("fechado_em"), cor=data.get("cor") if data.get("cor") in COLORS else None, cards=cards))
@@ -272,10 +274,11 @@ def _staff(store, items, item, agent, developer):
 
 
 def define(store, name, *, agent=None, subject=None, documents=None, plan=None, developer=None, machine=None, color=None,
-           cares=None):
+           cares=None, emoji=None):
     """Cria a frente ou altera só o informado. `plan` é o JSON do plano fechado e substitui os cards do anterior.
 
-    `cares`: a linha `cuida`, com os assuntos da frente, que `quem` procura; "-" apaga."""
+    `cares`: a linha `cuida`, com os assuntos da frente, que `quem` procura; "-" apaga.
+    `emoji`: a marca da frente no nome do chat do dono, de uma frente só; "-" apaga."""
     plan = plan or {}
     if not isinstance(plan, dict):
         raise ValueError("O plano precisa ser um objeto JSON")
@@ -293,12 +296,18 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
     cares = None if cares is None else " ".join(str(cares).split())
     if cares and len(cares) > MAX_CARES:
         raise ValueError("O campo cuida tem no máximo %d caracteres" % MAX_CARES)
+    emoji = None if emoji is None else str(emoji).strip()
+    if emoji not in (None, "", "-"):
+        if not is_emoji(emoji):
+            raise ValueError("Emoji inválido: informe um emoji só, como em --emoji \U0001F4CA")
+        if agents.orchestrates(emoji):
+            raise ValueError("A bússola é a marca do Orquestrador; escolha outro emoji")
     if find_terms("\n".join([name, *(documents or []), cares or ""]), store.terms):
         raise ValueError("Nome, documento ou cuida da frente com termo confidencial; reescreva")
     with store.lock():
         items = listing(store)
         item = _match(items, name) or dict(
-            id=_plain(name), nome=name, agente=None, desenvolvedor=None, pausada=False, assunto=None, cuida=None, documentos=[],
+            id=_plain(name), nome=name, agente=None, desenvolvedor=None, pausada=False, assunto=None, cuida=None, emoji=None, documentos=[],
             nomes_antigos=[], fechado_em=None, cor=_free_color(items), cards=[])
         identifier = item["id"]
         old = bool(item["nomes_antigos"]) and _plain(name) != _plain(item["nome"])
@@ -311,6 +320,12 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
                                and (_read(_folder(store) / (entry["id"] + ".json")) or {}).get("cor")), None):  # a cor automática cede
                 raise ValueError("A cor %s já é da frente %s" % (color, other["nome"]))
             item["cor"] = color
+        if emoji is not None:
+            bare = emoji.replace("\uFE0F", "")  # o seletor muda o texto, não o desenho
+            if bare not in ("", "-") and (other := next((entry for entry in items if entry["id"] != identifier
+                                                         and (entry["emoji"] or "").replace("\uFE0F", "") == bare), None)):
+                raise ValueError("O emoji %s já é da frente %s" % (emoji, other["nome"]))
+            item["emoji"] = None if bare in ("", "-") else emoji
         _staff(store, items, item, agent, developer)
         if subject:
             item["assunto"] = subjects.resolve(store, subject)
