@@ -99,7 +99,8 @@ def leitura(inicio, fim):
     """No formato de `calendar_data.reading`."""
     fontes = {nome: dict(lido=True, ocultos=0) for nome in ("frentes", "prazos", "rotinas", "lembretes", "limites", "decisoes")}
     fontes["prazos"]["ocultos"] = 1
-    fontes["decisoes"].update(com_coordenadores=1, lido_em="2026-12-30T22:19:40-03:00", atualizando=False, falhou=False)
+    fontes["lembretes"]["ilegiveis"] = 0
+    fontes["decisoes"].update(lendo=False, com_coordenadores=1, lido_em="2026-12-30T22:19:40-03:00", atualizando=False, falhou=False)
     visto = lambda item: inicio <= item["data"] <= fim or item["data"] < HOJE and item["data"] < inicio
     return copy.deepcopy(dict(inicio=inicio, fim=fim, hoje=HOJE, agora=AGORA, fontes=fontes, frentes=[frente("Jardim", "verde", 3), frente("Cozinha", "azul", 5)], rotinas=ROTINAS, vezes=vezes(inicio, fim),
                               lembretes=[item for item in LEMBRETES if visto(item)], prazos=[item for item in PRAZOS if visto(item)],
@@ -306,6 +307,68 @@ class CalendarioTest(unittest.TestCase):
             self.assertEqual(self.web.js("[document.getElementById('painel-titulo').innerText, !!document.querySelector('#painel [data-card]')]"), [titulo, False])
             self.web.tecla("Escape")
             self.web.esperar("document.getElementById('painel').hidden", "a folha fechar")
+
+    def test_todas_as_fontes_sem_leitura_e_falha_total_e_a_leitura_anterior_fica(self):
+        def nenhuma(dados):
+            for fonte in dados["fontes"].values():
+                fonte["lido"] = False
+            dados.update({nome: [] for nome in ("frentes", "rotinas", "vezes", "lembretes", "prazos", "limites", "decisoes")})
+        self.mudar = nenhuma
+        self.abrir(".cl-falha")
+        self.web.ver("O Tasks não respondeu. Tente de novo.")
+        self.mudar = lambda dados: None
+        self.web.clicar(".cl-falha button", "Tentar de novo")
+        self.web.esperar("document.querySelector('.cl-card')", "a leitura")
+        self.mudar = nenhuma
+        self.web.js("location.hash = 'quadro'; 0")
+        self.web.esperar("document.querySelector('.quadro')", "o quadro")
+        self.web.js("location.hash = 'prazos'; 0")
+        self.web.ver("O Tasks não respondeu. Tente de novo. Esta é a leitura das 22h20.", ".cl-aviso")
+        self.assertIn("Podar a roseira", self.texto(".cl"))
+
+    def test_id_que_so_vale_na_resposta_liga_as_listas_e_nao_vai_para_a_preferencia(self):
+        def mudar(dados):
+            # Cada resposta numera do seu jeito: o mesmo #1 é outra frente na leitura seguinte.
+            n = {"jardim": "#1", "cozinha": "#2"} if len(self.pedidos) % 2 else {"jardim": "#2", "cozinha": "#1"}
+            for item in dados["frentes"]:
+                item["id"] = n[item["id"]]
+            for item in dados["rotinas"] + dados["prazos"] + dados["lembretes"] + dados["decisoes"]:
+                item["frente"] = n.get(item["frente"])
+            dados["rotinas"][0].update(id="#7", quem=None, quem_nome=None)
+            for vez in dados["vezes"]:
+                if vez["rotina"] == "regar":
+                    vez.update(rotina="#7", vez=None)
+            dados["decisoes"][0]["chave"] = None
+            for limite in dados["limites"]:
+                limite["conta"] = None
+        self.mudar = mudar
+        self.abrir()
+        self.web.escolher(".cl-barra select", "+Cozinha")
+        self.assertEqual(self.texto(".cl-todo"), "Todo dia 6h às 23h30 Provar as receitas")
+        self.assertIsNone(self.web.js("localStorage.getItem('yabook.calendario.frente')"))
+        self.web.js("document.activeElement.blur(); 0")  # dentro da lista, a seta troca a opção
+        self.web.tecla("ArrowRight")
+        self.web.esperar("!document.querySelector('.cl-osso')", "a outra leitura")
+        self.assertEqual(self.texto(".cl-todo"), "Todo dia 6h às 23h30 Provar as receitas")
+        self.assertIn("Provar as receitas", self.texto(".cl-hoje"))
+        self.web.tecla("t")
+        self.web.escolher(".cl-barra select", "Todas as frentes")
+        self.assertEqual(self.web.js("document.querySelector('.cl-voce .cl-v').tagName"), "DIV")
+        self.assertIn("Regar", self.dia(".cl-fazer", 0))
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.cl-card.dele')].filter((no) => no.innerText.includes('Regar')).length"), 0)
+
+    def test_a_vez_atrasada_ou_em_outro_dia_mostra_a_hora_real_e_a_prevista(self):
+        def mudar(dados):
+            dados["rotinas"].append(rotina("virada", "Fechar a estufa", "qua 00:10"))
+            dados["vezes"].append(dict(rotina="virada", data=HOJE, hora="00:10", ate="", estado="rodou", vez="vez-v", rodou_em="2026-12-29 23:50", resultado="Feito"))
+            dados["rotinas"].append(rotina("podar", "Podar a cerca viva", "seg 09:00"))
+            dados["vezes"].append(dict(rotina="podar", data="2026-12-28", hora="09:00", ate="", estado="rodou_atrasada", vez="vez-p", rodou_em="2026-12-29 11:00", resultado="Feito"))
+            dados["fontes"]["lembretes"]["ilegiveis"] = 1
+        self.mudar = mudar
+        self.abrir()
+        self.assertIn("Fechar a estufa Rodou: ter 23h50, prevista para 0h10", self.dia(".cl-auto", 2))
+        self.assertIn("Podar a cerca viva Rodou atrasada: ter 11h, prevista para 9h", self.dia(".cl-auto", 0))
+        self.web.ver("1 lembrete tem data que não se lê.")
 
     def test_dia_cheio_titulo_longo_e_nada_de_rolagem_lateral(self):
         def mudar(dados):

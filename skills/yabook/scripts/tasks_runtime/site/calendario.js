@@ -11,7 +11,7 @@
   const FONTES = { rotinas: "rotinas", limites: "limites", prazos: "cards", lembretes: "lembretes", decisoes: "decisões", frentes: "frentes" };
   const FALHA = "O Tasks não respondeu. Tente de novo.";
   const POR_DIA = 2, LINHAS = 4, NO_MES = 3, NO_TOPO = 2, HOJE = 3;
-  const ui = { no: null, ref: null, lidas: new Map(), falhas: new Set(), lendo: "", atual: null, ultima: null, itens: new Map(), decisoes: new Set() };
+  const ui = { no: null, ref: null, lidas: new Map(), falhas: new Set(), lendo: "", atual: null, ultima: null, itens: new Map(), decisoes: new Set(), frente: null };
 
   // Datas -------------------------------------------------------------------
   const soma = (dia, n) => new Date(Date.parse(dia + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
@@ -39,11 +39,24 @@
   // Leitura -----------------------------------------------------------------
   const lendo = (fonte) => !fonte.lido && Boolean(fonte.lendo || fonte.atualizando);  // ainda sem nada para mostrar, e não é falha
   const naTela = () => currentView() === "prazos";
+  // `#n` só vale dentro de uma resposta, e a tela junta duas: aqui ele vira o nome, igual em todas. Não vai para a preferência nem para link.
+  function acertar(dados) {
+    for (const [lista, campo] of [[dados.frentes, "frente"], [dados.rotinas, "rotina"]]) {
+      const nomes = new Map(lista.filter((item) => item.id?.startsWith("#")).map((item) => [item.id, "#" + item.nome]));
+      if (!nomes.size) continue;
+      for (const item of lista) item.id = nomes.get(item.id) || item.id;
+      for (const item of [...dados.rotinas, ...dados.vezes, ...dados.lembretes, ...dados.prazos, ...dados.decisoes]) if (nomes.has(item[campo])) item[campo] = nomes.get(item[campo]);
+    }
+    return dados;
+  }
+  const nadaLido = (dados) => Object.values(dados.fontes).every((fonte) => !fonte.lido && !lendo(fonte));
   function ler() {
     const [inicio, fim] = periodo(), chave = inicio + " " + fim;
     if (ui.lendo === chave) return;
     ui.lendo = chave;
     chatRequest(`/api/calendario?inicio=${inicio}&fim=${fim}`).then((dados) => {
+      if (nadaLido(dados)) return ui.falhas.add(chave);  // a leitura anterior, se houver, continua na tela
+      acertar(dados);
       ui.lidas.set(chave, dados);
       ui.falhas.delete(chave);
       ui.ultima = dados;
@@ -71,8 +84,9 @@
     if (vez.estado === "marcada") return vez.hora ? "Marcada para " + faixa(vez) : "Marcada para este dia";
     if (vez.estado === "agora") return "Marcada até " + shortHour(vez.ate);
     if (!vez.rodou_em) return NOMES[vez.estado] + (vez.hora ? ", " + faixa(vez) : "");
-    const [dia, hora] = vez.rodou_em.split(" ");
-    return NOMES[vez.estado] + ", " + (dia === vez.data ? "" : dm(dia) + " ") + (hora ? shortHour(hora) : dm(dia));
+    const [dia, hora] = vez.rodou_em.split(" "), longe = dia !== vez.data || vez.estado === "rodou_atrasada";
+    if (!longe) return NOMES[vez.estado] + (hora ? ", " + shortHour(hora) : "");
+    return `${NOMES[vez.estado]}: ${weekday(dia)}${hora ? " " + shortHour(hora) : ""}${vez.hora ? ", prevista para " + faixa(vez) : ""}`;  // a hora real e a prevista
   }
   const tarde = (dia, agora) => { const n = distancia(dia, agora); return `Atrasado ${n} dia${n === 1 ? "" : "s"}`; };
   function lugarDe(texto) {
@@ -86,9 +100,9 @@
     const lista = dados.vezes.filter((vez) => rotinas.has(vez.rotina)).map((vez) => {
       const rotina = rotinas.get(vez.rotina), sozinha = rotina.quem === "agente";
       return { ...dono(rotina), k: `v:${vez.rotina}:${vez.data}:${vez.hora}`, tipo: "rotina", rotina, vez, dia: vez.data, hora: vez.hora, titulo: rotina.nome, e: vez.estado, diz: dizVez(vez),
-        sozinho: sozinha, diaria: diaria(rotina), dele: !sozinha && !vez.rodou_em, lugar: lugarDe(rotina.onde) };
+        sozinho: sozinha, diaria: diaria(rotina), dele: ["pessoa", "pedido"].includes(rotina.quem) && !vez.rodou_em, lugar: lugarDe(rotina.onde) };
     });
-    for (const limite of dados.limites) lista.push({ k: `m:${limite.conta}:${limite.janela}:${limite.data}:${limite.hora}`, tipo: "limite", limite, dia: limite.data, hora: limite.hora, sozinho: true, e: "limite", lugar: "",
+    for (const limite of dados.limites) lista.push({ k: `m:${limite.conta || limite.nome}:${limite.janela}:${limite.data}:${limite.hora}`, tipo: "limite", limite, dia: limite.data, hora: limite.hora, sozinho: true, e: "limite", lugar: "",
       titulo: limite.nome + (limite.janela === "5h" ? ", 5 horas" : ""), diz: "Renovação prevista para " + (limite.hora ? shortHour(limite.hora) : dm(limite.data)) });
     for (const [n, prazo] of dados.prazos.entries()) {
       // O card que a pessoa acabou de mudar nesta página vale mais que a leitura de quando a tela abriu.
@@ -98,12 +112,12 @@
       lista.push({ ...dono(prazo), k: "p:" + (prazo.id || "sem-id-" + n), tipo: "card", card: prazo, dia, hora: "", titulo: novo?.titulo || prazo.titulo, e, lugar: maquina(prazo.id),
         diz: { atrasado: tarde(dia, dados.hoje), hoje: "Vence hoje", teste: "Em teste", prazo: "No prazo" }[e] });
     }
-    for (const lembrete of dados.lembretes) {
+    for (const [n, lembrete] of dados.lembretes.entries()) {
       const e = lembrete.atrasado ? "atrasado" : lembrete.data === dados.hoje ? "hoje" : "prazo", { tipo, valor } = lembrete.destino;
-      lista.push({ ...dono(lembrete), k: "l:" + lembrete.id, tipo: "lembrete", lembrete, card: lembrete.card, dia: lembrete.data, hora: lembrete.hora, titulo: lembrete.titulo, e,
+      lista.push({ ...dono(lembrete), k: "l:" + (lembrete.id || "sem-id-" + n), tipo: "lembrete", lembrete, card: lembrete.card, dia: lembrete.data, hora: lembrete.hora, titulo: lembrete.titulo, e,
         lugar: tipo === "maquina" ? lugarDe(valor) : maquina(lembrete.card?.id), diz: e === "atrasado" ? tarde(lembrete.data, dados.hoje) : "Lembrete" });
     }
-    for (const decisao of dados.decisoes) if (decisao.prazo && !respondida(decisao)) lista.push({ ...dono(decisao), k: "d:" + decisao.chave, tipo: "decisao", decisao, dia: decisao.prazo, hora: "",
+    for (const [n, decisao] of dados.decisoes.entries()) if (decisao.prazo && !respondida(decisao)) lista.push({ ...dono(decisao), k: "d:" + (decisao.chave || "sem-id-" + n), tipo: "decisao", decisao, dia: decisao.prazo, hora: "",
       titulo: decisao.titulo, e: "decisao", diz: "Espera você", dele: true, lugar: maquina(decisao.card?.id) });
     for (const item of lista) ui.itens.set(item.k, item);
     return lista.sort((a, b) => (a.hora || "99").localeCompare(b.hora || "99"));
@@ -129,7 +143,7 @@
 
   // Filtros -----------------------------------------------------------------
   function filtro(dados) {
-    const lugar = pref("calendario.lugar", ""), guardada = pref("calendario.frente", "");
+    const lugar = pref("calendario.lugar", ""), guardada = ui.frente ?? pref("calendario.frente", "");
     const frente = guardada === "-" || dados?.frentes.some((item) => item.id === guardada) ? guardada : "";
     const semDado = (item) => Boolean(frente && !item.frente && !item.sem_dona || lugar && !item.lugar);
     const passa = (item) => (!frente || (frente === "-" ? item.sem_dona : item.frente === frente)) && (!lugar || item.lugar === lugar || item.lugar === "todos");
@@ -190,7 +204,7 @@
         atraso.length ? atraso.slice(0, NO_TOPO).map((item) => h("button", { ...abre(item, "a-"), class: "cl-v" }, h("b", {}, item.titulo), situacao(item)))
           : nada(semLer("rotinas", "prazos", "lembretes") ? "Falta ler uma parte." : "Nada atrasado.")),
       dados.copia ? null : bloco("cl-voce", "Precisam de você", minhas.length || "", h("button", { type: "button", class: "botao primario", "data-acao": "decisoes", "data-focus": "cl-decisoes" }, "Abrir Decisões"),
-        espera ? [h("p", { class: "sr-only", role: "status" }, "Lendo as decisões…"), osso(24), osso(24)] : minhas.length ? minhas.slice(0, NO_TOPO).map((decisao) => h("button", { type: "button", class: "cl-v", "data-chave": decisao.chave, "data-decisao": decisao.chave, "data-focus": "e-" + decisao.chave, title: decisao.titulo },
+        espera ? [h("p", { class: "sr-only", role: "status" }, "Lendo as decisões…"), osso(24), osso(24)] : minhas.length ? minhas.slice(0, NO_TOPO).map((decisao) => h(decisao.chave ? "button" : "div", { ...(decisao.chave ? { type: "button", "data-chave": decisao.chave, "data-decisao": decisao.chave, "data-focus": "e-" + decisao.chave } : {}), class: "cl-v", title: decisao.titulo },
           h("b", {}, decisao.titulo), h("small", {}, decisao.prazo ? "até " + perto(decisao.prazo) : teamAgo(decisao.desde))))
           : nada(semLer("decisoes") ? "As decisões não foram lidas." : outras ? `Nenhuma da equipe; ${outras} em outros chats.` : "Nenhuma decisão espera por você.")));
   }
@@ -279,6 +293,8 @@
       recado ? h("div", { class: "cl-aviso", role: "status" }, icon("alerta"), h("span", {}, recado), botao("tentar", "Tentar de novo")) : null,
       topo(alto, filtros), visao() === "mes" ? mes(dados, itens) : semana(dados, itens, filtros),
       dados?.agora ? h("p", { class: "cl-pe" }, [`Lido às ${shortHour(dados.agora.slice(11))}.`, fora ? `${fora} ${fora > 1 ? "itens não dizem" : "item não diz"} a frente ou o lugar e só ${fora > 1 ? "aparecem" : "aparece"} sem filtro.` : "",
+        dados.fontes.lembretes.ilegiveis ? `${dados.fontes.lembretes.ilegiveis} ${dados.fontes.lembretes.ilegiveis > 1 ? "lembretes têm data que não se lê" : "lembrete tem data que não se lê"}.` : "",
+        dados.fontes.decisoes.falhou ? "As decisões não foram atualizadas; são da leitura anterior." : "",
         ocultos ? `${ocultos} ${ocultos > 1 ? "itens não aparecem" : "item não aparece"} neste PC.` : ""].filter(Boolean).join(" ")) : null];
   }
 
@@ -299,13 +315,13 @@
   }
 
   function abrirItem(item) {
-    if (item.tipo === "decisao") return showDecision(item.decisao.chave);
+    if (item.decisao?.chave) return showDecision(item.decisao.chave);
     const { rotina, vez, lembrete, limite, card } = item, face = (ui.ultima?.frentes || []).find((frente) => frente.id === item.frente), ultima = rotina?.ultima, conferida = rotina?.agendador;
     const fatos = rotina ? [fato("Quando", routineRule(rotina)), vez ? fato("Neste dia", `${maiuscula(perto(vez.data))}: ${dizVez(vez)}`) : null, vez?.resultado && fato("Resultado", vez.resultado),
-      fato("Último registro", ultima ? `${NOMES[ultima.estado]}, ${momento(ultima.data)}${ultima.resultado && ultima.vez !== vez?.vez ? ". " + ultima.resultado : ""}` : "Nenhum"), rotina.atrasada && fato("Sem registro", momento(rotina.atrasada)),
+      fato("Último registro", ultima ? `${NOMES[ultima.estado]}, ${momento(ultima.data)}${ultima.resultado && (!ultima.vez || ultima.vez !== vez?.vez) && ultima.resultado !== vez?.resultado ? ". " + ultima.resultado : ""}` : "Nenhum"), rotina.atrasada && fato("Sem registro", momento(rotina.atrasada)),
       fato("No computador", conferida ? `${conferida.ligada ? "Ligada" : "Desligada"}, conferida em ${momento(conferida.conferida_em)}` : "Ainda não conferida"), fato("Quem", rotina.quem_nome), fato("Onde", rotina.onde), fato("Nota", rotina.nota)]
       : limite ? [fato("Quando", maiuscula(perto(limite.data)) + (limite.hora ? ", às " + shortHour(limite.hora) : "")), fato("Janela", limite.janela === "5h" ? "5 horas" : "Semana"), limite.antiga && fato("Leitura", "Antiga; a data pode ter mudado")]
-      : [fato("Quando", maiuscula(perto(item.dia)) + (item.hora ? ", às " + shortHour(item.hora) : "")), lembrete && fato("Texto", lembrete.texto), lembrete && card && fato("Card", `${card.numero ? "@" + card.numero + " " : ""}${card.titulo}`), !limite && item.sem_dona && fato("Frente", "Sem dona")];
+      : [fato("Quando", maiuscula(perto(item.dia)) + (item.hora ? ", às " + shortHour(item.hora) : "")), lembrete && fato("Texto", lembrete.texto), lembrete && card && fato("Card", [card.numero && "@" + card.numero, card.titulo].filter(Boolean).join(" ")), !limite && item.sem_dona && fato("Frente", "Sem dona")];
     folha(item.k, face ? agentIcon(face, 40) : null, item.titulo, face?.nome, h("section", { class: "agt-parte" }, item.diz ? h("p", { class: "cl-dest" }, situacao(item)) : null, h("dl", { class: "cl-fatos" }, fatos),
       card?.id ? h("button", { type: "button", class: "botao primario", "data-card": card.id }, "Abrir card" + (card.numero ? " @" + card.numero : ""))
         : rotina ? botao("rotinas", "Ver rotinas") : limite ? botao("limites", "Ver limites") : null));
@@ -323,6 +339,11 @@
   function irPara(dia) {
     ui.ref = dia && segunda(dia) !== segunda(hoje()) && !(visao() === "mes" && soma(segunda(dia), 6).slice(0, 7) === soma(segunda(hoje()), 6).slice(0, 7)) ? dia : null;
     ler();
+    desenhar();
+  }
+  function filtrarFrente(id) {
+    ui.frente = id;
+    if (!id.startsWith("#")) setPref("calendario.frente", id);
     desenhar();
   }
   const andar = (n) => irPara(visao() === "semana" ? soma(referencia(), 7 * n) : n > 0 ? soma(mesVisto() + "-01", 31).slice(0, 7) + "-01" : soma(mesVisto() + "-01", -1).slice(0, 7) + "-01");
@@ -371,7 +392,7 @@
   function criar() {
     ui.no = h("div", { class: "cl" });
     ui.no.addEventListener("click", clicar);
-    ui.no.addEventListener("change", (event) => { if (event.target.dataset.filtro) { setPref("calendario." + event.target.dataset.filtro, event.target.value); desenhar(); } });
+    ui.no.addEventListener("change", (event) => { if (event.target.dataset.filtro) { filtrarFrente(event.target.value); } });
     document.addEventListener("keydown", teclar);
     window.addEventListener("decisoes:marcadas", () => { if (naTela()) desenhar(); });
     document.addEventListener("visibilitychange", () => { if (!document.hidden && naTela()) ler(); });
