@@ -1009,7 +1009,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.acao == "ligar":
-            texto = "Fila e troca de conversa ligadas na %s." % ligar(args.frente)
+            nome = ligar(args.frente)
+            texto = "Fila e troca de conversa ligadas na %s. Para o coordenador que já estava aberto:\n%s" % (nome, linhas(dict(papel="coordenador", nome=nome)))
         elif args.acao == "desligar":
             desligar(args.frente)
             texto = "Fila e troca de conversa desligadas%s." % (" na " + args.frente if args.frente else " em tudo")
