@@ -507,7 +507,10 @@
           item("Ocupar a altura toda", mover({ x: caixa.x, y: 0, a: win.innerHeight })),
         ] : vizinhos.map((outro) => item(`Trocar de lugar com ${pecas.get(outro).nome}`, () => { [p.doca, P(outro).doca] = [P(outro).doca, p.doca]; aplicar(); }));
         const janela = solta() && peca.conteudo.janela ? [item("Abrir em janela própria", () => soltar(id))] : [];
-        mostrarMenu([rotulo, ...larguras, el("hr"), ...lugares, ...janela, item("Voltar tudo ao padrão", padrao)]);
+        const mini = window.Paineis?.mini, ligada = mini?.ligada();  // a faixa mini liga e desliga aqui e na barra de cima
+        const faixa = !mini ? [] : [item("Faixa mini no Quadro", () => mini.ligar(!ligada), ligada),
+          ...(ligada ? [item("Encolher para a faixa", () => fechar(id))] : [])];
+        mostrarMenu([rotulo, ...larguras, el("hr"), ...lugares, ...janela, ...faixa, item("Voltar tudo ao padrão", padrao)]);
       }
       function mostrarMenu(itens) {
         menu.replaceChildren(...itens);
@@ -1781,7 +1784,7 @@
     return mesa;
   }
 
-  window.Paineis = { Mesa, relogioDe, criarTroca, ouvirDe, painelAgentes, conteudos, forma, svg, colunasPara, grau, tempo, ligar };
+  window.Paineis = { Mesa, relogioDe, criarTroca, ouvirDe, icone, cargo, inter, textoParou, painelAgentes, conteudos, forma, svg, colunasPara, grau, tempo, ligar };
   if (SNAPSHOT) return;  // a cópia estática não lê agentes
   document.addEventListener("DOMContentLoaded", () => {
     const pedido = new URL(location.href), escolha = pedido.searchParams.get("paineis");
