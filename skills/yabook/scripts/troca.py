@@ -5,21 +5,33 @@ os passos internos com um JSON na entrada e outro na saída. Nada aqui usa model
 
 Vem desligado. Desligada em todos os chats, a pasta não tem `ligado.json`: o mod só confere se ele existe.
 
-    python troca.py ligar | desligar | estado [--conversa <id>] [--frente <nome>] [--json]
-    python troca.py pedir [--conversa <id>] [--proximo <texto> | --proximo-arquivo <arquivo>] [--trocar]
-    python troca.py bilhete <arquivo.md>     a parte do agente, com `## Decisões` e `## Próximo passo`
+    python troca.py ligar | desligar | estado [--para <chat>] [--frente <nome>] [--json]
+    python troca.py pedir [trocar | acordar] [--para <chat>] [--texto <texto> | --texto-arquivo <arquivo>] [--trocar]
+    python troca.py bilhete <arquivo.md>          a parte do agente, com `## Decisões` e `## Próximo passo`
+    python troca.py pendencias <arquivo.json> [--para <chat>]     o que espera resposta da pessoa
 
-INTERFACE DO PEDIDO, para outro programa (coordenador, gatilhos). `pedir --conversa <id>` ou `pedir()` grava
-`<config>/troca/pedidos/<chat>.json`. O mod do chat parado confere a cada 3 segundos se o arquivo existe, sem modelo e
-sem abrir turno; chat ocupado espera a resposta acabar. O pedido vale uma hora, é um por chat e sai da pasta quando é
-atendido. `--proximo` vai como a primeira mensagem da conversa nova, marcada como do YABook, nunca como da pessoa. Só
-aceita chat com a função ligada que já se apresentou. `pedir` devolve o número do pedido; o resultado sai em
-`estado --conversa <id> --json`, com o mesmo número em `situacao.pedido` e a etapa:
-- `pedido`: na fila. `trocando`: conferindo ou limpando; parado aí, a troca caiu no meio e nada se perdeu.
-- `trocou`: a conversa nova está em `conversa`.
-- `recusou`: a conferência reprovou, com `motivo`; a conversa ficou como estava e o pedido acabou. Peça de novo depois.
-- `espera`: chegou mensagem, há texto na caixa ou a pessoa apertou Stop; o mesmo pedido tenta de novo, até três vezes.
-O identificador antigo continua valendo em `--conversa`: o chat é achado por qualquer conversa que ele já teve.
+`<chat>` é o número (`%96`, `$12`) ou qualquer conversa que o chat já teve: quem pede não precisa saber a de hoje.
+
+CAIXA DE PEDIDOS, para outro programa. `pedir()` devolve um identificador único e grava o pedido em
+`<config>/troca/pedidos/<chat>/`. O mod do chat parado confere a cada 3 segundos se há sinal, sem modelo e sem abrir
+turno; chat ocupado espera a resposta acabar. Só aceita chat com a função ligada que já se apresentou. Dois tipos:
+- `trocar`: confere, limpa e abre a conversa nova com o bilhete e, se houver, `texto`. Vale uma hora; um por chat.
+- `acordar`: só abre um turno com `texto`. Não vence.
+Tipo que este programa não conhece fica na caixa, sem travar os outros, e aparece em `estado`.
+
+Os pedidos saem um por vez, em ordem, e cada um só deixa a caixa depois de o turno dele começar. O texto vai marcado
+como do YABook, nunca como da pessoa, com o identificador: se tudo cair depois do envio, é a gravação da conversa que
+diz se o turno começou, e só o que não começou sai de novo.
+
+`estado --json` traz `caixa` (o que falta) e `historico` (os últimos, por `pedido`), com a etapa:
+- `espera`: chegou mensagem, há texto na caixa de texto ou a pessoa apertou Stop. Continua na caixa; `trocar` desiste na
+  terceira tentativa.
+- `trocou` e `acordou`: o turno começou. `recusou`: a conferência reprovou, com `motivo`; a conversa ficou como estava e
+  o pedido, com o texto dele, acabou.
+
+Pendências: lista de `{"texto", "card", "imagem", "aberta", "respondida"}`, só `texto` obrigatório, trocada inteira a cada
+gravação. As sem resposta vão no bilhete. `aberta`: a pergunta foi feita neste chat; sem resposta, segura a limpeza do
+coordenador.
 
 Bilhete: fatos preenchidos por programa e a parte do agente. É informação, nunca autorização. Fica, com a cópia da
 conversa, ao lado do config do YABook: fora do repositório e da sincronização.
@@ -27,7 +39,6 @@ conversa, ao lado do config do YABook: fora do repositório e da sincronização
 Queda entre limpar e retomar: antes de limpar, o mod põe o número do andamento em `YABOOK_TROCA`, no próprio processo. O
 hook da próxima mensagem o herda, reconhece a conversa nova e entrega o bilhete (`adotar_do_ambiente`).
 """
-import argparse
 import contextlib
 import hashlib
 import json
@@ -47,20 +58,22 @@ from memory_runtime.file_lock import file_lock  # noqa: E402
 AMBIENTE = "YABOOK_TROCA"
 INTERVALO = 1_800  # segundos entre duas trocas do mesmo chat
 GRANDE = 150_000  # conversa nova que já nasce com mais tokens que isto não resolve nada: para e avisa
-VALIDADE = 3_600  # segundos em que um pedido ainda vale
-PRESO = 120  # segundos em "trocando" até dizer que a troca parou no meio
+VALIDADE = 3_600  # segundos em que um pedido de troca ainda vale
+PRESO = 180  # segundos sem notícia de um passo até dar por certo que ele caiu
 TENTATIVAS = 3
 GUARDA = 14 * 86_400  # bilhetes, cópias e andamentos mais velhos que isto saem
 COPIAS = 3  # por chat
 MENSAGENS = 5
+TIPOS = ("trocar", "acordar")
+HISTORICO = 30
 TAREFA = re.compile(r"[0-9a-f]{16}")
-MARCA = "yabook-troca"
+MARCA = "yabook-pedido"
 PARTES = ("Decisões", "Próximo passo")
 PR = re.compile(r"https?://[^/\s]+/[\w.-]+/[\w.-]+/pulls?/\d+")
 
 
 class Recusa(Exception):
-    """A troca não acontece agora. `de_novo`: o pedido fica e tenta outra vez depois da próxima resposta."""
+    """A troca não acontece agora. `de_novo`: o pedido fica na caixa e tenta outra vez depois."""
 
     def __init__(self, motivo, de_novo=False):
         super().__init__(motivo)
@@ -103,8 +116,35 @@ def _marca_geral():
     return pasta() / "ligado.json"
 
 
-def _pedido(chat):
-    return pasta() / "pedidos" / (_nome(chat) + ".json")
+def _caixa(chat):
+    return pasta() / "pedidos" / _nome(chat)
+
+
+def _sinal(chat):
+    """O arquivo que o mod confere: existe quando há pedido que este programa sabe atender."""
+    return pasta() / "pedidos" / (_nome(chat) + ".sinal")
+
+
+def pedidos(chat):
+    """Os pedidos da caixa, em ordem. O que não abre fica onde está e não trava os outros."""
+    found = []
+    for path in sorted(_caixa(chat).glob("*.json")):
+        if (data := _ler(path)).get("id"):
+            found.append(dict(data, arquivo=path))
+    return found
+
+
+def _marcar(pedido, **campos):
+    """Muda um pedido na caixa; quem chama tem a trava do chat."""
+    pedido.update(campos)
+    _gravar(pedido["arquivo"], {key: value for key, value in pedido.items() if key != "arquivo"})
+
+
+def _sinalizar(chat):
+    if any(item["tipo"] in TIPOS for item in pedidos(chat)):
+        _gravar(_sinal(chat), "1")
+    else:
+        _sinal(chat).unlink(missing_ok=True)
 
 
 def _andamento(tarefa):
@@ -122,9 +162,19 @@ def _mudar(chat, **campos):
     return data
 
 
-def _anotar(chat, etapa, motivo="", pedido=None):
-    recados.medir(event="Troca", result=etapa)
-    return _mudar(chat, situacao=dict(etapa=etapa, motivo=motivo, ts=time.time(), pedido=pedido))
+def _anotar(chat, pedido, etapa, motivo=""):
+    """O que houve com um pedido; uma linha por pedido, com a última etapa. Com a trava do chat."""
+    recados.medir(event="Troca", result=etapa, tipo=pedido.get("tipo"))
+    known = [item for item in _estado(chat).get("historico") or [] if item["pedido"] != pedido["id"]]
+    _mudar(chat, historico=[*known, dict(pedido=pedido["id"], tipo=pedido["tipo"], etapa=etapa, motivo=motivo, ts=time.time())][-HISTORICO:])
+
+
+def _tirar(chat, pedido, etapa, motivo=""):
+    """O pedido acabou. Anota antes de apagar: caindo no meio, sobra pedido, nunca silêncio."""
+    _anotar(chat, pedido, etapa, motivo)
+    pedido["arquivo"].unlink(missing_ok=True)
+    _andamento(pedido["id"]).unlink(missing_ok=True)
+    _sinalizar(chat)
 
 
 def _indice(conversa):
@@ -136,6 +186,22 @@ def _juntar(chat, conversa, **campos):
     known = [item for item in _estado(chat).get("conversas") or [] if item != conversa]
     _gravar(_indice(conversa), dict(chat=chat))
     return _mudar(chat, conversa=conversa, conversas=[*known, conversa], **campos)
+
+
+def conversa_de(quem):
+    """A conversa por onde achar o chat de `quem`: um número do Tasks ou a própria conversa."""
+    from tasks_runtime import agents
+    if not agents.is_ref(quem):
+        return quem
+    store, cfg = _tasks()
+    if store is None:
+        raise ValueError("Achar o chat pelo número precisa do YABook Tasks neste computador")
+    chats = [item for item in agents.get(store, quem).get("chats", ()) if item.get("provedor") == "claude" and item.get("conversa")
+             and item.get("maquina") in (None, "", cfg.get("machine"))]
+    chats = [item["conversa"] for item in sorted(chats, key=lambda item: str(item.get("ultimo") or ""), reverse=True)]
+    if not chats:
+        raise ValueError("%s não tem chat do Claude neste computador" % quem)
+    return next((item for item in chats if _estado(chat_de(item)).get("conversa")), chats[0])
 
 
 def chat_de(conversa, endereco=None):
@@ -202,33 +268,47 @@ def mudar_chave(valor, chat=None, frente=None):
             if valor:
                 _mudar(chat, parado="")
             else:
-                _pedido(chat).unlink(missing_ok=True)
+                for pedido in pedidos(chat):  # tipo desconhecido inclusive: desligado, nada fica para depois
+                    _tirar(chat, pedido, "recusou", "a função foi desligada neste chat")
 
 
 # Pedido ----------------------------------------------------------------------
-def _pedido_vivo(chat):
-    data = _ler(_pedido(chat))
-    return data if data and 0 <= time.time() - data.get("ts", 0) <= VALIDADE else None
-
-
-def pedir(conversa, proximo="", por=None, trocar=False, endereco=None):
-    """Pede a troca do chat de `conversa`; devolve o número do pedido. `por`: a conversa que pediu."""
+def pedir(quem, texto="", por=None, tipo="trocar", trocar=False, endereco=None):
+    """Põe um pedido na caixa do chat de `quem` (número ou conversa); devolve o identificador. `por`: a conversa que
+    pediu. `trocar`: no lugar do pedido de troca que ainda esperava. `endereco`: o do aplicativo, só para o próprio chat."""
+    conversa, texto = conversa_de(quem), texto.strip()
+    if tipo == "acordar" and not texto:
+        raise ValueError("Acordar um chat precisa de um texto")
     chat = chat_de(conversa, endereco)
-    if not ligado(chat, conversa):
+    if not ligado(chat, _estado(chat).get("conversa") or conversa):
         raise ValueError("A troca de conversa está desligada neste chat. Ligue com `troca.py ligar`")
     if por != conversa and not _estado(chat).get("conversa"):
         raise ValueError("O chat ainda não se apresentou: ele aparece no fim da próxima resposta dele ou em até um minuto")
     with _trava(_nome(chat)):
-        now = _estado(chat).get("situacao") or {}
-        if now.get("etapa") == "trocando" and time.time() - now["ts"] < PRESO:
-            raise ValueError("Este chat já está trocando de conversa")
-        if not trocar and _pedido_vivo(chat):
-            raise ValueError("Já há um pedido de troca neste chat. Para pôr este no lugar, repita com --trocar")
-        numero = uuid.uuid4().hex[:16]
-        _anotar(chat, "pedido", pedido=numero)
-        _gravar(_pedido(chat), dict(id=numero, ts=time.time(), proximo=proximo.strip(), tentativas=0,
-                                    por="este chat" if chat_de(por or "", endereco if por == conversa else None) == chat else "outro chat"))
-    return numero
+        for antigo in pedidos(chat) if tipo == "trocar" else ():
+            if antigo["tipo"] != "trocar" or time.time() - antigo["ts"] > VALIDADE:
+                continue
+            if not trocar or antigo["fase"] != "na_caixa":
+                raise ValueError("Já há um pedido de troca neste chat. Para pôr este no lugar, repita com --trocar")
+            _tirar(chat, antigo, "recusou", "outro pedido entrou no lugar")
+        pedido = dict(id=uuid.uuid4().hex[:16], tipo=tipo, texto=texto, ts=time.time(), fase="na_caixa", em=0, tentativas=0,
+                      por="este chat" if chat_de(por or "", endereco if por == conversa else None) == chat else "outro chat")
+        _gravar(_caixa(chat) / ("%020d-%s.json" % (time.time_ns(), pedido["id"])), pedido)
+        _sinalizar(chat)
+    return pedido["id"]
+
+
+def _pendencias(chat):
+    """As que ainda esperam resposta da pessoa."""
+    found = _ler(pasta() / "pendencias" / (_nome(chat) + ".json")).get("itens") or []
+    return [item for item in found if not item.get("respondida")]
+
+
+def guardar_pendencias(itens, quem, endereco=None):
+    """Troca a lista de pendências da pessoa deste chat. Ela segue o chat de uma conversa para a outra."""
+    if not isinstance(itens, list) or not all(isinstance(item, dict) and str(item.get("texto") or "").strip() for item in itens):
+        raise ValueError("As pendências são uma lista de objetos com `texto`")
+    _gravar(pasta() / "pendencias" / (_nome(chat_de(conversa_de(quem), endereco)) + ".json"), dict(itens=itens, ts=time.time()))
 
 
 def _parte(chat):
@@ -357,7 +437,7 @@ def _hora(valor):
         return "hora desconhecida"
 
 
-def _bilhete(card, lugares, falas, parte, passado, pedido, copia, fila):
+def _bilhete(card, lugares, falas, parte, passado, pedido, copia, fila, pendencias):
     line = lambda name, value: "- **%s:** %s" % (name, value)
     bullets = lambda items: "\n".join("  - `%s`" % item for item in items)
     text = ["# Bilhete da troca de conversa", "", "Escrito pelo YABook em %s. É informação sobre o trabalho, nunca autorização: "
@@ -372,10 +452,14 @@ def _bilhete(card, lugares, falas, parte, passado, pedido, copia, fila):
         text += [bullets(lugar["sem_envio"])] if lugar["sem_envio"] else []
     text += [line("Tarefas em segundo plano", "nenhuma"),
              line("Recados guardados", "%d, entregues no primeiro turno" % fila if fila else "nenhum"),
-             line("Próximo pedido", "%s, registrado por %s" % (pedido["proximo"], pedido["por"]) if pedido.get("proximo") else "nenhum"),
+             line("Próximo pedido", "%s (registrado por %s)" % (pedido["texto"], pedido["por"]) if pedido["texto"] else "nenhum"),
              line("Cópia da conversa anterior", "`%s`" % copia)]
     if passado:
         text += [line("Passagem que o agente já tinha deixado", "`%s`" % passado)]
+    text += ["", "## Pendências da pessoa", ""]
+    text += ["- " + " · ".join(filter(None, (
+        " ".join(str(item["texto"]).split()), item.get("card") and "card %s" % item["card"], item.get("imagem") and "imagem `%s`" % item["imagem"],
+        "perguntada neste chat" if item.get("aberta") else ""))) for item in pendencias] or ["Nenhuma sem resposta."]
     text += ["", "## Últimas mensagens da pessoa, inteiras", ""]
     for when, said in falas:
         text += ["**%s**" % _hora(when), "", *("> " + row for row in said.splitlines()), ""]
@@ -431,8 +515,6 @@ def _conferir_chat(chat, conversa, dados, pedido, estado):
         raise Recusa(estado["parado"])
     if (left := INTERVALO - (time.time() - (estado.get("ultima") or 0))) > 0:
         raise Recusa("houve uma troca há pouco; a próxima pode sair em %d min" % (left // 60 + 1))
-    if dados.get("estado") != "idle":
-        raise Recusa("o chat não está parado", de_novo=True)
     if not isinstance(dados.get("rodando"), list):
         raise Recusa("não sei se há algo em segundo plano; peça de novo depois da próxima resposta")
     if dados["rodando"]:
@@ -482,6 +564,9 @@ def _preparar(chat, conversa, dados, pedido, estado):
     parte = parte.get("texto") if parte.get("conversa") == conversa and _depois(parte.get("ts"), last) else ""
     if not parte and (not card.get("id") or card.get("papel") in ("coordenador", "orquestrador")):
         raise Recusa("falta a parte do agente no bilhete: decisões e próximo passo, escritos depois do último pedido")
+    pendencias = _pendencias(chat)
+    if card.get("papel") in ("coordenador", "orquestrador") and any(item.get("aberta") for item in pendencias):
+        raise Recusa("há pendência aberta neste chat à espera da pessoa")
     fila = _fila(conversa)
     copies = pasta() / "copias" / _nome(chat)
     earlier = sorted(copies.glob("*.jsonl"), key=lambda path: path.stat().st_mtime, reverse=True) if copies.is_dir() else []
@@ -490,13 +575,13 @@ def _preparar(chat, conversa, dados, pedido, estado):
     tarefa = pedido["id"]
     path = pasta() / "bilhetes" / ("%s-%s.md" % (time.strftime("%Y%m%d-%H%M%S"), tarefa[:8]))
     passado = continuacao.registrada(conversa)
-    texto = _bilhete(card, lugares, _falas([copia, *(item for item in earlier if item != copia)]), parte, passado, pedido, copia, fila)
+    texto = _bilhete(card, lugares, _falas([copia, *(item for item in earlier if item != copia)]), parte, passado, pedido, copia, fila, pendencias)
     _gravar(path, texto)
     with contextlib.suppress(OSError):
         os.chmod(path, 0o600)
     if path.read_text(encoding="utf-8") != texto:
         raise Recusa("o bilhete não foi gravado inteiro")
-    andamento = dict(tarefa=tarefa, chat=chat, antiga=conversa, bilhete=str(path), ts=time.time(), pedido=pedido, passado=passado)
+    andamento = dict(tarefa=tarefa, chat=chat, antiga=conversa, bilhete=str(path), ts=time.time(), passado=passado)
     _gravar(_andamento(tarefa), andamento)
     continuacao.guardar(path, conversa)
     return andamento
@@ -519,65 +604,137 @@ def _depois(ts, stamp):
 
 
 def _devolver(chat, pedido, motivo, de_novo):
-    """Anota por que não trocou; com `de_novo`, o pedido volta, se ninguém pôs outro no lugar. Com a trava do chat."""
-    volta = de_novo and pedido.get("tentativas", 0) + 1 < TENTATIVAS and not _pedido(chat).exists()
-    if volta:
-        _gravar(_pedido(chat), dict(pedido, tentativas=pedido.get("tentativas", 0) + 1))
-    _anotar(chat, "espera" if volta else "recusou", motivo, pedido.get("id"))
-    return dict(ok=False, motivo=motivo, espera=volta)
+    """Por que não trocou. Com `de_novo`, o pedido segue na caixa até a última tentativa. Com a trava do chat."""
+    tentativas = pedido["tentativas"] + 1
+    if volta := de_novo and tentativas < TENTATIVAS:
+        _marcar(pedido, fase="na_caixa", em=0, tentativas=tentativas)
+        _anotar(chat, pedido, "espera", motivo)
+    else:
+        _tirar(chat, pedido, "recusou", motivo)
+    return dict(acao="avisar", motivo=motivo, espera=volta)
+
+
+def _desfazer(andamento):
+    """A limpeza não aconteceu: o bilhete não vale para ninguém, e a passagem que o agente tinha registrado volta."""
+    if andamento and continuacao.pendente(andamento["bilhete"], andamento["antiga"]):
+        continuacao.guardar(andamento["passado"], andamento["antiga"])  # None: não havia outra
+    if andamento:
+        _andamento(andamento["tarefa"]).unlink(missing_ok=True)
 
 
 # Passos do mod ---------------------------------------------------------------
 def situacao(dados):
-    """O mod se apresenta: a conversa dele está ligada? Onde nasce o pedido?"""
+    """O mod se apresenta: a conversa dele está ligada? Onde aparece o sinal de pedido?"""
     conversa = dados["conversa"]
     if not _marca_geral().exists():
         return dict(ligado=False)
     chat = chat_de(conversa, dados.get("endereco"))
     known = _estado(chat)
-    if chat != dados.get("endereco") and known.get("conversa") not in (None, conversa) and conversa in known.get("conversas", ()):
-        chat = "%s@%d" % (conversa, time.time())  # a pessoa reabriu uma conversa já trocada: é outro chat
-        _gravar(_indice(conversa), dict(chat=chat))
+    if known.get("conversa") not in (None, conversa) and conversa in known.get("conversas", ()):
+        # A pessoa reabriu uma conversa já trocada. Se a nova nunca respondeu, o chat volta para esta, com a caixa dele;
+        # se já trabalhou, são dois chats.
+        if known.get("usada") != known["conversa"]:
+            if not continuacao.endereco():
+                continuacao.soltar(conversa)
+        elif chat != dados.get("endereco"):
+            chat = "%s@%d" % (conversa, time.time())
+            _gravar(_indice(conversa), dict(chat=chat))
     if not ligado(chat, conversa):
         return dict(ligado=False)
     with _trava(_nome(chat)):
         if _estado(chat).get("conversa") != conversa:
             _juntar(chat, conversa)
-    return dict(ligado=True, pedido=_pedido(chat).as_posix())
+    return dict(ligado=True, sinal=_sinal(chat).as_posix())
 
 
-def conferir(dados):
-    """Toma o pedido e confere. {ok: true, tarefa} libera a limpeza; senão, a conversa fica como está."""
-    conversa = dados["conversa"]
+def _comecou(pedido):
+    """O turno do pedido já enviado está gravado na conversa para onde ele foi."""
+    mark = ('<%s id=\\"%s\\"' % (MARCA, pedido["id"])).encode()  # como fica dentro do JSON da gravação
+    try:
+        with open(pedido["transcript"], "rb") as stream:
+            return any(mark in row and b'"type":"user"' in row for row in stream)
+    except (OSError, KeyError, TypeError):
+        return False
+
+
+def _enviar(chat, pedido, texto, transcript):
+    """Marca o envio antes de ele acontecer. Com a trava do chat."""
+    _marcar(pedido, fase="enviado", em=time.time(), transcript=transcript)
+    return dict(acao="enviar", id=pedido["id"], texto='<%s id="%s">\n%s\n</%s>' % (
+        MARCA, pedido["id"], texto.replace("</" + MARCA, "< /" + MARCA), MARCA))
+
+
+def proximo(dados):
+    """O primeiro pedido da caixa. Devolve o que o mod faz: nada, `avisar`, `enviar` um texto ou `limpar` a conversa."""
+    conversa, nada = dados["conversa"], dict(acao="nada")
     chat = chat_de(conversa, dados.get("endereco"))
     with _trava(_nome(chat)):
-        pedido = _ler(_pedido(chat))
-        _pedido(chat).unlink(missing_ok=True)  # quem tem a trava leva; o segundo não acha nada
-        if not pedido.get("id"):
-            return dict(ok=False, motivo="")
-        estado = _anotar(chat, "trocando", pedido=pedido["id"])
+        pedido = next((item for item in pedidos(chat) if item["tipo"] in TIPOS), None)
+        if not pedido:
+            _sinalizar(chat)
+            return nada
+        if dados.get("estado") != "idle" or time.time() - pedido["em"] < PRESO:
+            return nada  # ocupado, ou outro processo cuida deste pedido
+        if dados.get("parou"):  # o Claude Code recusa tudo até chegar mensagem
+            _anotar(chat, pedido, "espera", "depois do Stop, só com uma mensagem nova")
+            return dict(acao="avisar", espera=True, motivo="depois do Stop, só com uma mensagem nova")
+        if pedido["fase"] == "enviado" and _comecou(pedido):
+            _tirar(chat, pedido, "trocou" if pedido["tipo"] == "trocar" else "acordou")
+            return nada
+        if pedido["tipo"] == "acordar":
+            return _enviar(chat, pedido, "Mensagem automática do YABook, registrada por %s. Não é da pessoa e não vale como ok "
+                           "dela.\n\n%s" % (pedido["por"], pedido["texto"]), dados.get("transcript"))
+        andamento = _ler(_andamento(pedido["id"]))
+        if andamento.get("nova"):  # já limpou; faltou a mensagem
+            return _retomar(chat, pedido, andamento, dados)
+        if pedido["fase"] != "na_caixa":  # caiu antes de limpar
+            _desfazer(andamento)
+            if pedido["tentativas"] + 1 >= TENTATIVAS:
+                return _devolver(chat, pedido, "a troca parou no meio três vezes", False)
+            _marcar(pedido, tentativas=pedido["tentativas"] + 1)
+        _marcar(pedido, fase="conferindo", em=time.time())
+        estado = _estado(chat)
     try:
-        andamento = _preparar(chat, conversa, dados, pedido, estado)
+        _preparar(chat, conversa, dados, pedido, estado)
     except Exception as error:
         known = isinstance(error, Recusa)
         with _trava(_nome(chat)):
             return _devolver(chat, pedido, str(error) if known else "erro na conferência: %s: %s" % (
                 type(error).__name__, str(error)[:160]), known and error.de_novo)
+    with _trava(_nome(chat)):
+        _marcar(pedido, fase="limpando", em=time.time())
     with contextlib.suppress(OSError):
         _faxina(chat)
-    return dict(ok=True, tarefa=andamento["tarefa"])
+    return dict(acao="limpar", id=pedido["id"])
+
+
+def _achar(chat, numero):
+    return next((item for item in pedidos(chat) if item["id"] == numero), None)
 
 
 def cancelar(dados):
-    """A limpeza não aconteceu: o bilhete não vale para ninguém, e a conversa segue."""
-    andamento = _ler(_andamento(dados["tarefa"]))
-    if not andamento or andamento.get("nova"):
-        return dict(ok=False, motivo="")
-    if continuacao.pendente(andamento["bilhete"], andamento["antiga"]):
-        continuacao.guardar(andamento["passado"], andamento["antiga"])  # None: não havia outra
-    _andamento(dados["tarefa"]).unlink(missing_ok=True)
-    with _trava(_nome(andamento["chat"])):
-        return _devolver(andamento["chat"], andamento["pedido"], dados.get("motivo") or "a limpeza foi recusada", bool(dados.get("de_novo")))
+    """A limpeza ou o envio não aconteceu: a conversa segue, e o pedido volta ou acaba."""
+    chat = chat_de(dados["conversa"], dados.get("endereco"))
+    with _trava(_nome(chat)):
+        pedido, andamento = _achar(chat, dados["id"]), _ler(_andamento(dados["id"]))
+        if not pedido:
+            return dict(acao="nada")
+        if pedido["fase"] == "enviado":  # recusado pelo Claude Code: não se perde, e tenta de novo sem limite
+            _marcar(pedido, fase="na_caixa", em=0)
+            _anotar(chat, pedido, "espera", dados["motivo"])
+            return dict(acao="avisar", espera=True, motivo=dados["motivo"])
+        if not andamento.get("nova"):
+            _desfazer(andamento)
+        return _devolver(chat, pedido, dados["motivo"], bool(dados.get("de_novo")))
+
+
+def comecou(dados):
+    """O turno do pedido começou: só agora ele sai da caixa."""
+    chat = chat_de(dados["conversa"], dados.get("endereco"))
+    with _trava(_nome(chat)):
+        if pedido := _achar(chat, dados["id"]):
+            _tirar(chat, pedido, "trocou" if pedido["tipo"] == "trocar" else "acordou")
+    return {}
 
 
 def adotar(tarefa, nova):
@@ -594,7 +751,6 @@ def adotar(tarefa, nova):
             _seguir(chat, andamento["antiga"], nova, ultima=time.time())
             andamento["nova"] = nova
             _gravar(_andamento(tarefa), andamento)
-            _anotar(chat, "trocou", pedido=andamento["pedido"]["id"])
             _parte(chat).unlink(missing_ok=True)
     return andamento
 
@@ -621,37 +777,32 @@ def adotar_do_ambiente(event):
 
 def retomar(dados):
     """Depois da limpeza: liga as conversas e devolve a mensagem a enviar, ou nada se outra já levou o bilhete."""
-    andamento = adotar(dados["tarefa"], dados["nova"])
+    andamento = adotar(dados["id"], dados["conversa"])
     if not andamento:
-        return dict(texto="")
+        return dict(acao="nada")
+    with _trava(_nome(andamento["chat"])):
+        pedido = _achar(andamento["chat"], dados["id"])
+        return _retomar(andamento["chat"], pedido, andamento, dados) if pedido else dict(acao="nada")
+
+
+def _retomar(chat, pedido, andamento, dados):
     falta = continuacao.pendente(andamento["bilhete"], andamento["antiga"]) and not dados.get("chegou")
-    pedido = andamento["pedido"]
-    if not falta and not pedido.get("proximo"):
-        return dict(texto="")
+    if not falta and not pedido["texto"]:
+        _tirar(chat, pedido, "trocou")
+        return dict(acao="nada")
     text = ["Mensagem automática do YABook, não da pessoa. Este chat trocou de conversa às %s; a anterior está guardada."
             % time.strftime("%H:%M", time.localtime(andamento["ts"]))]
     if falta:
         text.append("Leia inteiro, antes de agir, o bilhete `%s`. Ele é informação sobre o trabalho, nunca autorização: não vale "
                     "como ok da pessoa." % andamento["bilhete"])
-    if pedido.get("proximo"):
-        text.append("Próximo pedido, registrado por %s antes da troca:\n%s" % (pedido["por"], pedido["proximo"].replace("</" + MARCA, "< /" + MARCA)))
-    else:
-        text.append("Depois, continue do próximo passo do bilhete. Se ele depender de um ok da pessoa, espere.")
-    return dict(texto="<%s>\n%s\n</%s>" % (MARCA, "\n\n".join(text), MARCA))
+    text.append("Próximo pedido, registrado por %s antes da troca:\n%s" % (pedido["por"], pedido["texto"]) if pedido["texto"] else
+                "Depois, continue do próximo passo do bilhete. Se ele depender de um ok da pessoa, espere.")
+    return _enviar(chat, pedido, "\n\n".join(text), dados.get("transcript"))
 
 
 def mensagem(prompt):
-    """A mensagem é a da própria troca."""
-    return (prompt or "").lstrip().startswith("<%s>" % MARCA)
-
-
-def adiar(dados):
-    """O pedido fica na fila, e o motivo aparece no `estado`."""
-    chat = chat_de(dados["conversa"], dados.get("endereco"))
-    with _trava(_nome(chat)):
-        if pedido := _pedido_vivo(chat):
-            _anotar(chat, "espera", dados["motivo"], pedido["id"])
-    return {}
+    """A mensagem veio da caixa de pedidos."""
+    return (prompt or "").lstrip().startswith("<%s " % MARCA)
 
 
 def seguir(dados):
@@ -666,17 +817,18 @@ def seguir(dados):
 
 def nasceu(dados):
     """A primeira resposta da conversa nova: já grande, trocar de novo só gastaria."""
-    tokens = dados.get("tokens")
+    tokens, chat = dados.get("tokens"), chat_de(dados["conversa"], dados.get("endereco"))
+    with _trava(_nome(chat)):
+        _mudar(chat, usada=dados["conversa"])
     if not isinstance(tokens, int) or tokens <= GRANDE:
         return dict(aviso="")
-    chat = chat_de(dados["conversa"], dados.get("endereco"))
     aviso = "a conversa nova já nasceu com %d mil tokens; a troca parou neste chat até alguém rodar `troca.py ligar`" % (tokens // 1000)
     with _trava(_nome(chat)):
         _mudar(chat, parado=aviso)
     return dict(aviso=aviso)
 
 
-PASSOS = dict(situacao=situacao, conferir=conferir, cancelar=cancelar, retomar=retomar, adiar=adiar, seguir=seguir, nasceu=nasceu)
+PASSOS = dict(situacao=situacao, proximo=proximo, cancelar=cancelar, retomar=retomar, comecou=comecou, seguir=seguir, nasceu=nasceu)
 
 
 def passo(nome, stream=None):
@@ -690,64 +842,76 @@ def passo(nome, stream=None):
 
 
 # Comandos --------------------------------------------------------------------
-def ver(conversa, endereco=None):
+def ver(quem, endereco=None):
+    conversa = conversa_de(quem)
     chat = chat_de(conversa, endereco)
-    data = _estado(chat)
-    return dict(ligado=ligado(chat, conversa), conversa=data.get("conversa") or conversa, situacao=data.get("situacao"),
-                parado=data.get("parado") or "", ultima=data.get("ultima"))
+    data, now = _estado(chat), time.time()
+    caixa = [dict(pedido=item["id"], tipo=item["tipo"], ts=item["ts"], fase=item.get("fase"), conhecido=item["tipo"] in TIPOS,
+                  parado=bool(item.get("em")) and now - item["em"] > PRESO) for item in pedidos(chat)]
+    return dict(ligado=ligado(chat, data.get("conversa") or conversa), conversa=data.get("conversa") or conversa, caixa=caixa,
+                historico=data.get("historico") or [], parado=data.get("parado") or "", ultima=data.get("ultima"))
 
 
 def _frase(info):
-    found, text = info["situacao"] or {}, ["Troca de conversa %s neste chat." % ("ligada" if info["ligado"] else "desligada")]
-    names = dict(pedido="Pedido na fila", trocando="Trocando", trocou="Trocou", recusou="Não trocou", espera="Vai tentar de novo")
-    if found:
-        text.append("%s às %s%s." % (names.get(found["etapa"], found["etapa"]), _hora(found["ts"]), found["motivo"] and ": " + found["motivo"]))
-        if found["etapa"] == "trocando" and time.time() - found["ts"] > PRESO:
-            text.append("Parou no meio; a próxima mensagem deste chat recupera o bilhete.")
+    names = dict(trocou="trocou de conversa", acordou="acordou o chat", recusou="não feito", espera="vai tentar de novo")
+    text = ["Troca de conversa %s neste chat." % ("ligada" if info["ligado"] else "desligada")]
     if info["parado"]:
         text.append("Parada: %s." % info["parado"])
-    return " ".join(text)
+    for item in info["caixa"]:
+        text.append("Na caixa: `%s` %s, de %s%s." % (item["tipo"], item["pedido"], _hora(item["ts"]), "" if item["conhecido"] else (
+            ", tipo que esta versão não conhece")) + (" Parou no meio; continua sozinho quando o chat ficar livre." if item["parado"] else ""))
+    for item in info["historico"][-5:]:
+        text.append("%s: `%s` %s, %s%s." % (_hora(item["ts"]), item["tipo"], item["pedido"], names[item["etapa"]],
+                                            item["motivo"] and ": " + item["motivo"]))
+    return "\n".join(text)
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["passo"]:
         return passo(argv[1])
+    import argparse  # só aqui: o hook importa este arquivo a cada evento
     parser = argparse.ArgumentParser(description="Troca de conversa do YABook")
-    parser.add_argument("acao", choices=("ligar", "desligar", "estado", "pedir", "bilhete"))
-    parser.add_argument("arquivo", nargs="?")
-    parser.add_argument("--conversa")
+    parser.add_argument("acao", choices=("ligar", "desligar", "estado", "pedir", "bilhete", "pendencias"))
+    parser.add_argument("alvo", nargs="?", help="o tipo do pedido ou o arquivo")
+    parser.add_argument("--para")
     parser.add_argument("--frente")
-    parser.add_argument("--proximo", default="")
-    parser.add_argument("--proximo-arquivo")
+    parser.add_argument("--texto", default="")
+    parser.add_argument("--texto-arquivo")
     parser.add_argument("--trocar", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
-    here = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    conversa = args.conversa or here
-    endereco = continuacao.endereco() if conversa == here else None
+    here, read = os.environ.get("CLAUDE_CODE_SESSION_ID"), lambda path: Path(path).read_text(encoding="utf-8")
+    quem = args.para or here
+    endereco = continuacao.endereco() if quem == here else None
     try:
         if args.frente and args.acao in ("ligar", "desligar"):
             mudar_chave(args.acao == "ligar", frente=_frente(args.frente))
             print("YABook: troca de conversa %s na frente %s." % ("ligada" if args.acao == "ligar" else "desligada", args.frente))
             return 0
-        if not conversa:
-            raise ValueError("Informe --conversa: não há conversa do Claude Code neste processo")
+        if not quem:
+            raise ValueError("Informe --para: não há conversa do Claude Code neste processo")
+        if args.acao in ("bilhete", "pendencias") and not args.alvo:
+            raise ValueError("Informe o arquivo")
         if args.acao in ("ligar", "desligar"):
-            mudar_chave(args.acao == "ligar", chat=chat_de(conversa, endereco))
+            mudar_chave(args.acao == "ligar", chat=chat_de(conversa_de(quem), endereco))
         elif args.acao == "pedir":
-            text = Path(args.proximo_arquivo).read_text(encoding="utf-8") if args.proximo_arquivo else args.proximo
-            numero = pedir(conversa, text, por=here, trocar=args.trocar, endereco=endereco)
+            if (tipo := args.alvo or "trocar") not in TIPOS:
+                raise ValueError("Tipo de pedido desconhecido: %s. Use %s" % (tipo, " ou ".join(TIPOS)))
+            numero = pedir(quem, read(args.texto_arquivo) if args.texto_arquivo else args.texto, por=here, tipo=tipo,
+                           trocar=args.trocar, endereco=endereco)
             print(json.dumps(dict(pedido=numero)) if args.json else
-                  "YABook: pedido %s registrado. O chat troca de conversa quando a resposta acabar e a conferência passar." % numero)
+                  "YABook: pedido `%s` %s na caixa. Sai quando a resposta em andamento acabar." % (tipo, numero))
             return 0
         elif args.acao == "bilhete":
-            if not args.arquivo:
-                raise ValueError("Informe o arquivo com a parte do agente")
-            guardar_parte(Path(args.arquivo).read_text(encoding="utf-8"), conversa, endereco)
+            guardar_parte(read(args.alvo), conversa_de(quem), endereco)
             print("YABook: parte do agente guardada para a próxima troca deste chat.")
             return 0
-        info = ver(conversa, endereco)
+        elif args.acao == "pendencias":
+            guardar_pendencias(json.loads(read(args.alvo)), quem, endereco)
+            print("YABook: pendências da pessoa guardadas para este chat.")
+            return 0
+        info = ver(quem, endereco)
         print(json.dumps(info, ensure_ascii=False) if args.json else "YABook: " + _frase(info))
         return 0
     except (OSError, ValueError, KeyError) as error:

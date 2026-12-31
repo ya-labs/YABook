@@ -5,7 +5,7 @@ HOST_NOTICE = r"\s*<system-reminder>.*?</system-reminder>"
 # Avisos de tarefa em segundo plano, de subagente e de outra sessão, em qualquer linha da mensagem (#841).
 # Começam no início da linha; sem fechamento, vão até o fim. A linha que o host põe depois do relatório também sai.
 OPENING = (r"^(?:Another Claude session sent a message:\s*)?"
-           r"<(?P<tag>task-notification|side-sessions-event|ci-monitor-event|agent-message|cross-session-message|yabook-troca)\b[^>]*>")
+           r"<(?P<tag>task-notification|side-sessions-event|ci-monitor-event|agent-message|cross-session-message|yabook-pedido)\b[^>]*>")
 AFTER = r"(?:\s*\n(?:That \"other Claude session\"|This came from another Claude session)[^\n]*)?"
 SYSTEM = r"^(?:<system-reminder>\s*)?\[SYSTEM NOTIFICATION\b.*?"  # quem usa diz onde termina
 AUTOMATIC = re.compile(OPENING + r".*?(?:</(?P=tag)>|\Z)" + AFTER + "|" + SYSTEM + r"(?:</system-reminder>|\Z)", re.S | re.M)

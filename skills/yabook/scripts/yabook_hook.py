@@ -2484,7 +2484,7 @@ def run(event, ready=None):
         return {}
     if event_name == "UserPromptSubmit":
         prompt = own_prompt(event.get("prompt"))
-        # A mensagem da troca de conversa (#1327) não é da pessoa, mas abre o turno que recebe card e lembretes.
+        # A mensagem da caixa de pedidos (#1327) não é da pessoa, mas abre o turno que recebe card e lembretes.
         if not prompt and (event.get("prompt") or "").strip() and not troca.mensagem(event["prompt"]):
             # Aviso automático não abre turno: sem busca, título, atrito nem rodada do diff (#841).
             record_stats(event_name, 0, result="aviso_automatico")

@@ -6,14 +6,15 @@ import type { EngineInterface, Register } from 'claude-code'
 // Desligado, o custo é conferir uma vez por minuto se `ligado.json` existe. Falha daqui nunca muda a conversa.
 
 const VIGIA = 60_000 // confere se a função foi ligada em algum chat
-const PEDIDO = 3_000 // confere se há pedido para este chat, com ele ligado
+const SINAL = 3_000 // confere se há pedido para este chat, com ele ligado
 const SILENCIO = 3_000 // sem mensagem nem resposta por este tempo antes de conferir
+const PAUSA = 60_000 // depois de um pedido que espera, até tentar de novo sem nada ter mudado no chat
 
 type Resposta = Record<string, any>
 
 let marca = '' // caminho do ligado.json; vazio onde não há conversa que fique aberta
 let versao: number | undefined // a do ligado.json que já foi lida
-let pedido = '' // caminho do pedido deste chat; vazio com a função desligada nele
+let sinal = '' // caminho do sinal de pedido deste chat; vazio com a função desligada nele
 let vista = '' // a conversa que já se apresentou
 let vigiando = false
 let estado = 'idle'
@@ -26,7 +27,9 @@ let parou = false // Stop da pessoa: o Claude Code recusa a limpeza até chegar 
 let trocando = false
 let marcaDeMensagens = -1 // com a limpeza pedida, quantas mensagens havia na conferência
 let chegou = false // a limpeza foi cancelada porque chegou mensagem
-let avisouStop = false
+let naoAntes = 0 // hora em que se pode olhar a caixa de novo; mensagem nova zera
+let enviado = '' // pedido cuja mensagem foi enviada e cujo turno ainda não começou
+let enviadoEm = 0
 let relogio: { cancel: () => void } | undefined // o do pedido, só com a função ligada neste chat
 let medir = false // a próxima resposta é a primeira da conversa nova
 
@@ -45,8 +48,8 @@ function avisar($: EngineInterface, texto: string) {
 
 // Lê a chave de novo quando ela mudou ou quando a conversa é outra.
 function escutar($: EngineInterface, caminho: string) {
-  pedido = caminho
-  if (caminho && !relogio) relogio = $.clock.every(PEDIDO, () => void olhar($))
+  sinal = caminho
+  if (caminho && !relogio) relogio = $.clock.every(SINAL, () => void olhar($))
   if (!caminho && relogio) {
     relogio.cancel()
     relogio = undefined
@@ -66,7 +69,7 @@ async function vigiar($: EngineInterface) {
     const conversa = await $.session.id()
     if (agora === versao && conversa === vista) return
     const dito = await passo($, 'situacao', { conversa })
-    escutar($, dito.ligado ? dito.pedido : '')
+    escutar($, dito.ligado ? dito.sinal : '')
     versao = agora
     vista = conversa
   } catch (erro) {
@@ -77,26 +80,21 @@ async function vigiar($: EngineInterface) {
 }
 
 async function olhar($: EngineInterface) {
-  if (!pedido || trocando || (parou && avisouStop) || estado !== 'idle') return
-  if ((await $.clock.now()) - mexeu < SILENCIO) return
+  if (!sinal || trocando || estado !== 'idle') return
+  const agora = await $.clock.now()
+  if (agora < naoAntes || agora - mexeu < SILENCIO || (enviado && agora - enviadoEm < PAUSA)) return
   try {
-    if (!(await $.fs.exists(pedido))) return
+    if (!(await $.fs.exists(sinal))) return
   } catch {
     return
   }
   if (trocando || estado !== 'idle') return
   trocando = true
   try {
-    if (parou) {
-      avisouStop = true
-      const motivo = 'depois do Stop, só com uma mensagem nova'
-      await passo($, 'adiar', { conversa: await $.session.id(), motivo })
-      avisar($, `a troca de conversa espera: ${motivo}.`)
-    } else {
-      await trocar($)
-    }
+    await atender($)
   } catch (erro) {
-    avisar($, `a troca de conversa falhou: ${erro}`)
+    naoAntes = agora + PAUSA
+    avisar($, `o pedido na caixa deste chat falhou e continua lá: ${erro}`)
   } finally {
     trocando = false
     marcaDeMensagens = -1
@@ -104,24 +102,44 @@ async function olhar($: EngineInterface) {
   }
 }
 
-async function trocar($: EngineInterface) {
+async function atender($: EngineInterface) {
   const antes = mensagens
-  const antiga = await $.session.id()
+  const conversa = await $.session.id()
   const ajudantes = (await $.agent.list()).filter(a => !['completed', 'failed', 'killed', 'idle'].includes(a.status)).length
-  $.ui.status('YABook: conferindo para trocar de conversa')
-  const dito = await passo($, 'conferir', {
-    conversa: antiga, estado, rodando, agendadas, ajudantes, resposta,
+  const dito = await passo($, 'proximo', {
+    conversa, estado, parou, rodando, agendadas, ajudantes, resposta,
     transcript: (await $.session.info()).transcriptPath, cwd: await $.session.cwd(), caixa: (await $.prompt.read()).text,
   })
-  if (!dito.ok) {
-    if (dito.motivo) avisar($, `${dito.espera ? 'a troca de conversa espera' : 'não troquei de conversa'}: ${dito.motivo}.`)
-    return
+  if (dito.acao === 'nada') naoAntes = (await $.clock.now()) + 10_000 // outro processo cuida, ou acabou de sair
+  if (dito.acao === 'limpar') await limpar($, dito.id, conversa, antes)
+  else await responder($, dito, conversa)
+}
+
+async function responder($: EngineInterface, dito: Resposta, conversa: string) {
+  if (dito.acao === 'avisar') {
+    if (dito.espera) naoAntes = (await $.clock.now()) + PAUSA
+    if (parou) naoAntes = Infinity // só uma mensagem muda isso
+    avisar($, `${dito.espera ? 'o pedido na caixa deste chat espera' : 'não troquei de conversa'}: ${dito.motivo}.`)
   }
-  const { tarefa } = dito
+  if (dito.acao !== 'enviar') return
+  enviado = dito.id
+  enviadoEm = await $.clock.now()
+  // Sem esperar: a promessa só se resolve com o turno já aberto. Quem tira o pedido da caixa é o `turn.start`.
+  void $.prompt.submit({ text: dito.texto })
+    .then(r => (r.drop === undefined ? undefined : Promise.reject(new Error(r.drop))))
+    .catch(async erro => {
+      if (enviado !== dito.id) return // o turno começou
+      enviado = ''
+      await responder($, await passo($, 'cancelar', { id: dito.id, conversa, motivo: `o Claude Code recusou a mensagem: ${erro}` }), conversa)
+    })
+    .catch(erro => avisar($, `o pedido na caixa deste chat falhou e continua lá: ${erro}`))
+}
+
+async function limpar($: EngineInterface, id: string, antiga: string, antes: number) {
   let motivo = ''
   chegou = false
   marcaDeMensagens = antes
-  await $.env.set('YABOOK_TROCA', tarefa)
+  await $.env.set('YABOOK_TROCA', id)
   if (mensagens !== antes || parou || estado !== 'idle') {
     chegou = true
   } else {
@@ -138,22 +156,19 @@ async function trocar($: EngineInterface) {
   if (nova === antiga) {
     await $.env.set('YABOOK_TROCA', undefined)
     if (chegou) motivo = 'chegou mensagem no instante da troca'
-    const volta = await passo($, 'cancelar', { tarefa, motivo, de_novo: chegou || parou })
-    avisar($, `${volta.espera ? 'a troca de conversa espera' : 'não troquei de conversa'}: ${motivo}.`)
+    await responder($, await passo($, 'cancelar', { id, conversa: antiga, motivo, de_novo: chegou || parou }), antiga)
     return
   }
   medir = true
   rodando = agendadas = []
   resposta = ''
-  try {
-    const { texto } = await passo($, 'retomar', { tarefa, nova, chegou: mensagens !== antes })
-    await $.env.set('YABOOK_TROCA', undefined)
-    vista = nova
-    if (texto) void $.prompt.submit({ text: texto }).catch(erro => avisar($, `a conversa foi trocada, mas a retomada não saiu: ${erro}. A próxima mensagem entrega o bilhete.`))
-  } catch (erro) {
-    // A variável fica: é por ela que o hook da próxima mensagem liga as conversas.
-    avisar($, `a conversa foi trocada, mas a retomada falhou: ${erro}. A próxima mensagem entrega o bilhete.`)
-  }
+  // Se isto falhar, a variável fica: é por ela que o hook da próxima mensagem liga as conversas e entrega o bilhete.
+  const dito = await passo($, 'retomar', {
+    id, conversa: nova, chegou: mensagens !== antes, transcript: (await $.session.info()).transcriptPath,
+  })
+  await $.env.set('YABOOK_TROCA', undefined)
+  vista = nova
+  await responder($, dito, nova)
 }
 
 export const register: Register = on => {
@@ -187,8 +202,20 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     mensagens++
-    parou = avisouStop = false
-    if (pedido) mexeu = await $.clock.now()
+    parou = false
+    naoAntes = 0
+    if (sinal) mexeu = await $.clock.now()
+    return next(e)
+  })
+
+  // O turno do pedido começou de verdade: só agora ele sai da caixa. Se isto falhar, a gravação da conversa diz.
+  on('turn.start', async ($, e, next) => {
+    const id = enviado
+    if (id && e.agentId === undefined && e.text.includes(id)) {
+      enviado = ''
+      void $.session.id().then(conversa => passo($, 'comecou', { id, conversa }))
+        .catch(erro => $.ui.log(`YABook: pedido ${id} sem baixa: ${erro}`, { to: 'debug' }))
+    }
     return next(e)
   })
 
@@ -202,7 +229,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const saida = await next(e)
     if (e.agentId !== undefined || !marca) return saida
-    if (pedido) mexeu = await $.clock.now()
+    if (sinal) mexeu = await $.clock.now()
     if (medir) {
       medir = false
       const conversa = await $.session.id()
@@ -226,13 +253,13 @@ export const register: Register = on => {
   on('session.end', async ($, e, next) => {
     const saida = await next(e)
     // A própria pessoa limpou um chat ligado: ele continua ligado na conversa nova.
-    if (e.reason === 'clear' && pedido && !trocando) {
+    if (e.reason === 'clear' && sinal && !trocando) {
       const antiga = e.sessionId
       $.clock.after(1_000, async () => {
         try {
           const conversa = await $.session.id()
           const dito = await passo($, 'seguir', { antiga, conversa })
-          escutar($, dito.ligado ? dito.pedido : '')
+          escutar($, dito.ligado ? dito.sinal : '')
           vista = conversa
         } catch (erro) {
           $.ui.log(`YABook: troca de conversa não seguiu a limpeza: ${erro}`, { to: 'debug' })
