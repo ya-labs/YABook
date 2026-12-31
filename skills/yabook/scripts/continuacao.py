@@ -52,20 +52,28 @@ def _ids(value):
     return [item for item in value if isinstance(item, str) and item] if isinstance(value, list) else []
 
 
+def _recente(path):
+    """O arquivo que não abriu pode estar sendo gravado agora."""
+    try:
+        return time.time() - path.stat().st_mtime < RECENTE
+    except OSError:
+        return True
+
+
 def _copias(paths):
-    """Os registros legíveis do chat. Com mais de uma cópia, a que não abre é relida, porque pode estar sendo gravada."""
+    """Os registros legíveis do chat. O que não abre é relido; mudou há pouco, é dúvida, porque pode ser o que vale."""
     found = []
     for path in paths:
-        for _ in range(3 if len(paths) > 1 else 1):
+        for _ in range(3):
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
+                found.append(json.loads(path.read_text(encoding="utf-8")))
+                break
             except (OSError, ValueError):
                 time.sleep(0.05)
-                continue
-            if isinstance(data, dict):
-                found.append(data)
-            break
-    return found
+        else:
+            if _recente(path):
+                return []
+    return [data for data in found if isinstance(data, dict)]
 
 
 def _chat():
@@ -92,16 +100,18 @@ def _chat():
 
 def _de_outro_chat(chat, left):
     """As conversas de `left` que algum outro registro cita como dele. O índice que o aplicativo faz de uma conversa
-    antiga, parado desde antes da saída, não é outro chat. Registro que não abre e mudou há pouco levanta OSError; parado
-    há mais tempo, fica de fora: senão, um arquivo estragado prenderia para sempre a fila de todos os chats."""
+    antiga, parado desde antes da saída, não é outro chat. Registro incompleto que mudou há pouco levanta erro, cite ou
+    não; parado há mais tempo, fica de fora: senão, um arquivo estragado prenderia para sempre a fila de todos os chats."""
     found = set()
     for path in _registros("local_*"):
         if path.stem == chat or not path.is_file():
             continue
         try:
             raw = path.read_bytes()
-        except OSError:
-            if time.time() - path.stat().st_mtime < RECENTE:
+            if _recente(path):
+                json.loads(raw)
+        except (OSError, ValueError):
+            if _recente(path):
                 raise
             continue
         cited = [item for item in left if item.encode() in raw]
@@ -121,18 +131,19 @@ def _de_outro_chat(chat, left):
     return found
 
 
-def conversas(session, interessa=None, prazo=PRAZO):
+def conversas(session, interessa=None, prazo=PRAZO, ramo=False):
     """As conversas anteriores do chat de que `session` pode recolher, da deixada há mais tempo à última. `interessa`
-    filtra antes da leitura dos outros registros, que é a parte lenta e tem `prazo`."""
+    filtra antes da leitura dos outros registros, que é a parte lenta e tem `prazo`. Chat que é ramo só entra com
+    `ramo`: as anteriores dele podem ser do chat de origem, e quem pede confere de quem é cada item."""
     chat = _chat()
-    if not chat or not session or chat[0] != session or chat[2]:
+    if not chat or not session or chat[0] != session or (chat[2] and not ramo):
         return []
     left, outside = {item: when for item, when in chat[1].items() if interessa is None or interessa(item)}, []
 
     def look():
         try:
             outside.append(_de_outro_chat(_arquivo().stem, left))
-        except OSError:
+        except (OSError, ValueError):
             pass
     if left:
         thread = threading.Thread(target=look, daemon=True)
@@ -160,6 +171,12 @@ def endereco():
     """O chat deste processo, para gravar em quem recebeu; None fora do aplicativo."""
     path = _arquivo()
     return path and path.stem
+
+
+def ramo():
+    """Este chat nasceu de outro, ou não dá para saber."""
+    chat = _chat()
+    return not chat or chat[2]
 
 
 def _guardada(agora=None):

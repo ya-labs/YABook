@@ -52,7 +52,7 @@ MARCA = "<cross-session-message"
 NOME = re.compile(r'\bfrom-name="([^"]*)"')
 AVISO = {"recado": "YABook: recado de {de} guardado, sem acordar a conversa; entra no próximo turno.",
          "junta": "YABook: mensagem de {de} juntada; entra no próximo turno. Sem turno, acorda a conversa em 10 minutos, "
-                  "salvo se ela for limpa antes: aí espera a primeira mensagem da nova."}
+                  "se o aplicativo confirmar que ela é a atual do chat; senão, continua guardada até o próximo turno."}
 
 
 def config_path():
@@ -221,13 +221,15 @@ def tem_fila(session_id):
 
 def _recolher(path, outras, agora):
     """Passa para a conversa de `path`, já com a trava, a fila das `outras`: cada arquivo vira uma reserva vencida dela.
-    O que não der para passar, ou tiver mensagem recebida por outro chat, fica na origem."""
+    O que não der para passar, ou tiver mensagem recebida por outro chat ou fora do aplicativo, fica na origem. Mensagem
+    de antes de o endereço ser gravado passa, menos em chat que é ramo: ela pode ser do chat de origem."""
+    sem_endereco = None if continuacao.ramo() else continuacao.endereco()
     for outra in filter(tem_fila, outras):
         try:
             with fila(outra, espera=1) as origem:
                 for n, parte in enumerate((origem, *_vencidas(raiz(outra), agora))):  # `n`: no mesmo instante, um cobriria o outro
                     itens = _ler(parte)
-                    if itens and all(item.get("chat") in (None, continuacao.endereco()) for item in itens):
+                    if itens and all(item.get("chat", sem_endereco) == continuacao.endereco() for item in itens):
                         os.utime(parte, (agora - ORFAO - 1,) * 2)
                         os.replace(parte, pasta() / ("%s.%d.%d.%s.reserva" % (path.stem, time.time_ns(), n, raiz(outra))))
         except OSError:
@@ -351,7 +353,7 @@ def acordar(event, espera=None, dormir=None, agora=time.time, pausa=None, procur
     if kind == "recado":  # só espera se for a primeira mensagem de uma conversa nova, com `[junta]` parada na anterior
         while continuacao.situacao(session) == "duvida" and time.monotonic() < limite:
             pausa(0.25)
-        if not any(map(_tem_junta, continuacao.conversas(session, tem_fila))):
+        if not any(map(_tem_junta, continuacao.conversas(session, tem_fila, ramo=True))):
             return nada
     while not _procurar(session, own):  # o hook que grava roda junto com este
         if time.monotonic() >= limite:
@@ -371,11 +373,13 @@ def acordar(event, espera=None, dormir=None, agora=time.time, pausa=None, procur
             while (situacao := continuacao.situacao(session)) == "duvida" and time.monotonic() < limite:
                 pausa(0.25)
             if situacao not in ("fora", "atual"):  # fica na fila, para o próximo turno desta ou da que a continuar
+                medir(result="desistiu", motivo=situacao)
                 return nada
-            outras = continuacao.conversas(session, tem_fila, prazo=20)
+            outras = continuacao.conversas(session, tem_fila, prazo=20, ramo=True)
             with fila(session) as path:
                 if continuacao.situacao(session) != situacao:  # a pessoa limpou a conversa durante a leitura
                     dona.close()
+                    medir(result="desistiu", motivo="mudou")
                     return nada
                 _recolher(path, outras, agora())
                 bilhete, gasto = continuacao.passagem(session)

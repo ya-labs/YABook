@@ -85,7 +85,18 @@ class ConversasTest(ChatBase):
                     self.assertEqual(continuacao.conversas("nova"), expected, moment)
             (folder / (CHAT + ".json")).write_text('{"sessionId":', encoding="utf-8")
             with patch.object(agents, "app_folders", return_value=order):
+                self.assertEqual((continuacao.conversas("nova"), continuacao.situacao("nova")), ([], "duvida"))
+                os.utime(folder / (CHAT + ".json"), (time.time() - continuacao.RECENTE - 5,) * 2)
                 self.assertEqual(continuacao.conversas("nova"), ["antiga"])
+
+    def test_record_of_another_chat_being_written_is_a_doubt_even_without_citing(self):
+        self.record("nova", ["antiga"])
+        other = self.app / "claude-code-sessions" / "conta" / "projeto" / "local_outro.json"
+        for raw in ("", '{"sessionId": "local_outro", "cliSess'):
+            other.write_text(raw, encoding="utf-8")
+            self.assertEqual(continuacao.conversas("nova"), [], raw)
+            os.utime(other, (time.time() - continuacao.RECENTE - 5,) * 2)
+            self.assertEqual(continuacao.conversas("nova"), ["antiga"], raw)
 
     def test_record_of_another_chat_that_never_opens_does_not_hold_every_chat(self):
         self.record("nova", ["antiga"])
@@ -247,7 +258,7 @@ class RecadosDoChatTest(ChatBase):
         self.assertIn("pedido antigo", text)
 
     def test_notice_does_not_promise_ten_minutes_to_a_cleared_conversation(self):
-        self.assertIn("salvo se ela for limpa antes", self.hold("[junta] x", "nova")["reason"])
+        self.assertIn("se o aplicativo confirmar que ela é a atual", self.hold("[junta] x", "nova")["reason"])
 
     def test_reservation_of_a_cancelled_hook_goes_to_the_new_conversation(self):
         now = time.time()
@@ -298,6 +309,46 @@ class RecadosDoChatTest(ChatBase):
         with patch.object(continuacao, "conversas", side_effect=lambda *a, **k: self.record("nova", ["antiga"]) or []):
             self.assertEqual(self.wake("[junta] vale", "antiga")[0], 0)
         self.assertIn("vale", self.submit("oi", "nova"))
+
+    def test_fork_collects_only_what_it_received_itself(self):
+        fork = dict(forkedFromSessionId="local_x")
+        self.record("antiga", **fork)
+        self.hold("[junta] do ramo", "antiga")
+        self.record("nova", ["antiga", "de-origem", "velha"], **fork)
+        with self.chat("local_x"):
+            self.hold("[recado] da origem", "de-origem")
+        self.hold("[recado] sem endereço", "velha")
+        self.drop_address("velha")
+        text = self.submit("oi", "nova")
+        self.assertEqual([text.count(item) for item in ("do ramo", "da origem", "sem endereço")], [1, 0, 0])
+        self.assertEqual(self.submit("oi", "nova"), "")
+
+    def drop_address(self, session):
+        """Como a fila era gravada antes de cada mensagem levar o endereço do chat."""
+        path = recados.pasta() / (recados.raiz(session) + ".jsonl")
+        items = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        path.write_text("".join(json.dumps({key: item[key] for key in item if key != "chat"}) + "\n" for item in items), encoding="utf-8")
+
+    def test_message_received_outside_the_app_is_not_collected_and_the_old_format_is(self):
+        self.record("nova", ["antiga", "velha"])
+        with self.chat(""):
+            self.hold("[recado] do terminal", "antiga")
+        self.hold("[recado] formato antigo", "velha")
+        self.drop_address("velha")
+        text = self.submit("oi", "nova")
+        self.assertNotIn("do terminal", text)
+        self.assertIn("formato antigo", text)
+        with self.chat(""):
+            self.assertIn("do terminal", self.submit("oi", "antiga"))
+
+    def test_giving_up_is_counted_without_the_text_and_the_notice_does_not_promise(self):
+        self.record(None)
+        notice = self.hold("[junta] segredo", "antiga")["reason"]
+        self.assertIn("se o aplicativo confirmar", notice)
+        with patch.object(recados, "DUVIDA", 0):
+            self.assertEqual(self.wake("[junta] segredo", "antiga")[0], 0)
+        self.assertEqual((self.stats()[-1]["result"], self.stats()[-1]["motivo"]), ("desistiu", "duvida"))
+        self.assertNotIn("segredo", json.dumps(self.stats()))
 
     def test_fork_does_not_register_a_note(self):
         note = Path(self.tmp.name) / "b.md"

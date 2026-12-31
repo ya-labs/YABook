@@ -2389,7 +2389,7 @@ def left_by_chat(event):
 
     def look():
         found["deixada"] = continuacao.situacao(session) == "deixada"
-        found["outras"] = continuacao.conversas(session, recados.tem_fila)
+        found["outras"] = continuacao.conversas(session, recados.tem_fila, ramo=True)
         found["passagem"] = continuacao.passagem(session)
     with contextlib.suppress(Exception):
         within(time.monotonic() + CHAT_WAIT, look, {})
