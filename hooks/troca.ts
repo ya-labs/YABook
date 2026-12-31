@@ -8,6 +8,9 @@ import type { EngineInterface, Register } from 'claude-code'
 const VIGIA = 60_000 // confere se a função foi ligada em algum chat
 const SINAL = 3_000 // confere se há pedido para este chat, com ele ligado
 const SILENCIO = 3_000 // sem mensagem nem resposta por este tempo antes de conferir
+const FRIO = 50 * 60_000 // parado este tempo, o chat grande troca antes de o cache vencer
+const TARDE = 60 * 60_000 // passou disto (PC suspenso, por exemplo): não acorda ninguém; a próxima mensagem recomeça a conta
+const RITMO = 5 // minutos entre duas rotinas da fila sem aviso pendente
 const PAUSA = 60_000 // depois de um pedido que espera, até tentar de novo sem nada ter mudado no chat
 
 type Resposta = Record<string, any>
@@ -32,6 +35,8 @@ let avisado = '' // último motivo mostrado; mensagem nova zera
 let enviado = '' // pedido cuja mensagem foi enviada e cujo turno ainda não começou
 let enviadoEm = 0
 let relogio: { cancel: () => void } | undefined // o do pedido, só com a função ligada neste chat
+let minutos = 0
+let esfriou = 0 // a pausa, pela hora em que começou, que já teve a sua conferência
 let medir = false // a próxima resposta é a primeira da conversa nova
 
 async function passo($: EngineInterface, nome: string, dados: Resposta): Promise<Resposta> {
@@ -78,6 +83,28 @@ async function vigiar($: EngineInterface) {
   } finally {
     vigiando = false
   }
+}
+
+// A cada minuto, com a função ligada neste chat: a pausa longa e a fila da frente (`fila.py`).
+async function ritmo($: EngineInterface) {
+  if (!sinal || trocando) return
+  try {
+    const conversa = await $.session.id()
+    const parado = estado === 'idle' && mexeu ? (await $.clock.now()) - mexeu : 0
+    if (parado >= FRIO && parado < TARDE && esfriou !== mexeu && !parou) {
+      esfriou = mexeu
+      await gatilho($, conversa, 'frio')
+    }
+    const fila = marca.replace(/ligado\.json$/, 'fila/')
+    if (!(await $.fs.exists(`${fila}ligada.json`))) return
+    if (minutos++ % RITMO === 0 || (await $.fs.exists(`${fila}pendente`))) await passo($, 'rotina', { conversa, parou })
+  } catch (erro) {
+    $.ui.log(`YABook: rotina da fila falhou: ${erro}`, { to: 'debug' })
+  }
+}
+
+async function gatilho($: EngineInterface, conversa: string, motivo: string) {
+  await passo($, 'gatilho', { conversa, motivo, transcript: (await $.session.info()).transcriptPath, cwd: await $.session.cwd() })
 }
 
 async function olhar($: EngineInterface) {
@@ -190,7 +217,7 @@ export const register: Register = on => {
       const pasta = config ? config.replace(/[\\/][^\\/]*$/, '') : `${casa}/.config/yabook`
       marca = `${pasta.replace(/^~(?=[\\/])/, casa ?? '~')}/troca/ligado.json`
       rodando = agendadas = (await $.session.turns()) === 0 ? [] : undefined
-      $.clock.every(VIGIA, () => void vigiar($))
+      $.clock.every(VIGIA, () => void vigiar($).then(() => ritmo($)))
       void vigiar($)
     } catch (erro) {
       $.ui.log(`YABook: troca de conversa indisponível: ${erro}`, { to: 'debug' })
@@ -246,6 +273,11 @@ export const register: Register = on => {
       void passo($, 'nasceu', { conversa, tokens }).then(dito => dito.aviso && avisar($, `${dito.aviso}.`), () => undefined)
     }
     void vigiar($)
+    if (sinal) {
+      const fim = `${sinal}.etapa`
+      void $.fs.exists(fim).then(async ha => ha && gatilho($, await $.session.id(), 'etapa'))
+        .catch(erro => $.ui.log(`YABook: conferência da etapa falhou: ${erro}`, { to: 'debug' }))
+    }
     return saida
   })
 

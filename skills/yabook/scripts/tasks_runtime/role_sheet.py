@@ -19,6 +19,11 @@ from pathlib import Path
 
 from . import agents
 
+try:
+    import fila
+except ImportError:  # plugins separados: sem a troca de conversa
+    fila = None
+
 LOCAL_NAME = "papeis.md"
 LOCAL_SIZE = 32 * 1024  # arquivo maior não é lido: a abertura não pode pesar
 LOCAL_LINES = 12
@@ -187,6 +192,8 @@ def render(face, data=None, local=None):
         first %= " da frente " + face["nome"] if face.get("nome") else ""
     rest = [guide_line() if line == "%s" else line for line in rest]
     extra = local_lines(local, face, data) if local else []
+    if fila and (line := fila.linhas(face)):
+        extra = [line, *extra]
     return "\n".join([first, *rest, *extra, CLOSING]), face["papel"]
 
 

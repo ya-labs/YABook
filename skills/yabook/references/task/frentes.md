@@ -123,6 +123,29 @@ Cada plano é um arquivo em `frentes/planos/`. Dois PCs que criam plano sem se f
 repetem o número; a sincronização deixa o mais antigo e renumera o outro.
 `frente excluir` descarta os planos 2 em diante e apaga o título do plano 1. A resposta diz o que saiu; `frente restaurar +Tasks` traz a frente e os planos de volta.
 
+## Fila com troca de conversa
+
+Desligada por padrão. `fila.py ligar +Vendas` liga a fila e a troca de conversa nos
+chats da frente; `fila.py desligar` desliga tudo. Ligada, o desenvolvedor entrega com
+um comando, a conversa se limpa e a próxima tarefa do plano chega; o coordenador só é
+acordado por dúvida, conflito, tela para aprovar e resumo. Vale o campo gravado,
+nunca uma palavra do texto. Os comandos chegam na ficha de cada cargo.
+
+`YABook assume coordenador do +Vendas` num chat novo tira a frente do coordenador
+anterior e traz o estado dela, sem acordar o chat antigo. Com a fila desligada, a
+frente que já tem coordenador é recusada como sempre.
+
+| Pedido | Serviço |
+| --- | --- |
+| Limpar os chats dos desenvolvedores | `fila.py limpar +Vendas`; mostra quem limpou e por que os outros não |
+| Quem foi acordado, quando e por quê | `fila.py avisos +Vendas` |
+| Dar tarefa a quem está livre | `fila.py distribuir +Vendas` |
+| Tirar o card de um chat que sumiu | `fila.py soltar @n` |
+| Andamento sem acordar ninguém | `fila.py evento comecou\|pr_aberto\|testes_ok\|juntado --card @n` |
+
+`juntado` conclui o card quando o Git daqui mostra a entrega na base; com `merge`
+esmagado, informe `--commit <sha> --base <branch>`.
+
 ## Dois papéis
 
 Desligado por padrão. `frente definir +Tasks --desenvolvedor novo` liga: o agente

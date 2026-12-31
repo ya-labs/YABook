@@ -200,8 +200,10 @@ def give(store, data, cargo, origin, when=None, title=None, front_name=None, mac
 
 
 def coordinate(store, data, name, when=None, title=None, machine=None):
-    """Faz do agente o dono de uma frente que já existe; a frente nova fica para o `frente definir`."""
-    from . import fronts
+    """Faz do agente o dono de uma frente que já existe; a frente nova fica para o `frente definir`.
+
+    Com a fila ligada nela (#1328), o chat novo toma o lugar do coordenador anterior, cujo chat encheu."""
+    from . import fronts, role_sheet
     _not_orchestrator(data, title, machine)
     try:
         item = fronts.find(store, name)
@@ -213,11 +215,17 @@ def coordinate(store, data, name, when=None, title=None, machine=None):
         if data.pop(PENDING, None):
             data = agents.save(store, data)
         return data, item, False
-    if item["agente"]:
+    earlier = item["agente"]
+    if earlier and not (role_sheet.fila and item["id"] in role_sheet.fila.ligadas()):
         raise ValueError("A frente %s já tem coordenador, %s. Para trocar, quem decide roda: task frente definir %s --agente '%s'"
                          % (item["nome"], item["agente"], item["nome"], ref))
     item = fronts.define(store, item["nome"], agent=ref)
     stamp = _now(when)
+    if earlier:
+        old = agents.get(store, earlier)
+        for line in old.get("historico_equipe") or []:
+            line["ate"] = line.get("ate") or stamp
+        agents.save(store, dict(old, atualizado=stamp))
     data = agents.get(store, agents.reference(data))
     data.pop("equipe", None)
     data.pop(PENDING, None)
@@ -239,11 +247,14 @@ def assume(store, machine, session, provider, conversation, text, title="", loca
         return unknown(text)
     if not conversation:
         return "YABook assume: conversa não identificada; nada mudou."
+    earlier = item = None
     with store.lock(wait):
         data = role_sheet.chat_agent(store, machine, session, provider, conversation) or \
             agents.ensure(store, provider, machine, conversation, None)
         try:
             if cargo == "coordenador":
+                from . import fronts
+                earlier = (fronts._match(fronts.listing(store), front) or {}).get("agente")
                 data, item, changed = coordinate(store, data, front, title=title, machine=machine)
                 done = "coordenador da frente %s" % item["nome"]
             else:
@@ -256,6 +267,10 @@ def assume(store, machine, session, provider, conversation, text, title="", loca
     sheet, _ = role_sheet.render(role_sheet.chat_role(store, data, title), data, local)
     if not changed:
         return "YABook: o chat $%d já tem o cargo de %s; nada mudou.\n%s" % (data["numero"], done, sheet)
+    if role_sheet.fila and role_sheet.fila.ligadas():
+        if item and item["id"] in role_sheet.fila.ligadas():
+            sheet += "\n\n" + role_sheet.fila.assumiu(item["id"], earlier, conversation)
+        role_sheet.fila.chegou()
     return "YABook: o chat $%d assumiu o cargo de %s.\n%s" % (data["numero"], done, sheet)
 
 

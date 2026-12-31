@@ -946,9 +946,16 @@ def run(args):
             setattr(args, key, [store.resolve(ref) for ref in getattr(args, key)])
     if args.command == "subetapa":
         from tasks_runtime import agents, substeps
-        return substeps.change(tasks, args.id, args.acao, titles=args.titulo or (), number=args.numero, state=args.estado,
-                               test=args.teste, paths=args.arquivo, message=args.mensagem, folder=args.repo_dir,
-                               origin=agents.caller(store))
+        origin = agents.caller(store)
+        result = substeps.change(tasks, args.id, args.acao, titles=args.titulo or (), number=args.numero, state=args.estado,
+                                 test=args.teste, paths=args.arquivo, message=args.mensagem, folder=args.repo_dir, origin=origin)
+        if args.estado == "feita" and origin.get("provedor") == "claude" and not origin.get("sub"):
+            try:
+                import fila
+                fila.etapa(origin["conversa"])
+            except (ImportError, OSError):  # a subetapa já está gravada; a troca da conversa é extra
+                pass
+        return result
     if args.command == "entrega":
         return delivery_command(args, store, tasks)
     if args.command == "numerar":
