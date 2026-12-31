@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import friction
 import yabook_hook as hook
 from tasks_runtime import capture, metrics, panel, rounds
+from test_memory_focus import VOICE
 from test_tasks_rounds import ANSWER, WHEN, RoundsTest
 
 
@@ -52,6 +53,28 @@ class PromptSignalsTest(unittest.TestCase):
         for example in examples:
             self.assertIn("correcao", friction.from_prompt(example, {}), example)
         self.assertNotIn("correcao", friction.from_prompt("medir se a sua noção de que errou está funcionando", {}))
+
+    def test_loose_expressions_are_not_a_correction(self):
+        for text in ("Gostei do dois. Na verdade, pode ser o três.", "você está acertando nas cores, como eu já falei",
+                     "já disse o que achei das três telas", "eu já falei que era azul"):
+            with self.subTest(text=text):
+                self.assertEqual(friction.from_prompt(text, {}), [])
+        self.assertEqual(friction.from_prompt("na verdade não era isso, volta o filtro", {}), ["correcao"])
+
+    def test_voice_call_opening_is_not_the_person_text(self):
+        import tempfile
+        from datetime import date
+        self.assertEqual(friction.own_text(VOICE + "não era isso"), "não era isso")
+        self.assertEqual(friction.own_text("<system-reminder>\naviso inventado\n</system-reminder>\n" + VOICE + "não era isso").strip(), "não era isso")
+        state = {}
+        for text in ("Pode abrir.", "Agora feche."):
+            self.assertEqual(friction.from_prompt(VOICE + text, state), [])
+        question = VOICE + "como configuro a calibração do size para incluir a máquina de casa?"
+        self.assertEqual([friction.from_prompt(question, state) for _ in range(2)], [[], ["pergunta_repetida"]])
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "correcoes.jsonl"
+            for text in ("não era isso, volta o filtro", "faltou o botão azul"):
+                self.assertEqual(friction.from_correction(VOICE + text, log, date(2026, 12, 1)), [])
 
     def test_recurrence_compares_corrections_across_days_by_hashed_terms(self):
         import tempfile
@@ -106,6 +129,13 @@ class HookSignalsTest(unittest.TestCase):
         hook.run(dict(prompt, prompt="continue"))
         hook.run(dict(stop, last_assistant_message="Errei ao contar os arquivos."))
         self.assertEqual(self.kinds(), ["correcao", "reflexao_feita", "correcao", "reflexao_ausente", "autocorrecao"])
+
+    def test_restated_request_counts_only_when_the_answer_admits_the_error(self):
+        event = dict(session_id="reafirma", cwd=str(self.home))
+        for prompt, answer in (("eu já falei que era azul", "Certo, troquei."), ("na verdade era para usar a outra tela", "Errei, usei a tela antiga.")):
+            hook.run(dict(event, hook_event_name="UserPromptSubmit", prompt=prompt))
+            hook.run(dict(event, hook_event_name="Stop", last_assistant_message=answer))
+        self.assertEqual(self.kinds(), ["correcao", "reflexao_ausente"])
 
     def test_immediate_retry(self):
         state = {}
