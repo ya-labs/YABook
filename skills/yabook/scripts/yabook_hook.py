@@ -2408,6 +2408,13 @@ def respond(event, age):
     if by_subagent(event):
         return output, after
     built = (output.get("hookSpecificOutput") or {}).get("additionalContext") or ""
+    try:
+        line, spent = continuacao.passagem(event.get("session_id"))
+    except OSError:
+        line = ""
+    if line and len(built) + len(line) < PROMPT_LIMIT:
+        output, built = with_text(output, line), line + "\n" + built
+        after = [*after, spent]
     try:  # o host corta o hook inteiro em 10.000: a fila só usa o que o turno deixou livre
         kept, confirm = recados.tomar(event.get("session_id"), PROMPT_LIMIT - len(built) - 1, outras=others)
     except (OSError, ValueError):  # sem sessão, pasta inacessível ou trava ocupada: fica para o próximo turno

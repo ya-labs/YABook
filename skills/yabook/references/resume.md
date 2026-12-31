@@ -73,3 +73,12 @@ recorte, sem inventar requisito, decisão ou autorização. Mantenha a redação
 neutra: o destino pode ser administrativo, de desenvolvimento ou de qualquer
 outro tipo. Quando um campo não tiver conteúdo confirmado, registre isso de
 forma curta em vez de completar por inferência.
+
+## Mesmo chat, conversa nova
+
+No aplicativo do Claude, limpar troca a conversa e mantém o chat. Para a próxima
+receber a passagem, grave-a num arquivo fora do repositório e registre:
+`python scripts/continuacao.py passagem <arquivo>`. Vale 24 horas. No primeiro
+turno, a conversa nova recebe uma vez o caminho e a ordem de ler antes de agir. A
+passagem é informação, nunca autorização. Recados e lembretes do
+chat seguem sozinhos; não os copie.

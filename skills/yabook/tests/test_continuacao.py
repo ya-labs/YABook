@@ -230,5 +230,99 @@ class LembretesDoChatTest(ChatBase):
             self.assertEqual(self.deliver("nova"), ["Do agente", "Daqui"])
 
 
+class PassagemTest(ChatBase):
+    def setUp(self):
+        super().setUp()
+        quiet = patch.object(hook, "answer_prompt", side_effect=lambda event, deadline: ({}, []))
+        quiet.start(); self.addCleanup(quiet.stop)
+        self.note = Path(self.tmp.name, "passagem do chat.md")
+        self.note.write_text("CONTEÚDO DO BILHETE", encoding="utf-8")
+        self.record("antiga")
+
+    def register(self, session="antiga", path=None, **options):
+        return continuacao.registrar(str(path or self.note), session, **options)
+
+    def test_new_conversation_receives_only_the_path_and_only_once(self):
+        self.register()
+        self.record("nova", ["antiga"])
+        text = self.submit("oi", "nova")
+        self.assertIn(str(self.note.resolve()), text)
+        self.assertIn("antes de agir", text)
+        self.assertIn("nunca autorização", text)
+        self.assertNotIn("CONTEÚDO", text)
+        self.assertEqual(self.submit("oi", "nova"), "")
+
+    def test_conversation_that_wrote_it_never_receives_it(self):
+        self.register()
+        self.assertEqual(self.submit("oi", "antiga"), "")
+        self.record("nova", ["antiga"])
+        self.assertIn("passagem do chat.md", self.submit("oi", "nova"))
+        self.record("antiga", ["nova"])  # limpeza desfeita
+        self.assertEqual(self.submit("oi", "antiga"), "")
+
+    def test_cancelled_hook_delivers_it_again(self):
+        self.register()
+        self.record("nova", ["antiga"])
+        event = dict(hook_event_name="UserPromptSubmit", session_id="nova", prompt="oi", cwd=self.tmp.name)
+        hook.respond(event, None)  # a saída não chegou: nada foi confirmado
+        self.assertIn("passagem do chat.md", self.submit("oi", "nova"))
+
+    def test_held_message_does_not_spend_it_and_the_wake_carries_it(self):
+        self.register()
+        self.record("nova", ["antiga"])
+        self.hold("[junta] revise", "nova")
+        code, text, confirm = recados.acordar(self.event("[junta] revise", "nova"), espera=0, dormir=lambda s: None,
+                                              procurar=0.3)
+        self.assertEqual(code, 2)
+        self.assertIn("passagem do chat.md", text)
+        self.assertIn("revise", text)
+        self.assertLessEqual(len(text), recados.LIMITE)
+        confirm()
+        self.assertEqual(self.submit("oi", "nova"), "")
+
+    def test_expired_missing_or_foreign_note_stays_out(self):
+        self.register(agora=time.time() - continuacao.VALIDADE - 1)
+        self.record("nova", ["antiga"])
+        self.assertEqual(self.submit("oi", "nova"), "")
+        self.register()
+        self.note.rename(self.note.with_name("saiu.md"))
+        self.assertEqual(self.submit("oi", "nova"), "")
+        self.note.with_name("saiu.md").rename(self.note)
+        self.record("outra", chat="local_outro")
+        with self.chat("local_outro"):
+            self.assertEqual(self.submit("oi", "outra"), "")
+
+    def test_newer_note_replaces_the_older_one_and_survives_its_confirmation(self):
+        self.register(agora=time.time() - 60)
+        self.record("nova", ["antiga"])
+        continuacao.conversas("nova")
+        confirm = continuacao.passagem("nova")[1]
+        newer = self.note.with_name("outra.md")
+        newer.write_text("x", encoding="utf-8")
+        self.register("nova", newer)
+        confirm()
+        self.record("terceira", ["antiga", "nova"])
+        self.assertIn("outra.md", self.submit("oi", "terceira"))
+
+    def test_command_refuses_what_could_not_be_delivered(self):
+        empty = self.note.with_name("vazio.md")
+        empty.write_text("", encoding="utf-8")
+        for path in (empty, self.note.with_name("não existe.md"), Path(self.tmp.name)):
+            with self.assertRaises(ValueError):
+                self.register(path=path)
+        with self.chat(""), self.assertRaisesRegex(ValueError, "aplicativo"):
+            self.register()
+        with self.assertRaisesRegex(ValueError, "aplicativo"):
+            self.register("de-dentro")
+
+    def test_command_line_takes_the_conversation_from_the_environment(self):
+        with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID="antiga"), patch("builtins.print") as out:
+            self.assertEqual(continuacao.main(["passagem", str(self.note)]), 0)
+            self.assertIn("próxima conversa", out.call_args.args[0])
+            self.assertEqual(continuacao.main(["passagem", str(self.note) + "x"]), 2)
+        self.record("nova", ["antiga"])
+        self.assertIn("passagem do chat.md", self.submit("oi", "nova"))
+
+
 if __name__ == "__main__":
     unittest.main()

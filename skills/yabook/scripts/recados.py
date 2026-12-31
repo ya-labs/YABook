@@ -360,11 +360,18 @@ def acordar(event, espera=None, dormir=None, agora=time.time, pausa=None, procur
                     return nada
                 outras = continuacao.conversas(session)
                 _recolher(path, outras, agora())
-                texto, confirmar = _tomar(session, path, LIMITE, True, agora())
+                bilhete, gasto = continuacao.passagem(session)
+                texto, confirmar = _tomar(session, path, LIMITE - len(bilhete) - 2, True, agora())
                 if texto or not any(_reserva_recente(item, agora()) for item in (session, *outras)):
                     dona.close()  # solta a `.espera` dentro da trava da fila
                     break
             dormir(ORFAO + 5)
+    if texto and bilhete:  # acordada sem nenhum pedido antes, a conversa nova ainda não leu a passagem
+
+        def ambos(via="acordar"):
+            confirmar(via)
+            gasto()
+        return 2, bilhete + "\n\n" + texto, ambos
     return (2, texto, confirmar) if texto else nada
 
 
