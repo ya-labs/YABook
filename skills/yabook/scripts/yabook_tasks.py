@@ -173,7 +173,7 @@ def build_parser():
     routine.add_argument("--resposta", help="O que a pessoa decidiu; em item: aceito, descartado ou depois")
     routine.add_argument("--itens", help="Arquivo JSON com a lista do que a vez trouxe")
     routine.add_argument("--rodada", help="Identificador da rodada; repetir a mesma não grava de novo")
-    plan = sub.add_parser("plano", help="Tela Semana: metas de uso por dia, próximo card de cada plano, contas e limites")
+    plan = sub.add_parser("plano", help="Tela Uso e atividade: metas de uso por dia, próximo card de cada plano, contas e limites")
     plan.add_argument("acao", nargs="?", default="mostrar",
                       choices=["mostrar", "uso", "limites", "adicionar-conta", "remover-conta"])
     plan.add_argument("--data", help="Primeiro dia mostrado; padrão hoje")
