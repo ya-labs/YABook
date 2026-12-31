@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
 import yabook_tasks
 from tasks_runtime.description import description_issues, description_model
-from tasks_runtime import agents, calibration, capture, fronts, issueflow
+from tasks_runtime import agents, capture, fronts, issueflow
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 from test_tasks_store import GIT_ENV
@@ -26,19 +26,18 @@ from test_tasks_store import GIT_ENV
 
 @functools.lru_cache(maxsize=None)
 def model():
-    """Base vazia e repositório com um commit, montados uma vez por processo; cada teste recebe a sua cópia (#1296)."""
+    """Repositório com um commit, montado uma vez por processo; cada teste recebe a sua cópia (#1296)."""
     folder = tempfile.TemporaryDirectory()
     atexit.register(folder.cleanup)
-    base = Path(folder.name)
-    scaffold(base / "dados")
-    repo = base / "app"
-    repo.mkdir()
+    repo = Path(folder.name)
     # Sem as variáveis do Git que um teste anterior tenha deixado: o modelo vale para todos os seguintes.
     env = dict({key: value for key, value in os.environ.items() if not key.startswith("GIT_")}, **GIT_ENV)
     for args in (["init", "-q", "-b", "main"], ["remote", "add", "origin", "git@github.com:org/app.git"],
                  ["commit", "-q", "--allow-empty", "-m", "inicio"]):
         subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=env)
-    return base
+    for sample in (repo / ".git/hooks").glob("*.sample"):  # inertes: menos arquivos em cada cópia
+        sample.unlink()
+    return repo
 
 
 class IssueFlowTest(unittest.TestCase):
@@ -49,15 +48,15 @@ class IssueFlowTest(unittest.TestCase):
                                                YABOOK_STATE=str(self.base / "sessions"), YABOOK_QUEUE=str(self.base / "queue")))
         self.env.start()
         self.root = self.base / "dados"
-        # `copy` não traz a data do arquivo: a da cópia é a de agora, como num arquivo recém-criado.
-        shutil.copytree(model(), self.base, copy_function=shutil.copy, dirs_exist_ok=True)
+        scaffold(self.root)
         self.cfg = dict(root=str(self.root), machine="trabalho")
         hook.write_json(hook.config_path(), dict(tasks=self.cfg))
         self.store = TaskStore(self.root)
         self.tasks = Tasks(self.store, self.cfg)
-        # O card guarda a hora e o autor: nasce em cada cópia, e não no modelo.
         self.tasks.add("issue", "Agenda", issue=["Org/App#12"], aguardando="retorno")
         self.repo = self.base / "app"
+        # `copy` não traz a data do arquivo: a da cópia é a de agora, como num arquivo recém-criado.
+        shutil.copytree(model(), self.repo, copy_function=shutil.copy)
 
     def tearDown(self):
         self.env.stop()
@@ -67,41 +66,22 @@ class IssueFlowTest(unittest.TestCase):
         return self.store.get("issue-agenda")
 
     def test_each_test_changes_only_its_own_copy(self):
-        """O que um teste grava na base, no repositório e no cache não chega ao teste seguinte nem ao modelo (#1296)."""
+        """O que um teste grava no repositório e na base não chega ao teste seguinte nem ao modelo (#1296)."""
         def files(folder):
             return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
 
-        def git(test, *args):
-            return subprocess.run(["git", "-C", str(test.repo), *args], check=True, capture_output=True, text=True).stdout.split()
-
-        def seen(test):
-            return dict(cards=[(task["data"]["titulo"], task["data"]["coluna"]) for task in test.store.view()],
-                        colunas=test.store.column_ids(), regras=calibration.size_rules(test.store),
-                        commits=git(test, "log", "--format=%s"), branches=git(test, "branch", "--format=%(refname:short)"),
-                        remoto=git(test, "remote", "get-url", "origin"), base=hook.config()["tasks"]["root"] == str(test.root))
-
-        def change(test):
-            test.tasks.edit("issue-agenda", dict(coluna="andamento"))
-            test.tasks.add("tarefa", "Só deste teste")
-            with (test.root / "quadro.yml").open("a", encoding="utf-8") as board:  # no próprio arquivo: pega hardlink
-                board.write("  - {id: qa, nome: QA, papel: validacao}\n")
-            calibration.size_rules(test.store, [dict(size=2, size_pelas_horas=5, horas=12)] * 10)
-            git(test, "remote", "set-url", "origin", "outro")
-            git(test, "switch", "-q", "-c", "12-agenda")
-            git(test, "commit", "-q", "--allow-empty", "-m", "outro")
-
-        original, clean = files(model()), seen(self)
-        self.assertEqual((clean["cards"], clean["regras"], clean["commits"], clean["base"]),
-                         ([("Agenda", "backlog")], {}, ["inicio"], True))
-        change(self)
-        changed = seen(self)
-        self.assertEqual([key for key in clean if clean[key] == changed[key]], ["base"])  # a mudança aparece em cada parte
+        original = files(model())
+        self.assertEqual(files(self.repo), original)
+        for args in (["remote", "set-url", "origin", "outro"], ["switch", "-q", "-c", "12-agenda"],
+                     ["commit", "-q", "--allow-empty", "-m", "outro"]):
+            subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
+        self.tasks.edit("issue-agenda", dict(coluna="andamento"))
         following = IssueFlowTest()
         following.setUp()
         try:
-            self.assertEqual(seen(following), clean)
-            linked = [path for path in following.base.rglob("*") if path.is_file() and path.stat().st_nlink > 1]
-            self.assertEqual(linked, [])
+            self.assertEqual(files(following.repo), original)
+            self.assertEqual([path for path in following.repo.rglob("*") if path.is_file() and path.stat().st_nlink > 1], [])
+            self.assertEqual([task["data"]["coluna"] for task in following.store.view()], ["backlog"])
         finally:
             following.tearDown()
         self.assertEqual(files(model()), original)
