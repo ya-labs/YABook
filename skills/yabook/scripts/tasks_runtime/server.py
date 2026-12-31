@@ -37,6 +37,7 @@ PING_SECONDS = 15.0
 WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes", "plano", "assuntos", "frentes", "rotinas", "revisoes")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
 STATE_AGE = 10  # teto da resposta guardada do estado, além da marca
+CALENDAR_WAIT = 0.1  # o Calendário não espera a leitura das Decisões: mostra a guardada ou diz que ainda está lendo
 RECENT_NS = 2 * 10**9  # gravação mais nova que isto pode se repetir sem mudar data nem tamanho: a resposta não fica
 # O que o estado lê dentro do repositório de dados.
 STATE_SOURCES = (*(name + "/*" for name in WATCHED_DIRS), "frentes/planos/*", *WATCHED_FILES)
@@ -133,7 +134,7 @@ class Board:
                 "agentes-entregas": agents_screen.deliveries}[name]
         return lambda: read(store, cfg)
 
-    def screen(self, name):
+    def screen(self, name, wait=None):
         """Leitura de tela guardada; a marca junta o quadro, os turnos, os testes e o que ela marcou nas Decisões."""
         if name.startswith("agentes"):
             self.fresh_terms()
@@ -149,7 +150,7 @@ class Board:
                     pass
             return "%s %s %s %s" % (self.fingerprint(), rounds.signature(store), duels.signature(cfg), marked)
         read = self.reading(name)  # a releitura por trás também espera a junção: senão ficaria marcada como falha
-        return self.screens.get(name, lambda: self.steady.read(mark), lambda: self.steady.read(read))
+        return self.screens.get(name, lambda: self.steady.read(mark), lambda: self.steady.read(read), wait)
 
     def tests(self):
         """A tela Testes: o placar guardado com os textos do Docs, lidos a cada pedido."""
@@ -459,6 +460,13 @@ class Board:
         from . import plan
         current = today().isoformat()
         return plan.week(self.store, datetime.date.fromisoformat(day or current).isoformat(), current, self.cfg.get("machine"))
+
+    def calendar(self, first=None, last=None):
+        """O período da tela Calendário, lido só quando ela pede. As decisões vêm da mesma leitura guardada da tela Decisões."""
+        from . import calendar_data
+        self.fresh_terms()
+        return calendar_data.reading(self.store, self.cfg, first, last, lambda: self.screen("decisoes", CALENDAR_WAIT),
+                                     lambda data: self.confidential_state(data) == "bloqueado")
 
     def history(self, limit=200):
         entries = events.read_all(self.store.root, months=2)
@@ -795,6 +803,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, self.board.week(query.get("data")))
             if url.path == "/api/plano":
                 return self._send(HTTPStatus.OK, self.board.plan(query.get("data")))
+            if url.path == "/api/calendario":
+                if not self._valid_token():  # traz perguntas das conversas locais
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                first, last = query.get("inicio"), query.get("fim")
+                return self._send(HTTPStatus.OK, self.board.shared("calendario %s %s" % (first, last), lambda: self.board.calendar(first, last)))
             if url.path == "/api/rotinas":
                 from . import routines
                 return self._send(HTTPStatus.OK, routines.week(self.board.store, self.board.cfg, query.get("data")))
