@@ -51,13 +51,23 @@ def _read(path):
     return data if isinstance(data, dict) else None
 
 
+def _files(store):
+    """(arquivo, dados) de cada frente; None no lugar dos dados do arquivo inválido."""
+    for path in sorted(_folder(store).glob("*.json")):
+        data = _read(path)
+        yield path, data if data and isinstance(data.get("nome"), str) and isinstance(data.get("cards"), list) else None
+
+
+def unread(store):
+    """Os ids das frentes que `listing` pula: o arquivo delas não pôde ser lido."""
+    return [path.stem for path, data in _files(store) if not data]
+
+
 def listing(store):
     """Frentes cadastradas; arquivo inválido não derruba as outras."""
     items = []
-    folder = _folder(store)
-    for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
-        data = _read(path)
-        if not data or not isinstance(data.get("nome"), str) or not isinstance(data.get("cards"), list):
+    for path, data in _files(store):
+        if not data:
             continue
         cards = [dict(tarefa=card["tarefa"], **({"entrou_depois": True} if card.get("entrou_depois") else {}))
                  for card in data["cards"] if isinstance(card, dict) and isinstance(card.get("tarefa"), str)]

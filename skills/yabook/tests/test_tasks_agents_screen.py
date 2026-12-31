@@ -294,6 +294,49 @@ class AgentsScreenTest(unittest.TestCase):
         work = agents_screen.cards(self.store, dict(self.cfg, machine="trabalho"))
         self.assertIn(3, [person["numero"] for person in work["outros"]])
 
+    def test_a_front_left_out_says_why_and_the_hidden_one_is_only_counted(self):
+        screen = lambda machine="casa": agents_screen.cards(self.store, dict(self.cfg, machine=machine))
+        left = lambda found: (sorted((item["nome"] or "", str(item["motivo"])) for item in found["puladas"]), found["escondidas"])
+        self.store.terms = ["Loja Álfa", "arquivo"]  # o motivo é código do programa: o termo igual não o apaga
+        self.chat(2, "Pronto.")
+        fronts.define(self.store, "+Guia", agent="$2")
+        self.assertEqual(left(screen()), ([], 0))
+        fronts.define(self.store, "+Horta")
+        folder = self.store.root / "frentes"
+        (folder / "jardim.json").write_text("{", encoding="utf-8")
+        self.assertEqual(left(screen()), ([("", "arquivo"), ("+Horta", "sem_coordenador")], 0))
+        self.assertEqual(left(screen("trabalho")), ([("+Horta", "sem_coordenador"), ("jardim", "arquivo")], 0))
+        (folder / "loja-alfa.json").write_text("[]", encoding="utf-8")  # pelo nome do arquivo
+        fronts.define(self.store, "+Telhado")
+        fronts.include(self.store, "+Telhado", self.card("Medir", demanda="998877"))  # pelo card
+        fronts.define(self.store, "+Muro")
+        path = folder / "muro.json"  # pelo que ela cuida
+        path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")), cuida="Obra da Loja Álfa")), encoding="utf-8")
+        self.chat(3, "Pronto."), fronts.define(self.store, "+Porta", agent="$3")
+        path = folder / "porta.json"  # com coordenador e o nome de antes da lista: sumia sem aviso
+        path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")), nome="+Loja Álfa")), encoding="utf-8")
+        found = screen()
+        self.assertEqual((left(found)[0], [item["frente"] for item in found["coordenadores"]]), ([("", "arquivo"), ("+Horta", "sem_coordenador")], ["+Guia"]))
+        self.assertEqual(found["escondidas"], 4)
+        text = json.dumps(found, ensure_ascii=False).lower()
+        for name in ("loja", "telhado", "muro", "jardim"):
+            self.assertNotIn(name, text)
+        self.store.terms = None  # sem os termos lidos, nenhum nome: só os motivos
+        self.assertEqual({item["nome"] for item in screen()["puladas"]}, {None})
+
+    def test_who_started_on_a_company_card_and_moved_on_stays_without_the_ticket(self):
+        first, own = self.card("Ajustar o relatório", demanda="998877"), self.card("Escrever o guia")
+        self.chat(2, "Coordeno."), self.chat(7, "Faço."), self.chat(8, "Faço.")
+        fronts.define(self.store, "+Guia", agent="$2")
+        fronts.include(self.store, "+Guia", own)
+        loose = self.card("Solto")
+        for number, now in ((7, own), (8, loose)):
+            agents.save(self.store, dict(agents.get(self.store, number), frente=first, tarefas=[first, now]))
+        found = agents_screen.cards(self.store, self.cfg)
+        self.assertEqual([[(person["numero"], person["chamado"]) for person in people] for people in (found["coordenadores"][0]["desenvolvedores"], found["outros"])], [[(7, None)], [(8, None)]])
+        work = agents_screen.cards(self.store, dict(self.cfg, machine="trabalho"))
+        self.assertEqual(work["outros"][0]["chamado"], "998877")
+
     def test_a_restricted_term_hides_the_card_and_the_text_that_cite_it(self):
         hidden = self.card("Ligar o fluxo no loja-beta")
         self.chat(3, "Comecei.", task=hidden)
