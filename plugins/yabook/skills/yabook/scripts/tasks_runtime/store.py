@@ -25,7 +25,7 @@ TIPOS_TRABALHO = ("ideia", "feature", "correcao", "estudo")  # `tipo` já diz se
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
 ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "assuntos_secundarios", "frente_dona", "fora_do_plano", "tipo_trabalho", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
          "cobertura_estimativa", "reestimativas", "rodada", "pessoal", "subetapas", "entrega", "conversas",
-         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_em", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "documentos_desligados", "criada", "atualizada")
+         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_em", "aguardando_pergunta", "interrompido", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "documentos_desligados", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 _ISSUE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+#\d+")
@@ -678,6 +678,8 @@ class TaskStore:
                 data["aguardando_desde"], data["aguardando_em"] = stamp[:10], stamp
                 if data.get("aguardando_pergunta") == previous.get("aguardando_pergunta"):
                     data.pop("aguardando_pergunta", None)
+            if previous and data.get("coluna") != previous.get("coluna"):
+                data.pop("interrompido", None)  # o card andou: o trabalho parado deixou de valer
             promotion = None
             if any(data.get(key) != previous.get(key) for key in ("pai", "nivel", "tipo")):
                 index = {t["data"]["id"]: t["data"] for t in self.list()}

@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import agents, authors, conversations, decisions, interruptions, rounds, tree, waiting
+from . import agents, authors, conversations, decisions, helper_queue, interruptions, rounds, tree, waiting
 from .company import WORK_MACHINE, Company as _Company
 
 try:
@@ -242,8 +242,16 @@ class _Board:
                     interrompido=None if turn else interruptions.public(latest, self.now), ultimo=last or None, frase=_sentence(message["texto"]) if message else "", titulo=title if ours else "",
                     link=link, mensagem=message,
                     abertos=["" if hide else item["descricao"] for item, hide in zip(helpers, hidden)],
-                    ajudantes=[dict(tipo="", descricao="") if hide else dict(tipo=item.get("tipo") or "", descricao=item["descricao"])
+                    ajudantes=[dict(tipo="", descricao="") if hide else dict(tipo=item.get("tipo") or "", descricao=item["descricao"], **self.helper(turn, item))
                                for item, hide in zip(helpers, hidden)])
+
+    def helper(self, turn, item):
+        """Os cards do ajudante, com a etapa, e se falta o card ou o registro. Vazio para o que começou sem registro."""
+        record = helper_queue.shown(self.store, turn.get("transcricao"), item.get("id"))
+        if not record:
+            return {}
+        cards = _queue(self, dict(cards=[dict(tarefa=card) for card in record["cards"]]))
+        return dict(cards=cards, sem_card=record["dev"] and not helper_queue.has_card(record), falha=bool(record["falha"]))
 
     def codex_end(self, conversation):
         path = _listed(self.store.root, interruptions.codex_files).get(conversation)
@@ -309,7 +317,8 @@ def _queue(board, front):
                 or board.company.card(data["id"]) or board.company.text(data.get("titulo"))):
             continue
         found.append(dict(id=data["id"], numero=data.get("numero"), titulo=data.get("titulo"),
-                          etapa=names.get(data.get("coluna"), data.get("coluna")), fazendo=board.roles.get(data.get("coluna")) == "ativo"))
+                          etapa=names.get(data.get("coluna"), data.get("coluna")), fazendo=board.roles.get(data.get("coluna")) == "ativo" and not data.get("interrompido"),
+                          **(dict(interrompido=True) if data.get("interrompido") else {})))
     return found
 
 
