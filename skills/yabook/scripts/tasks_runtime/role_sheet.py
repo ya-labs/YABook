@@ -113,13 +113,13 @@ def chat_role(store, data, title):
 
 
 def role_name(store, data):
-    """O nome de quem é dono de frente ou assumiu um cargo; vazio para os demais, mesmo com card."""
+    """(sinal, nome) de quem é dono de frente ou assumiu um cargo; vazios para os demais, mesmo com card."""
     from . import fronts, team
     ref = agents.reference(data)
     if owned := next((item for item in fronts.listing(store) if item["agente"] == ref), None):
-        return " ".join(filter(None, (owned["emoji"], "%%%d · %s" % (data["numero"], owned["nome"]))))
+        return "%", " ".join(filter(None, (owned["emoji"], "%%%d · %s" % (data["numero"], owned["nome"]))))
     cargo = (data.get("equipe") or {}).get("cargo")
-    return "$%d %s" % (data["numero"], team.NAMES[cargo]) if cargo in team.ROLES else ""
+    return ("$", "$%d %s" % (data["numero"], team.NAMES[cargo])) if cargo in team.ROLES else ("", "")
 
 
 def chat_name(store, data, title=""):
@@ -130,7 +130,7 @@ def chat_name(store, data, title=""):
     from . import team
     if agents.orchestrates(title):
         return title
-    if name := role_name(store, data):
+    if name := role_name(store, data)[1]:
         return name
     if agents.tickets(store, [data]):
         return title or agents.title(store, data)

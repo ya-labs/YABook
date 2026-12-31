@@ -169,9 +169,9 @@ class ChatNameTest(Base):
 
 class NameOnAssumeTest(Base):
     """O nome que o hook manda ao VS Code e ao terminal quando o chat assume um cargo (#1294)."""
-    def title(self, prompt, current="", conversation="c-novo", entry="claude-vscode"):
+    def title(self, prompt, current="", conversation="c-novo", entry="claude-vscode", **fields):
         event = dict(session_id=conversation, cwd=str(self.repo), hook_event_name="UserPromptSubmit", prompt=prompt,
-                     **(dict(session_title=current) if current else {}))
+                     **(dict(session_title=current) if current else {}), **fields)
         output = io.StringIO()
         with contextlib.redirect_stdout(output), patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT=entry):
             self.assertEqual(hook.main([], io.StringIO(json.dumps(event))), 0)
@@ -214,7 +214,6 @@ class NameOnAssumeTest(Base):
         name = self.title("yabook assume coordenador +Loja")
         self.start()
         self.assertIsNone(self.title("siga", name))
-        self.assertEqual(self.title("siga"), name)  # o envio se perdeu: sai de novo
         dev = self.title("yabook assume desenvolvedor", conversation="c-dev")
         self.start("c-dev")
         self.assertEqual(dev, "$2 Desenvolvedor")
@@ -255,14 +254,79 @@ class NameOnAssumeTest(Base):
             self.assertEqual(self.title(prompt, "Meu nome", chat), name)
 
     def test_the_typed_name_with_the_own_number_stays(self):
-        for typed in ("$1 minha análise", "$1", "$1 · minha · +Vendas"):
-            if not agents.OLD_TITLE.match(typed):
-                self.assertIsNone(self.title("oi", typed, "c-dono"), typed)
+        for typed in ("$1 minha análise", "$1", "$1 · minha análise", "$1 · minha · +Vendas", "$500 · desconto"):
+            self.assertIsNone(self.title("oi", typed, "c-dono"), typed)
         path = capture._session_file(self.store, hook.state_path(dict(session_id="c-dono")).stem)
         capture._write_session(path, dict(capture._read(path, {}), titulo_pedido="$1 Meu nome"))
         for _ in range(2):  # o `$1` que o YABook pôs no nome dela vira `%1`, também se o envio se perder
             self.assertEqual(self.title("oi", "$1 Meu nome", "c-dono"), "%1 Meu nome")
         self.assertIsNone(self.title("oi", "%1 Meu nome", "c-dono"))
+
+    def test_who_loses_the_front_loses_its_name(self):
+        self.front(emoji="📊")
+        lost = "📊 %3 · +Loja"
+        self.assertEqual(self.title("yabook assume coordenador +Loja"), lost)
+        self.assertEqual(self.title("oi", "$2 Tela de pedidos", "c-dev"), None)
+        path = capture._session_file(self.store, hook.state_path(dict(session_id="c-dev")).stem)
+        self.start("c-dev")
+        self.assertEqual(self.title("oi", conversation="c-dev"), "$2 Tela de pedidos")
+        self.assertEqual(capture._read(path, {})["titulo_pedido"], "$2 Tela de pedidos")
+        fronts.define(self.store, "+Loja", agent=agents.reference(self.worker))
+        self.assertEqual(self.title("oi", "$2 Tela de pedidos", "c-dev"), "📊 %2 · +Loja")
+        self.assertEqual(self.title("oi", lost), "$3 Agente")
+        self.assertIsNone(self.title("oi", "$3 Agente"))
+        fronts.define(self.store, "+Loja", agent=agents.reference(agents.create(self.store, "claude", "casa", "c-outro", None)))
+        self.assertEqual(self.title("oi", "📊 %2 · +Loja", "c-dev"), "$2 Tela de pedidos")
+        self.assertIsNone(self.title("oi", "$2 Tela de pedidos", "c-dev"))
+        self.start()  # sem cargo, volta a seguir o card
+        self.assertEqual(self.title("oi", "$3 Agente"), "$3 Tela de pedidos")
+        self.assertIsNone(self.title("oi", "Meu nome"))
+
+    def test_the_sign_comes_from_the_role_and_not_from_the_text(self):
+        tasks = Tasks(self.store, dict(machine="casa"))
+        card = tasks.add("demanda", "Ajuste de 10% no frete", coluna="pronto", demanda="101")["id"]
+        self.title("yabook assume desenvolvedor", conversation="c-dev")
+        self.start("c-dev", card)
+        name = "$2 101 Ajuste de 10% no frete"
+        path = capture._session_file(self.store, hook.state_path(dict(session_id="c-dev")).stem)
+        capture._write_session(path, dict(capture._read(path, {}), titulo_pedido="$2 Meu nome"))
+        self.assertIsNone(self.title("oi", "$2 Meu nome", "c-dev"))
+        self.assertIsNone(self.title("oi", "$ no frete", "c-dev"))
+        self.assertEqual(self.title("oi", "$2 Desenvolvedor", "c-dev"), name)
+
+    def test_the_owner_who_asks_for_the_front_again_gets_its_name(self):
+        self.assertIsNone(self.title("oi", "Meu nome", "c-dono"))
+        self.assertEqual(self.title("yabook assume +Vendas", "Meu nome", "c-dono"), "%1 · +Vendas")
+        self.assertIsNone(self.title("oi", "Outro nome", "c-dono"))
+
+    def test_without_the_name_in_the_event_the_recorded_one_counts(self):
+        self.front()
+        path = self.home / "conversa.jsonl"
+        def record(name):
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(dict(type="custom-title", customTitle=name)) + "\n")
+        name = "%3 · +Loja"
+        self.assertEqual(self.title("yabook assume coordenador +Loja", transcript_path=str(path)), name)
+        for _ in range(2):  # sem evento nem gravação: não repete
+            self.assertIsNone(self.title("oi", transcript_path=str(path)))
+        record(name)
+        self.assertIsNone(self.title("oi", transcript_path=str(path)))
+        record("Meu nome")
+        self.assertIsNone(self.title("oi", transcript_path=str(path)))
+        fronts.define(self.store, "+Loja", emoji="📊")
+        self.assertIsNone(self.title("oi", transcript_path=str(path)))
+        record(name)
+        self.assertEqual(self.title("oi", transcript_path=str(path)), "📊 " + name)
+        self.assertEqual(self.title("yabook assume desenvolvedor", conversation="c-dev"), "$2 Desenvolvedor")
+        self.assertIsNone(self.title("oi", conversation="c-dev"))
+        self.assertEqual(self.title("yabook assume desenhista", conversation="c-dev"), "$2 Desenhista de telas")
+
+    def test_a_refused_name_is_sent_only_twice(self):
+        path = capture._session_file(self.store, hook.state_path(dict(session_id="c-dono")).stem)
+        capture._write_session(path, dict(titulo_aplicado="$1 Tela"))
+        self.assertEqual([self.title("oi", "$1 Tela", "c-dono") for _ in range(4)], ["%1 · +Vendas"] * 2 + [None] * 2)
+        self.assertEqual([self.title(text, "Meu nome", "c-dono") for text in ("yabook assume +Vendas", "oi", "oi", "oi")],
+                         ["%1 · +Vendas"] * 2 + [None] * 2)
 
     def test_the_owner_never_keeps_the_dollar_sign_nor_two_signs(self):
         path = capture._session_file(self.store, hook.state_path(dict(session_id="c-dono")).stem)

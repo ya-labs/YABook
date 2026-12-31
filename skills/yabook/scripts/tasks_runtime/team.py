@@ -251,7 +251,7 @@ def assume(store, machine, session, provider, conversation, text, title="", loca
                 done = NAMES[cargo].lower()
         except ValueError as error:
             return "YABook assume: %s." % str(error).rstrip(".")
-        if changed and named:
+        if named and (changed or cargo == "coordenador"):  # repetir o pedido da frente também dá o nome dela
             capture.role_assumed(store, session)
     sheet, _ = role_sheet.render(role_sheet.chat_role(store, data, title), data, local)
     if not changed:
