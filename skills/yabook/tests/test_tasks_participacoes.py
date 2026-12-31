@@ -57,7 +57,7 @@ class ParticipacoesTest(unittest.TestCase):
         self.assertEqual(saida.getvalue(), "")  # nunca escreve na conversa
 
     def abrir(self, chamada, tipo="yabook:critico", pai=None):
-        self.evento("--hook", {"session_id": "s1", "tool_name": "Agent", "tool_use_id": chamada, "agent_id": pai,
+        self.evento("--hook", {"session_id": "s1", "transcript_path": str(self.pasta.parent) + ".jsonl", "tool_name": "Agent", "tool_use_id": chamada, "agent_id": pai,
                                "tool_input": {"subagent_type": tipo, "description": "rotulo-secreto", "prompt": "pedido-secreto"}})
 
     def registro(self, agente, chamada, respostas, comeco="2026-12-10T12:00:00.000Z", pai=None, ultima=None, tipo="yabook:critico"):
@@ -148,6 +148,19 @@ class ParticipacoesTest(unittest.TestCase):
         self.terminar("a2", "yabook:pesquisador"); self.terminar("a1")
         rows = {row["tool_use_id"]: row for row in self.gravadas()}
         self.assertEqual((rows["t2"]["tool_use_id_pai"], rows["t2"]["entrada"], rows["t1"]["entrada"]), ("t1", 40, 10))
+
+    def test_ajudante_de_ajudante_fica_com_o_card_de_quem_o_abriu(self):
+        outro = Tasks(self.store, self.cfg["tasks"]).add("tarefa", "Card escolhido depois")["id"]
+        self.abrir("t1"); self.registro("a1", "t1", 1)
+        self.escolher(outro)  # a conversa troca de card com o ajudante trabalhando
+        self.abrir("t2", "", pai="a1"); self.registro("a2", "t2", 1, pai="a1")
+        self.abrir("t3", pai="a2")
+        self.abrir("t4")
+        self.abrir("t5", pai="sem-ficha")  # quem abriu não foi achado: vazio, não o card de agora
+        self.escolher(None); self.abrir("t6")
+        abertas = sombra.aberturas()
+        self.assertEqual([abertas["t%d" % n]["tarefa"] for n in range(1, 7)], [self.card, self.card, self.card, outro, None, None])
+        self.assertEqual((abertas["t2"]["card"], abertas["t2"]["modelo_real"]), (self.numero, "sonnet"))  # o modelo também é o dele
 
     def test_cargo_so_da_tabela_fechada(self):
         agentes = {"yabook:" + path.stem for path in (ROOT / "skills/yabook/agents").glob("*.md")}

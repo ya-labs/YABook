@@ -131,6 +131,25 @@ def card_ativo(sessao):
     return ativa, (int(numero.group(1)) if numero else None), (int(size.group(1)) if size else None)
 
 
+def gravacao_de_quem_abriu(transcript_path, agente):
+    """A gravação da conversa ou, quando foi o ajudante `agente` que abriu outro, a dele."""
+    if not agente or not transcript_path or not re.fullmatch(r"[\w-]+", str(agente)):
+        return None if agente else transcript_path
+    conversa = Path(transcript_path)
+    pasta = conversa.parent if conversa.parent.name == "subagents" else conversa.with_suffix("") / "subagents"
+    return pasta / ("agent-%s.jsonl" % agente)
+
+
+def card_de_quem_abriu(sessao, agente, gravacao):
+    """(id, número, Size) do card de quem abriu: o da conversa ou, no ajudante que abre outro, o da abertura dele, porque a
+    conversa pode ter trocado de card enquanto ele trabalhava. Sem essa abertura, três None em vez do card de agora."""
+    if not agente:
+        return card_ativo(sessao)
+    chamada = ficha(gravacao).get("toolUseId") if gravacao else None
+    aberta = aberturas(chamada).get(chamada, {}) if chamada else {}
+    return aberta.get("tarefa"), aberta.get("card"), aberta.get("size")
+
+
 def usados(forma, tool_input):
     """Modelo e esforço com que o agente roda. Sessão em fork ou na nuvem ignora os dois, e o `preset` traz os seus
     sem dizer quais: ficam herdados. Sem `context`, a sessão é fresh."""
@@ -223,9 +242,10 @@ def linha(tool_name, tool_input, sessao="", tool_use_id=None, transcript_path=No
         return None
     acao, origem = acao_da_chamada(tool_input)
     modelo, esforco = usados(forma, tool_input)
-    precisa = forma == "subagente" and modelo not in MODELOS and transcript_path  # sessão não lê a transcrição
+    gravacao = gravacao_de_quem_abriu(transcript_path, agente)
+    precisa = forma == "subagente" and modelo not in MODELOS and gravacao  # sessão não lê a transcrição
     modelo_real, esforco_real, quem = reais(forma, tool_input, modelo, esforco,
-                                            da_conversa(transcript_path) if precisa else None)
+                                            da_conversa(gravacao) if precisa else None)
     teria_modelo, teria_esforco, motivo = escolher(acao, (modelo_real, esforco_real), quem)
     rotulo = str(tool_input.get("description") or tool_input.get("title") or "")[:DESCRICAO]
     return dict(ts=time.strftime("%Y-%m-%dT%H:%M:%S"), forma=forma, papel=tool_input.get("subagent_type") or "",
@@ -233,14 +253,14 @@ def linha(tool_name, tool_input, sessao="", tool_use_id=None, transcript_path=No
                 modelo_real=modelo_real, esforco_real=esforco_real, escolha=quem,
                 teria_modelo=teria_modelo, teria_esforco=teria_esforco, motivo_escolha=motivo,
                 comparacao=comparar(modelo_real, esforco_real, teria_modelo, teria_esforco), sessao=sessao, tool_use_id=tool_use_id,
-                descricao=rotulo, **conta(forma, tool_input, sessao, agente))
+                descricao=rotulo, **conta(forma, tool_input, sessao, agente, gravacao))
 
 
-def conta(forma, tool_input, sessao, agente=None):
+def conta(forma, tool_input, sessao, agente=None, gravacao=None):
     """Campos da conta de escolha de modelo (#1070): tamanho, citações e card. Só para subagente."""
     if forma != "subagente":
         return {}
-    tarefa, card, size = card_ativo(sessao)
+    tarefa, card, size = card_de_quem_abriu(sessao, agente, gravacao)
     return dict(agente_pai=agente or None,
                 modelo_pedido=tool_input.get("model") or None, esforco_pedido=tool_input.get("effort") or None,
                 **medidas(tool_input.get("prompt")), tarefa=tarefa, card=card, size=size)
