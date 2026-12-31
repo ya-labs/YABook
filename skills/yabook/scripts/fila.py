@@ -19,7 +19,8 @@ deste PC; outro PC a vê depois da sincronização.
 | `teste_falhou`, `revisao_pediu` | o desenvolvedor do card |
 | `duvida`, `conflito`, `tela` | o coordenador; as telas, uma por vez |
 
-O programa ainda avisa o coordenador, uma vez cada: `resumo`, `nao_trocou`, `parado` (depois de Stop) e `sumiu`.
+O programa ainda avisa o coordenador, uma vez cada: `resumo`, `nao_trocou`, `parado` (depois de Stop), `sumiu` e `sem_entrega`
+(encerrou a resposta e ficou 10 minutos sem entregar nem registrar dúvida).
 
 Cada aviso fica em `<config>/troca/fila/<frente>.json`, com identificador próprio, e segue para a caixa da troca
 (`troca.pedir`) com um número calculado dele: cair no meio e repetir não o duplica. `espera`, `caixa`, `feito` (o turno
@@ -43,6 +44,7 @@ DE_NOVO = 300  # segundos entre duas tentativas de uma troca recusada
 LOGO = 60  # segundos até tentar de novo um chat que ainda não se apresentou
 RECUSAS, PRAZO = 3, 3_600  # recusas, ou segundos, até avisar o coordenador
 SUMIU = 900  # segundos sem sinal do chat que tem card reservado
+OCIOSO = 600  # segundos livre com tarefa em andamento, sem entrega nem dúvida
 SEGUIDO = 420  # a rotina passa a cada 5 min; mais que isto entre duas, o PC estava suspenso
 LOTE = 5  # entregas por resumo
 REPETIDO = 600  # o mesmo evento de novo neste tempo é o comando repetido, não outro evento
@@ -361,6 +363,21 @@ class Fila:
                 self.avisar(dados, "sumiu", "coordenador", "O chat %s não dá sinal há mais de %d minutos e tem %s reservado. O card continua com ele. Para "
                             "dar a outro: `%s soltar %s`." % (_curto(agente), SUMIU // 60, _numero(data), _comando(), _numero(data)),
                             "%s|%s|%s" % (agente, data["id"], visto))
+
+    def ociosos(self, dados):
+        """Desenvolvedor que encerrou a resposta com a tarefa em andamento: comando negado ou desistência, por exemplo."""
+        leitura = self.leitura()
+        for data in self.reservados():
+            agente = _reserva(data)["agente"]
+            if leitura.role(data) != "ativo" or leitura.reason(data) or any(
+                    aviso["para"] == agente and aviso["estado"] in ("espera", "caixa") for aviso in dados["avisos"]):
+                continue
+            with contextlib.suppress(ValueError, KeyError):
+                visto = _visto(troca.chat_de(self.conversa(dados, agente)))
+                if visto.get("livre") and visto["ts"] - visto["livre"] >= OCIOSO and not visto.get("parou"):
+                    self.avisar(dados, "sem_entrega", "coordenador", "O chat %s encerrou a resposta há mais de %d minutos sem entregar %s nem registrar dúvida. "
+                                "Pode ser um comando negado. O card continua com ele. Veja o chat com a pessoa." % (_curto(agente), OCIOSO // 60, _numero(data)),
+                                "%s|%s|%s" % (agente, data["id"], visto["livre"]), card=_numero(data))
 
     def distribuir(self, dados):
         """Dá um card a cada desenvolvedor livre que já se apresentou: [(agente, card ou None, motivo)]."""
@@ -888,7 +905,7 @@ def linhas(face):
         return ("- Fila ligada. Comando: `%s`. Sem tarefa: `proxima`. Terminou, com tudo em commit: `entregar @n --texto \"<resumo>\"` e encerre. Travou: `evento duvida --card @n "
                 "--travou \"...\" --opcao \"...\" --opcao \"...\" --recomendada 1`, com `--segue` se dá para seguir. Tela: `evento tela --card @n --imagem <arquivo> "
                 "--pergunta \"...\"`." % _comando())
-    return ("- Fila ligada. Comando: `%s`, com `estado`, `avisos`, `limpar`, `distribuir` (card novo no plano) ou `evento revisao_pediu --card @n --texto \"...\"`. "
+    return ("- Fila ligada. Comando: `%s`, sem precisar da skill: `distribuir` (dá tarefa a quem está livre), `estado`, `avisos`, `limpar` ou `evento revisao_pediu --card @n --texto \"...\"`. "
             "Tela, dúvida e conflito chegam aqui: mostre à pessoa e use o `responder` do aviso." % _comando())
 
 
@@ -899,7 +916,8 @@ def rotina(dados):
         return {}
     conversa = dados["conversa"]
     chat = troca.chat_de(conversa, dados.get("endereco"))
-    troca._gravar(pasta() / "vistos" / (troca._nome(chat) + ".json"), dict(ts=time.time(), parou=bool(dados.get("parou"))))
+    troca._gravar(pasta() / "vistos" / (troca._nome(chat) + ".json"), dict(
+        ts=time.time(), parou=bool(dados.get("parou")), livre=(dados.get("livre") or 0) / 1000))
     from tasks_runtime import agents, fronts, team
     store, _ = troca._tasks()
     agente = store and troca._agente(store, conversa)
@@ -915,6 +933,7 @@ def rotina(dados):
         fila.garantir(estado_)
         if agents.reference(agente) == fila.frente["agente"]:
             fila.sumidos(estado_)
+            fila.ociosos(estado_)
         fila.gravar(estado_)
         fila.entregar(estado_)
         fila.gravar(estado_)

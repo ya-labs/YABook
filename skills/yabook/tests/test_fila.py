@@ -215,6 +215,17 @@ class ProximaTest(FilaBase):
         self.cli("coord", "soltar", self.n(self.cards[0]))
         self.assertEqual((self.owner(self.cards[0]), self.role(self.cards[0])), (None, "pronto"))
 
+    def test_developer_that_stops_without_delivering_is_told_once(self):
+        self.turn_on()
+        self.cli("dev1", "proxima")
+        self.rotina("dev1", livre=(time.time() - 60) * 1000); self.rotina("coord")
+        self.assertEqual(self.notes("sem_entrega"), [])
+        since = (time.time() - 700) * 1000
+        for _ in range(2):
+            self.rotina("dev1", livre=since); self.rotina("coord")
+        self.assertEqual(len(self.notes("sem_entrega")), 1)
+        self.assertIn(self.n(self.cards[0]), self.mod("coord")[1])
+
     def test_suspended_computer_is_not_a_lost_chat(self):
         self.turn_on()
         self.cli("dev1", "proxima")

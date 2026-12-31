@@ -97,7 +97,9 @@ async function ritmo($: EngineInterface) {
     }
     const fila = marca.replace(/ligado\.json$/, 'fila/')
     if (!(await $.fs.exists(`${fila}ligada.json`))) return
-    if (minutos++ % RITMO === 0 || (await $.fs.exists(`${fila}pendente`))) await passo($, 'rotina', { conversa, parou })
+    if (minutos++ % RITMO === 0 || (await $.fs.exists(`${fila}pendente`))) {
+      await passo($, 'rotina', { conversa, parou, livre: parado && !rodando?.length ? mexeu : 0 }) // desde quando está sem nada a fazer
+    }
   } catch (erro) {
     $.ui.log(`YABook: rotina da fila falhou: ${erro}`, { to: 'debug' })
   }
