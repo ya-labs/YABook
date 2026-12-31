@@ -10,9 +10,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import chat_title
 import yabook_hook as hook
 import yabook_tasks as cli
-from tasks_runtime import agents, agents_screen, decisions, fronts, role_sheet, team
+from tasks_runtime import agents, agents_screen, capture, decisions, fronts, role_sheet, team
 from tasks_runtime.commands import Tasks
 from tasks_runtime.description import description_model
 from tasks_runtime.store import TaskStore, scaffold
@@ -164,6 +165,101 @@ class ChatNameTest(Base):
         self.assertEqual(self.name(chat), "101 Comissão por produto")
         self.say("c-chamado", "/yabook assume desenvolvedor")
         self.assertEqual(self.name(chat), "$%d Desenvolvedor" % chat["numero"])  # com cargo, o número volta, como nas telas
+
+
+class NameOnAssumeTest(Base):
+    """O nome que o hook manda ao VS Code e ao terminal quando o chat assume um cargo (#1294)."""
+    def title(self, prompt, current="", conversation="c-novo", entry="claude-vscode"):
+        event = dict(session_id=conversation, cwd=str(self.repo), hook_event_name="UserPromptSubmit", prompt=prompt,
+                     **(dict(session_title=current) if current else {}))
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT=entry):
+            self.assertEqual(hook.main([], io.StringIO(json.dumps(event))), 0)
+        self.context = json.loads(output.getvalue() or "{}").get("hookSpecificOutput", {})
+        return self.context.get("sessionTitle")
+
+    def front(self, name="+Loja", emoji=None):
+        fronts.define(self.store, name, **(dict(emoji=emoji) if emoji else {}))
+
+    def start(self, conversation="c-novo", card=None):
+        capture.set_active(self.store, hook.state_path(dict(session_id=conversation)).stem, card or self.card["id"])
+
+    def test_the_name_comes_in_the_same_message(self):
+        self.front(emoji="📊")
+        self.front("+Site")
+        for number, (entry, prompt, expected) in enumerate((
+                ("claude-vscode", "yabook assume coordenador +Loja", "📊 %3 · +Loja"),
+                ("cli", "/yabook assume +Site", "%4 · +Site"),
+                ("claude-vscode", "yabook assume desenvolvedor +Loja", "$5 Desenvolvedor"),
+                ("cli", "yabook assume desenhista de telas", "$6 Desenhista de telas"))):
+            with self.subTest(prompt):
+                chat = "c-%d" % number
+                self.assertEqual(self.title(prompt, conversation=chat, entry=entry), expected)
+                self.assertNotIn("set_session_title", self.context["additionalContext"])
+                self.assertIsNone(self.title(prompt, expected, chat, entry))  # repetir não muda
+                self.assertEqual(chat_title.plain_title(expected), expected.replace("📊 ", ""))
+
+    def test_the_open_file_or_the_selection_of_vscode_does_not_hide_the_command(self):
+        self.front()
+        for number, before in enumerate((
+                "<ide_opened_file>The user opened the file c:\\a.py in the IDE. This may or may not be related to the current task."
+                "</ide_opened_file>",
+                "<ide_selection>The user selected the lines 1 to 2 from c:\\a.py:\nx = 1\n\nThis may or may not be related to the "
+                "current task.</ide_selection>")):
+            self.assertEqual(self.title(before + "\nyabook assume desenvolvedor +Loja", conversation="c-%d" % number),
+                             "$%d Desenvolvedor" % (number + 3))
+
+    def test_the_card_does_not_replace_the_name_of_the_role(self):
+        self.front()
+        name = self.title("yabook assume coordenador +Loja")
+        self.start()
+        self.assertIsNone(self.title("siga", name))
+        self.assertEqual(self.title("siga"), name)  # o envio se perdeu: sai de novo
+        dev = self.title("yabook assume desenvolvedor", conversation="c-dev")
+        self.start("c-dev")
+        self.assertEqual(dev, "$2 Desenvolvedor")
+        self.assertIsNone(self.title("siga", dev, "c-dev"))
+
+    def test_the_owner_never_keeps_the_dollar_sign_nor_two_signs(self):
+        for number, current in enumerate(("$1 Tela de pedidos", "$1 %1 · +Vendas", "$1 · +Vendas", "$1")):
+            with self.subTest(current):
+                self.assertEqual(self.title("oi", current, "c-dono"), "%1 · +Vendas")
+        fronts.define(self.store, "+Vendas", emoji="📊")
+        self.assertEqual(self.title("oi", "%1 · +Vendas", "c-dono"), "📊 %1 · +Vendas")  # nome posto aqui segue o cadastro
+        for typed in ("$10 de desconto", "Meu nome", "🧭 >1 · Orquestrador"):
+            self.assertIsNone(self.title("oi", typed, "c-dono"), typed)
+
+    def test_the_typed_name_changes_only_when_the_person_assumes_another_role(self):
+        self.front()
+        self.assertEqual(self.title("yabook assume desenvolvedor", "Meu nome"), "$3 Desenvolvedor")
+        for prompt in ("oi", "yabook assume desenvolvedor"):
+            self.assertIsNone(self.title(prompt, "Outro nome"))
+        self.assertIsNone(self.title("oi", "Meu nome"))  # voltou ao de antes: também é escolha dela
+        self.assertEqual(self.title("yabook assume coordenador +Loja", "Outro nome"), "%3 · +Loja")
+        self.assertIsNone(self.title("yabook assume desenvolvedor", "Mais um"))  # recusado: é dono de frente
+
+    def test_the_name_lost_by_the_deadline_comes_in_the_next_message(self):
+        self.front()
+        with patch.object(hook, "apply_chat_title"):  # o prazo acabou antes do nome
+            self.assertIsNone(self.title("yabook assume coordenador +Loja", "Meu nome"))
+        for _ in range(2):  # a primeira resposta também se perdeu
+            self.assertEqual(self.title("oi", "Meu nome"), "%3 · +Loja")
+            self.assertNotIn("%3", self.context.get("additionalContext", ""))
+        self.assertIsNone(self.title("oi", "%3 · +Loja"))
+        self.assertIsNone(self.title("oi", "Meu nome"))
+
+    def test_other_hosts_and_chats_without_a_role_stay_as_they_were(self):
+        self.front()
+        for number, entry in enumerate(("claude-desktop", "sdk-cli")):
+            self.assertIsNone(self.title("yabook assume coordenador +Loja" if number else "yabook assume desenvolvedor",
+                                         conversation="c-%d" % number, entry=entry))
+        self.assertNotIn("cargo_sem_nome", "".join(path.read_text(encoding="utf-8")
+                                                       for path in (self.store.root / "local/sessoes").glob("*.json")))
+        self.assertNotIn("+Vendas", self.title("oi", "Meu nome", "c-dono", "claude-desktop") or "")
+        self.assertIsNone(self.title("oi"))
+        with patch.object(hook, "host", lambda event=None: "codex"), patch.object(hook.subprocess, "Popen") as spawn:
+            self.assertIsNone(self.title("yabook assume desenvolvedor", conversation="c-codex"))
+        self.assertNotIn("codex_title.py", str([call.args[0] for call in spawn.call_args_list if call.args]))
 
 
 class AssumeTest(Base):

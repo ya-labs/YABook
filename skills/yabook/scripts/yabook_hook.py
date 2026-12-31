@@ -1598,7 +1598,7 @@ def claude_app(agent):
 
 
 def claude_numbered(agent):
-    """Chat do Claude no VS Code ou no terminal: o nome leva o `$n` de quem já tem agente. `claude -p` fica de fora."""
+    """Chat do Claude no VS Code ou no terminal: o nome é o do cargo ou leva o `$n` de quem já tem agente. `claude -p` fica de fora."""
     return agent == "claude" and os.environ.get("CLAUDE_CODE_ENTRYPOINT") in ("claude-vscode", "cli")
 
 
@@ -2019,7 +2019,7 @@ def team_prompt(event, session, prompt):
                 return ""
         else:
             text = team.assume(store, machine, session, host(event), event.get("session_id", ""), asked,
-                               role_sheet.chat_title(event), local, TASKS_WAIT)
+                               role_sheet.chat_title(event), local, TASKS_WAIT, claude_numbered(host(event)))
             details = dict(result="assumiu" if text.startswith("YABook: o chat") else "recusado")
     except BlockingIOError:
         text, details = "" if asked is None else "YABook assume: os dados do Tasks estão em uso; repita o comando.", dict(result="trava_ocupada")

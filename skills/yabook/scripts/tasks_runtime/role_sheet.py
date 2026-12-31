@@ -112,17 +112,26 @@ def chat_role(store, data, title):
     return dict(face or dict(cor=None, numero=data["numero"]), nome=name, papel=team["cargo"])
 
 
+def role_name(store, data):
+    """O nome de quem é dono de frente ou assumiu um cargo; vazio para os demais, mesmo com card."""
+    from . import fronts, team
+    ref = agents.reference(data)
+    if owned := next((item for item in fronts.listing(store) if item["agente"] == ref), None):
+        return " ".join(filter(None, (owned["emoji"], "%%%d · %s" % (data["numero"], owned["nome"]))))
+    cargo = (data.get("equipe") or {}).get("cargo")
+    return "$%d %s" % (data["numero"], team.NAMES[cargo]) if cargo in team.ROLES else ""
+
+
 def chat_name(store, data, title=""):
     """O nome certo do chat, montado do zero (#1294): nada de `title` é aproveitado, e por isso o sinal nunca sobra.
 
     Dono de frente: `<emoji> %n · +Frente`. Os demais: `$n Cargo`, ou `$n Agente` sem cargo. O Orquestrador e o chat de
     um chamado ficam com `title`, o nome que já têm."""
-    from . import fronts, team
+    from . import team
     if agents.orchestrates(title):
         return title
-    ref = agents.reference(data)
-    if owned := next((item for item in fronts.listing(store) if item["agente"] == ref), None):
-        return " ".join(filter(None, (owned["emoji"], "%%%d · %s" % (data["numero"], owned["nome"]))))
+    if name := role_name(store, data):
+        return name
     if agents.tickets(store, [data]):
         return title or agents.title(store, data)
     role = (chat_role(store, data, title) or {}).get("papel")

@@ -226,9 +226,11 @@ def coordinate(store, data, name, when=None, title=None, machine=None):
     return agents.save(store, data), item, True
 
 
-def assume(store, machine, session, provider, conversation, text, title="", local=None, wait=None):
-    """Resposta ao "YABook assume <cargo>" deste chat: a confirmação e a ficha do cargo, ou o porquê de não ter mudado."""
-    from . import role_sheet
+def assume(store, machine, session, provider, conversation, text, title="", local=None, wait=None, named=False):
+    """Resposta ao "YABook assume <cargo>" deste chat: a confirmação e a ficha do cargo, ou o porquê de não ter mudado.
+
+    `named`: o chat recebe o nome do cargo por `capture.chat_title`."""
+    from . import capture, role_sheet
     try:
         cargo, front = role(text, front_names(store))
     except ValueError as error:
@@ -249,6 +251,8 @@ def assume(store, machine, session, provider, conversation, text, title="", loca
                 done = NAMES[cargo].lower()
         except ValueError as error:
             return "YABook assume: %s." % str(error).rstrip(".")
+        if changed and named:
+            capture.role_assumed(store, session)
     sheet, _ = role_sheet.render(role_sheet.chat_role(store, data, title), data, local)
     if not changed:
         return "YABook: o chat $%d já tem o cargo de %s; nada mudou.\n%s" % (data["numero"], done, sheet)

@@ -888,6 +888,39 @@ def _app_title(store, path, state, data, automatic, current):
     return desired
 
 
+ROLE_UNNAMED = "cargo_sem_nome"  # True ao assumir; depois do envio, o nome que o do cargo substitui
+
+
+def role_assumed(store, session):
+    """O chat acabou de assumir um cargo: o nome do cargo vale até sobre o que a pessoa digitou. Com a trava já tomada."""
+    path = _session_file(store, session)
+    _write_session(path, dict(_read(path, {}), **{ROLE_UNNAMED: True}))
+
+
+def _role_title(store, path, state, data, name, current):
+    """Nome do cargo no VS Code e no terminal (#1294), no lugar do card. O que a pessoa digitou só muda quando ela assume.
+
+    Sem nome no evento, ou com o de antes de assumir, o envio se perdeu e sai de novo, sem texto para o agente."""
+    applied = [title for title in (state.get("titulo_aplicado"), *state.get("titulos_anteriores", [])) if title]
+    waiting = state.get(ROLE_UNNAMED)
+    # O dono de frente nunca fica com o `$n` que o YABook punha antes do nome.
+    own = (not current or current in applied or agents.OLD_TITLE.match(current)
+           or not name.startswith("$") and re.match(r"\$%d(?!\w)" % data["numero"], current))
+    changed = dict(state, agente_id=data["numero"])
+    if current == name or not (own or waiting is True or waiting == current):
+        changed.pop(ROLE_UNNAMED, None)
+        desired = ""
+    else:
+        desired = name
+        if waiting is True:
+            changed[ROLE_UNNAMED] = current
+    if (desired or current == name) and state.get("titulo_aplicado") != name:
+        changed.update(titulo_aplicado=name, titulos_anteriores=applied[:5])
+    if changed != state:
+        _write_session(path, changed)
+    return desired
+
+
 def app_number(cfg, session, agent="", conversation="", wait=None):
     """Número da conversa que assumiu uma tarefa no meio da resposta; vazio se o `$n` já foi pedido."""
     store, tasks_cfg = open_store(cfg)
@@ -914,7 +947,7 @@ def chat_title(cfg, session, agent="", conversation="", current="", app=False, t
     aplicados aqui (a renomeação do Codex pode falhar) e do formato antigo, com `$n`.
 
     `app`: no aplicativo do Claude o agente nasce já na mensagem e o nome, de quem for, recebe o `$n` (#919).
-    `number`: no VS Code e no terminal o nome também recebe o `$n`, só de quem já tem agente."""
+    `number`: no VS Code e no terminal o nome também recebe o `$n`, só de quem já tem agente; com cargo, é o do cargo."""
     store, tasks_cfg = open_store(cfg)
     if store is None or not conversation:
         return ""
@@ -937,6 +970,9 @@ def chat_title(cfg, session, agent="", conversation="", current="", app=False, t
         if ticket and state.get("chamado") != ticket:
             state["chamado"] = ticket
             _write_session(path, state)
+        from . import role_sheet
+        if number and not agents.orchestrates(current) and (name := role_sheet.role_name(store, data)):
+            return _role_title(store, path, state, data, name, current)
         desired = agents.title(store, data, ticket or task)
         if app or number:
             return _app_title(store, path, state, data, desired, current)
