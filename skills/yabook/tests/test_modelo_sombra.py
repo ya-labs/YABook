@@ -24,7 +24,8 @@ class ModeloSombraTest(unittest.TestCase):
         self.home = Path(self.tmp.name)
         env = patch.dict(os.environ, YABOOK_CONFIG=str(self.home / "config.json"), CLAUDE_CONFIG_DIR=str(self.home))
         env.start(); self.addCleanup(env.stop)
-        for nome in ("ANTHROPIC_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_EFFORT"):
+        for nome in ("ANTHROPIC_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_EFFORT", "CLAUDE_CODE_EFFORT_LEVEL",
+                     "CLAUDE_CODE_SUBAGENT_MODEL_FORCE"):
             os.environ.pop(nome, None)
 
     def transcricao(self, modelo="claude-opus-5-6", esforco="high"):
@@ -93,6 +94,8 @@ class ModeloSombraTest(unittest.TestCase):
         with patch.dict(os.environ, CLAUDE_CODE_SUBAGENT_MODEL="claude-haiku-5-5", CLAUDE_EFFORT="low"):
             item = sombra.linha("Agent", {}, transcript_path=conversa)
             self.assertEqual((item["modelo_real"], item["esforco_real"]), ("haiku", None))
+            with patch.dict(os.environ, CLAUDE_CODE_EFFORT_LEVEL="high"):
+                self.assertEqual(sombra.linha("Agent", {"subagent_type": "yabook:critico", "effort": "low"})["esforco_real"], "high")
             # fork roda com o modelo do pai, mesmo com a variável
             fork = sombra.linha("Agent", {"subagent_type": "fork"}, transcript_path=conversa)
             self.assertEqual((fork["modelo"], fork["modelo_real"], fork["esforco_real"]), ("fork", "opus", None))
@@ -116,7 +119,8 @@ class ModeloSombraTest(unittest.TestCase):
         fundo = {"subagent_type": "general-purpose", "run_in_background": True}
         self.assertEqual(sombra.linha("Agent", dict(fundo, model="opus"))["escolha"], "agente")
         self.assertEqual(sombra.linha("Agent", dict(fundo, effort="low", subagent_type="Explore"))["escolha"], "agente")
-        self.assertEqual(sombra.linha("Agent", {"subagent_type": "Explore"})["escolha"], "regra")
+        self.assertEqual(sombra.linha("Agent", {"subagent_type": "yabook:critico"})["escolha"], "cargo")
+        self.assertEqual(sombra.linha("Agent", {"subagent_type": "Explore"})["escolha"], "padrao")
         self.assertEqual(sombra.linha("Agent", fundo)["escolha"], "padrao")
         # fork usa o modelo do pai: model ou effort na chamada não é escolha do agente
         self.assertEqual(sombra.linha("Agent", {"subagent_type": "fork", "model": "haiku", "effort": "low"})["escolha"],
@@ -124,6 +128,11 @@ class ModeloSombraTest(unittest.TestCase):
         with patch.dict(os.environ, CLAUDE_CODE_SUBAGENT_MODEL="haiku"):
             self.assertEqual(sombra.linha("Agent", fundo)["escolha"], "pessoa")
             self.assertEqual(sombra.linha("Agent", {"subagent_type": "fork"})["escolha"], "padrao")
+            self.assertEqual(sombra.linha("Agent", {"subagent_type": "yabook:critico"})["modelo_real"], "opus")  # o do cargo vence
+            with patch.dict(os.environ, CLAUDE_CODE_SUBAGENT_MODEL_FORCE="1"):
+                for entrada in (dict(fundo, model="opus"), {"subagent_type": "yabook:critico"}, {"subagent_type": "Explore"}):
+                    item = sombra.linha("Agent", entrada)
+                    self.assertEqual((item["escolha"], item["modelo_real"], item["teria_modelo"]), ("pessoa", "haiku", "haiku"))
             sessao = sombra.linha("mcp__ccd_session__start_session", {"initiation": "user_asked"})
             self.assertEqual(sessao["escolha"], "padrao")  # a variável vale só para subagente
         # ANTHROPIC_MODEL e o model do settings valem para a conversa principal, não para o subagente
@@ -206,17 +215,29 @@ class ModeloSombraTest(unittest.TestCase):
         self.assertEqual(antes, self.foto())
         self.assertFalse((self.home / "modelo-sombra.jsonl").exists())
 
-    def test_compara_o_usado_com_a_tabela(self):
-        item = sombra.linha("Agent", {"subagent_type": "Explore", "model": "opus", "effort": "high"})
-        self.assertEqual((item["teria_modelo"], item["teria_esforco"], item["comparacao"]), ("sonnet", "low", "mais_barato"))
-        self.assertNotIn("prompt", item)
-        self.assertEqual(sombra.linha("Agent", {"prompt": "tipo_tarefa: decidir", "model": "claude-opus-5-5",
-                                                "effort": "high"})["comparacao"], "igual")
-        self.assertEqual(sombra.linha("Agent", {"subagent_type": "Plan"})["comparacao"], "sem_dado")
-        self.assertEqual(sombra.linha("Agent", {"subagent_type": "Explore", "model": "opus"})["comparacao"], "mais_barato")
-        self.assertEqual(sombra.linha("Agent", {"subagent_type": "Explore", "model": "sonnet"})["comparacao"], "igual_modelo")
-        self.assertEqual(sombra.linha("Agent", {"prompt": "x", "run_in_background": True})["comparacao"], "sem_tabela")
+    def test_sem_prova_vale_o_modelo_de_hoje(self):
+        conversa = self.transcricao()
+        for entrada, esperado in (
+                ({"subagent_type": "yabook:revisor-as-cegas"}, ("opus", "medium", "nunca_desce", "igual")),
+                ({"subagent_type": "yabook:pesquisador"}, ("opus", "medium", "sem_prova", "igual")),
+                ({"subagent_type": "yabook:pesquisador", "model": "sonnet"}, ("sonnet", "medium", "sem_prova", "igual")),
+                ({"subagent_type": "general-purpose", "prompt": "só leitura"}, ("opus", None, "sem_prova", "igual_modelo")),
+                ({"subagent_type": "Explore"}, (None, None, "sem_prova", "sem_dado"))):  # o modelo dele não está na chamada
+            item = sombra.linha("Agent", entrada, transcript_path=conversa)
+            self.assertEqual((item["teria_modelo"], item["teria_esforco"], item["motivo_escolha"], item["comparacao"]), esperado, entrada)
         self.assertIsNone(sombra.linha("Bash", {"command": "ls"}))
+
+    def test_revisar_e_decidir_nao_descem_nem_com_linha_provada(self):
+        barato = dict.fromkeys(sombra.ACOES, ("haiku", "low"))
+        with patch.dict(sombra.PROVADAS, barato):
+            for acao in ("revisar", "decidir", "planejar", "criticar"):
+                item = sombra.linha("Agent", {"prompt": "tipo_tarefa: " + acao, "model": "opus", "effort": "high"})
+                self.assertEqual((item["teria_modelo"], item["teria_esforco"], item["motivo_escolha"]), ("opus", "high", "nunca_desce"), acao)
+            item = sombra.linha("Agent", {"prompt": "tipo_tarefa: ler", "model": "opus", "effort": "high"})
+            self.assertEqual((item["teria_modelo"], item["motivo_escolha"], item["comparacao"]), ("haiku", "provado", "mais_barato"))
+            with patch.dict(os.environ, CLAUDE_CODE_SUBAGENT_MODEL="opus"):  # a escolha da pessoa ganha da linha provada
+                item = sombra.linha("Agent", {"prompt": "tipo_tarefa: ler"})
+            self.assertEqual((item["escolha"], item["teria_modelo"], item["motivo_escolha"]), ("pessoa", "opus", "pessoa"))
 
     def test_sessao_so_quando_abre_e_com_o_modelo_que_vale(self):
         abrir = "mcp__ccd_session__start_session"
@@ -245,7 +266,7 @@ class ModeloSombraTest(unittest.TestCase):
         [item] = self.linhas()
         self.assertEqual((item["forma"], item["acao"], item["origem_acao"], item["modelo"], item["esforco"],
                           item["teria_modelo"], item["sessao"]),
-                         ("subagente", "não sei", None, "sonnet", "herdado", None, "s1"))
+                         ("subagente", "não sei", None, "sonnet", "herdado", "sonnet", "s1"))
         self.assertEqual((item["modelo_real"], item["esforco_real"], item["escolha"], item["tool_use_id"], item["descricao"]),
                          ("sonnet", None, "agente", "toolu_9", "Achar testes"))
         self.assertNotIn("ache os testes", json.dumps(item, ensure_ascii=False))
@@ -260,7 +281,7 @@ class ModeloSombraTest(unittest.TestCase):
                                                           "effort": "medium"})
         with path.open("a", encoding="utf-8") as stream:
             stream.write("1\n[]\nquebrado\n" + json.dumps(dict(ts="9999", tipo="leitura", comparacao="mais_barato")) + "\n")
-        self.assertEqual(sombra.somar(), {"ler": {"total": 2, "mais_barato": 1, "igual": 1}, "revisar": {"total": 1, "igual": 1},
+        self.assertEqual(sombra.somar(), {"ler": {"total": 2, "igual": 2}, "revisar": {"total": 1, "igual": 1},
                                           "regra antiga: leitura": {"total": 1, "mais_barato": 1}})
 
 

@@ -158,7 +158,7 @@ class ParticipacoesTest(unittest.TestCase):
 
     def test_sem_card_e_sem_dado_ficam_vazios(self):
         self.escolher(None); self.titulo = "Sem card"
-        self.abrir("t1"); self.registro("a1", "t1", 0); self.terminar("a1")
+        self.abrir("t1", "claude"); self.registro("a1", "t1", 0, tipo="claude"); self.terminar("a1", "claude")
         [row] = self.gravadas()
         for campo in ("tarefa", "frente", "size", "modelo", "esforco", "entrada", "saida", "cache_leitura", "cache_escrita", "como_terminou"):
             self.assertIsNone(row[campo], campo)

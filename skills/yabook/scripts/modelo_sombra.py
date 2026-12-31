@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Modelo automático em sombra (#1015): a cada agente aberto, grava a ação, o modelo e o esforço usados
-e o que a tabela teria escolhido. Não muda nada no que é aberto; ligar a escolha depende do duelo do `%96`.
+e o que a regra teria escolhido. Não muda nada no que é aberto; ligar a escolha depende do duelo do `%96`.
 
 Roda como hook próprio do Claude (`hooks/claude.json`, só para Agent, Task e start_session), fora do hook principal:
 nunca devolve texto, nunca bloqueia e não grava o texto do pedido.
@@ -9,7 +9,8 @@ A ação (`acao`: ler, programar, revisar, provar, decidir, planejar, criticar, 
 tabela fechada, ou da linha `tipo_tarefa: revisar` sozinha no começo do pedido (#1309). O texto livre nunca decide.
 
 Cada linha leva também o modelo e o esforço reais (`modelo_real`, `esforco_real`; null sem fonte, sem palpite),
-quem escolheu (`escolha`: agente, pessoa, cargo ou padrao), o `tool_use_id`, a `descricao` curta da chamada e `regra`, a
+quem escolheu (`escolha`: agente, pessoa, cargo ou padrao), o que a regra escolheria e por quê (`teria_modelo`,
+`teria_esforco` e `motivo_escolha`: pessoa, nunca_desce, sem_prova ou provado), o `tool_use_id`, a `descricao` curta da chamada e `regra`, a
 versão desta regra. Linha sem `regra` é da antiga, que chamava de leitura a revisão, e é contada à parte.
 
 Para a conta de escolha de modelo (#1070), a abertura leva ainda o tamanho do pedido (`pedido_chars`, `pedido_tokens` =
@@ -33,15 +34,9 @@ import time
 from collections import deque
 from pathlib import Path
 
-# Tipo: (modelo, esforço) com que começa. A subida de nível fica para quando a escolha for ligada.
-TABELA = {
-    "decisao": ("opus", "high"),
-    "codigo-delimitado": ("sonnet", "medium"),
-    "codigo-aberto": ("opus", "medium"),
-    "revisao": ("opus", "medium"),
-    "leitura": ("sonnet", "low"),
-    "mecanico": ("haiku", "medium"),
-}
+# Ação: (modelo, esforço) mais barato que já passou em prova. Vazia: nenhum passou, e vale o de hoje.
+PROVADAS = {}
+NUNCA_DESCE = ("revisar", "decidir", "planejar", "criticar")
 REGRA = 2  # versão gravada em cada linha; muda junto com CARGOS, com o campo do pedido ou com a escolha
 # Cargo que já diz a ação. Fora desta tabela, e nos genéricos (general-purpose, claude, fork), só o campo do pedido diz.
 CARGOS = {"yabook:revisor-as-cegas": "revisar", "yabook:critico": "criticar", "yabook:provador-real": "provar",
@@ -173,36 +168,51 @@ def da_conversa(transcript_path):
     return None
 
 
-def modelo_da_pessoa(forma):
-    """Modelo de subagente que a pessoa fixou à mão (CLAUDE_CODE_SUBAGENT_MODEL). ANTHROPIC_MODEL e o `model` do
-    settings.json valem para a conversa principal, não para o subagente."""
-    return (os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL") or None) if forma == "subagente" else None
+def do_cargo(papel):
+    """Modelo e esforço escritos no arquivo do cargo do plugin; {} para os outros, que não se sabe onde estão."""
+    nome = re.fullmatch(r"yabook:([\w-]+)", papel)
+    try:
+        texto = (Path(__file__).resolve().parents[1] / "agents" / (nome[1] + ".md")).read_text(encoding="utf-8") if nome else ""
+    except OSError:
+        return {}
+    return dict(re.findall(r"^(model|effort):[ \t]*(\S+)[ \t]*$", texto.partition("\n---")[0], re.M))
 
 
 def reais(forma, tool_input, modelo, esforco, conversa=None):
-    """Modelo e esforço com que o agente roda de fato; sem fonte, None em vez de palpite.
-    O modelo herdado só vira valor para subagente de papel genérico: o fork roda com o da conversa; os outros com
-    CLAUDE_CODE_SUBAGENT_MODEL ou, sem ela, com o da conversa. O esforço herdado fica None: não há prova de herança."""
-    modelo_real = modelo if modelo in MODELOS else None
-    esforco_real = esforco if esforco in ESFORCOS else None
+    """(modelo, esforço, quem escolheu) com que o agente roda; sem fonte, None em vez de palpite.
+
+    A ordem é a do Claude: a chamada (agente), o arquivo do cargo (cargo), CLAUDE_CODE_SUBAGENT_MODEL (pessoa) e a
+    conversa que abriu (padrao). Com CLAUDE_CODE_SUBAGENT_MODEL_FORCE, a escolha da pessoa vence todas. O fork roda com o da
+    conversa. ANTHROPIC_MODEL e o `model` do settings.json valem para a conversa principal, não para o subagente. O esforço
+    herdado fica None: não há prova de herança."""
     papel = tool_input.get("subagent_type") or ""
-    if forma != "subagente" or papel not in GENERICOS or modelo_real:
-        return modelo_real, esforco_real
-    fixado = None if papel == "fork" else os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL")
-    modelo_real = familia(fixado) if fixado else conversa
-    return (modelo_real if modelo_real in MODELOS else None), esforco_real
+    esforco = esforco if esforco in ESFORCOS else None
+    if forma != "subagente" or papel == "fork":
+        return (conversa if papel == "fork" else modelo if modelo in MODELOS else None), esforco, (
+            "agente" if papel != "fork" and (tool_input.get("model") or tool_input.get("effort")) else "padrao")
+    if (nivel := os.environ.get("CLAUDE_CODE_EFFORT_LEVEL")) in ESFORCOS:  # vence a chamada e o cargo
+        esforco = nivel
+    cargo, fixado = do_cargo(papel), familia(os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL"))
+    esforco = esforco or (cargo.get("effort") if cargo.get("effort") in ESFORCOS else None)
+    if fixado in MODELOS and os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL_FORCE") == "1":
+        return fixado, esforco, "pessoa"
+    if tool_input.get("model") or tool_input.get("effort"):
+        quem = "agente"
+    elif cargo.get("model"):
+        quem = "cargo"
+    else:
+        quem = "pessoa" if fixado in MODELOS and papel in GENERICOS else "padrao"
+    herdado = (fixado if fixado in MODELOS else conversa) if papel in GENERICOS else None
+    return next((nome for nome in (modelo, familia(cargo.get("model")), herdado) if nome in MODELOS), None), esforco, quem
 
 
-def escolha(forma, tool_input, origem):
-    """Quem escolheu o modelo: agente (model ou effort na chamada; o fork ignora os dois e roda com o do pai), pessoa
-    (CLAUDE_CODE_SUBAGENT_MODEL, para subagente que não é fork), regra (o tipo veio de token, papel ou regra
-    estrutural) ou padrao."""
-    fork = tool_input.get("subagent_type") == "fork"
-    if not fork and (tool_input.get("model") or tool_input.get("effort")):
-        return "agente"
-    if not fork and modelo_da_pessoa(forma):
-        return "pessoa"
-    return "regra" if origem else "padrao"
+def escolher(acao, hoje, quem):
+    """(modelo, esforço, motivo) que o YABook escolheria. `hoje`: os que o agente já usa, que valem enquanto nada for provado."""
+    if quem == "pessoa":
+        return (*hoje, "pessoa")
+    if acao in NUNCA_DESCE:
+        return (*hoje, "nunca_desce")
+    return (*PROVADAS[acao], "provado") if acao in PROVADAS else (*hoje, "sem_prova")
 
 
 def linha(tool_name, tool_input, sessao="", tool_use_id=None, transcript_path=None, agente=None):
@@ -214,15 +224,15 @@ def linha(tool_name, tool_input, sessao="", tool_use_id=None, transcript_path=No
     acao, origem = acao_da_chamada(tool_input)
     modelo, esforco = usados(forma, tool_input)
     precisa = forma == "subagente" and modelo not in MODELOS and transcript_path  # sessão não lê a transcrição
-    modelo_real, esforco_real = reais(forma, tool_input, modelo, esforco,
-                                      da_conversa(transcript_path) if precisa else None)
-    teria = TABELA.get(ACOES[acao])
+    modelo_real, esforco_real, quem = reais(forma, tool_input, modelo, esforco,
+                                            da_conversa(transcript_path) if precisa else None)
+    teria_modelo, teria_esforco, motivo = escolher(acao, (modelo_real, esforco_real), quem)
     rotulo = str(tool_input.get("description") or tool_input.get("title") or "")[:DESCRICAO]
     return dict(ts=time.strftime("%Y-%m-%dT%H:%M:%S"), forma=forma, papel=tool_input.get("subagent_type") or "",
                 acao=acao, origem_acao=origem, tipo_tarefa=ACOES[acao], regra=REGRA, modelo=modelo, esforco=esforco,
-                modelo_real=modelo_real, esforco_real=esforco_real, escolha=escolha(forma, tool_input, origem),
-                teria_modelo=teria[0] if teria else None, teria_esforco=teria[1] if teria else None,
-                comparacao=comparar(modelo, esforco, teria), sessao=sessao, tool_use_id=tool_use_id,
+                modelo_real=modelo_real, esforco_real=esforco_real, escolha=quem,
+                teria_modelo=teria_modelo, teria_esforco=teria_esforco, motivo_escolha=motivo,
+                comparacao=comparar(modelo_real, esforco_real, teria_modelo, teria_esforco), sessao=sessao, tool_use_id=tool_use_id,
                 descricao=rotulo, **conta(forma, tool_input, sessao, agente))
 
 
@@ -236,18 +246,16 @@ def conta(forma, tool_input, sessao, agente=None):
                 **medidas(tool_input.get("prompt")), tarefa=tarefa, card=card, size=size)
 
 
-def comparar(modelo, esforco, teria):
-    """igual, mais_barato (a tabela escolheria abaixo), mais_caro, sem_tabela ou sem_dado (modelo herdado).
-    O modelo pesa antes do esforço; com o esforço herdado, só o modelo conta e o empate vira igual_modelo."""
-    if not teria:
-        return "sem_tabela"
+def comparar(modelo, esforco, teria_modelo, teria_esforco):
+    """igual, mais_barato (a regra escolheria abaixo), mais_caro ou sem_dado (modelo de hoje desconhecido).
+    O modelo pesa antes do esforço; com o esforço desconhecido, só o modelo conta e o empate vira igual_modelo."""
     if modelo not in MODELOS:
         return "sem_dado"
     if esforco not in ESFORCOS:
-        usado, tabela = MODELOS.index(modelo), MODELOS.index(teria[0])
+        usado, tabela = MODELOS.index(modelo), MODELOS.index(teria_modelo)
         return "igual_modelo" if usado == tabela else "mais_barato" if tabela < usado else "mais_caro"
     usado = (MODELOS.index(modelo), ESFORCOS.index(esforco))
-    tabela = (MODELOS.index(teria[0]), ESFORCOS.index(teria[1]))
+    tabela = (MODELOS.index(teria_modelo), ESFORCOS.index(teria_esforco))
     return "igual" if usado == tabela else "mais_barato" if tabela < usado else "mais_caro"
 
 
