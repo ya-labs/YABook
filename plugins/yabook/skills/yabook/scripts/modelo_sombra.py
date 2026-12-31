@@ -1,62 +1,60 @@
 #!/usr/bin/env python3
-"""Modelo automático em sombra (#1015): a cada agente aberto, grava o tipo da tarefa, o modelo e o esforço usados
-e o que a tabela teria escolhido. Não muda nada no que é aberto; ligar a escolha depende do duelo do `%96`.
+"""Modelo automático em sombra (#1015): a cada agente aberto, grava a ação, o modelo e o esforço usados
+e o que a regra teria escolhido. Não muda nada no que é aberto; ligar a escolha depende do duelo do `%96`.
 
 Roda como hook próprio do Claude (`hooks/claude.json`, só para Agent, Task e start_session), fora do hook principal:
 nunca devolve texto, nunca bloqueia e não grava o texto do pedido.
 
-O tipo vem, nesta ordem, de token explícito (`tipo_tarefa: codigo-delimitado`) no pedido, do papel do subagente ou
-da regra estrutural (#1032), que marca `leitura` com origem `estrutural` quando a chamada pede primeiro plano
-(`run_in_background: false` escrito) ou o pedido traz uma das marcas de MARCAS_LEITURA. O programa nunca adivinha pelo texto livre: as marcas são tokens
-combinados, numa lista fechada. Sem tipo, a linha fica `sem-tipo` e a tabela não opina.
+A ação (`acao`: ler, programar, revisar, provar, decidir, planejar, criticar, escrever ou "não sei") sai do cargo, por
+tabela fechada, ou da linha `tipo_tarefa: revisar` sozinha no começo do pedido (#1309). O texto livre nunca decide.
 
-Cada linha leva também o modelo e o esforço reais (`modelo_real`, `esforco_real`; null sem fonte, sem palpite),
-quem escolheu (`escolha`: agente, pessoa, regra ou padrao), o `tool_use_id` e a `descricao` curta da chamada.
+Cada linha leva também o modelo e o esforço reais previstos (`modelo_real`, `esforco_real`; null sem fonte, com o motivo
+em `sem_modelo_real` e `sem_esforco_real`),
+quem escolheu (`escolha`: agente, pessoa, cargo ou padrao), o que a regra escolheria e por quê (`teria_modelo`,
+`teria_esforco` e `motivo_escolha`: pessoa, nunca_desce, sem_prova ou provado), o `tool_use_id`, a `descricao` curta da chamada e `regra`, a
+versão desta regra. Linha sem `regra` é da antiga, que chamava de leitura a revisão, e é contada à parte.
 
-Para a conta de escolha de modelo (#1070), a abertura leva ainda `tipo_tarefa` (leitura, revisao, decisao, mecanico,
-edicao ou desconhecido, por regra fixa sobre o papel e a descrição), o tamanho do pedido (`pedido_chars`,
-`pedido_tokens` = chars/4), quantos caminhos e PRs ou issues ele cita, e o card ativo da conversa com o Size, que é só
-informação: o card em que o ajudante trabalhou é decidido no fim dele (#1273). Só
+Para a conta de escolha de modelo (#1070), a abertura leva ainda o tamanho do pedido (`pedido_chars`, `pedido_tokens` =
+chars/4), quantos caminhos e PRs ou issues ele cita, e o card de quem abriu com o Size, que é só informação: o card em que
+o ajudante trabalhou é decidido no fim dele (#1273). `tipo_tarefa` é a ação no nome que a versão anterior do plugin lê. Só
 números e categorias: o texto do pedido não sai daqui. O fim do subagente (SubagentStop, `--fim`) grava em
-`modelo-sombra-fim.jsonl` os tokens e o custo, ligados à abertura pelo `tool_use_id`. Com o Tasks configurado, o fim
+`modelo-sombra-fim.jsonl` uma linha por ajudante, com o modelo real, os tokens, o custo, o começo e o fim, ligada à
+abertura pelo `tool_use_id`; o retomado troca a sua. Com o Tasks configurado, o fim
 grava também a participação do ajudante no card (`tasks_runtime/participations.py`).
 
-Uso: python modelo_sombra.py [--dias 7] [--json]   soma o registro local por tipo
+Uso: python modelo_sombra.py [--dias 7] [--json]   soma o registro local por ação
      python modelo_sombra.py --hook                 lê o evento PreToolUse da entrada (uso do hook)
      python modelo_sombra.py --fim                  lê o evento SubagentStop da entrada (uso do hook)
      python modelo_sombra.py --retroativo [--json]  aplica a mesma regra aos subagentes já gravados pelo Claude
                                                     (só leitura; mostra quantos, quantos editaram e o custo Opus)
 """
+import contextlib
 import json
 import os
 import re
 import sys
 import time
-import unicodedata
 from collections import deque
 from pathlib import Path
 
-# Tipo: (modelo, esforço) com que começa. A subida de nível fica para quando a escolha for ligada.
-TABELA = {
-    "decisao": ("opus", "high"),
-    "codigo-delimitado": ("sonnet", "medium"),
-    "codigo-aberto": ("opus", "medium"),
-    "revisao": ("opus", "medium"),
-    "leitura": ("sonnet", "low"),
-    "mecanico": ("haiku", "medium"),
-}
-# Papel do subagente que já diz o tipo; os genéricos (general-purpose, claude, fork) dependem do token.
-PAPEIS = {"Explore": "leitura", "Plan": "decisao", "claude-code-guide": "leitura", "web-fetch": "leitura",
-          "statusline-setup": "mecanico"}
-SEM_TIPO = "sem-tipo"
+# Ação: (modelo, esforço) mais barato que já passou em prova. Vazia: nenhum passou, e vale o de hoje.
+PROVADAS = {}
+NUNCA_DESCE = ("revisar", "decidir", "planejar", "criticar")
+REGRA = 2  # versão gravada em cada linha; muda junto com CARGOS, com o campo do pedido ou com a escolha
+# Cargo que já diz a ação. Fora desta tabela, e nos genéricos (general-purpose, claude, fork), só o campo do pedido diz.
+CARGOS = {"yabook:revisor-as-cegas": "revisar", "yabook:critico": "criticar", "yabook:provador-real": "provar",
+          "yabook:pesquisador": "ler", "yabook:analista-de-gravacoes": "ler", "yabook:conferente-de-docs": "ler",
+          "yabook:desenvolvedor": "programar", "Explore": "ler", "Plan": "planejar", "claude-code-guide": "ler",
+          "web-fetch": "ler"}
+NAO_SEI = "não sei"
+# Ação: o `tipo_tarefa` que a versão anterior do plugin e as participações já gravadas usam.
+ACOES = {"ler": "leitura", "programar": "edicao", "escrever": "edicao", "revisar": "revisao", "decidir": "decisao",
+         "planejar": "decisao", "criticar": "decisao", "provar": "desconhecido", NAO_SEI: "desconhecido"}
 HERDADO = "herdado"  # campo ausente ou ignorado: vale o modelo ou o esforço de quem abriu
 MODELOS = ("haiku", "sonnet", "opus", "fable")
 ESFORCOS = ("low", "medium", "high", "xhigh", "max")
-TOKEN = re.compile(r"\btipo_tarefa\s*[:=]\s*([a-z-]+)")
-# Marcas combinadas de "não edita", comparadas sem acento e em minúsculas. Lista fechada: frase fora dela não conta.
-MARCAS_LEITURA = ("so leitura", "somente leitura", "apenas leitura", "nao edite", "read-only")
-MARCA = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(re.escape(marca) for marca in MARCAS_LEITURA))
-CAMPOS = ("description", "prompt", "title", "background", "brief")
+CAMPO = re.compile(r"\s*tipo_tarefa:[ \t]*([a-z]+)[ \t]*(?:\r?\n|$)")  # só a primeira linha escrita, sem mais nada nela
+PEDIDOS = ("prompt", "background", "brief")
 LIMITE = 2_000_000
 CARIMBO = re.compile(r'"timestamp":\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)')
 
@@ -81,61 +79,14 @@ def familia(modelo):
     return next((nome for nome in MODELOS if nome in texto), texto or HERDADO)
 
 
-def sem_acento(texto):
-    return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
-
-
-def primeiro_plano(forma, tool_input):
-    """Subagente que a conversa espera terminar: só com `run_in_background` falso escrito na chamada. Sem o campo, o
-    padrão do ambiente decide (em geral, segundo plano) e o PreToolUse não diz qual foi: o `requestShape` só aparece
-    depois, no .meta.json. Fork e `isolation: remote` rodam sempre em segundo plano; sessão nunca conta."""
-    return (forma == "subagente" and tool_input.get("run_in_background") in (False, "false")
-            and tool_input.get("subagent_type") != "fork" and tool_input.get("isolation") != "remote")
-
-
-def tipo_da_tarefa(tool_input, forma="subagente"):
-    texto = sem_acento("\n".join(str(tool_input.get(campo) or "") for campo in CAMPOS))
-    if (achado := TOKEN.search(texto)) and achado.group(1) in TABELA:
-        return achado.group(1), "token"
-    papel = tool_input.get("subagent_type") or ""
-    if papel in PAPEIS:
-        return PAPEIS[papel], "papel"
-    if primeiro_plano(forma, tool_input) or MARCA.search(texto):
-        return "leitura", "estrutural"
-    return SEM_TIPO, None
-
-
-# Tipo para a conta do #974, que separa edição de mecânico e não usa o tamanho do código. Regra fixa: token, papel,
-# marca de leitura e, por fim, a primeira palavra da lista abaixo achada na descrição. Nunca um modelo.
-DESCONHECIDO = "desconhecido"
-DO_TOKEN = {"codigo-delimitado": "edicao", "codigo-aberto": "edicao", "edicao": "edicao"}
-# Vale a raiz que aparece primeiro na descrição, que em geral é o verbo: "Implementar validação" é edição. No empate de
-# posição, a mais longa, e depois a ordem abaixo. Raiz curta que é começo de outra palavra leva o espaço do fim.
-PALAVRAS = (
-    ("revisao", ("revis", "review", "audit", "confer", "critic", "valid")),
-    ("decisao", ("decid", "decisao", "plano", "planej", "plann", "plan ", "estrateg", "arquitet", "escolher",
-                 "design")),
-    ("edicao", ("implement", "corrig", "fix ", "fixes", "fixing", "fixed", "edit", "criar", "adicion", "escrev", "refator", "ajust",
-                "add ", "write", "build", "construir", "migr", "atualiz", "updat", "alterar", "altera ", "mudar", "mudanc")),
-    ("mecanico", ("renome", "rename", "format", "commit", "push", "rodar", "run ", "executar", "mover", "copiar",
-                  "atualizar versao", "bump", "publicar")),
-    ("leitura", ("busc", "procur", "ler ", "leia", "read", "mapear", "pesquis", "investig", "explor", "resum",
-                 "find", "search", "fetch", "list", "achar", "encontr", "localiz", "analis", "analyz", "estud",
-                 "levantar", "verificar", "check", "inspec", "entender", "how ", "como ")),
-)
-PALAVRA = [(tipo, re.compile(r"(?<![\w-])(%s)" % "|".join(re.escape(raiz) for raiz in raizes)))
-           for tipo, raizes in PALAVRAS]
-
-
-def tipo_tarefa(tool_input):
-    """(tipo, origem) para a conta: origem token, papel, estrutural, descricao ou None."""
-    tipo, origem = tipo_da_tarefa(tool_input)
-    if origem:
-        return DO_TOKEN.get(tipo, tipo), origem
-    descricao = sem_acento(str(tool_input.get("description") or tool_input.get("title") or "")) + " "
-    achados = [(achado.start(), -len(achado.group(1)), ordem, tipo) for ordem, (tipo, regra) in enumerate(PALAVRA)
-               for achado in regra.finditer(descricao)]
-    return (min(achados)[3], "descricao") if achados else (DESCONHECIDO, None)
+def acao_da_chamada(tool_input):
+    """(ação, origem): do cargo, do campo no começo do pedido ou, sem nenhum dos dois, "não sei"."""
+    if (cargo := tool_input.get("subagent_type") or "") in CARGOS:
+        return CARGOS[cargo], "cargo"
+    for campo in PEDIDOS:
+        if (achado := CAMPO.match(str(tool_input.get(campo) or ""))) and achado[1] in ACOES:
+            return achado[1], "campo"
+    return NAO_SEI, None
 
 
 CAMINHO = re.compile(r"(?<![\w/\\:.])(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|/)?(?:[\w.@-]+[\\/])+[\w.@-]+"
@@ -183,6 +134,25 @@ def card_ativo(sessao):
     return ativa, (int(numero.group(1)) if numero else None), (int(size.group(1)) if size else None)
 
 
+def gravacao_de_quem_abriu(transcript_path, agente):
+    """A gravação da conversa ou, quando foi o ajudante `agente` que abriu outro, a dele."""
+    if not agente or not transcript_path or not re.fullmatch(r"[\w-]+", str(agente)):
+        return None if agente else transcript_path
+    conversa = Path(transcript_path)
+    pasta = conversa.parent if conversa.parent.name == "subagents" else conversa.with_suffix("") / "subagents"
+    return pasta / ("agent-%s.jsonl" % agente)
+
+
+def card_de_quem_abriu(sessao, agente, gravacao):
+    """(id, número, Size) do card de quem abriu: o da conversa ou, no ajudante que abre outro, o da abertura dele, porque a
+    conversa pode ter trocado de card enquanto ele trabalhava. Sem essa abertura, três None em vez do card de agora."""
+    if not agente:
+        return card_ativo(sessao)
+    chamada = ficha(gravacao).get("toolUseId") if gravacao else None
+    aberta = aberturas(chamada).get(chamada, {}) if chamada else {}
+    return aberta.get("tarefa"), aberta.get("card"), aberta.get("size")
+
+
 def usados(forma, tool_input):
     """Modelo e esforço com que o agente roda. Sessão em fork ou na nuvem ignora os dois, e o `preset` traz os seus
     sem dizer quais: ficam herdados. Sem `context`, a sessão é fresh."""
@@ -220,36 +190,90 @@ def da_conversa(transcript_path):
     return None
 
 
-def modelo_da_pessoa(forma):
-    """Modelo de subagente que a pessoa fixou à mão (CLAUDE_CODE_SUBAGENT_MODEL). ANTHROPIC_MODEL e o `model` do
-    settings.json valem para a conversa principal, não para o subagente."""
-    return (os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL") or None) if forma == "subagente" else None
+def do_cargo(papel):
+    """Modelo e esforço escritos no arquivo do cargo do plugin; {} para os outros, que não se sabe onde estão."""
+    nome = re.fullmatch(r"yabook:([\w-]+)", papel)
+    try:
+        texto = (Path(__file__).resolve().parents[1] / "agents" / (nome[1] + ".md")).read_text(encoding="utf-8") if nome else ""
+    except OSError:
+        return {}
+    return dict(re.findall(r"^(model|effort):[ \t]*(\S+)[ \t]*$", texto.partition("\n---")[0], re.M))
 
 
-def reais(forma, tool_input, modelo, esforco, conversa=None):
-    """Modelo e esforço com que o agente roda de fato; sem fonte, None em vez de palpite.
-    O modelo herdado só vira valor para subagente de papel genérico: o fork roda com o da conversa; os outros com
-    CLAUDE_CODE_SUBAGENT_MODEL ou, sem ela, com o da conversa. O esforço herdado fica None: não há prova de herança."""
-    modelo_real = modelo if modelo in MODELOS else None
-    esforco_real = esforco if esforco in ESFORCOS else None
-    papel = tool_input.get("subagent_type") or ""
-    if forma != "subagente" or papel not in GENERICOS or modelo_real:
-        return modelo_real, esforco_real
-    fixado = None if papel == "fork" else os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL")
-    modelo_real = familia(fixado) if fixado else conversa
-    return (modelo_real if modelo_real in MODELOS else None), esforco_real
+def _forcado():
+    """CLAUDE_CODE_SUBAGENT_MODEL_FORCE: True, False ou None quando o valor não está entre os que a página env-vars lista."""
+    valor = os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL_FORCE")
+    if valor is None or valor.lower() in ("0", "false", "no", "off"):
+        return False
+    return True if valor.lower() in ("1", "true", "yes", "on") else None
 
 
-def escolha(forma, tool_input, origem):
-    """Quem escolheu o modelo: agente (model ou effort na chamada; o fork ignora os dois e roda com o do pai), pessoa
-    (CLAUDE_CODE_SUBAGENT_MODEL, para subagente que não é fork), regra (o tipo veio de token, papel ou regra
-    estrutural) ou padrao."""
-    fork = tool_input.get("subagent_type") == "fork"
-    if not fork and (tool_input.get("model") or tool_input.get("effort")):
-        return "agente"
-    if not fork and modelo_da_pessoa(forma):
-        return "pessoa"
-    return "regra" if origem else "padrao"
+def modelo_na_abertura(papel, modelo, cargo, conversa, principal):
+    """(modelo, quem escolheu, por que o modelo é None). A ordem é a de code.claude.com/docs/en/sub-agents ("Choose a model"):
+    chamada, campo `model` do cargo, CLAUDE_CODE_SUBAGENT_MODEL e a conversa ou o ajudante que abriu. Antes do Claude Code
+    2.1.251 a variável vinha primeiro (env-vars). É o previsto: `availableModels` e mods ainda trocam; o fim traz o real.
+
+    `conversa` e `principal` leem o modelo de quem abriu e o da conversa principal, só quando precisa."""
+    def valor(texto, quem, motivo):
+        return (familia(texto), quem, None) if familia(texto) in MODELOS else (None, quem, motivo)
+
+    if papel == "fork":  # "Model: Same as the parent conversation"
+        return valor(conversa(), "padrao", "conversa_sem_modelo")
+    fixado = os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL")
+    fixado = None if fixado == "inherit" else fixado  # "the same as leaving it unset"
+    if (forcado := _forcado()) is None:
+        return None, None, "force_nao_listado"
+    if forcado:  # ignora a chamada e o cargo
+        if papel == "web-fetch" or papel == "Explore" and fixado is None:
+            return None, "pessoa", "papel_sem_modelo_conhecido"
+        return valor(principal(), "pessoa", "conversa_sem_modelo") if fixado is None else valor(fixado, "pessoa", "modelo_nao_reconhecido")
+    if modelo != HERDADO:
+        return valor(modelo, "agente", "modelo_nao_reconhecido")
+    if cargo.get("model") == "inherit":
+        return valor(conversa(), "cargo", "conversa_sem_modelo")
+    if cargo.get("model"):
+        return valor(cargo["model"], "cargo", "modelo_nao_reconhecido")
+    if papel not in GENERICOS and not cargo:  # a definição dele não está ao alcance do hook
+        return None, "padrao", "papel_sem_modelo_conhecido"
+    return valor(conversa(), "padrao", "conversa_sem_modelo") if fixado is None else valor(fixado, "pessoa", "modelo_nao_reconhecido")
+
+
+def esforco_na_abertura(papel, esforco, cargo):
+    """(esforço, por que é None). CLAUDE_CODE_EFFORT_LEVEL vence a chamada, que vence o campo `effort` do cargo (sub-agents,
+    "Choose an effort level"). É o pedido: um teto ou um modelo sem esse nível ainda o baixam (model-config)."""
+    if papel == "fork":
+        return None, "nao_documentado"
+    nivel = os.environ.get("CLAUDE_CODE_EFFORT_LEVEL")
+    if nivel in ("auto", "unset"):
+        return None, "nao_enviado"
+    if nivel is None:
+        nivel = esforco if esforco != HERDADO else cargo.get("effort")
+    return (nivel, None) if nivel in ESFORCOS else (None, "esforco_nao_reconhecido" if nivel is not None else "herdado")
+
+
+def reais(forma, tool_input, modelo, esforco, conversa=lambda: None, principal=lambda: None):
+    """Modelo e esforço previstos na abertura, quem escolheu e, no que for None, o motivo."""
+    if forma != "subagente":
+        modelo, esforco = (modelo if modelo in MODELOS else None), (esforco if esforco in ESFORCOS else None)
+        quem = "agente" if tool_input.get("model") or tool_input.get("effort") else "padrao"
+        sem_modelo, sem_esforco = (None if modelo else "herdado"), (None if esforco else "herdado")
+    else:
+        papel = tool_input.get("subagent_type") or ""
+        cargo = do_cargo(papel)
+        esforco, sem_esforco = esforco_na_abertura(papel, esforco, cargo)
+        modelo, quem, sem_modelo = modelo_na_abertura(papel, modelo, cargo, conversa, principal)
+        if papel != "fork" and tool_input.get("effort") and quem in ("cargo", "padrao"):
+            quem = "agente"
+    return dict(modelo_real=modelo, esforco_real=esforco, sem_modelo_real=sem_modelo, sem_esforco_real=sem_esforco, escolha=quem)
+
+
+def escolher(acao, hoje, quem):
+    """(modelo, esforço, motivo) que o YABook escolheria. `hoje`: os que o agente já usa, que valem enquanto nada for provado."""
+    if quem == "pessoa":
+        return (*hoje, "pessoa")
+    if acao in NUNCA_DESCE:
+        return (*hoje, "nunca_desce")
+    return (*PROVADAS[acao], "provado") if acao in PROVADAS else (*hoje, "sem_prova")
 
 
 def linha(tool_name, tool_input, sessao="", tool_use_id=None, transcript_path=None, agente=None):
@@ -258,44 +282,40 @@ def linha(tool_name, tool_input, sessao="", tool_use_id=None, transcript_path=No
     tool_input = tool_input if isinstance(tool_input, dict) else {}
     if not (forma := abertura(tool_name or "", tool_input)):
         return None
-    tipo, origem = tipo_da_tarefa(tool_input, forma)
+    acao, origem = acao_da_chamada(tool_input)
     modelo, esforco = usados(forma, tool_input)
-    precisa = forma == "subagente" and modelo not in MODELOS and transcript_path  # sessão não lê a transcrição
-    modelo_real, esforco_real = reais(forma, tool_input, modelo, esforco,
-                                      da_conversa(transcript_path) if precisa else None)
-    teria = TABELA.get(tipo)
+    gravacao = gravacao_de_quem_abriu(transcript_path, agente)
+    real = reais(forma, tool_input, modelo, esforco, lambda: da_conversa(gravacao), lambda: da_conversa(transcript_path))
+    teria_modelo, teria_esforco, motivo = escolher(acao, (real["modelo_real"], real["esforco_real"]), real["escolha"])
     rotulo = str(tool_input.get("description") or tool_input.get("title") or "")[:DESCRICAO]
     return dict(ts=time.strftime("%Y-%m-%dT%H:%M:%S"), forma=forma, papel=tool_input.get("subagent_type") or "",
-                tipo=tipo, origem_tipo=origem, modelo=modelo, esforco=esforco,
-                modelo_real=modelo_real, esforco_real=esforco_real, escolha=escolha(forma, tool_input, origem),
-                teria_modelo=teria[0] if teria else None, teria_esforco=teria[1] if teria else None,
-                comparacao=comparar(modelo, esforco, teria), sessao=sessao, tool_use_id=tool_use_id,
-                descricao=rotulo, **conta(forma, tool_input, sessao, agente))
+                acao=acao, origem_acao=origem, tipo_tarefa=ACOES[acao], regra=REGRA, modelo=modelo, esforco=esforco,
+                **real,
+                teria_modelo=teria_modelo, teria_esforco=teria_esforco, motivo_escolha=motivo,
+                comparacao=comparar(real["modelo_real"], real["esforco_real"], teria_modelo, teria_esforco), sessao=sessao, tool_use_id=tool_use_id,
+                descricao=rotulo, **conta(forma, tool_input, sessao, agente, gravacao))
 
 
-def conta(forma, tool_input, sessao, agente=None):
-    """Campos da conta de escolha de modelo (#1070): tipo, tamanho, citações e card. Só para subagente."""
+def conta(forma, tool_input, sessao, agente=None, gravacao=None):
+    """Campos da conta de escolha de modelo (#1070): tamanho, citações e card. Só para subagente."""
     if forma != "subagente":
         return {}
-    tipo, origem = tipo_tarefa(tool_input)
-    tarefa, card, size = card_ativo(sessao)
-    return dict(tipo_tarefa=tipo, origem_tipo_tarefa=origem, agente_pai=agente or None,
+    tarefa, card, size = card_de_quem_abriu(sessao, agente, gravacao)
+    return dict(agente_pai=agente or None,
                 modelo_pedido=tool_input.get("model") or None, esforco_pedido=tool_input.get("effort") or None,
                 **medidas(tool_input.get("prompt")), tarefa=tarefa, card=card, size=size)
 
 
-def comparar(modelo, esforco, teria):
-    """igual, mais_barato (a tabela escolheria abaixo), mais_caro, sem_tabela ou sem_dado (modelo herdado).
-    O modelo pesa antes do esforço; com o esforço herdado, só o modelo conta e o empate vira igual_modelo."""
-    if not teria:
-        return "sem_tabela"
+def comparar(modelo, esforco, teria_modelo, teria_esforco):
+    """igual, mais_barato (a regra escolheria abaixo), mais_caro ou sem_dado (modelo de hoje desconhecido).
+    O modelo pesa antes do esforço; com o esforço desconhecido, só o modelo conta e o empate vira igual_modelo."""
     if modelo not in MODELOS:
         return "sem_dado"
     if esforco not in ESFORCOS:
-        usado, tabela = MODELOS.index(modelo), MODELOS.index(teria[0])
+        usado, tabela = MODELOS.index(modelo), MODELOS.index(teria_modelo)
         return "igual_modelo" if usado == tabela else "mais_barato" if tabela < usado else "mais_caro"
     usado = (MODELOS.index(modelo), ESFORCOS.index(esforco))
-    tabela = (MODELOS.index(teria[0]), ESFORCOS.index(teria[1]))
+    tabela = (MODELOS.index(teria_modelo), ESFORCOS.index(teria_esforco))
     return "igual" if usado == tabela else "mais_barato" if tabela < usado else "mais_caro"
 
 
@@ -309,23 +329,82 @@ def gravar(tool_name, tool_input, sessao="", path=None, tool_use_id=None, transc
         return None
 
 
-def _anexar(path, item):
-    """Uma linha inteira por vez, com a trava entre processos em volta da rotação e da escrita: no Windows, dois
-    hooks ao mesmo tempo perdiam e misturavam linhas."""
+@contextlib.contextmanager
+def _trava(path):
+    """A trava entre processos em volta da rotação e da escrita: no Windows, dois hooks ao mesmo tempo perdiam e
+    misturavam linhas."""
     if (pasta := str(Path(__file__).resolve().parent)) not in sys.path:
         sys.path.insert(0, pasta)
     from memory_runtime.file_lock import file_lock
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_name(path.name + ".lock"), "a+b") as trava, file_lock(trava, timeout=1):
-        if path.exists() and path.stat().st_size > LIMITE:
-            path.replace(path.with_suffix(".jsonl.1"))
-        with path.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(item, ensure_ascii=False) + "\n")
+        yield
+
+
+def _acrescentar(path, item):
+    if path.exists() and path.stat().st_size > LIMITE:
+        path.replace(path.with_suffix(".jsonl.1"))
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(item, ensure_ascii=False) + "\n")
+
+
+def _anexar(path, item):
+    """Uma linha inteira por vez."""
+    with _trava(path):
+        _acrescentar(path, item)
     return item
 
 
+def _trocar(path, item):
+    """Deixa uma linha só por ajudante, a de mais respostas e, no empate, a nova: cada fim relê a gravação inteira, então o
+    total substitui, nunca soma. Junta também as repetidas que a versão anterior do plugin acrescentou."""
+    chave = item["tool_use_id"]
+    marca = json.dumps(chave).encode()
+    with _trava(path):
+        antigas, mudou = [], {}
+        for arquivo in (path.with_suffix(".jsonl.1"), path):
+            linhas = arquivo.read_bytes().split(b"\n") if arquivo.exists() else []
+            ficam = []
+            for texto in linhas:
+                anterior = _lida(texto) if marca in texto else {}
+                if anterior.get("tool_use_id") == chave:
+                    antigas.append(anterior)
+                else:
+                    ficam.append(texto)
+            if len(ficam) < len(linhas):
+                mudou[arquivo] = ficam
+        nova = item
+        item = max([nova, *reversed(antigas)], key=lambda linha_: linha_.get("respostas") or 0)
+        if item is not nova and nova.get("transcricao_grande"):  # total velho, de antes de a gravação passar do limite
+            item = dict(item, fim=nova.get("fim"), transcricao_grande=True)
+        if not mudou:
+            _acrescentar(path, item)
+            return item
+        from tasks_runtime.store import atomic_write
+        # primeiro o arquivo que recebe a linha: parar no meio deixa uma repetida, que o próximo fim junta, e não a perde
+        ficam = mudou.pop(path) if path in mudou else path.read_bytes().split(b"\n") if path.exists() else []
+        pronta = json.dumps(item, ensure_ascii=False).encode()
+        atomic_write(path, b"\n".join([texto for texto in ficam if texto] + [pronta, b""]))
+        for arquivo, ficam in mudou.items():
+            atomic_write(arquivo, b"\n".join(ficam))
+    return item
+
+
+def _lida(texto):
+    try:
+        item = json.loads(texto)
+    except ValueError:
+        return {}
+    return item if isinstance(item, dict) else {}
+
+
+def _rotulo(item):
+    """A ação gravada na linha; a da regra antiga aparece com o nome que tinha."""
+    return item["acao"] if item.get("regra") else "regra antiga: %s" % item.get("tipo", "sem-tipo")
+
+
 def somar(path=None, dias=7):
-    """Soma por tipo e comparação; lê também o arquivo da última rotação."""
+    """Soma por ação e comparação, com as linhas da regra antiga à parte; lê também o arquivo da última rotação."""
     path = Path(path or registro_path())
     corte = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - dias * 86400))
     soma = {}
@@ -337,7 +416,7 @@ def somar(path=None, dias=7):
                 continue
             if not isinstance(item, dict) or str(item.get("ts", "")) < corte:
                 continue
-            grupo = soma.setdefault(item.get("tipo", SEM_TIPO), {"total": 0})
+            grupo = soma.setdefault(_rotulo(item), {"total": 0})
             grupo["total"] += 1
             chave = item.get("comparacao", "sem_dado")
             grupo[chave] = grupo.get(chave, 0) + 1
@@ -358,10 +437,10 @@ def _texto_do_pedido(conteudo):
 
 
 def subagente_gravado(arquivo, chamadas=None):
-    """Tipo previsto, o que escreveu fora de pasta temporária ('codigo', 'texto' ou None), custo Opus e se a chamada
-    foi achada, de um subagente já gravado pelo Claude. O tipo sai da entrada da chamada Agent (achada pelo
-    `toolUseId` do .meta.json em `chamadas`), que é o que o hook vê; sem ela, do papel e do pedido, sem o sinal de
-    primeiro plano. O pedido só é lido para achar token e marca; não sai daqui."""
+    """Ação, origem dela, o que escreveu fora de pasta temporária ('codigo', 'texto' ou None), custo Opus e se a chamada
+    foi achada, de um subagente já gravado pelo Claude. A ação sai da entrada da chamada Agent (achada pelo
+    `toolUseId` do .meta.json em `chamadas`), que é o que o hook vê; sem ela, do cargo e do pedido. O pedido só é lido
+    para achar o campo `tipo_tarefa`; não sai daqui."""
     from tasks_runtime import accounts  # a única tabela de preços
     meta_path = arquivo.with_name(arquivo.name[:-len(".jsonl")] + ".meta.json")
     try:
@@ -393,10 +472,10 @@ def subagente_gravado(arquivo, chamadas=None):
     chamada = (chamadas or {}).get(meta.get("toolUseId"))
     entrada = chamada if isinstance(chamada, dict) else {
         "subagent_type": meta.get("agentType") or "", "description": meta.get("description") or "", "prompt": pedido or ""}
-    tipo, origem = tipo_da_tarefa(entrada)
+    acao, origem = acao_da_chamada(entrada)
     custo = sum(map(accounts.cost, usos.values()))
     escreveu = ("codigo" if sufixos - set(TEXTO) else "texto") if sufixos else None
-    return tipo, origem, escreveu, bool(usos), custo, chamada is not None
+    return acao, origem, escreveu, bool(usos), custo, chamada is not None
 
 
 def retroativo(raiz=None):
@@ -409,10 +488,10 @@ def retroativo(raiz=None):
             cache[projeto, sessao] = {item["id"]: item["entrada"]
                                       for item in chamadas_da_sessao(raiz, sessao, projeto)}
         try:
-            tipo, origem, escreveu, opus, custo, achada = subagente_gravado(arquivo, cache[projeto, sessao])
+            acao, origem, escreveu, opus, custo, achada = subagente_gravado(arquivo, cache[projeto, sessao])
         except OSError:
             continue
-        grupo = soma.setdefault("%s (%s)" % (tipo, origem) if origem else tipo,
+        grupo = soma.setdefault("%s (%s)" % (acao, origem) if origem else acao,
                                 {"total": 0, "chamada_achada": 0, "editou_codigo": 0, "escreveu_texto": 0, "opus": 0,
                                  "custo_opus_usd": 0.0})
         grupo["total"] += 1
@@ -463,7 +542,7 @@ def cobertura_do_registro(path=None, raiz=None, folga=60):
     """Reaplica a regra às linhas de subagente já gravadas na sombra, achando a chamada na transcrição pelo
     `tool_use_id` ou, nas linhas antigas sem ele, pela hora: a mais perto, até `folga` segundos, porque a transcrição
     data a resposta e o hook roda depois dela.
-    Devolve {"tipo antigo -> tipo novo (origem)": n}. Só lê."""
+    Devolve {"o que está gravado -> ação (origem)": n}. Só lê."""
     path, raiz = Path(path or registro_path()), Path(raiz or Path.home() / ".claude/projects")
     linhas = []
     for arquivo in (path.with_suffix(".jsonl.1"), path):
@@ -490,12 +569,10 @@ def cobertura_do_registro(path=None, raiz=None, folga=60):
             perto = [(distancia, indice) for indice, chamada in enumerate(chamadas) if chamada["hora"]
                      and (distancia := abs(time.mktime(time.strptime(chamada["hora"], "%Y-%m-%dT%H:%M:%S")) - alvo))
                      <= folga]
-        if perto:
-            tipo, origem = tipo_da_tarefa(chamadas[min(perto)[1]]["entrada"])
-            novo = "%s (%s)" % (tipo, origem) if origem else tipo
-        else:
-            novo = "sem chamada achada"
-        chave = "%s -> %s" % (item.get("tipo", SEM_TIPO), novo)
+        # sem a chamada na transcrição, o cargo gravado na linha ainda pode dizer
+        acao, origem = acao_da_chamada(chamadas[min(perto)[1]]["entrada"] if perto else {"subagent_type": item.get("papel")})
+        novo = "%s (%s)" % (acao, origem) if origem else acao if perto else "sem chamada achada"
+        chave = "%s -> %s" % (_rotulo(item), novo)
         soma[chave] = soma.get(chave, 0) + 1
     return soma
 
@@ -538,7 +615,7 @@ def medir(transcricao, dados, parou=False):
     from datetime import datetime
     item = dict(modelo=familia(dados.get("model")) if dados.get("model") else None, modelo_completo=dados.get("model"),
                 esforco=None, respostas=None, entrada=None, saida=None, cache_leitura=None, cache_escrita=None,
-                custo_usd=None, transcricao_grande=False, comeco=None, como_terminou=None, leitura_falhou=True,
+                custo_usd=None, transcricao_grande=False, comeco=None, ultima=None, como_terminou=None, leitura_falhou=True,
                 lido=datetime.now().astimezone().isoformat(timespec="milliseconds"),  # antes de ler: de duas leituras, vale a última
                 titulo=dados.get("description"), pasta=None, turnos=[])  # do card (#1273): texto só na memória, nunca no registro
     try:  # caminho vazio ou que não é arquivo: a linha sai com os campos nulos
@@ -610,6 +687,8 @@ def _ler(transcricao, parou):
         if isinstance(linha_, dict) and linha_.get("type") in ("user", "assistant"):
             item["como_terminou"] = como_terminou(linha_, parou)
             break
+    ultima = next((achado[1] for texto in reversed(cauda) if (achado := CARIMBO.search(texto))), None)
+    item["ultima"] = ultima and ultima + "+00:00"
     por_turno, custo = {}, 0
     for chave, mensagem in mensagens.items():
         por_turno.setdefault(dono[chave], []).append(mensagem)
@@ -634,22 +713,58 @@ def _ler(transcricao, parou):
 
 def fim(event, path=None):
     """Linha do fim do subagente (SubagentStop): agent_id, o `tool_use_id` da abertura (do .meta.json que o Claude
-    grava ao lado da transcrição), o modelo e os tokens e o custo somados das respostas. Sem texto. O SubagentStop não
-    traz tokens: eles saem da transcrição do subagente, só até TRANSCRICAO_MAX. Depois, a participação no Tasks."""
+    grava ao lado da transcrição), o modelo, os tokens e o custo somados das respostas, o começo e o fim. Sem texto. O
+    SubagentStop não traz tokens: eles saem da transcrição do subagente, só até TRANSCRICAO_MAX. Depois, a participação no
+    Tasks.
+
+    O Claude também avisa o fim de agentes internos dele, sem tipo, sem gravação e sem chamada: não são ajudantes, não têm o
+    que ligar e não ganham linha."""
     transcricao = Path(str(event.get("agent_transcript_path") or "")).expanduser()
+    if not event.get("agent_type") and not transcricao.is_file():
+        return None
     dados = ficha(transcricao)
     medido = medir(transcricao, dados, parou=True)
+    return _gravar_fim(path, transcricao, dados, medido, event.get("session_id", ""), event.get("agent_id"),
+                       event.get("agent_type"), medido["lido"])
+
+
+def _gravar_fim(path, transcricao, dados, medido, sessao, agent_id, agent_type, quando):
+    path = Path(path or fim_path())
+    item = dict(ts=time.strftime("%Y-%m-%dT%H:%M:%S"), sessao=sessao, agent_id=agent_id, agent_type=agent_type,
+                tool_use_id=dados.get("toolUseId"), regra=REGRA, comeco=medido["comeco"], fim=quando,
+                **{campo: medido[campo] for campo in ("modelo", "modelo_completo", "esforco", "respostas", "entrada", "saida",
+                                                      "cache_leitura", "cache_escrita", "custo_usd", "como_terminou",
+                                                      "transcricao_grande")})
     try:
-        return _anexar(Path(path or fim_path()), dict(
-            ts=time.strftime("%Y-%m-%dT%H:%M:%S"), sessao=event.get("session_id", ""), agent_id=event.get("agent_id"),
-            agent_type=event.get("agent_type"), tool_use_id=dados.get("toolUseId"),
-            **{campo: medido[campo] for campo in ("modelo", "esforco", "respostas", "entrada", "saida", "cache_leitura",
-                                                  "cache_escrita", "custo_usd", "transcricao_grande")}))
+        return _trocar(path, item) if item["tool_use_id"] else _anexar(path, item)
     finally:  # o registro local preso por outro processo não perde a participação
-        participacao(event, transcricao, dados, medido)
+        participacao(sessao, agent_type, transcricao, dados, medido, quando)
 
 
-def participacao(event, transcricao, dados, medido):
+def recolher(event, path=None):
+    """Grava o fim dos ajudantes desta conversa que o Claude deu por terminados (`finished` na ficha) sem avisar: o
+    web-fetch nunca dispara SubagentStop. Só os abertos nesta regra; roda no fim de qualquer outro, fora da conversa."""
+    sessao, conversa = event.get("session_id"), event.get("transcript_path")
+    if not sessao or not conversa:
+        return
+    faltam = {chave for chave, aberta in aberturas(sessao).items() if aberta.get("sessao") == sessao and aberta.get("regra")}
+    fins = Path(path or fim_path())
+    for arquivo in (fins.with_suffix(".jsonl.1"), fins):
+        if faltam and arquivo.exists():
+            faltam -= {_lida(texto).get("tool_use_id") for texto in arquivo.read_bytes().split(b"\n") if sessao.encode() in texto}
+    if not faltam:
+        return
+    for meta in (Path(conversa).with_suffix("") / "subagents").glob("agent-*.meta.json"):
+        transcricao = meta.with_name(meta.name[:-len(".meta.json")] + ".jsonl")
+        dados = ficha(transcricao)
+        if dados.get("toolUseId") in faltam and dados.get("finished") is True:
+            medido = medir(transcricao, dados, parou=True)
+            if medido["ultima"]:
+                _gravar_fim(path, transcricao, dados, medido, sessao, transcricao.stem[len("agent-"):], dados.get("agentType"),
+                            medido["ultima"])
+
+
+def participacao(sessao, agent_type, transcricao, dados, medido, quando):
     """Grava o ajudante no card em que ele trabalhou, um por turno (`tasks_runtime/helper_card.py`). Sem o Tasks, ou sem o
     `tool_use_id` que o liga à abertura, não faz nada."""
     config = registro_path().with_name("config.json")
@@ -664,8 +779,8 @@ def participacao(event, transcricao, dados, medido):
     store = TaskStore(tasks["root"], tasks.get("terms"))
     aberta = aberturas(dados["toolUseId"]).get(dados["toolUseId"], {})
     participations.record(store, tasks.get("machine"), participations.build_turns(
-        store, dados["toolUseId"], event.get("session_id"), event.get("agent_type") or dados.get("agentType"),
-        chamada_do_pai(transcricao, dados, aberta), aberta, medido, end=medido["lido"]))
+        store, dados["toolUseId"], sessao, agent_type or dados.get("agentType"),
+        chamada_do_pai(transcricao, dados, aberta), aberta, medido, end=quando))
 
 
 def aberturas(so=""):
@@ -720,7 +835,10 @@ def hook_fim(stream):
         dados = stream.read()
         event = json.loads((dados.decode("utf-8", "replace") if isinstance(dados, bytes) else dados) or "{}")
         avisar_tamanho(event)  # antes da conta, que lê a gravação inteira: quem abriu pode responder logo
-        fim(event)
+        try:
+            fim(event)
+        finally:
+            recolher(event)
     except Exception:  # o fim nunca falha o subagente
         pass
     return 0
