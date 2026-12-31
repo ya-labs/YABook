@@ -17,11 +17,12 @@ from navegador import Navegador, encontrar
 # A leitura da tela Agentes, já pronta, no lugar da que o servidor daria: `loadTeam` devolve sempre a que está em `app.equipe`.
 AGENTES = """(() => {
   const atras = (minutos) => new Date(Date.now() - minutos * 60000).toISOString();
-  const card = (n, titulo, etapa) => ({ id: "c" + n, numero: n, titulo, etapa, fazendo: etapa === "Fazendo" });
+  const card = (n, titulo, etapa, plano) => ({ id: "c" + n, numero: n, titulo, etapa, plano, fazendo: etapa === "Fazendo" });
   const pessoa = (numero, turno, minutos, mais = {}) => ({ numero, referencia: "$" + numero + "@casa", turno, proprio: turno, desde: turno ? atras(minutos) : null, ultimo: atras(minutos),
     abertos: [], ajudantes: [], card: null, area: "", titulo: "", link: "claude://exemplo/" + numero, fila: [], campos: [], mensagem: { texto: "Feito.", em: atras(minutos) }, ...mais });
-  const frente = (numero, nome, cor, agente, desenvolvedores = [], fila = [], filas_livres = []) => ({ numero, frente: nome, referencia: agente.referencia, cor, agente, desenvolvedores, fila, filas_livres });
-  const dividido = card(12, "Trocar o piso", "Fazendo");
+  const frente = (numero, nome, cor, agente, desenvolvedores = [], fila = [], filas_livres = [], planos = []) => ({ numero, frente: nome, referencia: agente.referencia, cor, agente, desenvolvedores, fila, filas_livres, planos, decidir: [], avulsos: [] });
+  const dividido = card(12, "Trocar o piso", "Fazendo", "a1"), pedir = window.chatRequest;
+  window.chatRequest = (caminho, ...mais) => (caminho.includes("/concluidas/") ? Promise.resolve({ total: 1, planos: [], grupos: [{ tipo: "sem", cargo: "", cards: [{ id: "f0", numero: 90, titulo: "Varrer", em: atras(9000) }] }] }) : pedir(caminho, ...mais));
   window.loadTeam = () => app.equipe;
   app.equipe = { em: Date.now(), primeira: Promise.resolve(), tudo: Promise.resolve(), andando: false, falhas: {}, lidos: { dados: atras(0) },
     uso: { conectada: "a", contas: [
@@ -34,8 +35,9 @@ AGENTES = """(() => {
     dados: { aqui: "casa", outros: [pessoa(70, true, 3, { titulo: "$70 · Conferir links" })],
       orquestradores: [{ ...pessoa(6, true, 2), nome: "Orquestrador da casa" }, { ...pessoa(6, false, 7200), nome: "$90 · Orquestrador do trabalho", fora: true }],
       coordenadores: [
-        frente(58, "+Obra", "azul", pessoa(58, true, 4), [pessoa(8, true, 3, { area: "telas", fila: [dividido, card(13, "Lixar a porta", "Pronto para dev")] }), pessoa(9, false, 4320, { fila: [card(14, "Medir a sala", "Backlog")] })],
-          [], [{ titulo: "Depois", fila: [card(15, "Comprar tinta", "Backlog")] }, { titulo: "Ideias", fila: [dividido, ...Array.from({ length: 12 }, (_, n) => card(20 + n, "Ideia " + n, "Backlog"))] }]),
+        frente(58, "+Obra", "azul", pessoa(58, true, 4), [pessoa(8, true, 3, { area: "telas", fila: [dividido, card(13, "Lixar a porta", "Pronto para dev", "a1")] }), pessoa(9, false, 4320, { fila: [card(14, "Medir a sala", "Backlog", "a1")] })],
+          [], [{ titulo: "Depois", fila: [card(15, "Comprar tinta", "Backlog", "b2")] }, { titulo: "Ideias", fila: [dividido, ...Array.from({ length: 12 }, (_, n) => card(20 + n, "Ideia " + n, "Backlog", "c3"))] }],
+          [{ chave: "a1", titulo: "Cozinha" }, { chave: "b2", titulo: "Compras" }, { chave: "c3", titulo: "Ideias" }]),
         frente(98, "+Pintura", "laranja", pessoa(98, true, 1), [pessoa(11, true, 7, { area: "desenhista" })]),
         frente(56, "+Jardim", "verde", pessoa(56, false, 25)), frente(59, "+Telhado", "roxo", pessoa(59, false, 12, { interrompido: { em: atras(12), motivo: "pessoa" } })), frente(60, "+Garagem", "cinza", pessoa(60, false, 4320))] } };
 })()"""
@@ -470,23 +472,8 @@ class PaineisTest(unittest.TestCase):
         self.web.clicar("[data-a=orqs]")
         self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-orq')].map((item) => item.innerText.trim())"), ["Trabalho"])
 
-    def test_cada_tarefa_conta_uma_vez_e_toda_fila_sem_dono_aparece(self):
-        self.largura(1100)
-        self.web.esperar("!!document.querySelector('.ap-faixa')", "a equipe")
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-faixa > h4')].map((item) => item.innerText.replace(/\\s+/g, ' ').trim())"), ["Fazendo 1", "Pronto para dev 1", "Backlog 1"])
-        self.assertRegex(self.web.texto(".ap-semdono"), r"Sem dono\s*14")  # o card dividido entre duas filas conta uma vez
-        self.web.clicar(".ap-semdono")
-        cards = "[...document.querySelectorAll('.ap-soltos section')].map((item) => item.querySelectorAll('.ap-tarefa').length)"
-        self.assertEqual(self.web.js(cards), [1, 6])
-        self.web.clicar(".ap-soltos .ap-alem", "Mais 7")
-        self.assertEqual(self.web.js(cards), [1, 13])
-        self.web.clicar(".ap-soltos .ap-menos")
-        self.assertEqual(self.web.js(cards), [1, 6])
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-soltos h4')].map((item) => item.firstChild.textContent)"), ["Depois", "Ideias"])
-        self.assertIn("Backlog", self.web.texto(".ap-soltos .ref"))
-
     def test_atualizar_e_fechar_nao_perdem_texto_equipe_nem_rolagem(self):
-        self.web.clicar(".ap-semdono")
+        self.web.clicar(".ap-plano", "Ideias")
         self.web.js("document.querySelector('.ap-rola').scrollTop = 260")
         rolagem = self.web.js("document.querySelector('.ap-rola').scrollTop")
         self.assertGreater(rolagem, 100)
@@ -495,7 +482,7 @@ class PaineisTest(unittest.TestCase):
         self.web.js("document.dispatchEvent(new Event('visibilitychange'))")
         self.web.clicar("[data-fechar]")
         self.web.clicar(".pn-atalho")
-        self.assertEqual(self.web.js("[document.querySelector('.ap-rola').scrollTop, document.querySelectorAll('.ap-soltos').length]"), [rolagem, 1])
+        self.assertEqual(self.web.js("[document.querySelector('.ap-rola').scrollTop, document.querySelectorAll('.ap-lista li').length]"), [rolagem, 12])
         self.web.clicar("[aria-label='Buscar em agentes']")
         self.web.chamar("Input.insertText", text="pint")
         self.web.esperar("document.querySelectorAll('.ap-co').length === 1", "a busca filtrar")
@@ -505,18 +492,12 @@ class PaineisTest(unittest.TestCase):
         self.web.clicar(".pn-atalho")
         self.assertEqual(self.web.js("[document.querySelector('.ap-busca input').value, document.querySelector('.ap-busca').hidden, document.querySelectorAll('.ap-co').length]"), ["pint", False, 1])
 
-    def test_fila_sem_dono_aberta_continua_a_mesma_quando_a_ordem_muda(self):
-        self.web.clicar(".ap-semdono")
-        self.web.js("app.equipe.dados.coordenadores[0].filas_livres.reverse(); document.dispatchEvent(new Event('visibilitychange'))")
-        self.web.esperar("document.querySelector('.ap-soltos h4').firstChild.textContent === 'Ideias'", "a ordem mudar")
-        self.assertEqual(self.web.js("document.querySelector('.ap-semdono').getAttribute('aria-expanded')"), "true")
-
     def test_leitura_velha_e_refeita_em_dois_segundos(self):
         """O servidor manda o guardado com `atualizando`: só o que falta é pedido de novo, sem esperar os 45 segundos."""
         self.web.js("""(() => {
           const nova = [{ chave: "q9", frente: "+Garagem", agente: "$60@casa", texto: "Posso fechar?", pergunta: "Posso fechar?", em: new Date().toISOString(), mais: 0 }];
           window.pedidos = [];
-          window.chatRequest = async (caminho) => { if (!caminho.startsWith('/api/tela-agentes')) return {}; window.pedidos.push(caminho); return window.pedidos.length === 1 ? { esperas: [], atualizando: true } : { esperas: nova }; };
+          window.chatRequest = async (caminho) => { if (!caminho.startsWith('/api/tela-agentes') || caminho.includes('/concluidas/')) return { total: 0, grupos: [] }; window.pedidos.push(caminho); return window.pedidos.length === 1 ? { esperas: [], atualizando: true } : { esperas: nova }; };
           const nunca = new Promise(() => {});  // as conversas demoram: não podem segurar o resto
           window.loadTeam = () => Object.assign(app.equipe, { primeira: screenRead("/api/tela-agentes/esperas", (lido) => { app.equipe.esperas = lido.esperas; }), tudo: nunca });
           document.dispatchEvent(new Event("visibilitychange"));
@@ -622,28 +603,12 @@ class PaineisTest(unittest.TestCase):
 
     def test_o_total_de_tarefas_fica_ao_lado_do_nome_do_coordenador(self):
         somas = "[...document.querySelectorAll('.ap-soma')].map((no) => no.parentElement.textContent)"
-        self.assertEqual(self.web.js(somas), ["Obra16 tarefas"])  # recolhido; quem não tem tarefa fica sem a conta
+        self.assertEqual(self.web.js(somas), ["Obra16 cards abertos"])  # recolhido; quem não tem tarefa fica sem a conta
         self.web.js(ABRIR_OBRA)
-        self.assertEqual(self.web.js(somas), ["Obra16 tarefas"])  # o card que está em duas filas conta uma vez
+        self.assertEqual(self.web.js(somas), ["Obra16 cards abertos"])  # o card que está em duas filas conta uma vez
         self.web.js("app.equipe.dados.coordenadores.find((item) => item.frente === '+Jardim').agente.fila = []; app.equipe.dados.coordenadores.find((item) => item.frente === '+Jardim').desenvolvedores = [{ ...app.equipe.dados.coordenadores[0].desenvolvedores[1] }]; document.dispatchEvent(new Event('visibilitychange'))")
         self.web.esperar("document.querySelectorAll('.ap-soma').length === 2", "o total de quem pergunta")
-        self.assertRegex(self.web.js(somas)[0], r"^Jardim1 tarefa25 min")
-
-    def test_o_codigo_vem_antes_do_nome_e_com_mais_destaque(self):
-        self.web.js(ABRIR_OBRA)
-        for largura, onde in ((1100, ".ap-pessoa"), (356, ".ap-membro")):
-            with self.subTest(largura=largura):
-                self.largura(largura, (1366, 768))
-                lido = self.web.js("[...document.querySelectorAll('%s .ap-quem')].map((no) => [no.textContent.slice(0, 16), +getComputedStyle(no.firstElementChild).fontWeight > +getComputedStyle(no).fontWeight])" % onde)
-                self.assertEqual(lido[:2], [["$8 Desenvolvedor", True], ["$9 Desenvolvedor", True]])
-
-    def test_a_altura_do_bloco_acompanha_o_cabecalho(self):
-        self.largura(1100, (1920, 1080))
-        self.equipe((2, 2), (1, 1))
-        alto = "parseInt(document.querySelector('.ap-aberto').style.getPropertyValue('--alto'), 10)"
-        antes = self.web.js(alto)
-        time.sleep(1)  # o desenho que segue a troca da equipe
-        self.web.esperar("(document.querySelector('.ap-aberto > header').style.minHeight = '140px', %s < %d)" % (alto, antes), "a altura diminuir")
+        self.assertRegex(self.web.js(somas)[0], r"^Jardim1 card aberto25 min")
 
     def largura(self, largura, tela=(1440, 900), modo="livre"):
         self.web.tamanho(*tela)
@@ -743,6 +708,44 @@ class PaineisTest(unittest.TestCase):
                 self.web.js(mais)
                 self.assertEqual(self.web.js(lido), [["Telhado", "Garagem", "Reforma do Telhado e da Varanda Azul", "Impermeabilizaçãodavarandaedoterraço", "Horta", "Piscina", "Muro", "Portas"], True, True, False])
 
+    def test_cada_parado_e_uma_peca_com_icone_e_nome(self):
+        dados = """(() => { const c = app.equipe.dados.coordenadores, um = c.find((item) => item.frente === '+Garagem');
+          for (const [n, nome] of ['Reforma completa do telhado e da varanda azul do fundo', 'Horta', 'Muro'].entries()) c.push({ ...um, numero: 200 + n, frente: '+' + nome, agente: { ...um.agente, numero: 200 + n, referencia: '$' + (200 + n) + '@casa' } });
+          Object.assign(app.equipe.dados, { puladas: [{ nome: '+Poço', motivo: 'sem_coordenador' }], escondidas: 0 }); document.dispatchEvent(new Event('visibilitychange')); })()"""
+        lido = """(() => { const r = (no) => no.getBoundingClientRect(), rola = document.querySelector('.ap-rola'), secao = rola.querySelector('.ap-paradas'), pecas = [...secao.querySelectorAll('.ap-parado')], nome = (no) => no.querySelector('.ap-nome').textContent;
+          return { colunas: new Set(pecas.map((no) => Math.round(r(no).left))).size, estreita: Math.min(...pecas.map((no) => r(no).width)) >= 176, curta: Math.round(r(pecas.find((no) => nome(no) === 'Horta')).height), baixa: Math.min(...pecas.map((no) => r(no).height)) >= 46,
+            linhas: r(pecas.find((no) => nome(no).startsWith('Reforma')).querySelector('.ap-nome')).height > 30, icone: [...new Set(pecas.map((no) => Math.round(r(no.querySelector('.agt-icone')).width)))], vao: Math.round(r(secao).top - r(secao.previousElementSibling).bottom),
+            fim: [secao.nextElementSibling.matches('.ap-fora'), secao.nextElementSibling === rola.lastElementChild], selos: secao.querySelectorAll('.ap-selo').length, conta: secao.querySelector('h3').textContent, primeiro: nome(pecas[0]), lado: rola.scrollWidth - rola.clientWidth }; })()"""
+        for largura, colunas in ((340, 1), (400, 2), (620, 3), (1100, 5)):
+            for tema in ("dark", "light"):
+                with self.subTest(largura=largura, tema=tema):
+                    self.largura(largura, (1366, 900))
+                    self.web.js("document.documentElement.dataset.theme = '%s'" % tema)
+                    self.interromper("+Telhado", "erro", 8)
+                    self.web.js(dados)
+                    v = self.web.js(lido)
+                    longo = v.pop("linhas")
+                    self.assertEqual(v, dict(colunas=colunas, estreita=True, curta=v["curta"], baixa=True, icone=[32], vao=40, fim=[True, True], selos=1, conta="Parados5· 1 interrompido", primeiro="Telhado", lado=0))
+                    self.assertTrue(longo)
+                    self.assertGreaterEqual(self.web.js(self.CONTRASTE % ".ap-paradas .ap-nome, .ap-paradas h3 small"), 4.5)
+                    if largura == 340:
+                        self.assertEqual(v["curta"], 46)  # sozinha na linha, a peça de um nome curto tem a altura do desenho
+        self.web.js("document.querySelector('.ap-parado').focus()")
+        self.web.tecla("Enter")
+        self.web.esperar("document.querySelector('.ap-parado').getAttribute('aria-current') === 'true'", "o coordenador abrir")
+
+    def test_quem_nao_pode_mostrar_o_texto_do_chat_continua_com_o_card(self):
+        # O servidor manda a pessoa sem título, frase, passo nem chamado: o cartão e as concluídas usam só o que é do card.
+        self.web.js(self.CONCLUIDAS)
+        self.web.js("resposta.grupos.forEach((grupo) => { grupo.chamado = null; })")
+        self.mudar("Object.assign(obra.desenvolvedores[0], { titulo: '', frase: '', passo: '', chamado: null, mensagem: null, abertos: [''], ajudantes: [{ tipo: '', descricao: '', cargo: '' }] })")
+        self.web.clicar(".ap-aberto [data-a=feitas]")
+        self.web.ver("Sem registro", ".ap-feitas")
+        self.assertEqual(self.web.js(self.PARTES)["agora"], ["c12"])
+        self.assertRegex(self.web.texto(".ap-cartao"), r"\$8 Desenvolvedor.*@12")
+        self.assertEqual(self.web.js("(() => { const no = document.querySelector('.ap-cartao .ap-eu'), titulo = document.querySelector('.ap-cartao .ap-titulo-do-card').textContent; return no.dataset.dica.replace(titulo, 'CARD'); })()"), "telas\nCARD\nSubagente: sem descrição do trabalho")
+        self.assertNotRegex(self.web.texto(".ap-equipe"), "undefined|null|NaN")
+
     def test_quem_ficou_de_fora_aparece_no_fim_do_painel_e_da_pagina(self):
         def avisos(seletor, puladas, escondidas):
             self.web.js("Object.assign(app.equipe.dados, { puladas: %s, escondidas: %d }); document.dispatchEvent(new Event('visibilitychange')); if (location.hash === '#agentes') render()" % (json.dumps(puladas), escondidas))
@@ -769,13 +772,6 @@ class PaineisTest(unittest.TestCase):
             self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-rola [data-sec]')].map((item) => item.dataset.sec)"), esperada)
             self.assertEqual(self.web.js("document.querySelectorAll('.ap-parado').length"), 2)
 
-    FAIXAS = """(() => { const q = document.querySelector('.ap-quadro'), r = (no) => no.getBoundingClientRect(), dif = (lista) => (lista.length ? Math.max(...lista) - Math.min(...lista) : 0);
-      return { colunas: q.querySelectorAll('.ap-pessoa').length, cabecalhos: Math.round(dif([...q.querySelectorAll('.ap-pessoa')].map((no) => r(no).height))),
-        faixas: [...q.querySelectorAll('.ap-faixa')].map((faixa) => { const titulo = faixa.querySelector('h4'), celulas = [...faixa.querySelectorAll('.ap-cel')];
-          return { nome: titulo.childNodes[1].textContent, altura: Math.round(dif(celulas.map((no) => r(no).top))), abaixo: celulas.every((no) => r(no).top >= r(titulo).bottom - 1 || r(titulo).top > r(faixa).top + 1),
-            cards: celulas.map((no) => no.querySelectorAll('.ap-tarefa').length), mais: celulas.map((no) => no.querySelector('.ap-alem')?.textContent || '') }; }),
-        lado: q.scrollWidth - q.clientWidth + document.querySelector('.ap-rola').scrollWidth - document.querySelector('.ap-rola').clientWidth }; })()"""
-
     def interromper(self, quem, motivo="erro", minutos=8, mais=""):
         """`quem` é a frente (o coordenador) ou "frente/n" (a pessoa n da equipe)."""
         self.web.js("""((quem, motivo, minutos, volta) => { const [frente, n] = quem.split('/'), item = app.equipe.dados.coordenadores.find((i) => i.frente === frente);
@@ -788,8 +784,8 @@ class PaineisTest(unittest.TestCase):
         for motivo, volta, texto in (("pessoa", "", "você parou"), ("erro", "", "deu erro"), ("fechou", "", "o programa fechou"), ("limite", "90", "limite de uso, volta "), ("limite", "-5", "limite de uso")):
             with self.subTest(motivo=motivo, volta=volta):
                 self.interromper("+Obra/0", motivo, 8, volta)
-                lido = self.web.js("(() => { const p = document.querySelector('.ap-pessoa'); return [p.querySelector('.ap-parada').textContent, !!p.querySelector('.ap-selo'), !!p.querySelector('.ap-chat.forte')]; })()")
-                self.assertTrue(lido[0].startswith("interrompido há 8 min · " + texto), lido)
+                lido = self.web.js("(() => { const p = document.querySelector('.ap-cartao[data-e=int]'); return [p.querySelector('.ap-pe').textContent, !!p.querySelector('.ap-selo'), !!p.querySelector('.ap-chat.forte')]; })()")
+                self.assertTrue(lido[0].startswith("Interrompido há 8 min" + texto), lido)
                 self.assertEqual((", volta " in lido[0], lido[1:]), (volta == "90", [True, True]))
 
     def test_interrompido_ha_mais_de_um_dia_fica_so_o_texto_e_fora_da_conta(self):
@@ -815,7 +811,7 @@ class PaineisTest(unittest.TestCase):
 
     def test_volta_em_outro_dia_leva_a_data(self):
         self.interromper("+Obra/0", "limite", 8, "4320")
-        self.assertRegex(self.web.js("document.querySelector('.ap-aberto .ap-parada').textContent"), r"volta \d\d/\d\d às \d\d:\d\d$")
+        self.assertRegex(self.web.js("document.querySelector('.ap-cartao[data-e=int] .ap-pe').textContent"), r"volta \d\d/\d\d às \d\d:\d\d")
 
     def test_o_botao_do_chat_cabe_na_linha_sem_cobrir_o_nome(self):
         medir = """(() => { const rola = document.querySelector('.ap-rola'), no = [...document.querySelectorAll('.ap-co, .ap-espera')].find((item) => item.textContent.includes('Obra') && item.querySelector('.ap-chat')), r = (item) => item.getBoundingClientRect();
@@ -836,7 +832,7 @@ class PaineisTest(unittest.TestCase):
         self.web.js("""(() => { window.leituras = 0; const antes = window.setTimeout, agora = Date.now.bind(Date), zero = agora();
           Date.now = () => zero + (agora() - zero) * 60;  // um segundo vale um minuto
           window.setTimeout = (funcao, ms, ...mais) => antes(funcao, ms / 60, ...mais);
-          window.chatRequest = async (caminho) => { if (caminho.endsWith('/conversas')) throw new Error('fora'); return {}; };
+          window.chatRequest = async (caminho) => { if (caminho.endsWith('/conversas')) throw new Error('fora'); return { total: 0, grupos: [] }; };
           const pronto = Promise.resolve();
           window.loadTeam = () => { window.leituras += 1; return Object.assign(app.equipe, { primeira: screenRead('/api/tela-agentes/conversas', () => {}).catch(() => {}), tudo: pronto }); };
           document.dispatchEvent(new Event('visibilitychange')); })()""")
@@ -844,7 +840,7 @@ class PaineisTest(unittest.TestCase):
 
     def test_conversas_que_falham_sao_relidas_logo(self):
         self.web.js("""(() => { window.pedidos = [];
-          window.chatRequest = async (caminho) => { if (!caminho.startsWith('/api/tela-agentes')) return {}; window.pedidos.push(caminho); if (window.pedidos.length === 1) throw new Error('fora'); return { conversas: [] }; };
+          window.chatRequest = async (caminho) => { if (!caminho.startsWith('/api/tela-agentes') || caminho.includes('/concluidas/')) return { total: 0, grupos: [] }; window.pedidos.push(caminho); if (window.pedidos.length === 1) throw new Error('fora'); return { conversas: [] }; };
           const nunca = new Promise(() => {});
           window.loadTeam = () => Object.assign(app.equipe, { primeira: screenRead('/api/tela-agentes/conversas', () => {}).catch(() => {}), tudo: nunca });
           document.dispatchEvent(new Event('visibilitychange')); })()""")
@@ -857,7 +853,7 @@ class PaineisTest(unittest.TestCase):
           obra.filas_livres = [];
           obra.desenvolvedores = filas.map(([fazendo, prontos], i) => ({ ...base, numero: 21 + i, referencia: '$' + (21 + i) + '@casa', cargo: '', turno: false, ajudantes: [], link: 'claude://exemplo/' + i,
             area: i === filas.length - 1 ? 'central de atendimento e acompanhamento das entregas do dia' : 'telas',
-            fila: Array.from({ length: fazendo + prontos }, (_, k) => ({ id: 'e' + ++n, numero: n, titulo: 'Passo ' + n + ' com um título que ocupa mais de uma linha na coluna', etapa: k < fazendo ? 'Fazendo' : 'Pronto para dev', fazendo: k < fazendo })) }));
+            fila: Array.from({ length: fazendo + prontos }, (_, k) => ({ id: 'e' + ++n, numero: n, titulo: 'Passo ' + n + ' com um título que ocupa mais de uma linha na coluna', etapa: k < fazendo ? 'Fazendo' : 'Pronto para dev', plano: 'a1', fazendo: k < fazendo })) }));
           document.dispatchEvent(new Event('visibilitychange')); })(%s)""" % json.dumps(filas))
 
     def parar(self, *frentes):
@@ -946,17 +942,17 @@ class PaineisTest(unittest.TestCase):
         self.assertAlmostEqual(self.web.js(pintura), antes, delta=2)
 
     def duas_equipes(self, largura):
-        """Obra e Pintura abertas, duas pessoas com 9 cards em cada; na Obra também há fila sem dono."""
+        """Obra e Pintura abertas, duas pessoas com 9 cards em cada; com o plano da vez em cada."""
         self.largura(largura)
         self.web.esperar("document.querySelector('.ap-recolher[aria-expanded]')", "os coordenadores")
-        self.web.js("[...document.querySelectorAll('.ap-co')].find((no) => no.textContent.includes('Pintura')).querySelector('.ap-recolher').click()")
+        self.web.js("[...document.querySelectorAll('.ap-co')].find((no) => no.textContent.includes('Pintura'))?.querySelector('.ap-recolher').click()")
         self.equipe((1, 8), (1, 8))
         self.web.js("""(() => { const c = app.equipe.dados.coordenadores, de = (f) => c.find((item) => item.frente === f), obra = de('+Obra');
           const copia = (card, p) => ({ ...card, id: p + card.id });
           de('+Pintura').desenvolvedores = obra.desenvolvedores.map((dev, i) => ({ ...dev, numero: 41 + i, referencia: '$' + (41 + i) + '@casa', turno: true, fila: dev.fila.map((card) => copia(card, 'p')) }));
-          obra.filas_livres = [{ titulo: 'Fila', fila: obra.desenvolvedores[0].fila.map((card) => copia(card, 's')) }];
+          de('+Pintura').planos = obra.planos;
           document.dispatchEvent(new Event('visibilitychange')); })()""")
-        self.web.esperar("document.querySelectorAll('.ap-aberto').length === 2 && document.querySelector('.ap-semdono')", "as duas equipes")
+        self.web.esperar("document.querySelectorAll('.ap-aberto .ap-plano').length === 2", "as duas equipes")
 
     def fica_no_lugar(self, seletor, acao):
         topo = "document.querySelector(%s).getBoundingClientRect().top" % json.dumps(seletor)
@@ -965,30 +961,18 @@ class PaineisTest(unittest.TestCase):
         self.web.js("new Promise((fim) => setTimeout(fim, 250))")
         self.assertAlmostEqual(self.web.js(topo), antes, delta=2, msg=seletor)
 
-    def pessoa(self, frente, qual):
-        chave = self.web.js("'f' + app.equipe.dados.coordenadores.find((item) => item.frente === %s).numero" % json.dumps(frente))
-        return ".ap-aberto[data-frente=%s] .ap-linhas > :nth-child(%d) .ap-mcab" % (chave, qual)
-
     def test_o_clicado_fica_no_lugar(self):
-        self.duas_equipes(354)
-        for qual in (1, 2):
-            self.web.clicar(self.pessoa("+Pintura", qual))
-        self.web.js("document.querySelector('.ap-rola').scrollTop = 0")
-        self.fica_no_lugar(self.pessoa("+Obra", 2), self.web.clicar)
+        for largura in (354, 1044):
+            self.duas_equipes(largura)
+            plano = ".ap-aberto[data-frente=f58] .ap-plano"
+            self.web.js("document.querySelector('.ap-aberto[data-frente=f98] .ap-plano').click()")
+            self.web.js("document.querySelector('%s').scrollIntoView({ block: 'center' })" % plano)
+            self.fica_no_lugar(plano, self.web.clicar)
 
-        def teclado(seletor):
-            self.web.js("document.querySelector(%s).focus({ preventScroll: true })" % json.dumps(seletor))
-            self.web.tecla("Enter")
-        self.fica_no_lugar(self.pessoa("+Obra", 2), teclado)
-
-    def test_sem_dono_fica_no_lugar(self):
-        self.duas_equipes(1044)
-        # Obra curta em cima: a Pintura é a que mais aparece, e o "Sem dono" clicado é o da Obra.
-        self.web.js("""(() => { app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').desenvolvedores.forEach((dev) => { dev.fila = dev.fila.slice(0, 1); });
-          document.dispatchEvent(new Event('visibilitychange')); })()""")
-        self.web.esperar("document.querySelector('.ap-aberto').querySelectorAll('.ap-tarefa').length === 2", "a Obra curta")
-        self.web.js("document.querySelector('.ap-rola').scrollTop = 0")
-        self.fica_no_lugar(".ap-semdono", self.web.clicar)
+            def teclado(seletor):
+                self.web.js("document.querySelector(%s).focus({ preventScroll: true })" % json.dumps(seletor))
+                self.web.tecla("Enter")
+            self.fica_no_lugar(plano, teclado)
 
     def test_conversas_acima_de_trabalhando_ficam_no_lugar(self):
         self.web.js("localStorage.setItem('yabook.agentes.ordem', 'pre,con,trab,outros,orq')")
@@ -1031,65 +1015,6 @@ class PaineisTest(unittest.TestCase):
         self.web.esperar("document.querySelector('#pn-agentes [aria-current]')", "a marca")
         self.assertEqual(self.web.js("[...document.querySelectorAll('#pn-agentes [aria-current]')].map((no) => no.dataset.a)"), ["detalhe"])
 
-    def test_toda_etapa_de_alguem_tem_a_sua_faixa(self):
-        self.largura(1100)
-        self.equipe((0, 1))
-        self.web.js("""(() => { const obra = app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra'), card = obra.desenvolvedores[0].fila[0];
-          card.etapa = 'Backlog'; obra.filas_livres = []; obra.fila = [{ ...card, etapa: 'Fazendo', fazendo: true }];
-          document.dispatchEvent(new Event('visibilitychange')); })()""")
-        self.web.esperar("[...document.querySelectorAll('.ap-faixa')].some((no) => no.dataset.chave === 'fBacklog')", "a faixa Backlog")
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-faixa')].map((no) => [no.dataset.chave, no.querySelector('h4 small').textContent, no.querySelectorAll('.ap-tarefa').length])"),
-                         [["fFazendo", "1", 1], ["fBacklog", "1", 1]])  # o mesmo card nas duas filas
-
-    def test_um_titulo_por_etapa_na_mesma_linha_para_todos(self):
-        for largura, tela, tema in ((740, (1366, 630), "light"), (1100, (1920, 1080), "dark")):
-            with self.subTest(largura=largura):
-                self.largura(largura, tela)
-                self.web.js("document.documentElement.dataset.theme = '%s'" % tema)
-                self.equipe((6, 3), (4, 3), (1, 5))
-                antes = self.web.js(self.FAIXAS)
-                self.assertEqual((antes["colunas"], antes["cabecalhos"], antes["lado"]), (3, 0, 0))
-                self.assertEqual([(f["nome"], f["altura"], f["abaixo"]) for f in antes["faixas"]], [("Fazendo", 0, True), ("Pronto para dev", 0, True)])
-                self.assertEqual([f["cards"] for f in antes["faixas"]], [[3, 3, 1], [3, 3, 3]])
-                self.assertEqual(antes["faixas"][0]["mais"], ["Mais 3", "Mais 1", ""])
-                topo = "Math.round(document.querySelector('.ap-faixa h4').getBoundingClientRect().top)"
-                inicio = self.web.js(topo)
-                self.web.js("document.querySelector('.ap-alem').click()")
-                aberta = self.web.js(self.FAIXAS)
-                self.assertEqual((aberta["faixas"][0]["cards"], self.web.js(topo)), ([6, 4, 1], inicio))
-                self.assertEqual(self.web.js("document.activeElement.textContent"), "Mostrar menos")
-                self.web.js("document.querySelector('.ap-quadro').scrollTop = 200")
-                presos = self.web.js("(() => { const q = document.querySelector('.ap-quadro').getBoundingClientRect(), c = document.querySelector('.ap-cabs').getBoundingClientRect(), t = document.querySelector('.ap-faixa h4').getBoundingClientRect(); return [Math.round(c.top - q.top), Math.round(t.top - c.bottom)]; })()")
-                self.assertEqual(presos, [1, 0])
-                self.assertEqual([f["altura"] for f in self.web.js(self.FAIXAS)["faixas"]], [0, 0])
-
-    def test_uma_pessoa_so_usa_a_largura_toda_e_o_card_diz_de_quem_e(self):
-        for largura in (400, 560, 740, 1100):
-            with self.subTest(largura=largura):
-                self.largura(largura, (1440, 900))
-                self.equipe((5, 3))
-                medida = self.web.js(self.FAIXAS)
-                self.assertEqual((medida["colunas"], medida["lado"], [f["cards"] for f in medida["faixas"]]), (1, 0, [[5], [3]]))
-                self.assertTrue(self.web.js("[...document.querySelectorAll('.ap-faixa')].every((faixa) => [...faixa.querySelectorAll('.ap-tarefa')].every((card) => card.getBoundingClientRect().top >= faixa.querySelector('h4').getBoundingClientRect().bottom - 1))"))
-                self.assertTrue(self.web.js("document.querySelector('.ap-tarefa').textContent.includes(', de Desenvolvedor $21')"))
-
-    def test_quem_nao_tem_fila_fica_na_linha_do_alto(self):
-        self.largura(740, (1440, 900))
-        self.equipe((1, 1), (0, 0))
-        self.web.js("app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').desenvolvedores[1].turno = true; app.equipe.esperas = [{ chave: 'z', frente: '+Obra', agente: '$22@casa', texto: 'Posso?', pergunta: 'Posso?', em: new Date().toISOString(), mais: 0 }]; document.dispatchEvent(new Event('visibilitychange'))")
-        self.assertRegex(self.web.texto(".ap-topo"), r"\$22 Desenvolvedor.*precisa de você")
-        self.assertEqual(self.web.js("[document.querySelectorAll('.ap-pessoa').length, document.querySelector('.ap-sf .ap-chat').getAttribute('href')]"), [1, "claude://exemplo/1"])
-
-    def test_a_roda_no_fim_do_bloco_continua_no_painel(self):
-        self.largura(1100, (1920, 1080))
-        self.equipe((20, 3), (1, 1))
-        self.web.js("document.querySelector('.ap-alem').click(); document.querySelector('.ap-quadro').scrollTop = 1e6")
-        x, y = self.web.js("(() => { const r = document.querySelector('.ap-quadro').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
-        antes = self.web.js("document.querySelector('.ap-rola').scrollTop")
-        for _ in range(3):
-            self.web._mouse("mouseWheel", x, y, deltaX=0, deltaY=400)
-        self.web.esperar("document.querySelector('.ap-rola').scrollTop > %d" % antes, "o painel rolar")
-
     AJUDANTES = """(() => { const obra = app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra');
       const card = (n, titulo, etapa, mais) => ({ id: 'j' + n, numero: n, titulo, etapa, fazendo: etapa === 'Em andamento', ...mais });
       const um = card(71, 'Pintar o corredor', 'Em andamento'), dois = card(72, 'Trocar a fechadura', 'Em andamento'), tres = card(73, 'Conferir a pintura da sala', 'Testes');
@@ -1100,32 +1025,172 @@ class PaineisTest(unittest.TestCase):
         { tipo: '', cargo: '', descricao: 'Montar a estante', cards: [], sem_card: true, falha: false }, { tipo: 'Explore', cargo: 'Pesquisador', descricao: 'Achar o manual', cards: [], sem_card: false, falha: false }];
       document.dispatchEvent(new Event('visibilitychange')); })()"""
 
-    def test_o_ajudante_aparece_com_o_card_e_so_quem_nao_tem_fica_sem_fila(self):
+    def test_o_subagente_retomado_sem_card_diz_isso(self):
+        self.web.js(self.AJUDANTES.replace("sem_card: true", "sem_card: true, retomado: true").replace("'Montar a estante'", "''"))
+        self.web.ver("Retomado sem dizer o card", ".ap-aberto .ap-soltos")
+        self.assertIn("Sem descrição do trabalho", self.web.js("[...document.querySelectorAll('.ap-soltos [data-dica]')].map((no) => no.dataset.dica)"))
+
+    CONTRASTE = """(() => { const tela = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const luz = (cores) => { tela.fillStyle = '#000'; for (const cor of cores) { tela.fillStyle = cor; tela.fillRect(0, 0, 1, 1); }
+        const [r, g, b] = [...tela.getImageData(0, 0, 1, 1).data].map((v) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+      const fundos = (no) => (no ? [...fundos(no.parentElement), getComputedStyle(no).backgroundColor] : []);
+      return Math.min(...[...document.querySelectorAll('%s')].map((no) => { const f = fundos(no), a = luz([...f, getComputedStyle(no).color]), b = luz(f); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); })); })()"""
+
+    # Por momento: cada card aberto num lugar só, e as partes somam o total do cabeçalho.
+    PARTES = """(() => { const no = document.querySelector('.ap-aberto'), k = (seletor) => [...no.querySelectorAll(seletor)].map((item) => item.dataset.k), n = (seletor) => parseInt(no.querySelector(seletor + ' > h4 small')?.textContent || 0, 10);
+      return { total: parseInt(no.querySelector('.ap-soma').textContent, 10), agora: k('[data-chave=agora] .ap-tarefa'), seguida: k('[data-chave=seguida] .ap-tarefa'), contas: ['agora', 'seguida', 'depois'].map((chave) => n(`[data-chave=${chave}]`)),
+        planos: [...no.querySelectorAll('.ap-plano')].map((item) => [item.querySelector('.ap-plano-nome').textContent, parseInt(item.children[1].textContent, 10)]),
+        lado: document.querySelector('.ap-rola').scrollWidth - document.querySelector('.ap-rola').clientWidth }; })()"""
+
+    def mudar(self, corpo):
+        """Troca os dados da Obra (`obra`) e redesenha."""
+        self.web.js("(() => { const obra = app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra'); %s; document.dispatchEvent(new Event('visibilitychange')); })()" % corpo)
+        self.web.js("new Promise((fim) => setTimeout(fim, 150))")
+
+    def test_cada_card_num_lugar_so_e_as_partes_somam_o_total(self):
+        for largura, seguida in ((340, 3), (620, 3), (1100, 8)):
+            with self.subTest(largura=largura):
+                self.largura(largura)
+                self.mudar("obra.decidir = [{ id: 'd1', numero: 300, titulo: 'Card novo', etapa: 'Backlog', fazendo: false }]; obra.avulsos = [{ id: 'v1', numero: 301, titulo: 'De outro plano', etapa: 'Backlog', plano: 'b2', fazendo: false }]")
+                v = self.web.js(self.PARTES)
+                self.assertEqual((v["total"], v["agora"], v["seguida"][:3], v["contas"], v["lado"]), (18, ["c12"], ["c13", "c14", "c15"], [1, seguida, 17 - seguida], 0))
+                self.assertEqual(sum(n for _, n in v["planos"]), 17 - seguida)
+                self.assertEqual(v["planos"][-1], ["Sem plano", 1])
+                for plano in self.web.js("[...document.querySelectorAll('.ap-plano')].map((no) => no.dataset.k)"):  # todas as listas abertas, uma por vez
+                    self.web.js("document.querySelector('.ap-plano[data-k=\"%s\"]').click()" % plano)
+                    self.assertEqual(self.web.js("[document.querySelectorAll('.ap-plano[aria-expanded=true]').length, new Set([...document.querySelectorAll('.ap-equipe .ap-tarefa')].map((no) => no.dataset.k)).size === document.querySelectorAll('.ap-equipe .ap-tarefa').length]"), [1, True])
+
+    def test_agora_segue_a_ordem_dos_estados_e_so_quem_trabalha_faz(self):
+        self.mudar("""const [a, b] = obra.desenvolvedores, card = (n, mais) => ({ id: 'm' + n, numero: n, titulo: 'Passo ' + n, etapa: 'Fazendo', plano: 'a1', fazendo: true, ...mais }), p = (base, n, mais) => ({ ...base, numero: n, referencia: '$' + n + '@casa', area: '', fila: [], card: null, ...mais });
+          const agora = new Date(Date.now() - 600000).toISOString();
+          obra.filas_livres = []; obra.fila = [card(1, { fazendo: false, testes: true, etapa: 'Testes' }), card(2, { quem: ['$32@casa'] }), card(3), card(4), card(5, { fazendo: false, interrompido: true }), card(6)];
+          obra.desenvolvedores = [p(a, 31, { card: obra.fila[2] }), p(b, 32), p(b, 33, { card: obra.fila[4], interrompido: { em: agora, motivo: 'erro' } }), p(b, 34, { card: obra.fila[5] }), p(b, 35)];
+          app.equipe.esperas = [{ chave: 'z', frente: '+Obra', agente: '$34@casa', texto: 'Posso?', pergunta: 'Posso?', em: agora, mais: 0, link: 'claude://exemplo/34' }]""")
+        lido = self.web.js("[...document.querySelectorAll('.ap-cartao')].map((no) => [no.dataset.chave, no.dataset.e, no.querySelector('.ap-estado').textContent.replace(/ há .*/, ''), (no.querySelector('.ap-quem') || no.querySelector('.ap-cabeca')).textContent.replace(/, trabalhando/, ''), no.querySelector('.ap-num').textContent])")
+        self.assertEqual(lido, [["m6", "pede", "Precisa de você", "$34 Desenvolvedor", "@6"], ["m5", "int", "Interrompido", "$33 Desenvolvedor", "@5"], ["m3", "faz", "Fazendo", "$31 Desenvolvedor", "@3"],
+                                ["m2", "parado", "Parado", "$32 Desenvolvedor", "@2"], ["m4", "parado", "Em andamento, sem dono", "sem dono", "@4"], ["m1", "testes", "Em testes", "sem dono", "@1"]])
+        self.assertNotIn("$35", self.web.texto(".ap-equipe"))  # ocioso não entra em Agora
+        self.web.js("window.abriu = null; window.openTask = (id) => { window.abriu = id; }")
+        self.web.clicar(".ap-cartao[data-chave=m6] .ap-abre")
+        self.assertEqual(self.web.js("window.abriu"), "m6")
+
+    def test_o_mesmo_card_com_duas_pessoas_e_um_cartao(self):
+        self.mudar("obra.desenvolvedores[1].turno = true; obra.desenvolvedores.forEach((dev) => { dev.card = obra.desenvolvedores[0].fila[0]; })")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-cartao')].map((no) => [...no.querySelectorAll('.ap-codigo')].map((item) => item.textContent))"), [["$8", "$9"]])
+        self.assertEqual(self.web.js("new Set([...document.querySelectorAll('.ap-equipe [data-foco]')].map((no) => no.dataset.foco)).size - document.querySelectorAll('.ap-equipe [data-foco]').length"), 0)
+
+    def test_o_coordenador_parado_no_proprio_card_aparece_nele(self):
+        for dono, ajudantes in (("false", "[]"), ("true", "[]"), ("false", "[{ tipo: 'a', cargo: 'Revisor', descricao: 'Ler', cards: [] }]")):
+            with self.subTest(dono=dono, ajudantes=ajudantes):
+                self.mudar("""obra.desenvolvedores = []; obra.filas_livres = []; obra.planos = [{ chave: 'a1', titulo: 'Cozinha', dono: %s }];
+                  Object.assign(obra.agente, { card: { id: 'u1', numero: 500, titulo: 'Meu' }, proprio: false, turno: %s, ajudantes: %s, ultimo: new Date(Date.now() - 720000).toISOString() });
+                  obra.fila = [{ id: 'u1', numero: 500, titulo: 'Meu', etapa: 'Fazendo', fazendo: true, plano: 'a1' }]""" % (dono, "true" if "Revisor" in ajudantes else "false", ajudantes))
+                self.assertRegex(self.web.texto(".ap-cartao"), r"%58 Coordenador.*Meu.*Parado há 12 min.*@500")
+                self.assertTrue(self.web.js("!!document.querySelector('.ap-cartao .ap-cargo svg') && !document.querySelector('.ap-cartao .ap-marca .gira')"))
+
+    def test_mais_de_oito_em_agora_ficam_atras_de_mais(self):
+        self.equipe((6, 0), (4, 0))
+        contar = "[document.querySelectorAll('.ap-cartao').length, document.querySelector('[data-a=todos]').textContent]"
+        self.assertEqual(self.web.js(contar), [8, "Mais 2"])
+        self.web.clicar("[data-a=todos]")
+        self.web.js("document.dispatchEvent(new Event('visibilitychange'))")
+        self.assertEqual(self.web.js(contar + ".concat(document.activeElement.dataset.a)"), [10, "Mostrar menos", "todos"])
+
+    def test_nada_em_andamento_destaca_o_primeiro_da_fila(self):
+        self.mudar("obra.desenvolvedores.forEach((dev) => { dev.turno = false; dev.fila = dev.fila.filter((card) => !card.fazendo); }); obra.filas_livres[1].fila = obra.filas_livres[1].fila.filter((card) => !card.fazendo)")
+        self.assertEqual(self.web.texto(".ap-nada"), "Nenhum card em andamento")
+        self.assertRegex(self.web.texto(".destaque"), r"1 \$8 Desenvolvedor .*Lixar a porta Cozinha @13")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-proximos .ap-ordem')].map((no) => no.textContent)"), ["2", "3"])
+
+    def test_o_que_espera_fica_em_depois(self):
+        self.mudar("obra.desenvolvedores[0].fila[1].espera = true")
+        self.assertEqual(self.web.js(self.PARTES)["seguida"], ["c14", "c15", "c20"])
+        self.web.clicar(".ap-plano", "Cozinha")
+        self.assertRegex(self.web.texto(".ap-lista"), r"Lixar a porta Em espera \$8 ?@13")
+        # Com nada em andamento vale o mesmo: o destaque é o primeiro que dá para começar.
+        for largura in (620, 1100):
+            with self.subTest(largura=largura):
+                self.largura(largura)
+                self.mudar("obra.desenvolvedores.forEach((dev) => { dev.turno = false; dev.fila = dev.fila.filter((card) => !card.fazendo); }); obra.filas_livres[1].fila = obra.filas_livres[1].fila.filter((card) => !card.fazendo); obra.desenvolvedores[0].fila[0].espera = true")
+                seguida = self.web.js(self.PARTES)["seguida"]
+                self.assertEqual((seguida[0], "c13" in seguida, self.web.texto(".destaque .ap-num")), ("c14", False, "@14"))
+                self.mudar("[...obra.desenvolvedores.flatMap((dev) => dev.fila), ...obra.filas_livres.flatMap((plano) => plano.fila)].forEach((card) => { card.espera = true; })")
+                v = self.web.js(self.PARTES)
+                self.assertEqual((v["seguida"], v["contas"]), ([], [0, 0, v["total"]]))
+
+    def test_dois_abertos_ficam_separados_e_o_cabecalho_preso(self):
+        for largura in (400, 620, 1100):
+            with self.subTest(largura=largura):
+                self.duas_equipes(largura)
+                vao = "(() => { const a = document.querySelector('.ap-aberto'), b = a.nextElementSibling; return [b.className, Math.round(b.getBoundingClientRect().top - a.querySelector('.ap-equipe').getBoundingClientRect().bottom)]; })()"
+                self.assertEqual(self.web.js(vao), ["ap-aberto", 40])
+                self.web.js("document.querySelectorAll('.ap-aberto .ap-recolher')[1].click()")
+                self.assertEqual(self.web.js(vao), ["ap-co", 40])  # fechado, a distância é a mesma
+                self.web.js("document.querySelector('.ap-aberto + .ap-co .ap-recolher').click()")
+                self.interromper("+Obra", "limite", 18)  # com o motivo e o chat, o cabeçalho é o mais alto
+                topos = """((n, desce) => { const rola = document.querySelector('.ap-rola'), no = document.querySelectorAll('.ap-aberto')[n], r = (item) => item.getBoundingClientRect(); rola.scrollTop += r(no).top - r(rola).top + desce;
+                  return new Promise((fim) => setTimeout(() => { const c = r(no.querySelector('header')), topo = r(rola).top + (parseInt(rola.style.getPropertyValue('--presa'), 10) || 0);
+                    fim([Math.round(c.top - topo), no.querySelector('header').contains(document.elementFromPoint(c.left + 60, c.top + 20)), Math.round(r(no).bottom - topo)]); }, 200)); })(%d, %s)"""
+                self.assertEqual(self.web.js(topos % (0, 150))[:2], [0, True])  # preso no alto, por cima dos cartões
+                saindo = self.web.js(topos % (0, "document.querySelector('.ap-aberto').offsetHeight - 20"))
+                self.assertLess(saindo[0], 0)  # o bloco terminou: o cabeçalho sai com ele
+                # Voltando pelo teclado, o item em foco não fica embaixo do cabeçalho.
+                self.web.js("(() => { const rola = document.querySelector('.ap-rola'); rola.scrollTop = 0; [...document.querySelectorAll('.ap-aberto')][0].querySelector('.ap-dobra').focus(); rola.scrollTop += 200; })()")
+                for _ in range(12):
+                    self.web.tecla("Tab", shift=True)
+                    livre = self.web.js("(() => { const no = document.activeElement, aberto = no.closest('.ap-aberto'), cabeca = aberto?.querySelector('header'); return !aberto || cabeca.contains(no) || no.getBoundingClientRect().top >= cabeca.getBoundingClientRect().bottom - 1; })()")
+                    self.assertTrue(livre, self.web.js("document.activeElement.dataset.foco"))
+
+    def test_o_plano_aberto_o_foco_e_a_rolagem_ficam_na_atualizacao(self):
+        for largura in (620, 1100):
+            with self.subTest(largura=largura):
+                self.largura(largura, (1440, 700))
+                self.web.js("document.querySelector('.ap-plano[data-k$=c3]').focus()")
+                self.web.tecla("Enter")
+                self.web.esperar("document.querySelector('.ap-plano[data-k$=c3]').getAttribute('aria-expanded') === 'true'", "o plano abrir")
+                self.web.js("(() => { const no = document.querySelector('.ap-tarefa[data-k=c31]'); no.focus(); no.scrollIntoView({ block: 'center' }); })()")
+                onde = "[document.activeElement.dataset.k, Math.round(document.activeElement.getBoundingClientRect().top)]"
+                antes = self.web.js(onde)
+                # Entra gente em Agora, acima do que está na vista.
+                self.mudar("obra.desenvolvedores[1].turno = true; obra.desenvolvedores[1].card = { id: 'n1', numero: 401, titulo: 'Subir o andaime', etapa: 'Fazendo', fazendo: true }; obra.avulsos = [{ ...obra.desenvolvedores[1].card, plano: 'a1' }]")
+                self.web.ver("Subir o andaime", ".ap-equipe")
+                depois = self.web.js(onde)
+                self.assertEqual(depois[0], "c31")
+                self.assertAlmostEqual(depois[1], antes[1], delta=2)
+                self.assertEqual(self.web.js("document.querySelector('.ap-plano[data-k$=c3]').getAttribute('aria-expanded')"), "true")
+
+    def test_prontas_de_cada_plano_chegam_depois_sem_mudar_a_altura(self):
+        alto = "document.querySelector('.ap-plano').offsetHeight"
+        antes = self.web.js(alto)
+        self.web.js("window.chatRequest = async () => ({ total: 4, grupos: [], planos: [{ chave: 'c3', prontas: 4, total: 16 }] }); (() => { const agora = Date.now; Date.now = () => agora() + 200000; })(); document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.ver("4 de 16 prontas", ".ap-plano")
+        self.assertEqual(self.web.js("[%s, document.querySelector('.ap-barra i').style.width]" % alto), [antes, "25%"])
+
+    def test_o_ajudante_aparece_com_o_card_e_quem_nao_tem_fica_na_linha_menor(self):
         for largura in (480, 1100):
             with self.subTest(largura=largura):
                 self.largura(largura, (1920, 1080))
                 self.web.js(self.AJUDANTES)
-                self.web.ver("Pintar o corredor", ".ap-equipe") if largura > 480 else self.web.esperar("document.querySelectorAll('.ap-membro').length === 3", "uma linha por pessoa com card")
-                alto = self.web.js("document.querySelector('.ap-aberto .ap-topo').innerText")
-                self.assertEqual((alto.count("Sem fila"), alto.count("Sem card"), alto.count("Subagente"), alto.count("Pesquisador · subagente"), "Revisor" in alto), (1, 1, 1, 1, False))
-                nomes = self.web.js("[...document.querySelectorAll('.ap-equipe :is(.ap-pessoa, .ap-membro) .ap-quem')].map((no) => no.firstChild.textContent)")
-                self.assertEqual(nomes[:2], ["Desenvolvedor · subagente", "Revisor · subagente"])
+                self.web.ver("Pintar o corredor", ".ap-equipe")
+                v = self.web.js(self.PARTES)
+                self.assertEqual((v["total"], v["agora"], v["seguida"], v["lado"]), (5, ["j74", "j71", "j72", "j73"], ["j75"], 0))  # o card do ajudante conta uma vez
+                self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-solto')].map((no) => [no.querySelector('small').textContent, no.querySelector('.ap-tag')?.textContent || ''])"),
+                                 [["Subagente", "Sem card"], ["Pesquisador · subagente", ""]])
                 self.assertNotIn("Ajudante", self.web.texto("#pn-agentes"))
-                self.assertIn("5 tarefas", self.web.js("document.querySelector('.ap-aberto .ap-soma').textContent"))  # o card do ajudante conta uma vez
-                self.assertLessEqual(self.web.js("(() => { const no = document.querySelector('.ap-rola'); return no.scrollWidth - no.clientWidth; })()"), 0)
-        cards = self.web.js("[...document.querySelectorAll('.ap-quadro .ap-tarefa')].map((no) => no.dataset.k)")
-        self.assertEqual(sorted(cards), ["j71", "j72", "j73", "j74", "j75"])  # o que está com o ajudante sai da fila do coordenador
-        self.assertEqual(self.web.js("""[...document.querySelectorAll('.ap-quadro .ap-faixa')].map((no) => [no.querySelector('h4').firstChild.nextSibling.textContent, [...no.querySelectorAll('.ap-tarefa')].map((card) => card.dataset.k)])"""),
-                         [["Fazendo", ["j71", "j72"]], ["Interrompido", ["j74"]], ["Testes", ["j73"]], ["Backlog", ["j75"]]])
-        self.assertEqual(self.web.erros, [])
 
-    def test_o_subagente_retomado_sem_card_diz_isso(self):
-        self.web.js(self.AJUDANTES.replace("sem_card: true", "sem_card: true, retomado: true").replace("'Montar a estante'", "''"))
-        self.web.ver("Retomado sem dizer o card", ".ap-aberto .ap-topo")
-        self.assertIn("Sem descrição do trabalho", self.web.js("[...document.querySelectorAll('.ap-topo [data-dica]')].map((no) => no.dataset.dica)"))
+    def test_cabe_em_toda_largura_nos_dois_temas_com_contraste(self):
+        for largura, tela in ((340, (1366, 630)), (420, (1366, 630)), (620, (1366, 630)), (1100, (1920, 1080))):
+            for tema in ("dark", "light"):
+                with self.subTest(largura=largura, tema=tema):
+                    self.largura(largura, tela)
+                    self.web.js("document.documentElement.dataset.theme = '%s'" % tema)
+                    self.interromper("+Obra/0", "limite", 8, "90")
+                    self.assertEqual(self.web.js(self.PARTES)["lado"], 0)
+                    self.assertTrue(self.web.js("[...document.querySelectorAll('.ap-equipe *')].every((no) => getComputedStyle(no).overflowY !== 'auto' && getComputedStyle(no).overflowY !== 'scroll')"))
+                    self.assertGreaterEqual(self.web.js(self.CONTRASTE % ".ap-equipe :is(h4, small, .ap-codigo, .ap-estado, .ap-titulo-do-card, .ap-tag, .ap-de span, .ap-plano span, .ap-ordem):not(.ap-cargo, .ap-barra)"), 4.5)
 
     # Concluídas: `chatRequest` conta os pedidos e responde o que o teste guardou em `window.feitas`.
-    CONCLUIDAS = """(() => { const de = window.chatRequest; window.pedidos = [];
+    CONCLUIDAS = """(() => { const de = window.chatRequest, agora = Date.now; window.pedidos = []; Date.now = () => agora() + 40000;  // a leitura de fundo já envelheceu
       window.chatRequest = (caminho, corpo) => { if (!caminho.includes('/concluidas/')) return de(caminho, corpo); pedidos.push(caminho); return window.feitas(); };
       const card = (n, horas) => ({ id: 'f' + n, numero: 100 + n, titulo: 'Tarefa feita ' + n, em: horas === null ? null : new Date(Date.now() - horas * 3600000).toISOString() });
       const muitas = Array.from({ length: 30 }, (_, n) => card(n, n / 4));
@@ -1137,19 +1202,19 @@ class PaineisTest(unittest.TestCase):
     def test_concluidas_por_pessoa_so_leem_ao_abrir_e_nao_a_cada_atualizacao(self):
         self.web.js(self.CONCLUIDAS)
         chave = ".ap-aberto [data-a=feitas]"
-        self.assertEqual(self.web.js("(() => { const no = document.querySelector('%s'); return [no.textContent, no.getAttribute('aria-expanded'), pedidos.length]; })()" % chave), ["Concluídas", "false", 0])
+        self.assertEqual(self.web.js("(() => { const no = document.querySelector('%s'); return [no.getAttribute('aria-expanded'), pedidos.length]; })()" % chave), ["false", 0])
         self.web.js("document.querySelector('%s').focus()" % chave)
         self.web.tecla("Enter")
         self.web.ver("Sem registro", ".ap-feitas")
         self.assertEqual(self.web.js("(() => { const no = document.querySelector('%s'); return [no.textContent, no.getAttribute('aria-expanded'), document.activeElement === no, pedidos]; })()" % chave),
-                         ["Concluídas32", "true", True, ["/api/tela-agentes/concluidas/%2458%40casa"]])
-        self.assertEqual(self.web.js(self.FEITAS), [["%58 Coordenador", "1", 1], ["$8 Desenvolvedor · telas", "30", 5], ["Revisor · subagente", "2", 2], ["Subagente", "1", 1], ["Sem registro", "1", 1]])
-        self.assertRegex(self.web.texto(".ap-feitas .ap-tarefa"), "@101 · há 15 min Tarefa feita 1")
+                         ["Concluídas%d hoje, 32 no total" % self.web.js("resposta.grupos.flatMap((g) => g.cards).filter((c, i, todos) => c.em && new Date(c.em).toDateString() === new Date().toDateString() && todos.findIndex((o) => o.id === c.id) === i).length"), "true", True, ["/api/tela-agentes/concluidas/%2458%40casa"]])
+        self.assertEqual(self.web.js(self.FEITAS), [["%58 Coordenador", "1", 1], ["$8 Desenvolvedor · telas", "30", 3], ["Revisor · subagente", "2", 2], ["Subagente", "1", 1], ["Sem registro", "1", 1]])
+        self.assertRegex(self.web.texto(".ap-feitas .ap-tarefa"), "@101 Tarefa feita 1 (hoje|ontem)")
         self.assertIn("sem data", self.web.texto(".ap-feitas > section:last-of-type"))
         for _ in range(3):
             self.web.js("document.dispatchEvent(new Event('visibilitychange'))")
         self.web.clicar(chave)
-        self.assertEqual(self.web.js("[document.querySelector('.ap-feitas'), document.querySelector('%s').textContent]" % chave), [None, "Concluídas32"])
+        self.assertEqual(self.web.js("[document.querySelector('.ap-feitas'), document.querySelector('%s').textContent.includes('32 no total')]" % chave), [None, True])
         self.web.clicar(chave)
         self.web.esperar("document.querySelectorAll('.ap-feitas > section').length === 5", "as concluídas voltarem")
         self.assertEqual(self.web.js("pedidos.length"), 1)
@@ -1159,15 +1224,18 @@ class PaineisTest(unittest.TestCase):
         self.web.clicar(".ap-aberto [data-a=feitas]")
         self.web.ver("Sem registro", ".ap-feitas")
         self.web.js("document.querySelector('.ap-feitas .ap-alem').scrollIntoView({ block: 'center' })")
-        quinta = "document.querySelectorAll('.ap-feitas > section:nth-of-type(2) .ap-tarefa')[4].getBoundingClientRect().top"
-        antes = self.web.js(quinta)
+        terceira = "document.querySelectorAll('.ap-feitas > section:nth-of-type(2) [data-a=card]')[2].getBoundingClientRect().top"
+        antes = self.web.js(terceira)
         self.web.clicar(".ap-feitas .ap-alem")
-        self.assertEqual(self.web.js("[document.querySelectorAll('.ap-feitas > section:nth-of-type(2) .ap-tarefa').length, document.activeElement.textContent]"), [25, "Mostrar mais"])
-        self.assertAlmostEqual(self.web.js(quinta), antes, delta=2)
-        self.web.clicar(".ap-feitas .ap-alem")
+        self.assertEqual(self.web.js("[document.querySelectorAll('.ap-feitas > section:nth-of-type(2) .ap-tarefa').length, document.activeElement.textContent]"), [13, "Mostrar mais"])
+        self.assertAlmostEqual(self.web.js(terceira), antes, delta=2)
+        ordem = "[...document.querySelectorAll('.ap-feitas > section:nth-of-type(2) .ap-tarefa')].map((no) => no.dataset.k)"
+        self.assertEqual(self.web.js(ordem), ["f%d" % n for n in range(13)])  # os novos entram embaixo, na ordem da leitura
+        for _ in range(2):
+            self.web.clicar(".ap-feitas .ap-alem")
         self.assertEqual(self.web.js("[document.querySelectorAll('.ap-feitas > section:nth-of-type(2) .ap-tarefa').length, document.activeElement.textContent]"), [30, "Mostrar menos"])
         self.web.js("document.activeElement.click()")
-        self.assertEqual(self.web.js(self.FEITAS)[1][2], 5)
+        self.assertEqual(self.web.js(self.FEITAS)[1][2], 3)
         self.web.js("window.openTask = (id) => { window.aberto = id; }")
         self.web.js("document.querySelector('.ap-feitas .ap-tarefa').scrollIntoView({ block: 'center' })")
         self.web.clicar(".ap-feitas .ap-tarefa")
@@ -1176,7 +1244,8 @@ class PaineisTest(unittest.TestCase):
     def test_concluidas_carregando_vazias_e_com_falha(self):
         self.web.js(self.CONCLUIDAS)
         self.web.js("window.feitas = () => new Promise((_, recusar) => { window.recusar = recusar; })")
-        self.web.clicar(".ap-aberto [data-a=feitas]")
+        self.web.clicar(".ap-co button[data-a=abrir]", "Pintura")  # ainda não lida
+        self.web.clicar(".ap-aberto[data-frente=f98] [data-a=feitas]")
         self.web.ver("Lendo as concluídas", ".ap-feitas [aria-busy=true]")
         self.web.js("recusar(new Error('x'))")
         self.web.ver("Não foi possível ler as concluídas", ".ap-feitas [role=alert]")
@@ -1184,6 +1253,62 @@ class PaineisTest(unittest.TestCase):
         self.web.clicar(".ap-feitas button", "Tente de novo")
         self.web.ver("Nenhuma tarefa concluída por esta equipe ainda.", ".ap-feitas")
         self.assertEqual(self.web.js("[document.querySelector('.ap-feitas [role=alert]'), document.activeElement.dataset.a, pedidos.length]"), [None, "feitas", 2])
+
+    def test_depois_de_falha_as_concluidas_esperam_o_intervalo(self):
+        self.web.js(self.CONCLUIDAS)
+        self.web.js("window.feitas = () => Promise.reject(new Error('x'))")
+        for _ in range(4):
+            self.web.js("document.dispatchEvent(new Event('visibilitychange')); new Promise((fim) => setTimeout(fim, 100))")
+        # A leitura de fundo tem 40 s: o intervalo de 2 minutos ainda não passou. Só quem abre ou pede de novo lê antes.
+        self.web.js("(() => { const agora = Date.now; Date.now = () => agora() + 130000; })()")
+        for _ in range(4):
+            self.web.js("document.dispatchEvent(new Event('visibilitychange')); new Promise((fim) => setTimeout(fim, 100))")
+        self.assertEqual(self.web.js("pedidos.length"), 1)
+        self.web.js("window.feitas = () => Promise.resolve(resposta)")
+        self.web.clicar(".ap-aberto [data-a=feitas]")
+        self.web.ver("Sem registro", ".ap-feitas")
+        self.assertEqual(self.web.js("pedidos.length"), 2)
+
+    def test_abre_antes_de_o_quadro_chegar_e_erro_no_desenho_nao_para_a_releitura(self):
+        aberto = "[...document.querySelectorAll('#pn-agentes .ap-cartao')].map((no) => no.innerText)"
+        self.assertRegex(" ".join(self.web.js(aberto)), "Fazendo")
+        self.web.js("window.quadro = app.estado; app.estado = null; app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').desenvolvedores[0].fila[0].titulo = 'Trocar a pia'; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.ver("Trocar a pia", "#pn-agentes")
+        self.web.js("app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra').desenvolvedores[0].fila[0].titulo = 'Trocar o ralo'; app.estado = quadro; document.dispatchEvent(new Event('yabook:quadro'))")
+        self.web.ver("Trocar o ralo", "#pn-agentes")
+        # Um dado estragado faz o desenho falhar; consertado, a releitura seguinte desenha sem a pessoa fazer nada.
+        self.web.js("""(() => { const relogio = window.setTimeout; window.marcados = 0; window.setTimeout = (f, em, ...m) => { if (em >= 1000) { marcados += 1; window.releitura = f; } return relogio(f, em, ...m); };
+          window.obra = app.equipe.dados.coordenadores.find((item) => item.frente === '+Obra'); window.equipe = obra.desenvolvedores; obra.desenvolvedores = null; addEventListener('unhandledrejection', (e) => e.preventDefault());
+          document.dispatchEvent(new Event('visibilitychange')); return new Promise((fim) => relogio(fim, 200)); })()""")
+        self.assertGreater(self.web.js("marcados"), 0)
+        self.web.js("obra.desenvolvedores = equipe; equipe[0].fila[0].titulo = 'Trocar o sifão'; releitura()")
+        self.web.ver("Trocar o sifão", "#pn-agentes")
+        self.web.erros.clear()
+
+    def test_o_quadro_que_demora_nao_prende_o_painel_na_leitura(self):
+        script = self.web.chamar("Page.addScriptToEvaluateOnNewDocument", source="const f0 = window.fetch; window.fetch = async (u, ...m) => { if (String(u).includes('/api/estado')) await new Promise((f) => { window.soltar = f; }); return f0(u, ...m); }")["identifier"]
+        try:
+            self.web.abrir("about:blank")
+            self.web.abrir(self.base.url)
+            self.web.esperar("window.soltar && typeof app !== 'undefined' && document.querySelector('#pn-agentes .ap-rola')", "o painel antes do quadro")
+            self.web.js(AGENTES)
+            self.web.js("Paineis.mesa.fechar('agentes'); Paineis.mesa.abrir('agentes')")
+            self.web.ver("Trocar o piso", "#pn-agentes")
+            self.assertFalse(self.web.js("!!app.estado"))
+            self.web.js("window.desenhos = 0; document.addEventListener('yabook:quadro', () => { desenhos += 1; }); soltar()")
+            self.web.ver("Trocar a vitrine")
+            self.assertEqual(self.web.js("desenhos"), 1)
+            self.web.ver("Trocar o piso", "#pn-agentes")
+        finally:
+            self.web.chamar("Page.removeScriptToEvaluateOnNewDocument", identifier=script)
+
+    def test_titulo_de_plano_sem_espaco_nao_passa_da_borda(self):
+        for largura in (340, 400):
+            with self.subTest(largura=largura):
+                self.largura(largura)
+                self.mudar("obra.planos.forEach((plano) => { plano.titulo = 'Umtítulodeplanomuitocompridosemnenhumespaçoparaquebraralinha'; })")
+                self.web.js("document.querySelector('.ap-plano').click()")
+                self.assertEqual(self.web.js("(() => { const fim = document.querySelector('.ap-rola').getBoundingClientRect().right; return [...document.querySelectorAll('.ap-equipe *')].filter((no) => no.getBoundingClientRect().right > fim + 1).map((no) => no.parentElement.tagName); })()"), [])
 
     def test_concluidas_sem_grupos_mostram_o_aviso_de_vazio(self):
         self.web.js(self.CONCLUIDAS)
@@ -1196,25 +1321,21 @@ class PaineisTest(unittest.TestCase):
           return ['Desenvolvedor', 'Desenvolvedor · subagente', 'Subagente', 'Mestre de obras · subagente', 'Revisor · subagente', 'Revisor'].map(de); })()""")
         self.assertEqual((desenhos[0] == desenhos[1], desenhos[2] == desenhos[3], desenhos[2] != desenhos[0], desenhos[4] == desenhos[5]), (True, True, True, True))
         self.web.js(self.AJUDANTES)
-        self.web.ver("Subagente", ".ap-aberto .ap-topo")
-        neutro = "[...document.querySelectorAll('.ap-aberto .ap-sf')].find((no) => no.textContent.includes('Subagente')).querySelector('.ap-cargo').innerHTML"
+        self.web.ver("Subagente", ".ap-aberto .ap-soltos")
+        neutro = "[...document.querySelectorAll('.ap-aberto .ap-solto')].find((no) => no.textContent.includes('Subagente')).querySelector('.ap-cargo').innerHTML"
         self.assertEqual(self.web.js(neutro), desenhos[2])
 
     def test_concluidas_cabem_em_toda_largura_e_o_texto_tem_contraste(self):
-        contraste = """(() => { const no = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-          const luz = (cor, fundo) => { no.fillStyle = fundo || '#000'; no.fillRect(0, 0, 1, 1); no.fillStyle = cor; no.fillRect(0, 0, 1, 1); const [r, g, b] = [...no.getImageData(0, 0, 1, 1).data].map((v) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
-          const fundo = (item) => { while (item && /, 0\\)$|transparent/.test(getComputedStyle(item).backgroundColor)) item = item.parentElement; return getComputedStyle(item).backgroundColor; };
-          return Math.min(...[...document.querySelectorAll('.ap-feitas :is(h4 > span:not(.ap-cargo), small, .ref, .ap-tarefa > span, .ap-alem), [data-a=feitas]')].map((item) => { const a = luz(getComputedStyle(item).color), b = luz(fundo(item)); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); })); })()"""
-        self.web.js(self.CONCLUIDAS)
-        self.web.clicar(".ap-aberto [data-a=feitas]")
-        self.web.ver("Sem registro", ".ap-feitas")
         for largura, tela in ((1100, (1920, 1080)), (480, (1920, 1080)), (700, (1366, 630)), (400, (1366, 630))):
             for tema in ("dark", "light"):
                 with self.subTest(largura=largura, tela=tela, tema=tema):
-                    self.web.js("document.documentElement.dataset.theme = '%s'" % tema)
                     self.largura(largura, tela)
+                    self.web.js("document.documentElement.dataset.theme = '%s'" % tema)
+                    self.web.js(self.CONCLUIDAS)
+                    self.web.clicar(".ap-aberto [data-a=feitas]")
+                    self.web.ver("Sem registro", ".ap-feitas")
                     self.assertLessEqual(self.web.js("(() => { const no = document.querySelector('.ap-rola'); return no.scrollWidth - no.clientWidth; })()"), 0)
-                    self.assertGreaterEqual(self.web.js(contraste), 4.5)
+                    self.assertGreaterEqual(self.web.js(self.CONTRASTE % ".ap-feitas :is(h4 > span:not(.ap-cargo), small, .ap-tarefa > span, .ap-alem), [data-a=feitas]"), 4.5)
 
     def test_detalhes_da_pessoa_com_o_teclado(self):
         self.largura(1100, (1920, 1080))
@@ -1224,73 +1345,6 @@ class PaineisTest(unittest.TestCase):
         self.web.js("document.querySelector('button.ap-eu').focus()")
         self.web.tecla("Enter")
         self.web.ver("Conferir as medidas", "#painel")
-
-    def test_o_quadro_ocupa_o_painel_abaixo_do_primeiro_coordenador(self):
-        for largura, tela, modo in ((700, (1366, 630), "livre"), (1100, (1920, 1080), "livre"), (700, (1920, 1080), "dir")):
-            with self.subTest(largura=largura, tela=tela, modo=modo):
-                self.largura(largura, tela, modo)
-                self.equipe((20, 3), (1, 1))
-                espaco, altura, por = self.web.js("(() => { const q = document.querySelector('.ap-quadro'), no = q.closest('.ap-aberto'), rola = document.querySelector('.ap-rola'); q.querySelector('.ap-alem').click(); const base = rola.querySelector('.ap-aberto, .ap-co').getBoundingClientRect().top - rola.getBoundingClientRect().top + rola.scrollTop; return [Math.floor(rola.clientHeight - base - (q.getBoundingClientRect().top - no.getBoundingClientRect().top) - 26), q.offsetHeight, getComputedStyle(q).overflowY]; })()")
-                baixo = self.web.js("document.querySelector('.ap-rola').clientHeight < 480")
-                if baixo:  # painel baixo: o bloco cresce e quem rola é o painel
-                    self.assertEqual((por, self.web.js("document.querySelector('.ap-quadro').classList.contains('baixo')")), ("visible", True))
-                else:
-                    self.assertEqual((altura, por), (max(320, espaco), "auto"))
-
-    def test_falta_decidir_abre_a_lista_dos_cards_sem_plano(self):
-        self.assertNotIn("Falta decidir", self.web.js("document.querySelector('.ap-topo').textContent"))
-        self.web.js("app.equipe.dados.coordenadores[0].decidir = Array.from({ length: 8 }, (_, n) => ({ id: 'd' + n, numero: 300 + n, titulo: 'Card novo ' + n, etapa: 'Pronto para dev', fazendo: false })); document.dispatchEvent(new Event('visibilitychange'))")
-        self.web.clicar("[data-chave=decidir]", "Falta decidir")
-        lista = "[...document.querySelectorAll('.ap-soltos section')].map((no) => [no.querySelector('h4').textContent, no.querySelectorAll('.ap-tarefa').length])"
-        self.assertEqual(self.web.js(lista), [["Pôr em um plano ou deixar para depois8", 6]])  # só ela: "Sem dono" continua fechado
-        self.web.clicar(".ap-soltos .ap-alem")
-        self.assertEqual(self.web.js(lista)[0][1], 8)
-        self.web.clicar("[data-chave=semdono]")
-        self.assertEqual(len(self.web.js(lista)), 3)
-        self.web.clicar("[data-chave=decidir]")
-        self.assertEqual(len(self.web.js(lista)), 2)
-
-    def test_a_borda_de_baixo_aumenta_o_quadro_da_equipe(self):
-        self.largura(740, (1366, 800))
-        self.equipe((14, 9), (4, 3), (1, 5))
-        quadro = "document.querySelector('.ap-quadro')"
-        alto, meio = quadro + ".offsetHeight", "(() => { const no = document.querySelector('.ap-estica'); no.scrollIntoView({ block: 'center' }); const r = no.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()"
-        antes = self.web.js(alto)
-        self.web.js("document.querySelector('.ap-alem').click()")
-        x, y = self.web.js(meio)
-        self.web._mouse("mousePressed", x, y, button="left", clickCount=1)
-        for passo in (20, 60, 100):
-            self.web._mouse("mouseMoved", x, y - passo, button="left", buttons=1)
-        self.web._mouse("mouseReleased", x, y - 100, button="left", clickCount=1)
-        self.web.esperar("%s === %d" % (alto, antes - 100), "a altura seguir o mouse")
-        self.assertEqual(self.web.js("document.querySelector('.ap-estica').getAttribute('aria-expanded')"), "false")  # puxar não é clicar
-        self.web.js("document.dispatchEvent(new Event('visibilitychange')); document.querySelector('.ap-estica').focus()")
-        self.web.tecla("ArrowDown")
-        self.assertEqual(self.web.js(alto), antes - 52)
-        self.web.clicar(".ap-estica")
-        self.assertEqual(self.web.js("[%s.scrollHeight - %s.clientHeight, document.querySelectorAll('.ap-quadro .ap-tarefa').length, document.querySelectorAll('.ap-quadro .ap-alem').length]" % (quadro, quadro)), [0, 36, 0])
-        self.assertEqual(json.loads(self.web.js("Object.values(localStorage).find((valor) => valor.includes('\"tudo\"'))")), {self.web.js("document.querySelector('.ap-estica').dataset.k"): dict(alto=antes - 52, tudo=True)})
-        self.web.clicar(".ap-estica")
-        self.assertTrue(self.web.js("(() => { const r = document.querySelector('.ap-aberto').getBoundingClientRect(), p = document.querySelector('.ap-rola').getBoundingClientRect(); return r.top >= p.top - 1 && r.top < p.bottom - 80; })()"))
-        self.assertEqual(self.web.js(alto), antes - 52)  # volta à altura puxada
-        self.recarregar()
-        self.equipe((14, 9), (4, 3), (1, 5))
-        self.assertEqual(self.web.js(alto), antes - 52)
-
-    def test_sem_largura_cada_pessoa_e_uma_linha_e_quem_rola_e_o_painel(self):
-        self.largura(400)
-        self.equipe((6, 3), (4, 3), (1, 5))
-        self.assertEqual(self.web.js("[document.querySelectorAll('.ap-quadro').length, document.querySelectorAll('.ap-membro').length, document.querySelectorAll('.ap-mlinha .ap-chat').length]"), [0, 3, 3])
-        self.web.clicar(".ap-mcab", "$21")
-        self.assertEqual(self.web.js("[document.querySelectorAll('.ap-membro.aberto .ap-tarefa').length, getComputedStyle(document.querySelector('.ap-membro.aberto .ap-fila')).overflowY]"), [9, "visible"])
-
-    def test_colunas_seguem_a_largura_do_painel(self):
-        for largura, colunas in ((400, 0), (640, 0), (740, 3), (1100, 3)):
-            with self.subTest(largura=largura):
-                self.largura(largura, (1440, 900))
-                self.equipe((1, 1), (1, 1), (1, 1))
-                self.assertEqual(self.web.js("[document.querySelectorAll('.ap-pessoa').length, document.querySelectorAll('.ap-membro').length]"), [colunas, 0 if colunas else 3])
-                self.assertEqual(self.web.js("(() => { const lista = document.querySelector('.ap-rola'); return lista.scrollWidth - lista.clientWidth; })()"), 0)
 
     def test_pesos_de_letra_valem_sobre_a_regra_geral(self):
         pesos = {".pn-nome": "600", ".ap-nome": "600", ".ap-dono b": "600", ".ap-sec > button": "500", ".ap-nome small:not(.ap-soma), .ap-sec small": "400", ".ap-janela b": "400"}

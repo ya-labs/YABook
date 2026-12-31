@@ -248,7 +248,7 @@ function columnName(id) {
 }
 
 function roleOf(id) {
-  const column = app.estado.colunas.find((c) => c.id === id);
+  const column = app.estado?.colunas.find((c) => c.id === id);  // os painéis desenham antes de o quadro chegar
   return column ? column.papel : "";
 }
 
@@ -4195,9 +4195,9 @@ function teamMember(entry, person) {
 // As filas do coordenador que não são de alguém da equipe: a dele e as dos planos sem dono.
 const looseQueues = (item) => [...(item.fila?.length ? [{ titulo: "Fila do coordenador", fila: item.fila, dono: true }] : []), ...(item.filas_livres || [])];
 
-// O total da equipe e quantas em cada etapa, uma vez por tarefa.
-function teamTotal(item) {
-  const cards = [...new Map([...item.desenvolvedores.flatMap((person) => person.fila || []), ...looseQueues(item).flatMap((plan) => plan.fila),
+// O total da equipe e quantas em cada etapa, uma vez por tarefa. O painel Agentes passa os cards dele.
+function teamTotal(item, known) {
+  const cards = known || [...new Map([...item.desenvolvedores.flatMap((person) => person.fila || []), ...looseQueues(item).flatMap((plan) => plan.fila),
     ...(item.agente?.ajudantes || []).flatMap((helper) => helper.cards || [])].map((card) => [card.id, card])).values()];
   const stage = (name, many) => (name === "Pronto para dev" ? `${many} ${many === 1 ? "pronta" : "prontas"} para dev` : `${many} ${name.toLowerCase()}`);
   return { total: cards.length, etapas: queueGroups(cards).map(([name, list]) => [name, stage(name, list.length)]) };
@@ -7322,7 +7322,9 @@ async function readState() {
     const state = await reading;
     if (request !== app.refreshRequest) return app.refreshing;
     retryLater("estado", false);
+    const first = !app.estado;
     app.estado = state;
+    if (first) document.dispatchEvent(new Event("yabook:quadro"));  // o painel que abriu antes dele desenha de novo
     app.cache = {};
     app.formulario?.sync();
     generation += 1;

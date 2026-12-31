@@ -147,13 +147,13 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap-nota { padding: 4px 8px; color: var(--tema-texto-2); }
 .ap-busca { padding: 0 10px 8px; }
 .ap-busca input { width: 100%; min-height: 34px; padding: 4px 10px; border: 1px solid var(--tema-linha-forte); border-radius: 9px; background: var(--tema-sutil); color: var(--texto); font: inherit; }
-.ap-rola { flex: 1; min-height: 0; padding: 0 10px 8px; overflow: hidden auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
+.ap-rola { scroll-padding-top: calc(var(--presa, 0px) + 64px); flex: 1; min-height: 0; padding: 0 10px 8px; overflow: hidden auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
 
 /* O título é a alça da seção: mãozinha no mouse e, na calha à esquerda, os seis pontos. */
 .ap-cab { position: relative; margin: 0 0 6px; border-radius: 9px; background: var(--tema-sutil); cursor: grab; user-select: none; }
 .ap-bloco ~ .ap-bloco { margin-top: 22px; }
 .ap-cab:hover { background: var(--tema-hover); }
-.ap-paradas .ap-sec { flex: 0 0 100%; margin-bottom: 2px; border-radius: 9px; background: var(--tema-sutil); }
+.ap-bloco ~ .ap-paradas { margin-top: 40px; }
 .ap .ap-cab button { cursor: inherit; }
 .ap .ap-sec { display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 0 8px; color: var(--tema-texto-2); font-size: 13px; font-weight: 500 !important; line-height: 1.4; }
 .ap .ap-sec > button { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; min-height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: 9px; }
@@ -163,7 +163,7 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap-puxa svg { width: 14px; height: 14px; }
 .ap-cab:hover > .ap-puxa, .ap .ap-puxa:focus-visible { opacity: 1; }
 .ap.arrastando, .ap.arrastando * { cursor: grabbing !important; }
-.movendo :is(.ap-aberto > header, .ap-cabs, .ap-faixa h4) { position: static !important; }
+.movendo .ap-aberto > header { position: static !important; }
 .ap-bloco.caindo { outline: 2px dashed var(--tema-acento); outline-offset: -1px; border-radius: 12px; background: var(--acento-suave); }
 .ap-bloco.caindo > * { opacity: .55; }
 .ap-ficha { position: absolute; z-index: 11; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 12px 0 8px; border: 1px solid var(--tema-acento); border-radius: 9px; background: var(--tema-superficie); box-shadow: var(--sombra-elevada); font-size: 13px; white-space: nowrap; pointer-events: none; }
@@ -195,10 +195,6 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap .ap-chat.forte { box-shadow: inset 0 0 0 1.5px var(--texto); }
 .ap-espera, .ap-um { display: flex; align-items: center; gap: 6px; }
 .ap .ap-espera > button { flex: 1; min-width: 0; }
-.ap-um { max-width: 100%; }
-.ap-linha-parados.todos .ap-um { flex: 1 0 240px; min-width: 0; }
-.ap .ap-linha-parados.todos .ap-um > .ap-parado { flex: 1; justify-content: flex-start; gap: 10px; width: auto; height: auto; min-height: 40px; padding: 4px; text-align: left; }
-.ap .ap-linha-parados .ap-sec > button { display: flex; flex: 1; align-items: center; gap: 9px; width: auto; height: auto; min-height: 30px; justify-content: flex-start; padding: 0 8px; }
 .ap-quantos { color: var(--texto); }
 .ap .agt-icone:not(.neutro, [data-cor="preto"], .gira) { background: color-mix(in oklab, var(--tinta) 24%, var(--tema-card)); }
 .ap-cargo { --cor: var(--tema-texto-2); --base: light-dark(oklch(from var(--cor) min(l, .52) c h), var(--cor)); --tom: color-mix(in oklab, var(--base) 84%, var(--tema-texto)); position: relative; display: inline-grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in oklab, var(--cor) 17%, var(--tema-superficie)); color: var(--tom); }
@@ -220,91 +216,135 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 @container ap-co (min-width: 470px) { .ap-oque { display: block; } }
 
 /* Aberto: o cabeçalho fica preso no alto enquanto a fila rola. */
-.ap-aberto { container: ap-aberto / inline-size; margin: 4px 0 8px; padding: 0 6px 8px; border-radius: 12px; background: var(--tema-card); --fundo: var(--tema-card); }
-.ap-aberto > header { position: sticky; z-index: 3; top: var(--presa, 0px); display: flex; align-items: center; gap: 6px; margin: 0 -6px; padding: 8px 8px 8px 10px; border-radius: 12px 12px 0 0; background: var(--tema-card); }
-.ap .ap-soma { color: var(--texto); font-size: 13px; font-weight: 500 !important; white-space: nowrap; }
+.ap-aberto { container: ap-aberto / inline-size; margin: 4px 0 8px; border-radius: 12px; }
+.ap-aberto:not(:last-child) { margin-bottom: 0; } .ap-aberto + * { margin-top: 32px; }  /* com o vão da lista, 40 px até o próximo */
+.ap-aberto > header { position: sticky; z-index: 3; top: var(--presa, 0px); display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 10px; background: var(--chao); }
+.ap .ap-soma { white-space: nowrap; }
 .ap .ap-titulo { display: flex; flex: 1; align-items: center; gap: 14px; min-width: 0; border-radius: 9px; }
 .ap .ap-titulo:hover .ap-nome { text-decoration: underline; text-underline-offset: 3px; }
 .ap .ap-recolher { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 9px; background: light-dark(var(--tema-hover), var(--tema-linha-forte)); }
 .ap .ap-recolher:hover { background: color-mix(in oklab, var(--tema-texto) 14%, var(--tema-hover)); }
 .ap-faz { display: -webkit-box; padding: 0 6px 0 58px; overflow: hidden; color: var(--tema-texto-2); font-size: 13px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 
-/* Equipe em faixas: uma coluna por pessoa com fila, um título por etapa para todas e uma rolagem só. */
-.ap-equipe { margin-top: 10px; }
-.ap-equipe:empty { display: none; }
-.ap-quadro { --fundo: light-dark(var(--tema-sutil), var(--tema-pagina)); --colunas: repeat(var(--n), minmax(0, 1fr)); height: var(--puxado, var(--alto, 420px)); overflow: hidden auto; scrollbar-gutter: stable; border: 1px solid var(--tema-linha-forte); border-radius: 10px; background: var(--fundo); scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
-.ap-quadro:is(.so, .baixo) { height: auto; overflow: visible; }
-.ap .ap-estica { display: flex; align-items: center; justify-content: center; width: 100%; height: 16px; border-radius: 0 0 8px 8px; cursor: ns-resize; touch-action: none; }
-.ap .ap-estica[hidden] { display: none; }
-.ap-estica::before { content: ""; width: 44px; height: 4px; border-radius: 2px; background: var(--tema-texto-2); opacity: .55; }
-.ap-estica:is(:hover, :focus-visible)::before { width: 72px; opacity: 1; }
-.ap-cabs { position: sticky; z-index: 2; top: 0; display: grid; grid-template-columns: var(--colunas); border-bottom: 1px solid var(--tema-linha-forte); background: var(--fundo); }
-.ap-quadro:is(.so, .baixo) .ap-cabs { top: calc(var(--presa, 0px) + var(--cab, 56px)); }
-.ap-pessoa { container: pessoa / inline-size; display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 4px 8px; min-width: 0; min-height: 54px; padding: 6px 8px; }
-.ap .ap-eu { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 40px; border-radius: 8px; }
-.ap-codigo { margin-right: 3px; color: var(--texto); font-size: 14.5px; font-weight: 700 !important; font-variant-numeric: tabular-nums; }
-.ap button.ap-eu:hover .ap-quem { text-decoration: underline; text-underline-offset: 3px; }
-.ap .ap-sf > .ap-eu { flex: none; }
-/* "na fila" só aparece quando o total desce para a linha de baixo, onde o número solto não diz o que é. */
-.ap-nf { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.ap-rotulo { color: var(--tema-texto-2); font-size: 12px; }
-.ap-ver { justify-self: start; margin-top: 8px; }
-.ap-pessoa + .ap-pessoa, .ap-cel + .ap-cel { border-left: 1px solid var(--tema-linha); }
-.ap-quem { flex: 1; min-width: 0; line-height: 1.35; }
+/* As tarefas do aberto por momento. Só o painel rola: nada aqui tem altura fixa. */
+.ap-equipe, .ap-paradas { --t2: light-dark(color-mix(in oklab, var(--tema-texto) 82%, var(--tema-pagina)), color-mix(in oklab, var(--tema-texto) 76%, var(--tema-pagina)));
+  --fio-f: color-mix(in oklab, var(--tema-texto) 26%, transparent);
+  --peca: light-dark(var(--tema-card), color-mix(in oklab, var(--tema-texto) 10%, var(--tema-pagina)));
+  --peca-h: light-dark(color-mix(in oklab, var(--tema-acento) 7%, var(--tema-card)), color-mix(in oklab, var(--tema-texto) 17%, var(--tema-pagina)));
+  --peca-fio: inset 0 0 0 1px color-mix(in oklab, var(--tema-texto) 11%, transparent); }
+.ap-equipe { font-size: 13.5px; }
+.ap :is(.ap-equipe, .ap-paradas) small { color: var(--t2); font-size: 12px; }
+.ap .ap-equipe ul { margin: 0; padding: 0; list-style: none; }
+.ap-equipe .ap-cargo { background: light-dark(color-mix(in oklab, var(--cor) 17%, var(--tema-card)), color-mix(in oklab, var(--cor) 34%, var(--tema-pagina))); }
+.ap-momento { margin-top: 22px; } .ap-equipe > .ap-momento:first-child { margin-top: 10px; } .ap-nada + .ap-momento { margin-top: 14px; }
+.ap .ap-nada { margin: 8px 0 0; color: var(--t2); font-size: 15px; }
+.ap .ap-momento > h4 { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; color: var(--texto); font-size: 16px; font-weight: 700 !important; line-height: 1.3; }
+.ap .ap-momento > h4 small { font-size: 13px; }
+.ap-quem { flex: 1; min-width: 0; line-height: 1.3; }
 .ap-marca { position: relative; display: inline-flex; flex: none; }
+.ap-codigo { margin-right: 3px; color: var(--texto); font-size: 14px; font-weight: 600 !important; font-variant-numeric: tabular-nums; }
 .ap-linha { display: block; }
-.ap-linha.pede { color: light-dark(color-mix(in oklab, rgb(var(--c-orange)) 80%, var(--tema-texto)), rgb(var(--c-orange))); }
-.ap-n { flex: none; color: var(--tema-texto-2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.ap .ap-chat { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-width: 32px; height: 32px; padding: 0 8px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--tema-linha-forte); color: var(--tema-texto-2); font-size: 12px; text-decoration: none; white-space: nowrap; }
+.ap .ap-eu { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; min-height: 30px; border-radius: 8px; }
+.ap button.ap-eu:hover .ap-quem { text-decoration: underline; text-underline-offset: 3px; }
+.ap .ap-chat { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--fio-f, var(--tema-linha-forte)); color: var(--tema-texto-2); text-decoration: none; }
 .ap .ap-chat:hover { background: var(--tema-hover); color: var(--texto); }
 .ap-chat svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
-/* Em coluna o número do card vai em cima, para o título ter a largura toda. */
-.ap :is(.ap-quadro, .ap-soltos) .ap-tarefa { grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .ap-chat span { display: none; }
-@container pessoa (min-width: 310px) { .ap-chat span { display: inline; } }
-@container pessoa (max-width: 249px) { .ap-pessoa > .ap-eu { flex-basis: 100%; } .ap-nf { position: static; width: auto; height: auto; clip-path: none; } .ap-pessoa > .ap-n { margin-left: 36px; margin-right: auto; } }
-.ap-faixa > h4 { position: sticky; z-index: 1; top: var(--nomes, 55px); display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 0 10px; background: color-mix(in oklab, var(--tema-texto) 7%, var(--fundo)); font-size: 13px; font-weight: 500 !important; }
-.ap-quadro:is(.so, .baixo) .ap-faixa > h4 { top: calc(var(--presa, 0px) + var(--cab, 56px) + var(--nomes, 55px)); }
+.ap .ap-equipe .ap-chat.forte { background: var(--tema-plano-acao); box-shadow: inset 0 0 0 1px var(--tema-plano-acao-fio, transparent); color: var(--tema-plano-acao-texto); }
+.ap .ap-equipe .ap-chat.forte:hover { background: var(--tema-plano-acao-hover); }
+.ap .ap-tarefa { color: var(--texto); line-height: 1.34; }
+.ap-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Agora: um cartão por card, com quem faz. O cartão inteiro abre o card; o que tem clique próprio fica por cima. */
+.ap-cartoes, .ap-soltos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ap-cartoes.largo { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ap .ap-equipe .ap-soltos, .ap .ap-momento > .ap-alem { margin-top: 6px; }
+.ap-cartao { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 6px 8px 7px 9px; border-radius: 12px; background: var(--peca); box-shadow: var(--peca-fio); --fundo: var(--peca); }
+.ap-cartao[data-e="faz"] { --fundo: color-mix(in oklab, rgb(var(--c-blue)) 15%, var(--tema-pagina)); background: var(--fundo); box-shadow: inset 0 0 0 1px rgba(var(--c-blue), .28); }
+.ap .ap-abre { position: absolute; inset: 0; border-radius: 12px; }
+.ap-cartao:has(> .ap-abre:hover) { --fundo: var(--peca-h); background: var(--fundo); }
+.ap-cartao[data-e="faz"]:has(> .ap-abre:hover) { --fundo: color-mix(in oklab, rgb(var(--c-blue)) 24%, var(--tema-pagina)); }
+.ap-cartao > :not(.ap-abre) { pointer-events: none; }
+.ap-cartao :is(.ap-eu, .ap-chat, button.ap-estado) { position: relative; pointer-events: auto; }
+.ap-cabeca { display: flex; align-items: center; gap: 9px; min-height: 32px; }
+.ap .ap-cabeca > .ap-eu { flex: 0 1 auto; }
+.ap-cabeca > .ap-chat { margin-left: auto; }
+.ap-cabeca .ap-cargo { width: 32px; height: 32px; }
+.ap-titulo-do-card { flex: 1; min-width: 0; line-height: 1.34; overflow-wrap: anywhere; }
+.ap-pe { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.ap-pe .ap-num { margin-left: auto; }
+.ap .ap-estado { display: inline-flex; flex: none; align-items: center; gap: 7px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ap-estado i { width: 8px; height: 8px; border-radius: 50%; background: rgb(var(--c-blue)); }
+.ap-estado[data-e="parado"] i { background: var(--t2); }
+.ap-estado[data-e="testes"] i { background: rgb(var(--c-green)); }
+.ap-estado[data-e="int"] { padding: 1px 8px 1px 6px; border-radius: 6px; background: color-mix(in oklab, var(--texto) 14%, transparent); }
+.ap-estado[data-e="int"] i { width: 7px; height: 7px; border-radius: 1.5px; background: var(--texto); }
+.ap .ap-estado[data-e="pede"] { min-height: 24px; color: light-dark(color-mix(in oklab, rgb(var(--c-orange)) 62%, var(--tema-texto)), rgb(var(--c-orange))); font-weight: 600 !important; }
+.ap .ap-estado[data-e="pede"]:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ap-tag { flex: none; padding: 1px 9px; border-radius: 7px; background: color-mix(in oklab, var(--texto) 14%, transparent); color: var(--texto); font-size: 12px; white-space: nowrap; }
+.ap-solto { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 4px 8px 4px 9px; border-radius: 12px; background: var(--fundo); --fundo: color-mix(in oklab, var(--texto) 5%, var(--tema-pagina)); }
+/* Um card só: o cartão ocupa a largura toda. O destaque é o primeiro da fila, com nada em andamento. */
+.ap-cartoes > :only-child { grid-column: 1 / -1; }
+.ap-cartoes > :only-child .ap-titulo-do-card { font-size: 16px; }
+.ap-cartao.destaque { gap: 6px; margin-bottom: 6px; padding: 10px 12px; }
+.destaque .ap-titulo-do-card { font-size: 17px; font-weight: 500 !important; line-height: 1.3; }
+
+/* Em seguida e as listas dos planos. */
+.ap .ap-equipe ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0; padding: 0; list-style: none; }
+.ap .ap-prox { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 3px 10px 3px 9px; border-radius: 10px; background: var(--peca); box-shadow: var(--peca-fio); }
+.ap :is(.ap-prox, .ap-plano, .ap-feito):hover { background: var(--peca-h); }
+.ap-ordem { display: grid; flex: none; place-items: center; width: 22px; height: 22px; border-radius: 7px; background: color-mix(in oklab, var(--texto) 11%, transparent); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ap-de { display: inline-flex; flex: none; align-items: center; gap: 7px; width: 96px; font-size: 12px; line-height: 1.25; }
+.ap-de > span:last-child { display: grid; min-width: 0; }
+.ap-de.ninguem { color: var(--t2); }
+.ap-rostos { display: inline-flex; }
+.ap-de .ap-cargo { width: 24px; height: 24px; } .ap-de .ap-cargo svg { width: 15px; height: 15px; }
+.ap-rostos .ap-cargo + .ap-cargo { margin-left: -14px; box-shadow: 0 0 0 2px var(--peca); }
+
+/* Depois: um bloco por plano. A lista aberta ocupa a linha de baixo, e o vizinho continua ao lado do bloco. */
+.ap-planos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 6px; }
+.ap-planos > li { min-width: 0; }
+.ap .ap-plano { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: 1px 8px; width: 100%; height: 100%; padding: 6px 10px 8px; border-radius: 12px; background: var(--peca); box-shadow: var(--peca-fio); font-size: 12px; }
+.ap .aberto > .ap-plano { background: var(--peca-h); }
+.ap-plano-nome { grid-column: 1 / -1; font-size: 13.5px; font-weight: 600 !important; line-height: 1.34; overflow-wrap: anywhere; }
+.ap-plano small { white-space: nowrap; }
+.ap-barra { grid-column: 1 / -1; height: 4px; margin-top: 3px; overflow: hidden; border-radius: 3px; background: color-mix(in oklab, var(--texto) 13%, transparent); }
+.ap-barra.lendo { visibility: hidden; }
+.ap-barra i { display: block; height: 100%; border-radius: 3px; background: light-dark(oklch(from rgb(var(--c-blue)) .5 c h), rgb(var(--c-blue))); }
+.ap-planos > .ap-lista { grid-column: 1 / -1; padding: 8px; border-radius: 12px; background: color-mix(in oklab, var(--texto) 5%, transparent); }
+.ap .ap-lista h5 { display: flex; align-items: baseline; gap: 6px; margin: 0 2px 6px; font-size: 13px; font-weight: 600 !important; overflow-wrap: anywhere; }
+.ap-lista .ap-de .ap-cargo { width: 22px; height: 22px; }
+.ap .ap-alem { display: block; width: 100%; min-height: 30px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--fio-f, var(--tema-linha-forte)); color: var(--tema-texto-2); font-size: 12px; text-align: center; }
 .ap .ap-menos { margin-left: auto; min-height: 26px; padding: 0 8px; border-radius: 7px; color: var(--tema-texto-2); font-size: 12px; }
-.ap-cels { display: grid; grid-template-columns: var(--colunas); }
-.ap-cel { min-width: 0; padding: 6px 6px 2px; }
-.ap-cel li, .ap-soltos li { padding-bottom: 6px; }
-.ap .ap-alem { display: block; width: 100%; min-height: 30px; margin-bottom: 6px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--tema-linha-forte); color: var(--tema-texto-2); font-size: 12px; text-align: center; }
 .ap :is(.ap-menos, .ap-alem):hover { background: var(--tema-hover); color: var(--texto); }
-/* Uma pessoa só, e o que ninguém pegou: largura toda, em grade. */
-.ap-quadro.so .ap-cel ol, .ap-soltos ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); column-gap: 8px; }
-.ap-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; min-height: 40px; padding: 0 6px 6px; }
-.ap-sf { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; border-radius: 8px; }
-.ap-sf .ap-quem { flex: none; }
-.ap-sf .ap-linha { display: block; }
-.ap .ap-semdono { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 8px; border-radius: 8px; }
-.ap .ap-semdono:hover { background: var(--tema-hover); }
-.ap-soltos { display: grid; gap: 4px; padding: 0 6px 8px; }
-.ap .ap-soltos h4 { display: flex; gap: 9px; padding: 0 0 6px; color: var(--tema-texto-2); font-size: 13px; font-weight: 500 !important; }
-/* Concluídas: um grupo por pessoa, lado a lado quando couber. */
-.ap-feitas { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px 16px; align-items: start; }
-.ap-feitas > :is(.ap-falha, .ap-nota, .ap-carrega) { grid-column: 1 / -1; }
-.ap .ap-feitas h4 { align-items: center; min-height: 34px; color: var(--texto); }
-.ap .ap-feitas h4 small { color: var(--tema-texto-2); font-size: 13px; }
-.ap-feitas h4 .ap-cargo { width: 22px; height: 22px; } .ap-feitas h4 svg { width: 14px; height: 14px; stroke-width: 2; }
-.ap-feitas ol { grid-template-columns: minmax(0, 1fr); }
-/* Sem largura para as colunas: cada pessoa é uma linha que abre no lugar. */
-.ap-linhas { display: grid; gap: 4px; }
-.ap-membro { min-width: 0; --fundo: light-dark(var(--tema-sutil), var(--tema-hover)); }
-.ap-mlinha { display: flex; align-items: stretch; gap: 4px; }
-.ap .ap-mcab { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 42px; padding: 6px 8px; border-radius: 9px; background: var(--fundo); }
-.ap .ap-mcab:hover { background: light-dark(var(--tema-hover), var(--tema-linha-forte)); }
-.ap .ap-mlinha > .ap-chat { height: auto; min-width: 40px; }
-.ap-membro > .ap-fila { padding: 8px 0 2px; }
-.ap-quem { flex: 1; min-width: 0; line-height: 1.35; }
-.ap-etapa + .ap-etapa { margin-top: 8px; }
-.ap .ap-etapa h4 { display: flex; align-items: center; gap: 9px; padding: 0 6px 6px; break-after: avoid; color: var(--tema-texto-2); font-size: 13px; font-weight: 500 !important; }
-.ap :is(.ap-etapa, .ap-faixa)[data-etapa="faz"] > h4 { color: light-dark(color-mix(in oklab, rgb(var(--c-blue)) 85%, var(--tema-texto)), rgb(var(--c-blue))); }
-.ap-etapa li { padding-bottom: 6px; break-inside: avoid; }
-.ap .ap-tarefa { display: grid; grid-template-columns: minmax(48px, max-content) minmax(0, 1fr); align-items: baseline; gap: 8px; width: 100%; padding: 9px 10px; border: 1px solid var(--tema-linha-forte); border-radius: 9px; background: light-dark(var(--tema-card), var(--tema-hover)); color: var(--texto); line-height: 1.4; }
-.ap .ap-tarefa:hover { background: light-dark(var(--tema-hover), var(--tema-linha-forte)); }
-.ap :is(.ap-etapa, .ap-faixa)[data-etapa="faz"] .ap-tarefa { border-color: rgba(var(--c-blue), .55); background: color-mix(in oklab, rgb(var(--c-blue)) 16%, var(--tema-card)); }
-.ap-tarefa .ref { color: var(--tema-texto-2); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Com 880 px ou mais: oito próximos em duas colunas de quatro e uma coluna por plano, com os primeiros à vista. */
+.ap .ap-proximos.largo { grid-template-rows: repeat(4, auto); grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: column; column-gap: 8px; }
+.ap-planos.largo { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 8px; align-items: start; }
+.ap-planos.largo > li { display: grid; gap: 4px; }
+.ap .ap-planos.largo .ap-plano { height: auto; }
+.ap .ap-planos.largo .ap-prox { padding-block: 5px; }
+.ap .ap-planos.largo .ap-prox small { display: block; margin-top: 1px; } .ap-prox .ap-tag { padding-block: 0; }
+
+/* Concluídas: um grupo por pessoa. */
+.ap .ap-dobra { display: flex; flex: 1; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px 0 12px; border-radius: 10px; background: color-mix(in oklab, var(--texto) 6%, transparent); font-weight: inherit !important; }
+.ap .ap-dobra:hover { background: color-mix(in oklab, var(--texto) 11%, transparent); }
+.ap-dobra small { flex: 1; }
+.ap-feitas { display: grid; gap: 8px; }
+.ap .ap-feitas h4 { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 2px 3px; font-size: 13px; font-weight: 500 !important; }
+.ap-feitas h4 small { margin-left: auto; }
+.ap-feitas h4 .ap-cargo { width: 24px; height: 24px; } .ap-feitas h4 .ap-cargo svg { width: 15px; height: 15px; }
+.ap-feitas .ap-alem { margin-top: 4px; }
+.ap .ap-feito { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 29px; padding: 3px 10px; border-radius: 8px; background: var(--peca); }
+.ap-feito > span { flex: 1; min-width: 0; }
+
+@container ap (max-width: 519px) {
+  .ap-cartoes, .ap-soltos, .ap-planos { grid-template-columns: minmax(0, 1fr); }
+  .ap .ap-prox { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px 10px; padding-block: 7px; }
+  .ap .ap-prox.com-ordem { grid-template-columns: auto minmax(0, 1fr); }
+  .ap-prox .ap-ordem { grid-row: 1 / 3; align-self: start; }
+  .ap-prox .ap-de { width: auto; }
+  .ap-de > span:last-child { display: flex; flex-wrap: wrap; gap: 0 8px; }
+}
 
 /* Precisam de você. Fora da vista, vira uma linha presa no alto, com os nomes. */
 .ap-presa { position: sticky; z-index: 6; top: 0; height: 0; }
@@ -323,14 +363,18 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap .ap-espera > .ap-recolher:not(:hover) { background: light-dark(var(--tema-hover), var(--tema-linha-forte)); }
 .ap-curta { display: -webkit-box; overflow: hidden; color: var(--tema-texto-2); line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* Parados: a última seção da lista. */
-.ap-linha-parados { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 44px; }
-.ap-linha-parados.todos { padding-block: 4px; }
-.ap .ap-linha-parados button { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 9px; }
-.ap .ap-linha-parados .ap-parado { flex: 0 1 auto; gap: 8px; width: auto; min-width: 0; height: auto; min-height: 36px; padding: 4px 9px 4px 4px; text-align: left; }
-.ap-parado > .ap-nome { color: var(--tema-texto-2); font-size: 13px; font-weight: 400 !important; overflow-wrap: anywhere; }
+.ap-linha-parados { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 176px), 1fr)); gap: 6px; }
+.ap-linha-parados.todos { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
+.ap .ap-paradas .ap-sec { grid-column: 1 / -1; margin-bottom: 2px; padding: 0; color: var(--texto); }
+.ap .ap-paradas .ap-sec > button { gap: 8px; margin: 0; padding: 0; font-size: 16px; font-weight: 700 !important; }
+.ap .ap-paradas .ap-sec :is(small, .ap-quantos) { font-size: 13px; }
+.ap-um { min-width: 0; }
+.ap .ap-um > .ap-parado { --fundo: var(--peca); display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 46px; height: 100%; padding: 6px 10px; border-radius: 12px; background: var(--fundo); box-shadow: var(--peca-fio); text-align: left; }
+.ap .ap-um > .ap-parado:hover { --fundo: var(--peca-h); }
+.ap-parado .ap-nome { min-width: 0; font-size: 14px; font-weight: 600 !important; line-height: 1.3; overflow-wrap: anywhere; }
 .ap-fora { padding: 6px 8px; color: var(--tema-texto-2); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .ap-fora p { margin: 0; }
-.ap :is(.ap-parado, .ap-outro, .ap-conversa):hover, .ap button.ap-orq:hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
+.ap :is(.ap-outro, .ap-conversa):hover, .ap button.ap-orq:hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
 .ap .ap-conversa { display: grid; width: 100%; padding: 6px 8px; border-radius: 9px; }
 .ap-par { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; } .ap-par b { font-weight: 500 !important; } .ap-par .seta svg { width: 12px; height: 12px; }
 .ap-orqs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 6px; }
@@ -370,10 +414,10 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 
 /* Dedo: alvos maiores, e os seis pontos sempre à vista, porque só eles arrastam. */
 @media (pointer: coarse) {
-  .ap :is(.ap-tarefa, .ap-parado, .ap-outro, .ap-orq, .ap-contas, .ap-titulo, .botao), .ap .ap-mcab, .ap .ap-sec > button, .ap-chat, .ap-alem, .ap-semdono { min-height: 44px; }
+  .ap :is(.ap-tarefa, .ap-parado, .ap-outro, .ap-orq, .ap-contas, .ap-titulo, .ap-eu, .ap-alem, .ap-dobra, button.ap-estado, .botao), .ap .ap-sec > button { min-height: 44px; }
+  .ap .ap-chat { width: 44px; height: 44px; }
   .ap .ap-recolher { width: 44px; height: 44px; }
   .ap-cab { padding-left: 24px; cursor: default; }
-  .ap .ap-estica { height: 28px; }
   .ap .ap-puxa { justify-content: center; width: 34px; height: 44px; padding: 0; opacity: .6; touch-action: none; }
 }
 @media (prefers-reduced-motion: reduce) { .pn *, .pn-recado { transition: none !important; } .ap-carrega > div { animation: none; } }
