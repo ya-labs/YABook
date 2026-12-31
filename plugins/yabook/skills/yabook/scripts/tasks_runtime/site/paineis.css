@@ -281,6 +281,13 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap .ap-semdono:hover { background: var(--tema-hover); }
 .ap-soltos { display: grid; gap: 4px; padding: 0 6px 8px; }
 .ap .ap-soltos h4 { display: flex; gap: 9px; padding: 0 0 6px; color: var(--tema-texto-2); font-size: 13px; font-weight: 500 !important; }
+/* Concluídas: um grupo por pessoa, lado a lado quando couber. */
+.ap-feitas { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px 16px; align-items: start; }
+.ap-feitas > :is(.ap-falha, .ap-nota, .ap-carrega) { grid-column: 1 / -1; }
+.ap .ap-feitas h4 { align-items: center; min-height: 34px; color: var(--texto); }
+.ap .ap-feitas h4 small { color: var(--tema-texto-2); font-size: 13px; }
+.ap-feitas h4 .ap-cargo { width: 22px; height: 22px; } .ap-feitas h4 svg { width: 14px; height: 14px; stroke-width: 2; }
+.ap-feitas ol { grid-template-columns: minmax(0, 1fr); }
 /* Sem largura para as colunas: cada pessoa é uma linha que abre no lugar. */
 .ap-linhas { display: grid; gap: 4px; }
 .ap-membro { min-width: 0; --fundo: light-dark(var(--tema-sutil), var(--tema-hover)); }
