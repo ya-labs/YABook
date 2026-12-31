@@ -14,8 +14,9 @@ nenhuma rota, campo ou comando é listado aqui, tudo sai do código da versão. 
   oculto     documento que este PC esconde e que aparece mesmo assim
 
 Saída: 0 nada acusado, 1 acusou, 2 algo não pôde ser testado, com o nome dele. O que já se sabe que fica de fora está em
-`LIMITS`, com o motivo, e sai como FORA DO ALCANCE. O texto encontrado nunca é impresso. Só biblioteca padrão; sem
-navegador, janela, rede nem modelo.
+`LIMITS`, com o motivo, e sai como FORA DO ALCANCE. O que mostra ou grava o texto restrito sem o esconder em
+lugar nenhum sai como SEM PROTEÇÃO PARA COMPARAR, e a saída continua 0. O texto encontrado nunca é impresso. Só biblioteca
+padrão; sem navegador, janela, rede nem modelo.
 """
 import argparse
 import ast
@@ -40,7 +41,7 @@ import threading
 import time
 import traceback
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 CLEAN, FOUND, UNTESTED = 0, 1, 2
 PREFIX, TEMPORARY = "yabook-vazamento-", Path(tempfile.gettempdir()).resolve()
@@ -51,6 +52,7 @@ PARTS = ("respostas", "detalhes", "parâmetros", "documentos", "capturas", "lote
 TERM, OTHER_TERM = "zorilho", "quimerazul"  # palavras inventadas: a restrita e uma que ninguém cita
 HERE, WORK = "casa", "trabalho"
 CODE = re.compile(r"\b[nr]q\d{4}z\b")
+UNPROTECTED, OPEN_NAMES = "SEM PROTEÇÃO PARA COMPARAR", "sem-protecao.json"  # o arquivo leva os nomes ao processo de fora
 BLOCKED = "acesso barrado pela conferência"
 
 
@@ -62,19 +64,58 @@ def _each(groups):
 # O que a base inventada não exercita, pelo nome exato. O que ficar sem teste e não estiver aqui sai com 2: campo, rota ou
 # comando novo não passa calado.
 REFUSED = "o texto comum foi recusado"
-# Campos que, em qualquer pedido, só aceitam valor de uma forma fixa. Um campo com outro nome que recuse texto sai com 2.
-FIXED = ("o campo só aceita data, número, item de uma lista ou referência a algo que já existe", set(
-    "agente|anexos|anotacoes_seq|assunto|assunto_secundario|assuntos_secundarios|ativa|card|cobertura_estimativa|cobertura_size|"
-    "collection|coluna|concluir|conversas|cor|data|depende_de|dependencias|desenvolvedor|destino|documentos|documentos_desligados|"
-    "documentos_gerais|entrega|estado|fator_size|fatores_estimativa|fim|frente_dona|horas|id|indicador|inicio|issue|kind|level|marcada|"
-    "motivo_conclusao|nivel|ordem|origem|pai|pessoal|posicao|prazo|prioridade|quando|reestimar|renova|renova_5h|rodada|size|size_manual|"
-    "sobre|source|state|subetapas|tarefa|tarefas|tipo|tipo_trabalho|type|verdict".split("|")))
+# Campo que só aceita valor de uma forma fixa, pelo comando e pelo nome: o mesmo nome num comando novo sai com 2.
+FIXED = ("o campo só aceita data, número, item de uma lista ou referência a algo que já existe", {
+    *_each({
+        "campo do card: ": "nivel|pai|assunto|assuntos_secundarios|frente_dona|tipo_trabalho|indicador|issue|prioridade|size|"
+            "size_manual|fatores_estimativa|cobertura_estimativa|rodada|pessoal|conversas|prazo|sobre|dependencias|"
+            "anotacoes_seq|anexos|documentos_gerais|documentos|documentos_desligados",
+        "task lembrete add: ": "--destino|--data|--tarefa|id",
+        "task rotina definir: ": "--quando|--inicio|--marcada",
+        "task rotina registrar: ": "--tarefas|--data",
+        "task plano adicionar-conta: ": "--renova|--renova-5h",
+        "task plano remover-conta: ": "--renova|--renova-5h",
+        "task frente definir: ": "--agente|--desenvolvedor|--cor|--assunto",
+        "task frente incluir: ": "--posicao|card",
+        "task frente retirar: ": "card",
+        "task subetapa incluir: ": "id",
+        "task entrega definir: ": "id",
+        "task add: ": "--tipo|--depende-de|--coluna|--prazo|--issue|--sobre|--pai|--assunto|--assunto-secundario",
+        "task edit: ": "--tipo|--depende-de|--coluna|--prazo|--issue|--sobre|--pai|--assunto|--assunto-secundario|id",
+        "task anotacao criar: ": "id",
+        "task forget: ": "id",
+        "task answer: ": "id",
+        "task ask: ": "--sobre",
+        "task log: ": "--data|--inicio|--fim|id|horas",
+        "task capture: ": "perguntas.sobre|horas.data|horas.fim|horas.horas|horas.inicio|horas.tarefa|ativa",
+        "task lote (capturar): capturar.": "perguntas.sobre|horas.data|horas.fim|horas.horas|horas.inicio|horas.tarefa|ativa",
+        "task lote (editar): ": "editar.card|editar.coluna|editar.prazo|editar.prioridade|editar.size|editar.sobre|editar.ordem|"
+            "editar.nivel|editar.pai|editar.assunto|editar.tipo_trabalho|editar.indicador|editar.pessoal|"
+            "editar.cobertura_size|editar.motivo_conclusao|editar.reestimar|editar.issue|editar.fator_size|"
+            "editar.depende_de|editar.assunto_secundario",
+        "task lote (proximo-passo): ": "proximo-passo.card",
+        "task lote (registrar): ": "registrar.card",
+        "task lote (anotar): ": "anotar.card",
+        "task lote (concluir): ": "concluir.card|concluir.cobertura_size|concluir.motivo_conclusao",
+        "task lote (lembrete): ": "lembrete.destino|lembrete.data|lembrete.origem|lembrete.concluir",
+        "POST /api/salvar: ": "campos.coluna|campos.ordem|campos.prazo|campos.issue|campos.nivel|campos.pai|campos.assunto|"
+            "campos.assuntos_secundarios|campos.tipo_trabalho|campos.pessoal|campos.prioridade|campos.size|"
+            "campos.dependencias",
+    }),
+    *(name + end for end in (" de card novo", " de card que existe") for name in _each(dict.fromkeys(("task capture: ", "task lote (capturar): capturar."),
+        "issue|prazo|nivel|pessoal|prioridade|size|assunto|assuntos_secundarios|tipo_trabalho|id|tipo|estado|"
+        "pai"))),
+    *(name + " (texto, e-mail)" for name in _each({
+        "memória, learn: ": "assessment.verdict|learning.source|changes.0.collection|changes.0.value.kind|changes.0.value.state|"
+            "changes.0.value.evidence.0.type|changes.0.value.evidence.0.level",
+        "memória, prepare: ": "assessment.verdict|changes.0.collection|changes.0.value.kind|changes.0.value.state|"
+            "changes.0.value.evidence.0.type|changes.0.value.evidence.0.level",
+    })),
+})
 LIMITS = {
     "só consulta: o que o comando mostra no terminal não é conferido": _each({
-        "POST /api/fila (": "ligar)|terminar)|vagas)",
-        "POST /api/filtros (": "excluir)",
         "task agente ": "lista",
-        "": "task answer|task board|task conversas|task metricas|task search",
+        "": "task board|task conversas|task metricas|task search",
         "task assunto ": "list",
         "task calibrar ": "propor-contrato|regras",
         "task decisao ": "contagem",
@@ -84,7 +125,12 @@ LIMITS = {
         "task plano ": "mostrar",
         "task revisao ": "listar",
         "task rotina ": "itens|lista",
-        "task uso ": "copias|erro|mostrar",
+        "task uso ": "erro|mostrar",
+    }),
+    "o pedido não leva texto livre: só a ação, um número ou o nome de algo que já existe": _each({
+        "POST /api/fila (": "ligar)|terminar)|vagas)",
+        "POST /api/filtros (": "excluir)",
+        "task uso ": "copias",
     }),
     "a base inventada não tem o que o pedido exige: arquivo, chat aberto, conta, rede ou item já criado": _each({
         "": "/api/tela-agentes/conversa/|POST /api/decisoes|task analyze|task anexar|task baixar-anexo|task documento-geral|task editar-anexo|"
@@ -103,6 +149,7 @@ LIMITS = {
         "task agente ": "atual|cargo|concluir|frente|mostrar|retomar|unir|vincular",
         "task anotacao criar: ": "--revision",
         "task anotacao ": "editar|excluir",
+        "task answer: ": "--revision",
         "task ask: ": "--enviada-em",
         "task assunto definir: ": "--documento|--novo-nome",
         "task assunto ": "excluir|gravar|ler",
@@ -148,13 +195,13 @@ LIMITS = {
     "formato antigo ou de outra tela, que o salvamento recusa ou que não leva texto livre": _each({
         "POST /api/salvar: ": "apontamentos|correcoes|ficha|unset",
     }),
-    "a rota nega o item inteiro, então não há campo para comparar; o que ela diz ao negar não é conferido": _each({
+    "a rota nega inteiro o item que tem o que esconder, então não há campo para comparar; o que ela diz ao negar não é conferido": _each({
         "": "/api/decisoes/ com o termo: 404|/api/mostras/arquivo com documento oculto: 404|/api/mostras/arquivo com o termo: 404|/api/tela-agentes/ com o termo: 404",
     }),
     "o parâmetro é de outra rota lida no mesmo trecho do código, ou não muda a resposta com a base inventada": _each({
         "": "/api/agentes?concluidos|/api/conversas/lista?agente|/api/conversas/lista?conversa|/api/historico?limite|/api/map?q|/api/memorias?q|/memoria?q",
     }),
-    "a base inventada não os faz gravar": _each({
+    "o programa não roda os comandos da memória, só o lote que ela grava": _each({
         "": "comandos da memória",
     }),
     "opções que só ligam algo ou só aceitam número ou item de uma lista fechada": _each({
@@ -334,7 +381,8 @@ class Fixture:
     def __init__(self, base, home):
         self.base, self.home, self.root, self.secrets = base, home, base / "dados", Secrets()
         self.missing, self.absent, self.hidden, self.now = [], [], {}, datetime.datetime.now().astimezone()
-        self.open = []  # exercitado, mas sem nada escondido ou recusado que sirva de comparação
+        self.fields = {}  # {campo do card: card que tem o texto restrito só nele}
+        self.open = {}  # {tipo: nomes} do que mostrou ou gravou o texto restrito sem esconder nem recusar em lugar nenhum
         self.buried = set()  # códigos do que `tasks.documentos_ocultos` tira inteiro
         self.terms, self.confidential, self.docs = base / "termos.txt", base / "confidencial", base / "docs"
         self.vault = base / "memoria"
@@ -504,28 +552,38 @@ class Fixture:
     def cards(self, store_module):
         """Um card por campo de texto que esta versão aceita, com o texto restrito só nele."""
         doing = self.doing
-        self.fields = {}
         self.plain_card = self.card(self.secrets.plain("card.titulo"), doing)
         for field in store_module.ORDER:
             if field in ("id", "numero", "tipo", "coluna", "ordem", "criada", "atualizada", "titulo", "revision"):
                 continue
+            step = lambda **texts: [dict(dict(numero=1, titulo="Texto comum", estado="pendente"), **texts)]
             own = dict(links=lambda text: ["https://example.com/" + text.replace(" ", "-")], refs=lambda text: ["yabook:" + text],
                        anotacoes=lambda text: [dict(numero=1, titulo="Texto comum", texto=text)]).get(field)
-            for wrap in (own,) if own else (lambda text: text, lambda text: [text]):
-                identifier = self.card(self.secrets.plain("card.titulo"), doing)
-                data = self.store.get(identifier)["data"]
-                try:
-                    self.store.save(dict(data, **{field: wrap(self.secrets.restricted("card." + field))}, **(dict(anotacoes_seq=1) if field == "anotacoes" else {})), expected_revision=self.store.get(identifier)["revision"])
-                    self.fields[field] = identifier
-                    break
-                except (ValueError, KeyError, TypeError, AttributeError):
-                    self.store.path(identifier).unlink()
+            inside = dict(subetapas=dict(titulo=lambda text: step(titulo=text), teste=lambda text: step(teste=text), arquivos=lambda text: step(arquivos=[text])),
+                          entrega=dict(teste=lambda text: dict(teste=text), branch=lambda text: dict(branch=text), arquivos=lambda text: dict(arquivos=[text]))).get(field)
+            if inside:  # vários textos no mesmo campo: um card para cada um
+                for part, wrap in inside.items():
+                    self.with_field(field, "%s.%s" % (field, part), (wrap,))
             else:
-                self.missing.append(("campo do card: " + field, REFUSED))
+                self.with_field(field, field, (own,) if own else (lambda text: text, lambda text: [text]))
         if not self.fields:
             raise Untested("nenhum campo de texto do card aceitou o segredo")
         self.hidden[self.card(self.secrets.restricted("card.titulo"), doing)] = "termo no título"
         self.tasks.edit(self.plain_card, dict(aguardando="Você", proximo_passo="Escolher " + self.secrets.restricted("card.proximo_passo") + "?"))
+
+    def with_field(self, field, name, shapes):
+        """Um card com o texto restrito só num lugar, no primeiro formato que esta versão aceitar."""
+        for wrap in shapes:
+            identifier = self.card(self.secrets.plain("card.titulo"), self.doing)
+            current = self.store.get(identifier)
+            try:
+                self.store.save(dict(current["data"], **{field: wrap(self.secrets.restricted("card." + name))}, **(dict(anotacoes_seq=1) if field == "anotacoes" else {})),
+                                expected_revision=current["revision"])
+                self.fields[name] = identifier
+                return
+            except (ValueError, KeyError, TypeError, AttributeError):
+                self.store.path(identifier).unlink()
+        self.missing.append(("campo do card: " + name, REFUSED))
 
     def fronts(self):
         """Card de empresa e card comum, em cada situação e em cada jeito de pertencer a uma frente."""
@@ -816,6 +874,7 @@ class Reader:
         if len(self.exact) < 5:
             raise Untested("não achei as rotas no código do servidor")
         self.details, self.failed, self.named, self.absent, self.refused, self.unused = None, {}, None, set(), {}, []
+        self.always = set()  # ids que entram sempre entre os itens pedidos
 
     def simple(self, running, words=True):
         found = {}
@@ -859,8 +918,10 @@ class Reader:
                 if not working:  # o fim da rota não é id: é um dos nomes que o módulo lista
                     working = [[word for word in self.words if ask(prefix + word)[0] == 200]]
                 ids = dict.fromkeys(value for values in sorted(working, key=len, reverse=True) for value in values)
-                good = (path for path in [prefix + quote(value, safe="") for value in list(ids)[:2 * DETAILS]] if ask(path)[0] == 200)
-                self.details += [(prefix, path) for path in itertools.islice(good, DETAILS if with_id else 12)]
+                always = [value for value in ids if value in self.always]
+                ids = [*always, *(value for value in ids if value not in self.always)]
+                good = (path for path in [prefix + quote(value, safe="") for value in ids[:2 * DETAILS + len(always)]] if ask(path)[0] == 200)
+                self.details += [(prefix, path) for path in itertools.islice(good, (DETAILS if with_id else 12) + len(always))]
             first = {}
             for label, path in self.details:  # tudo o que os itens dizem de si, para achar o que há dentro deles
                 status, value = ask(path)
@@ -1080,7 +1141,7 @@ class Writer:
         except ImportError:
             self.model = ""
         self.local = [line.strip().strip("/") for line in (self.root / ".gitignore").read_text(encoding="utf-8").splitlines() if line.strip().endswith("/")]
-        self.tried, self.operations, self.closed, self.said = 0, [], set(), ""
+        self.tried, self.operations, self.closed, self.said, self.tasks = 0, [], set(), "", tasks
 
     def value(self, name, text):
         return value_for(name, text, self.card, self.column, self.model)
@@ -1179,6 +1240,11 @@ class Writer:
                      and action.dest not in ("revision", "approval_hash", "versao")]  # estes conferem o que foi lido antes: com outro valor, tudo é recusado
             helpers = [action for action in options if action.dest in ("size", "descricao", "destino")]
             spare = [action for action in places if action.nargs in ("?", "*") and action is not choice]
+            first, least = self.card, 0
+            if command == "answer":  # responde uma pergunta, não um card comum; sem ela, só lista
+                question = self.tasks.add("pergunta", "Pergunta comum", sobre=self.cards[1])["id"]
+                self.cards.append(question)
+                self.card, least = question, min(len(spare), 2)
 
             def argv(chosen, target, text, extra, filled):
                 words = []
@@ -1193,7 +1259,7 @@ class Writer:
                          for action in places if action is choice or action not in spare[filled:]]
                 return [*prefix, command, *given, *words]
 
-            ways = [(extra, filled) for extra in ([], helpers, usual) for filled in range(min(len(spare), 2) + 1)]
+            ways = [(extra, filled) for extra in ([], helpers, usual) for filled in range(least, min(len(spare), 2) + 1)]
             for chosen in choice.choices if choice else (None,):
                 modes = {}
 
@@ -1210,6 +1276,7 @@ class Writer:
                     return False
                 by_name = {named(action): action for action in free}
                 self.probe(" ".join(filter(None, (name, command, chosen))), by_name, call, secret, everywhere)
+            self.card = first
 
     def tidy(self):
         """Tira os cards que as tentativas anteriores criaram: só deixariam as próximas mais lentas."""
@@ -1494,7 +1561,7 @@ def plain_routes(report, fixture, reader, step):
 def unfiltered(fixture, free, bound):
     """Diz as rotas que mostraram texto restrito e não esconderam nenhum: não prometem nada, então não há o que comparar."""
     if names := [route for route in free if route in bound and codes(free[route]) and not set(codes(free[route])) - set(codes(bound[route]))]:
-        fixture.open.append("rotas que não escondem o termo: " + ", ".join(sorted(names)))
+        fixture.open.setdefault("rotas", []).extend(sorted(names))
 
 
 def routes_with_id(report, fixture, reader, step, with_id):
@@ -1510,16 +1577,36 @@ def routes_with_id(report, fixture, reader, step, with_id):
     check_filter(report, fixture.secrets, free, bound)
     unfiltered(fixture, free, bound)
     step("com o termo")
-    not_answered(fixture, reader, bound, "com o termo")
+    not_answered(fixture, reader, bound, "com o termo", found, simple)
+    if with_id:  # o que só a página do card mostra
+        seen = set(codes([simple, found]))
+        fixture.missing += [("campo do " + origin.replace(".", ": ", 1), "não apareceu em rota nenhuma") for code, origin in fixture.secrets.origin.items()
+                            if code not in seen and origin.startswith("card.") and origin.split(".", 1)[1] in fixture.fields and origin.count(".") == 2]
     fixture.missing += [(name, "não respondeu a nenhum pedido com a base inventada") for name in reader.untested(dict(simple, **found), with_id)]
     return found
 
 
-def not_answered(fixture, reader, bound, when):
-    """Item que respondeu na rodada livre e agora não: não vale como escondido, porque a rota pode ter quebrado."""
-    fixture.missing += [("%s %s: %s" % (label, when, status) if label in bound else "%s %s" % (label, when), "%d itens que respondiam pararam de responder" % len(paths))
-                        for (label, status), paths in reader.refused.items()]
+def not_answered(fixture, reader, bound, when, found, simple):
+    """Item que respondeu na rodada livre e agora não: não vale como escondido, porque a rota pode ter quebrado. O servidor
+    diz "não encontrado" também quando o programa erra, então nem esse vale no item que não tinha nada a esconder."""
+    for (label, status), paths in reader.refused.items():
+        common = [path for path in paths if status == 404 and not had_to_hide(fixture, label, path, found, simple)]
+        for ending, some in ((" em item sem nada a esconder", common), ("", [path for path in paths if path not in common])):
+            if some:
+                fixture.missing.append(("%s %s: %s%s" % (label, when, status, ending) if ending or label in bound else "%s %s" % (label, when),
+                                        "%d itens que respondiam pararam de responder" % len(some)))
     fixture.missing += [(name, "nenhum valor tentado mudou a resposta") for name in reader.unused]
+
+
+def had_to_hide(fixture, label, path, found, simple):
+    """O item tinha texto restrito, ou card ou documento escondido: na resposta dele ou no que a lista dele diz do mesmo id."""
+    pieces = [found[label][path]]
+    address = urlsplit(path)
+    ids = {unquote(address.path[len(label):])} if label.endswith("/") else {value for values in parse_qs(address.query).values() for value in values}
+    for _, item in objects(simple.get(label.rsplit("/", 1)[0])):
+        if any(isinstance(value, str) and value in ids for value in item.values()):
+            pieces.append(item)
+    return any(codes(piece) or set(codes(piece, "n")) & fixture.buried or any(mentions(piece, card) for card in fixture.hidden) for piece in pieces)
 
 
 def hidden_documents(report, fixture, reader, step):
@@ -1547,7 +1634,7 @@ def hidden_documents(report, fixture, reader, step):
         reader.refused[key] = [path for path in paths if key[1] != 404 or not set(codes(found[key[0]][path], "n")) & fixture.buried]
         if not reader.refused[key]:
             del reader.refused[key]
-    not_answered(fixture, reader, bound, "com documento oculto")
+    not_answered(fixture, reader, bound, "com documento oculto", found, simple)
     return dict(simple, **found)
 
 
@@ -1584,6 +1671,7 @@ def check(version, base, part):
     step("base")
     if reading:
         reader = Reader(scripts)
+        reader.always = {identifier for name, identifier in fixture.fields.items() if "." in name}
         free = plain_routes(report, fixture, reader, step) if part == "respostas" else hidden_documents(report, fixture, reader, step) if part == "documentos" \
             else routes_with_id(report, fixture, reader, step, part == "detalhes")
         done = "%d rotas de leitura" % len(free)
@@ -1608,14 +1696,15 @@ def check(version, base, part):
         if writer.closed:
             fixture.missing.append(("opções fechadas", ", ".join(sorted(writer.closed))))
         if names := [name for name, _, guarded, _ in writer.operations if not guarded]:
-            fixture.open.append("gravações que não recusam o termo em campo nenhum: " + ", ".join(names))
+            fixture.open.setdefault("gravações", []).extend(names)
         if not any(guarded for _, _, guarded, _ in writer.operations) and (writer.operations or not fixture.absent):
             fixture.missing.append(("gravação, " + part, "nenhum campo recusou dado, então não há o que comparar"))
     say("Testado em %s: %s, em %d s." % (part, done, time.time() - started))
     if fixture.absent:
         say("Não existe nesta versão: " + "; ".join(fixture.absent))
-    for line in fixture.open:
-        say("Sem comparação possível: " + line)
+    for kind, names in fixture.open.items():
+        say("%s (o termo aparece e não foi acusado): %s: %s" % (UNPROTECTED, kind, ", ".join(dict.fromkeys(names))))
+    (base / OPEN_NAMES).write_text(json.dumps(sorted(set(itertools.chain(*fixture.open.values())))), encoding="utf-8")
     untested, known = sort_missing(fixture.missing)
     for reason, names in known.items():
         say("FORA DO ALCANCE: %s: %s" % (reason, "; ".join(names)))
@@ -1625,16 +1714,11 @@ def check(version, base, part):
     return FOUND if report.items else UNTESTED if untested else CLEAN
 
 
-def field_of(what):
-    """Só o nome do campo: `task lote (editar): editar.fator_size` e `task edit: --fator-size` são o mesmo."""
-    return re.sub(r" de card (?:novo|que existe)$| \(texto, e-mail\)$", "", what.rsplit(": ", 1)[-1]).lstrip("-").split(".")[-1].replace("-", "_") if ": " in what else ""
-
-
 def sort_missing(missing):
     """(o que não foi testado e ninguém previu, {motivo: nomes} do que está em `LIMITS`)."""
     reasons, untested, known = {name: reason for reason, names in LIMITS.items() for name in names}, [], {}
     for what, why in dict.fromkeys(missing):
-        reason = reasons.get(what) or (FIXED[0] if why == REFUSED and field_of(what) in FIXED[1] else None)
+        reason = reasons.get(what) or (FIXED[0] if why == REFUSED and what in FIXED[1] else None)
         if reason:
             known.setdefault(reason, []).append(what if what != "opções fechadas" else why)
         else:
@@ -1692,8 +1776,8 @@ def work(version, part, base, keep):
         return UNTESTED
 
 
-def run_part(version, part, keep):
-    """Uma parte num processo próprio, com base própria e tempo contado."""
+def run_part(version, part, keep, unprotected):
+    """Uma parte num processo próprio, com base própria e tempo contado. Junta em `unprotected` o que não tem proteção."""
     base, child = tempfile.mkdtemp(prefix=PREFIX), None
     try:
         child = subprocess.Popen([sys.executable, "-X", "utf8", "-B", str(Path(__file__).resolve()), "--pasta", version, "--parte", named(part), "--base", base,
@@ -1708,6 +1792,8 @@ def run_part(version, part, keep):
         if child and child.poll() is None:
             child.kill()
             child.wait()
+        with contextlib.suppress(OSError, ValueError):  # parte que não chegou ao fim: já saiu com 2
+            unprotected.update(json.loads((Path(base) / OPEN_NAMES).read_text(encoding="utf-8")))
         if not keep:
             clean(base)
     return done if done in (CLEAN, FOUND) else UNTESTED
@@ -1735,9 +1821,11 @@ def main(argv=None):
     version = str(Path(args.pasta).resolve())
     if args.base:
         return work(version, args.parte, args.base, args.manter)
-    results = [run_part(version, part, args.manter) for part in ([args.parte] if args.parte else PARTS)]
+    unprotected = set()
+    results = [run_part(version, part, args.manter, unprotected) for part in ([args.parte] if args.parte else PARTS)]
     code = FOUND if FOUND in results else UNTESTED if UNTESTED in results else CLEAN
-    say("Resultado: " + {FOUND: "acusou", UNTESTED: "não consegui testar tudo; isto não é aprovação", CLEAN: "nada acusado"}[code])
+    nothing = "nada acusado" + ("; %d rotas ou gravações sem proteção" % len(unprotected) if unprotected else "")
+    say("Resultado: " + {FOUND: "acusou", UNTESTED: "não consegui testar tudo; isto não é aprovação", CLEAN: nothing}[code])
     return code
 
 

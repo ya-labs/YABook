@@ -121,7 +121,7 @@ class ExitTest(unittest.TestCase):
             with patch.object(roteiro.subprocess, "Popen") as started:
                 started.return_value.wait = Mock(**wait)
                 started.return_value.poll.return_value = None
-                code, output = quiet(roteiro.run_part, "pasta", "lotes", False)
+                code, output = quiet(roteiro.run_part, "pasta", "lotes", False, set())
             self.assertEqual(code, roteiro.UNTESTED)
             self.assertIn("NAO TESTADO: parte %s" % roteiro.named("lotes"), output)
 
@@ -228,10 +228,45 @@ class UntestedTest(unittest.TestCase):
     def test_only_the_listed_limit_does_not_change_the_result(self):
         listed = next(iter(next(iter(roteiro.LIMITS.values()))))
         fixed = sorted(roteiro.FIXED[1])[0]
-        untested, known = roteiro.sort_missing([(listed, "motivo"), ("task novo: --campo-novo", roteiro.REFUSED), ("task novo: --" + fixed.replace("_", "-"), roteiro.REFUSED),
-                                                ("task novo: --" + fixed.replace("_", "-"), "nada foi gravado")])
-        self.assertEqual([what for what, _ in untested], ["task novo: --campo-novo", "task novo: --" + fixed.replace("_", "-")])
+        untested, known = roteiro.sort_missing([(listed, "motivo"), ("task novo: --campo-novo", roteiro.REFUSED), (fixed, roteiro.REFUSED), (fixed, "nada foi gravado")])
+        self.assertEqual([what for what, _ in untested], ["task novo: --campo-novo", fixed])
         self.assertEqual(sum(map(len, known.values())), 2)
+
+    def test_known_field_name_in_a_new_command_is_not_tested(self):
+        writer = roteiro.Writer.__new__(roteiro.Writer)
+        writer.fixture = roteiro.Fixture(Path("base"), Path("pessoa"))
+        writer.report, writer.tried, writer.operations, writer.kept = roteiro.Report(), 0, [], lambda *_: []
+
+        def call(target, _):
+            roteiro.WRITTEN.add("x.md")
+            return target == "titulo"
+        names = ["--origem", "--tipo", "--card", "id"]
+        writer.probe("task novo", ["titulo", *names], call, lambda target: ("a", "a"))
+        self.assertEqual([what for what, _ in roteiro.sort_missing(writer.fixture.missing)[0]], ["task novo: " + name for name in names])
+
+    def details(self, refused):
+        """O que fica sem teste quando os itens `refused` passam a responder 404 com o termo. Só o 1 e o 4 têm o que esconder."""
+        fixture, reader = roteiro.Fixture(Path("base"), Path("pessoa")), roteiro.Reader.__new__(roteiro.Reader)
+        text, plain = fixture.secrets.restricted("decisão"), fixture.secrets.plain("decisão")
+        fixture.hidden["card-1"] = "da empresa"
+        label = "/api/decisoes/"
+        reader.always, reader.details, reader.refused, reader.unused, reader.untested = set(), [(label, label + str(number)) for number in range(1, 5)], {}, [], lambda *_: []
+        simple = {"/api/decisoes": [dict(chave="1", resumo=text), dict(chave="2", resumo=plain), dict(chave="3", resumo=plain), dict(chave="4", card="card-1")]}
+        rounds = [contextlib.nullcontext(Mock(ask=lambda path, gone=gone: (404, None) if path[-1] in gone else (200, dict(texto=plain)))) for gone in ("", refused)]
+        with patch.object(roteiro, "Running", side_effect=rounds), patch.object(roteiro, "answered", return_value=simple), patch.object(fixture, "write_terms"):
+            roteiro.routes_with_id(roteiro.Report(), fixture, reader, lambda _: None, True)
+        return [what for what, _ in roteiro.sort_missing(fixture.missing)[0]]
+
+    def test_not_found_only_counts_as_hidden_when_the_item_had_something_to_hide(self):
+        self.assertEqual(self.details("14"), [])
+        self.assertEqual(self.details("124"), ["/api/decisoes/ com o termo: 404 em item sem nada a esconder"])
+
+    def test_result_tells_how_many_have_no_protection(self):
+        def part(_version, _part, _keep, unprotected):
+            unprotected.update(("/api/x", "task novo"))
+            return roteiro.CLEAN
+        with patch.object(roteiro, "run_part", part):
+            self.assertEqual(quiet(roteiro.main, ["--pasta", "."]), (0, "Resultado: nada acusado; 2 rotas ou gravações sem proteção\n"))
 
     def test_route_that_stops_answering_with_the_term_is_not_tested(self):
         missing, report, secrets = [], roteiro.Report(), roteiro.Secrets()
@@ -253,7 +288,7 @@ class UntestedTest(unittest.TestCase):
         free, bound = roteiro.paired(found, reader.deep(running, {}, True))
         self.assertEqual((free, bound), ({"/api/x/": [two]}, {"/api/x/": [two]}))
         fixture = roteiro.Fixture(Path("base"), Path("pessoa"))
-        roteiro.not_answered(fixture, reader, bound, "com o termo")
+        roteiro.not_answered(fixture, reader, bound, "com o termo", found, {})
         self.assertEqual([what for what, _ in roteiro.sort_missing(fixture.missing)[0]], ["/api/x/ com o termo: 500"])
 
     def test_field_the_command_refused_or_ignored_is_named(self):

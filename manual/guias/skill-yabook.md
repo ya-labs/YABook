@@ -785,7 +785,8 @@ Cada parte leva até 60 segundos. Termina com:
 
 `FORA DO ALCANCE:` é o que já se sabe que ele não testa, com o motivo, e não muda a saída. A lista fica em `LIMITS`, no
 próprio arquivo: rota, campo ou comando novo que ele não consiga exercitar sai com 2 até ser coberto ou entrar nela.
-`Sem comparação possível:` são as rotas e gravações que não protegem campo nenhum, porque ele compara a versão com ela mesma.
+`SEM PROTEÇÃO PARA COMPARAR` são as rotas e gravações em que o termo aparece e nada o esconde: ele compara a versão com ela
+mesma e por isso não as acusa. A saída continua 0, e a última linha diz quantas são. Confira se deviam proteger algum campo.
 
 A suíte cria repositórios Git temporários e precisa de `user.name` e
 `user.email` configurados. Os scripts usam só a biblioteca padrão; no Windows
