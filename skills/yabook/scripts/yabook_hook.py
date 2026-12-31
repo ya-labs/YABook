@@ -1241,6 +1241,13 @@ def tasks_reconcile_merges(moves_only=False):
                 if not (moves or cards) or not sync_worker.receive(store, cfg):
                     return  # base atrasada refaria o que a outra máquina já registrou (#957)
                 github = not local_only(cfg)  # só neste PC: não há PR nem Project para consultar (#999)
+                if moves:
+                    from tasks_runtime import helper_queue
+                    try:  # antes: o PR de quem parou entra na conferência seguinte
+                        if helper_queue.sweep(store, cfg):
+                            sync_worker.schedule(cfg, config_path())
+                    except Exception as error:
+                        record_stats("tasks.helpers", 0, result="erro", error=type(error).__name__)
                 if moves and github and issueflow.reconcile_merges(store, cfg):
                     sync_worker.schedule(cfg, config_path())
                 if not cards:
@@ -1440,6 +1447,8 @@ def tasks_issue_flow(event, session, unchanged=False):
             found = pattern.search(command)
             return (command_dir(command, origin, found.start()) if found else None) or origin
 
+        from tasks_runtime import helper_queue
+        helper = helper_queue.of_event(store, event)  # None na conversa principal
         cwd = folder_of(ISSUE_CREATE)
         if ISSUE_CREATE.search(command):
             response = event.get("tool_response")
@@ -1458,6 +1467,12 @@ def tasks_issue_flow(event, session, unchanged=False):
                 active = None if by_subagent(event) else capture.chosen(store, session)
                 context = active or capture.chosen(store, session, include_epic=True)
                 cache = {}
+                if linked := helper_queue.link_issue(store, tasks_cfg, helper, ref, cache, lock_wait()):
+                    notice, own_card = linked
+                    if own_card:  # Size e épico, sem esperar a rede
+                        spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref,
+                                          "--tasks-source", "hook_issue_create"])
+                    continue
                 try:
                     issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active, single=single,
                                                 session_context=context)
@@ -1526,7 +1541,9 @@ def tasks_issue_flow(event, session, unchanged=False):
                 result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
                                            automatic=True, activate=own, wait=lock_wait())
                 created, cache = None, {}
-                if result is None:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa
+                # O número da branch de um ajudante com card pode nem ser de issue: só vale a que o Tasks já conhece.
+                known = result is not None or helper_queue.has_card(helper)
+                if not known:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa
                     created = issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active if own else None,
                                                          session_context=context)
                     result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
@@ -1547,7 +1564,7 @@ def tasks_issue_flow(event, session, unchanged=False):
                         notice = (notice + " YABook Tasks: tarefa %s é filha de %s." % (result["id"], parent)).strip()
                     spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref,
                                       "--tasks-source", "branch"])
-                elif not cache.get(ref.lower(), {}).get("pr"):  # número de PR não é issue: não há o que avisar (#992)
+                elif not known and not cache.get(ref.lower(), {}).get("pr"):  # número de PR não é issue: não há o que avisar (#992)
                     notice = ("YABook Tasks: não foi possível criar ou avançar a tarefa de %s; "
                               "verifique o acesso à issue e execute task issue --criar após resolver." % ref)
         record_stats("tasks.issue", 0, result="ok", ms=round((time.monotonic() - started) * 1000, 1))

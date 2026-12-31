@@ -21,9 +21,10 @@ from pathlib import Path
 
 from repo_identity import identity
 
-from . import events, gitea, tree
+from . import events, gitea, helper_queue, tree
 from .commands import DEFAULT_RECIPIENT, Tasks, _append_log
 from .description import open_ai_block, with_summary
+from .helper_request import own_lines
 from .precommit_hook import find_terms
 from .store import Conflict, atomic_write, now
 
@@ -47,6 +48,9 @@ def _git(cwd, *args):
 
 
 def repo_of(cwd):
+    """`dono/repo` da pasta. No lugar dela vale o endereço do PR: a worktree de quem o abriu pode não existir mais."""
+    if match := _PR_URL.fullmatch(str(cwd)):
+        return match[1]
     match = _REMOTE.search(_git(cwd, "remote", "get-url", "origin"))
     return "%s/%s" % (match.group(1), match.group(2)) if match else None
 
@@ -195,13 +199,15 @@ def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, s
             task = _pass_stages(tasks, task, role, target)
             data = task["data"]
         changes["coluna"] = tasks.first_column(target)
+    if fase == "inicio" and data.get("interrompido"):
+        unset.append("interrompido")
     if fase == "revisao" and changes:
         changes["proximo_passo"] = REVIEW_STEP if pr else "Revisar a implementação e abrir o PR"
     if fase == "integrado":
         if coverage:
             changes["cobertura_estimativa"] = coverage
         if role != "concluido" and not held:
-            unset = [k for k in ("proximo_passo", "aguardando") if k in data]
+            unset += [k for k in ("proximo_passo", "aguardando") if k in data]
         if relatorio and not held and not (data.get("relatorio_conclusao") or "").strip() and not find_terms(relatorio, store.terms):
             changes["relatorio_conclusao"] = relatorio
     note = registro or {"inicio": "Desenvolvimento iniciado%s." % (" na branch " + branch if branch else ""),
@@ -552,9 +558,9 @@ def merged_pr(cwd, number):
                          stable=base.get("ref") in (*_STABLE, (base.get("repo") or {}).get("default_branch")))
             return dict(facts, report=_report_from_pr(facts)) if facts["url"] and facts["title"] else None
     try:
-        result = subprocess.run(["gh", "pr", "view", str(number), "--json",
-                                 "state,headRefName,baseRefName,url,number,title,body,author"],
-                                cwd=str(cwd), capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
+        place = dict(cwd=str(cwd)) if not _PR_URL.fullmatch(str(cwd)) else {}
+        result = subprocess.run(["gh", "pr", "view", str(number) if place else str(cwd), "--json", _PR_JSON],
+                                **place, capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode:
@@ -570,23 +576,35 @@ def merged_pr(cwd, number):
                 stable=bool(closed) or info.get("baseRefName") in (*_STABLE, head))
 
 
+_PR_JSON = "state,headRefName,baseRefName,url,number,title,body,author"
 WAIT_STEP = 30  # segundos entre as consultas de um merge automático
 
 
-def opened_pr(store, cfg, url):
-    """PR aberto: leva para validação o card de cada issue que ele vai encerrar, além do da branch."""
+def pull(url):
+    """O PR do GitHub por endereço, aberto ou não; None sem resposta e {} fora do GitHub."""
+    return _gh_json(["pr", "view", url, "--json", _PR_JSON], timeout=20) if _PR_URL.fullmatch(url) else {}
+
+
+def opened_pr(store, cfg, url, *, info=None, cards=()):
+    """PR aberto: leva para validação os cards da linha `Conclui o card N` e os das issues que ele cita ou vai encerrar,
+    além do da branch, que vem do GitHub: a pasta do comando pode ser outra. Sem nenhum, `cards`, os de quem abriu."""
+    tasks = []
     if match := _PR_URL.fullmatch(url):
         refs = _closing_refs(match[1], int(match[2]))[0] or []
+        if info := info or pull(url):
+            info = dict(info, closed=refs)
+            entries = [entry for entry in store.list() if entry["data"].get("tipo") != "pergunta"]
+            tasks, refs = _said(store, entries, url, info), _refs_of(url, info)
     elif match := _GITEA_PR_URL.fullmatch(url):
         info = gitea.request(match[1], f"/repos/{match[2]}/pulls/{match[3]}") or {}
         refs = [f"{match[1]}/{match[2]}/issues/{issue}" for line in _CLOSES_LINE.findall(info.get("body") or "")
                 for issue in _CLOSES.findall(line)]
     else:
         refs = []
+    found = {task["data"]["id"]: task for task in [*tasks, *(find(store, ref) for ref in refs)] if task}
     moved = []
-    for ref in refs:
-        task = find(store, ref)
-        if task and Tasks(store, cfg).roles().get(task["data"]["coluna"]) not in ("concluido", "arquivado"):
+    for task in list(found.values()) or [store.get(card) for card in cards if store.exists(card)]:
+        if Tasks(store, cfg).roles().get(task["data"]["coluna"]) not in ("concluido", "arquivado"):
             try:
                 moved.append(_advance_task(store, cfg, task, "revisao", pr=url, automatic=True)["id"])
             except (ValueError, FileNotFoundError):  # inclui Conflict: uma falha não impede as outras
@@ -614,27 +632,17 @@ def _branch_first(refs, branch_ref):
 
 
 _CARD_LINE = re.compile(r"(?:- )?Conclui o card [@#]?(\d+)(?:: (\S.*?))?\.?", re.I)
-_HIDDEN = re.compile(r"<!--.*?(?:-->|\Z)|<(pre|code)\b.*?(?:</\1>|\Z)", re.S | re.I)
-_FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?=[^`]*$)|~{3,})")
-_BLOCK = re.compile(r"\s{0,3}#{1,6}\s|\s*(?:[-*+]|\d+[.)])\s")  # título ou item de lista
 _STABLE = ("main", "master", "dev")
 
 
 def _declared(body):
     """{número: títulos escritos, ou None} das linhas inteiras `Conclui o card N`, fora de código e comentário.
 
-    Antes da linha: início, linha vazia, título, item de lista ou outra declaração; senão é o resto de uma frase."""
-    found, fence, opened = {}, None, True
-    for line in _HIDDEN.sub("§", (body or "").replace("\r\n", "\n")).split("\n"):
-        if fence:
-            if line.strip().startswith(fence) and set(line.strip()) == {fence[0]}:
-                fence = None
-        elif mark := _FENCE.match(line):
-            fence, opened = mark[1], False
-        elif opened and (said := _CARD_LINE.fullmatch(line.rstrip())):
+    Só a linha que abre um bloco; senão é o resto de uma frase."""
+    found = {}
+    for said, opened in own_lines(body, _CARD_LINE):
+        if opened:
             found.setdefault(int(said[1]), set()).add(said[2])
-        else:
-            opened = not line.strip() or bool(_BLOCK.match(line))
     return found
 
 
@@ -701,6 +709,24 @@ def _project_of(store, task, entries):
     return {name for name in set(found) if found.count(name) * 2 > len(found)}
 
 
+def _numbered(store, entries, repo, number, declared):
+    """O card do número, no repositório do projeto dele; declarado no PR, vale também sem projeto conhecido."""
+    named = [entry for entry in entries if entry["data"].get("numero") == number]
+    if len(named) != 1:
+        return []
+    project = _project_of(store, named[0], entries)
+    return named if (not project and declared) or (repo and identity(repo) in project) else []
+
+
+def _said(store, entries, cwd, info):
+    """Cards da linha `Conclui o card N`, no PR da própria pessoa. Anota em `info` os ditos e as dúvidas."""
+    repo = repo_of(cwd)
+    info["ditos"], info["duvidas"] = _lines(store, entries, repo, info.get("body"))
+    said = sorted((entry for number in _declared(info.get("body")) for entry in _numbered(store, entries, repo, number, True)
+                   if entry["data"]["id"] in info["ditos"]), key=lambda entry: entry["data"]["numero"])
+    return said if said and _own(info) is not False else []
+
+
 def _cards_of_pr(store, cwd, info, refs):
     """(cards do PR, issues sem card), pela primeira ligação que servir; (None, []) sem resposta do GitHub (#992).
 
@@ -708,25 +734,14 @@ def _cards_of_pr(store, cwd, info, refs):
     Ordem: card com este PR registrado; card da linha `Conclui o card N`; branch `card<N>-`; issue citada, confirmada."""
     entries = [entry for entry in store.list() if entry["data"].get("tipo") != "pergunta"]
     repo = repo_of(cwd)
-    info["ditos"], info["duvidas"] = _lines(store, entries, repo, info.get("body"))
+    said = _said(store, entries, cwd, info)
     marked = [entry for entry in entries if "PR aberto: %s." % info["url"] in entry["body"]]
     if marked:
-        return marked, []
-
-    def numbered(number, declared):
-        """O card do número, no repositório do projeto dele; declarado no PR, vale também sem projeto conhecido."""
-        named = [entry for entry in entries if entry["data"].get("numero") == number]
-        if len(named) != 1:
-            return []
-        project = _project_of(store, named[0], entries)
-        return named if (not project and declared) or (repo and identity(repo) in project) else []
-
-    said = sorted((entry for number in _declared(info.get("body")) for entry in numbered(number, True)
-                   if entry["data"]["id"] in info["ditos"]), key=lambda entry: entry["data"]["numero"])
-    if said and _own(info) is not False:
+        return marked + [entry for entry in said if entry not in marked], []
+    if said:
         return said, []
     if match := _CARD_BRANCH.match(info.get("headRefName") or ""):
-        if (named := numbered(int(match[1]), False)) and _own(info) is not False:
+        if (named := _numbered(store, entries, repo, int(match[1]), False)) and _own(info) is not False:
             doubt = named[0]["data"]["id"] not in info["ditos"] and _doubt(store, entries, repo, named[0])
             if not doubt:
                 return named, []
@@ -1055,6 +1070,29 @@ def reconcile_merges(store, cfg):
                 break  # Mudou durante a consulta ou tem dado antigo inválido: não impede os cards seguintes.
             updated = True
             break
+    return _reconcile_opened(store, cfg) or updated
+
+
+_OPENED = re.compile(r"— PR aberto: (https://github\.com/\S+/pull/(\d+))\.[ \t]*$", re.M)
+
+
+def _reconcile_opened(store, cfg):
+    """Registra o merge do PR anotado no card em validação, quando ninguém o juntou por um comando que o hook viu. Pela issue
+    não basta: o card pode não ter nenhuma, e o PR fora da branch padrão não fecha a dele."""
+    roles, updated = {column["id"]: column["papel"] for column in store.columns()}, False
+    waiting = {}
+    for task in store.list():
+        opened = _OPENED.findall(task["body"]) if roles.get(task["data"].get("coluna")) == "validacao" else ()
+        if opened and not re.search(r"— (?:Entrega parcial: PR|Integrado no PR) #%s\b" % opened[-1][1], task["body"]):
+            waiting.setdefault(opened[-1], []).append(task)
+    for (url, number), tasks in waiting.items():
+        if (pull(url) or {}).get("state") != "MERGED":
+            continue
+        try:
+            conclude_pr(store, cfg, url, number)
+            updated = updated or any(store.get(task["data"]["id"])["revision"] != task["revision"] for task in tasks)
+        except (ValueError, FileNotFoundError):  # inclui Conflict: outra operação mudou a tarefa
+            continue
     return updated
 
 
@@ -1076,6 +1114,7 @@ def missing_cards(store, query=None, moment=None):
     query = query or flow._graphql
     moment = moment or datetime.datetime.now(datetime.timezone.utc)
     known = {identity(ref) for task in store.list() for ref in task["data"].get("issue", [])}
+    known |= set(map(identity, helper_queue.loose_issues(store)))
     missing = []
     for repo in sorted({repo.lower() for repo in flow._repos(store, flow.FIRST_DAYS) if repo.count("/") == 1}):
         owner, name = repo.split("/")

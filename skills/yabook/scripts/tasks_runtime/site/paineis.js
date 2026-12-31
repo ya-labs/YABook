@@ -975,7 +975,7 @@
       const cabs = h("div", { class: "ap-cabs", "data-chave": "cabs" }, colunas.map((gente) => h("div", { class: "ap-pessoa", "data-chave": gente.chave },
         identidade(entrada, gente, "ap-eu"), tamanho(gente), chatDe(gente.link, gente.quem, recente(gente.parada)))));
       const faixas = etapas.map(([etapa, todos]) => {
-        const k = entrada.key + ":" + etapa, aberta = so || tudo || ui.faixas.has(k), daEtapa = (gente) => gente.cards.filter((card) => (card.fazendo ? "Fazendo" : card.etapa || "Sem etapa") === etapa);
+        const k = entrada.key + ":" + etapa, aberta = so || tudo || ui.faixas.has(k), daEtapa = (gente) => gente.cards.filter((card) => queueStage(card) === etapa);
         return h("section", { class: "ap-faixa", "data-chave": "f" + etapa, "data-etapa": situacao(etapa) },
           h("h4", {}, ponto(situacao(etapa)), etapa, h("small", {}, new Set(todos.map((card) => card.id)).size),
             !so && !tudo && ui.faixas.has(k) && colunas.some((gente) => daEtapa(gente).length > 3) ? h("button", { type: "button", class: "ap-menos", "data-a": "menos", "data-k": k, "data-foco": "f" + k }, "Mostrar menos") : null),
@@ -1000,14 +1000,19 @@
         aberto ? filaDe(gente.cards) : null);
     }
 
+    // O ajudante do coordenador: com card, é uma coluna como as outras.
+    const ajudante = (ajuda, i) => ({ chave: "aj" + i, nome: helperRole(ajuda.tipo || ""), desenho: ajuda.tipo || "", turno: true, sub: helperNote(ajuda), quem: ajuda.descricao || "ajudante",
+      area: ajuda.cards?.length ? ajuda.descricao || "" : "", cards: ajuda.cards || [], dica: ajuda.descricao || "Sem descrição do trabalho" });
+
     // A equipe de quem está aberto. No alto, quem não tem fila e o que ninguém pegou.
     function equipeAberta(entrada) {
       const { item, face } = entrada, gente = equipeDe(entrada).map((pessoa) => alguem(entrada, pessoa));
-      const planos = looseQueues(item), soltos = planos.filter((plano) => !plano.dono), quantos = new Set(soltos.flatMap((plano) => plano.fila.map((card) => card.id))).size;
+      const ajudantes = (item.agente?.ajudantes || []).map(ajudante), feitos = new Set(ajudantes.flatMap((ajuda) => ajuda.cards.map((card) => card.id)));
+      // O card que está com um ajudante sai da fila do coordenador e das sem dono.
+      const planos = looseQueues(item).map((plano) => ({ ...plano, fila: plano.fila.filter((card) => !feitos.has(card.id)) })).filter((plano) => plano.fila.length), soltos = planos.filter((plano) => !plano.dono), quantos = new Set(soltos.flatMap((plano) => plano.fila.map((card) => card.id))).size;
       const proprias = planos.filter((plano) => plano.dono).map((plano, i) => ({ chave: "dono" + i, nome: plano.titulo, desenho: "coordenador", sub: "Do próprio coordenador", quem: plano.titulo, cards: plano.fila }));
-      const colunas = [...gente.filter((alguem) => alguem.cards.length), ...proprias];
-      const semFila = [...gente.filter((alguem) => !alguem.cards.length),
-        ...(item.agente?.ajudantes || []).map((ajuda, i) => ({ chave: "aj" + i, nome: helperRole(ajuda.tipo || ""), desenho: ajuda.tipo || "", turno: true, sub: "", quem: "", dica: ajuda.descricao || "Sem descrição do trabalho" }))];
+      const colunas = [...gente.filter((alguem) => alguem.cards.length), ...ajudantes.filter((ajuda) => ajuda.cards.length), ...proprias];
+      const semFila = [...gente, ...ajudantes].filter((alguem) => !alguem.cards.length);
       const abertos = ui.soltos.has(entrada.key);
       const decidir = item.decidir || [], kd = entrada.key + ":decidir", decidindo = ui.soltos.has(kd);
       const alto = semFila.length || soltos.length || decidir.length ? h("div", { class: "ap-topo", "data-chave": "topo" },
@@ -1020,7 +1025,7 @@
         const k = entrada.key + ":dono:" + plano.titulo, todos = ui.faixas.has(k), vistos = todos ? plano.fila : plano.fila.slice(0, 6);
         return h("section", { "data-chave": i + plano.titulo },
           h("h4", {}, plano.titulo, h("small", {}, plano.fila.length), todos && plano.fila.length > 6 ? h("button", { type: "button", class: "ap-menos", "data-a": "menos", "data-k": k, "data-foco": "f" + k }, "Mostrar menos") : null),
-          h("ol", {}, vistos.map((card) => h("li", { "data-chave": card.id }, tarefa(card, "", card.fazendo ? "Fazendo" : card.etapa)))),
+          h("ol", {}, vistos.map((card) => h("li", { "data-chave": card.id }, tarefa(card, "", queueStage(card))))),
           plano.fila.length > vistos.length ? h("button", { type: "button", class: "ap-alem", "data-a": "mais", "data-k": k, "data-foco": "g" + k }, "Mais " + (plano.fila.length - vistos.length)) : null);
       })) : null;
       const linhas = colunas.length > 1 && (desenhada - 40) / colunas.length < 220;
