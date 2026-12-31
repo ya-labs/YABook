@@ -71,10 +71,10 @@ da frente, mesmo sem desenvolvedor) ou Desenvolvedor (o segundo papel da frente
 ou quem trabalha num card dela). Sem papel, sai uma linha pedindo `assuma +X`
 ou `frente continuar +X`. A ficha não dá permissão.
 
-A mensagem que começa por `YABook assume <cargo>` (ou `$yabook assuma`) muda o
-cargo do próprio chat e já traz a ficha: `desenhista de telas`, `desenvolvedor`
-(os dois também com `do +X`) ou `coordenador do +X`, de uma frente que já existe
-e ainda sem coordenador. O nome da frente pode ter espaço (`+Fluxo Git`), hífen no lugar
+A mensagem que começa por `YABook assume <cargo>` (também `assuma`, com `$yabook`,
+`/yabook` ou `/yabook:yabook`) muda o cargo do próprio chat e já traz a ficha:
+`desenhista de telas`, `desenvolvedor` (os dois também com `do +X`) ou `coordenador
+do +X`, que pode ser só `+X`, de uma frente que já existe e ainda sem coordenador. O nome da frente pode ter espaço (`+Fluxo Git`), hífen no lugar
 do espaço ou o nome antigo; duas frentes diferentes no pedido são recusadas. O mesmo
 cargo de novo não muda o cadastro, só apaga a ficha pendente. O coordenador muda o de
 outro chat com `agente cargo '$n' desenhista`; ele recebe a ficha na próxima

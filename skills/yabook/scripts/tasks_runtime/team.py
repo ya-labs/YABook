@@ -9,13 +9,15 @@ import re
 import unicodedata
 from pathlib import Path
 
+from notices import own_prompt
 from . import agents
 
 ROLES = ("desenhista", "desenvolvedor")
 NAMES = dict(desenhista="Desenhista de telas", desenvolvedor="Desenvolvedor", coordenador="Coordenador")
-LIST = "desenhista de telas, desenvolvedor, coordenador do +X (os dois primeiros também com \"do +X\")"
-# Token explícito no começo da mensagem, nunca frase livre: "YABook assume" ou "$yabook assuma".
-COMMAND = re.compile(r"^\s*\$?yabook\s+assum[ae](?:\s+(?P<cargo>.*))?$", re.S)
+LIST = "desenhista de telas, desenvolvedor, coordenador do +X (os dois primeiros também com \"do +X\"; só \"+X\" é o coordenador dela)"
+# Token explícito no começo da mensagem, nunca frase livre: "YABook assume", "$yabook assuma" ou a skill com barra, que
+# chega ao hook como foi digitada. `ROLE_COMMAND`, no yabook_hook.py, é a cópia desta regra: mude as duas juntas.
+COMMAND = re.compile(r"(?:[$/]?yabook(?::yabook)?|/anthropic-skills:yabook) assum[ae](?: |$)")
 PENDING = "ficha_pendente"
 
 
@@ -25,13 +27,13 @@ def _plain(text):
 
 
 def command(prompt):
-    """O cargo pedido na primeira linha da mensagem, ou None quando ela não começa pelo comando."""
-    first = str(prompt or "").strip().split("\n", 1)[0]
-    match = COMMAND.match(_plain(first))
-    if not match:
+    """O cargo pedido na primeira linha da mensagem, ou None quando ela não começa pelo comando.
+
+    O arquivo aberto ou o trecho selecionado que o VS Code põe antes não conta como começo."""
+    first = own_prompt(str(prompt or "")).split("\n", 1)[0]
+    if not COMMAND.match(_plain(first)):
         return None
-    start = len(first) - len(first.lstrip())
-    words = first[start:].split(None, 2)
+    words = first.split(None, 2)
     return words[2].strip() if len(words) > 2 else ""
 
 
@@ -71,7 +73,8 @@ def role(text, names=()):
 
     `names`: as frentes cadastradas. Depois do `+` vale a de nome mais longo, comparada pela chave do arquivo, para
     "+Fluxo Git" não virar "+Fluxo" nem "+Docs-Web" virar "+Docs"; sem nenhuma, o token até o espaço. A pontuação do fim
-    sai: "coordenador do +Vendas, depois revise" dá "+Vendas". Duas frentes diferentes no pedido são recusadas."""
+    sai: "coordenador do +Vendas, depois revise" dá "+Vendas". Duas frentes diferentes no pedido são recusadas.
+    "+Vendas" sozinho é o coordenador dela; com mais texto não é, para "+Vendas, como desenhista" não trocar o dono."""
     text = str(text or "")
     said = _fronts_said(text, names)
     if len(said) > 1:
@@ -84,7 +87,9 @@ def role(text, names=()):
         return "desenhista", front
     if base in ("desenvolvedor", "desenvolvedora", "dev"):
         return "desenvolvedor", front
-    if base in ("coordenador", "coordenadora") and front:
+    alone = front and not base and _key(text[token.end():].strip(" .,;:!?")) in {
+        _key(name) for item in (front, *names) for name in ((item,) if isinstance(item, str) else item[:1])}
+    if front and (alone or base in ("coordenador", "coordenadora")):
         return "coordenador", front
     return None, None
 
