@@ -229,7 +229,8 @@ def coordinate(store, data, name, when=None, title=None, machine=None):
 def assume(store, machine, session, provider, conversation, text, title="", local=None, wait=None, outcome=None):
     """Resposta ao "YABook assume <cargo>" deste chat: a confirmação e a ficha do cargo, ou o porquê de não ter mudado.
 
-    `outcome`: dicionário que recebe `cargo` quando o chat fica com ele, para ninguém depender do texto da resposta."""
+    `outcome`: dicionário que recebe `cargo` quando o cargo mudou, ou `cargo_repetido` quando o chat já o tinha, para ninguém
+    depender do texto da resposta."""
     from . import role_sheet
     try:
         cargo, front = role(text, front_names(store))
@@ -252,7 +253,7 @@ def assume(store, machine, session, provider, conversation, text, title="", loca
         except ValueError as error:
             return "YABook assume: %s." % str(error).rstrip(".")
     if outcome is not None:
-        outcome["cargo"] = cargo
+        outcome["cargo" if changed else "cargo_repetido"] = cargo
     sheet, _ = role_sheet.render(role_sheet.chat_role(store, data, title), data, local)
     if not changed:
         return "YABook: o chat $%d já tem o cargo de %s; nada mudou.\n%s" % (data["numero"], done, sheet)

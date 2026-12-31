@@ -870,29 +870,37 @@ def _app_agent(store, tasks_cfg, state, agent, conversation, text=""):
 
 
 HOOK_NAMES = ("auto", "sem_nome")  # o aplicativo aceita o `sessionTitle` do hook só nestas origens
+APP_RECORD_LIMIT = 8 * 2 ** 20  # bytes; o maior registro visto tem 274 KB
+APP_TIME = 0.5  # segundos para achar o registro do chat; o comum são 30 ms
 
 
 def app_name(cfg, conversation, current=""):
     """(origem, nome) do chat no aplicativo do Claude, pelo registro local dele, que só é lido (#1294).
 
     Origem "auto" (do aplicativo ou do próprio hook), "tool" (dado por agente), "user" (a pessoa, também pelo `/rename`
-    ou pelo celular), "sem_nome" ou "", quando não dá para saber. `current`: o nome no motor, para o chat sem registro."""
-    found, unread = None, False
+    ou pelo celular), "sem_nome", "ilegivel" (a leitura falhou ou passou do limite) ou "", quando o aplicativo não diz quem deu.
+    `current`: o nome no motor, para o chat sem registro."""
+    found, own, unread, until = None, False, False, time.monotonic() + APP_TIME
     paths = [path for folder in agents.app_folders() for path in folder.glob("claude-code-sessions/*/*/local_*.json")]
     for path in sorted(paths, key=_modified, reverse=True):  # o chat em uso está entre os mais novos
+        if time.monotonic() > until:
+            unread = True
+            break
         try:
+            if path.stat().st_size > APP_RECORD_LIMIT:
+                raise ValueError("registro grande demais")
             raw = path.read_bytes()
             data = json.loads(raw) if conversation.encode() in raw else None
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             unread = True
             continue
         if isinstance(data, dict) and data.get("cliSessionId") == conversation:
             found = found or data
             if data.get("sessionId") != "local_" + conversation:  # este é só o índice que o aplicativo faz do transcript
-                found = data
+                found, own = data, True
                 break
-    if found is None and unread:
-        return "", current
+    if unread and not own:  # o que não foi lido pode ser o registro deste chat
+        return "ilegivel", ""
     source, title = (found or {}).get("titleSource"), (found or {}).get("title")
     if not isinstance(title, str) or not title.strip():
         return ("", current) if current else ("sem_nome", "")
@@ -925,13 +933,15 @@ def _app_title(store, path, state, data, automatic, current, app=None, assumed=F
     if app:
         source, shown = app
         silent = source in HOOK_NAMES
-        if not silent and source != "tool" and not assumed:
+        if not silent and (not shown or source != "tool" and not assumed):
             return ""
         # O motor sem nome, ou já com o nosso, pede o nome do YABook, salvo se a tela já mostra o número certo.
         engine = [current] if silent and (ticket or agents.numbered(store, data, shown) != shown) else []
         names, current, clean = [shown] + engine, shown, _as_shown
     known = {clean(title) for title in applied}
     own = any(not name or clean(name) in known or agents.OLD_TITLE.match(name) for name in names)
+    if app and not automatic:  # chat sem card: vale o nome da tela
+        own = False
     name = automatic if own else current
     desired = agents.numbered(store, data, name) if name and not ticket else name
     if not desired or clean(desired) == clean(current):
@@ -939,7 +949,7 @@ def _app_title(store, path, state, data, automatic, current, app=None, assumed=F
     before = dict(state)
     state["agente_id"] = data["numero"]
     if not silent:  # uma vez por nome: se o aplicativo recusar ou a pessoa tirar o `$n`, o YABook não insiste
-        if state.get("titulo_pedido") == desired:
+        if state.get("titulo_pedido") == desired and not assumed:  # quem assume um cargo pede de novo
             return ""
         state["titulo_pedido"] = desired
     if own and state.get("titulo_aplicado") != desired:
@@ -956,15 +966,18 @@ def app_number(cfg, session, agent="", conversation="", wait=None):
     store, tasks_cfg = open_store(cfg)
     if store is None or not conversation:
         return ""
+    path = _session_file(store, session)
+    asked = lambda state: state.get("titulo_pedido") or state.get("numero_pedido")
+    if asked(_read(path, {})):
+        return ""
+    asks = app_name(cfg, conversation)[0] == "tool"  # antes da trava: lê os registros do aplicativo
     with store.lock(wait):
-        path = _session_file(store, session)
         state = _read(path, {})
-        if state.get("titulo_pedido") or state.get("numero_pedido"):
+        if asked(state):
             return ""
         data = agents.find_chat(store, agent, conversation) or _app_agent(store, tasks_cfg, state, agent, conversation)
         if not data or agents.tickets(store, [data]):
             return ""
-        asks = app_name(cfg, conversation)[0] == "tool"
         state.update(agente_id=data["numero"], **(dict(numero_pedido=data["numero"]) if asks else {}))
         _write_session(path, state)
         return "$%d" % data["numero"] if asks else ""
