@@ -297,6 +297,18 @@ class AgentsScreenTest(unittest.TestCase):
         path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
         self.assertEqual(agents_screen.done(self.store, self.cfg, "$2@casa")["grupos"][0]["cards"][0]["em"], "2026-01-30T23:30:00-03:00")
 
+    def test_the_finished_come_from_the_latest_to_the_oldest_and_without_the_hour_at_the_end(self):
+        self.team()
+        for hour in (50, 2, 26):
+            self.finish("Oito %d" % hour, 8, hour=hour)
+        lost = self.finish("Sem hora", 7)
+        for hour in (30, 1, 70, 5):
+            self.finish("Sete %d" % hour, 7, hour=hour)
+        self.finish("De ninguém", hour=0)
+        path, = (self.store.root / "eventos").glob("*.jsonl")
+        path.write_text("".join(json.dumps(row) + "\n" for row in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if row.get("tarefa") != lost), encoding="utf-8")
+        self.assertEqual(self.groups()[1], [("desenvolvedor", 7, ["Sete 1", "Sete 5", "Sete 30", "Sete 70", "Sem hora"]), ("fora", 8, ["Oito 2", "Oito 26", "Oito 50"]), ("sem", "", ["De ninguém"])])
+
     def test_the_finished_section_reads_no_conversation(self):
         self.team()
         self.finish("Livre", 7)

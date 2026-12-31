@@ -1162,6 +1162,8 @@ class PaineisTest(unittest.TestCase):
         self.web.clicar(".ap-feitas .ap-alem")
         self.assertEqual(self.web.js("[document.querySelectorAll('.ap-feitas > section:nth-of-type(2) .ap-tarefa').length, document.activeElement.textContent]"), [13, "Mostrar mais"])
         self.assertAlmostEqual(self.web.js(terceira), antes, delta=2)
+        ordem = "[...document.querySelectorAll('.ap-feitas > section:nth-of-type(2) .ap-tarefa')].map((no) => no.dataset.k)"
+        self.assertEqual(self.web.js(ordem), ["f%d" % n for n in range(13)])  # os novos entram embaixo, na ordem da leitura
         for _ in range(2):
             self.web.clicar(".ap-feitas .ap-alem")
         self.assertEqual(self.web.js("[document.querySelectorAll('.ap-feitas > section:nth-of-type(2) .ap-tarefa').length, document.activeElement.textContent]"), [30, "Mostrar menos"])
