@@ -12,6 +12,8 @@ A tela serve a uma tarefa. A pessoa entende em poucos segundos o que está acont
 
 - Visual leve para o dia inteiro: sem título ou número gigante disputando atenção.
 - Painel de detalhe começa pelo mais novo ou mais útil e mostra poucos itens, com "Ver todos".
+- Ferramenta que vive dentro de outra combina com o visual dela.
+- Painéis que a pessoa arruma guardam posição, tamanho e o que estava aberto.
 - Use controles conhecidos; não reinvente campo, rolagem ou janela.
 - Funciona em janela estreita. Celular, quando o projeto pede.
 
