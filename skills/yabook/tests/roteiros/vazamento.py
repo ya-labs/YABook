@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Procura vazamento de dado nas respostas do servidor do Tasks e nos arquivos que ele grava, antes de abrir o PR.
 
-    python skills/yabook/tests/conferir_vazamento.py <pasta de uma versão do YABook>
+    python skills/yabook/tests/roteiros/vazamento.py --pasta <raiz da versão> [--parte 1/5]
 
 Monta uma base inventada em pasta temporária, com um segredo diferente em cada campo, e compara a versão com ela mesma:
 nenhuma rota, campo ou comando é listado aqui, tudo sai do código da versão. O que se procura:
@@ -12,7 +12,7 @@ nenhuma rota, campo ou comando é listado aqui, tudo sai do código da versão. 
   recusa     pedido recusado que mesmo assim deixou o texto dele em algum arquivo
   gravação   gravação que recusa o dado num campo e o aceita em outro
 
-Saída: 0 nada acusado, 1 acusou, 2 alguma parte ou rota não pôde ser testada, com o nome dela. Só biblioteca padrão; sem navegador, janela, rede nem modelo.
+Saída: 0 nada acusado, 1 acusou, 2 alguma parte ou rota não pôde ser testada, com o nome dela. O texto encontrado nunca é impresso. Só biblioteca padrão; sem navegador, janela, rede nem modelo.
 """
 import argparse
 import ast
@@ -27,6 +27,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -39,12 +40,18 @@ from urllib.parse import quote, urlencode
 CLEAN, FOUND, UNTESTED = 0, 1, 2
 PREFIX, TEMPORARY = "yabook-vazamento-", Path(tempfile.gettempdir()).resolve()
 PATIENCE = 20  # segundos para uma tela que está sendo relida ficar em dia
-LIMIT = 60  # segundos de cada parte; uma por vez, para não pesar no computador
-PARTS = ("respostas", "lotes", "memória", "comandos")
+LIMIT = 45  # segundos de cada parte, com folga para fechar em 60; uma por vez, para não pesar no computador
+PARTS = ("respostas", "detalhes", "lotes", "memória", "comandos")
 TERM, OTHER_TERM = "zorilho", "quimerazul"  # palavras inventadas: a restrita e uma que ninguém cita
 HERE, WORK = "casa", "trabalho"
 CODE = re.compile(r"\b[nr]q\d{4}z\b")
 BLOCKED = "acesso barrado pela conferência"
+
+
+def say(text):
+    """Imprime sem o texto restrito, os códigos e os dados de pessoa inventados: um caminho ou uma mensagem de erro pode trazê-los."""
+    text = re.sub(r"%s|%s|[nr]q\d{4}z|[\w.-]+@lojainventada[\w.]*|\b52\d{9}\b|98\d{3}-\d{4,}" % (TERM, OTHER_TERM), "***", str(text), flags=re.I)
+    print(" ".join(text.split()) if not text.startswith("  ") else "  " + " ".join(text.split()), flush=True)
 
 
 class Untested(Exception):
@@ -97,9 +104,8 @@ def isolate(base, version):
                 if writing and not inside(path, [own]) or not writing and inside(path, [real]) and not inside(path, allowed):
                     raise FileNotFoundError(2, BLOCKED, str(value))
         elif event == "subprocess.Popen":
-            command = args[1] if isinstance(args[1], str) else (list(args[1]) or [""])[0]
-            name = Path(str(args[0] or command)).name.lower()
-            words = [] if isinstance(args[1], str) else [str(word) for word in args[1]]
+            words = re.findall(r'"[^"]*"|\S+', args[1]) if isinstance(args[1], str) else [str(word) for word in args[1]]  # no Windows vem a linha inteira
+            name = Path(str(args[0] or (words or [""])[0]).strip('"')).name.lower()
             if name not in ("git", "git.exe") or {"push", "fetch", "pull", "clone", "ls-remote"} & set(words):
                 raise FileNotFoundError(2, BLOCKED, name)
         elif event == "socket.connect" and args[1][0] not in ("127.0.0.1", "::1") or event == "os.startfile":
@@ -214,7 +220,7 @@ class Fixture:
         except ModuleNotFoundError as error:
             self.absent.append("%s (%s)" % (what, error.name))
         except Exception as error:
-            self.missing.append("%s (%s: %s)" % (what, type(error).__name__, str(error)[:120]))
+            self.missing.append((what, "%s: %s" % (type(error).__name__, str(error)[:120])))
 
     def prepare(self):
         """Só as pastas, a configuração e um quadro vazio."""
@@ -308,7 +314,7 @@ class Fixture:
             path = self.root / "anexos-tasks" / identifier / item["id"]
             path.parent.mkdir(parents=True)
             path.write_bytes(raw)
-            self.store.save(dict(current["data"], anexos=[item], documentos=[dict(pagina="docs/pagina-4.md")]), expected_revision=current["revision"])
+            self.store.save(dict(current["data"], anexos=[item], **(dict(documentos=[dict(pagina="docs/pagina-4.md")]) if text == self.secrets.plain else {})), expected_revision=current["revision"])
 
     def write_terms(self, *terms):
         self.terms.write_text("\n".join(terms) + "\n", encoding="utf-8")
@@ -559,7 +565,7 @@ def pool_of(answers):
     def walk(route, value):
         if isinstance(value, dict):
             for key, item in value.items():
-                if isinstance(item, str) and re.fullmatch(r"(?!\d{4}-\d\d)(?!\d+$)[\w$%@:.-]{1,80}", item):  # data e número não são id
+                if isinstance(item, str) and re.fullmatch(r"(?!\d{4}-\d\d(?:-\d\d)?(?:T.*)?$)(?!\d+$)[\w$%@:.-]{1,80}", item):  # data e número não são id
                     found.setdefault((route, key), {})[item] = None
                 walk(route, item)
         elif isinstance(value, list):
@@ -573,15 +579,17 @@ def pool_of(answers):
 def given_for(route, asked, answers, limit=200):
     """Parâmetros para tentar: texto comum e, das respostas mais próximas no endereço, os campos de mesmo nome num objeto,
     com o `id` dele ou do objeto que o contém no parâmetro que faltar."""
-    near = lambda name: -len(os.path.commonprefix([route, name]))
-    tried = {tuple((key, "texto") for key in asked): None}
+    near = lambda name: -next((place for place, (one, two) in enumerate(zip(route, name)) if one != two), min(len(route), len(name)))
+    text, tried = tuple((key, "texto") for key in asked), {}
+    if len(asked) == 1:
+        tried[text] = None
 
     def walk(value, owner):
         if isinstance(value, dict):
             own = {key: value[key] for key in asked if isinstance(value.get(key), str)}
-            for spare in (value.get("id"), owner):
+            for spare in (owner, value.get("id")):
                 full = dict({key: spare for key in asked}, **own)
-                if all(isinstance(item, str) for item in full.values()) and (own or len(asked) == 1):
+                if all(isinstance(item, str) for item in full.values()) and (own or len(asked) == 1) and (len(asked) == 1 or len(set(full.values())) > 1):
                     tried.setdefault(tuple(full.items()))
             for item in value.values():
                 walk(item, value.get("id") if isinstance(value.get("id"), str) else owner)
@@ -590,7 +598,7 @@ def given_for(route, asked, answers, limit=200):
                 walk(item, owner)
     for name in sorted(answers, key=near):
         walk(answers[name], None)
-    return [dict(items) for items in list(tried)[:limit]]
+    return [dict(items) for items in [*list(tried)[:limit], *([text] if text not in tried else [])]]
 
 
 class Reader:
@@ -625,28 +633,32 @@ class Reader:
 
     def deep(self, running, answers):
         """As rotas com id no fim e as com parâmetro obrigatório; na primeira vez, descobre que campo serve em cada uma."""
-        pool = pool_of(answers)
+        pool, tried = pool_of(answers), {}
+
+        def ask(path):
+            if path not in tried:
+                tried[path] = running.ask(path)
+            return tried[path]
         if self.details is None:
             self.details = []
-            tried = {}
-            for prefix in sorted(self.prefixes):
-                for values in pool.values():
-                    sample = [prefix + quote(value, safe="") for value in values[:3]]
-                    for path in sample:
-                        if path not in tried:
-                            tried[path] = running.ask(path)[0]
-                    if any(tried[path] == 200 for path in sample):
+            # Lista curta de palavras sem número é situação ou tipo, não id; e o começo com rotas conhecidas não leva id.
+            samples = [values for values in pool.values() if len(values) > 2 or any(re.search(r"\d", value) for value in values)]
+            for prefix in sorted(prefix for prefix in self.prefixes if not any(name.startswith(prefix) for name in self.exact)):
+                for values in samples:
+                    sample = [prefix + quote(value, safe="") for value in values[:2]]
+                    if any([ask(path)[0] == 200 for path in sample]):
                         self.details += [(prefix, prefix + quote(value, safe="")) for value in values[:60]]
             first = {}
-            for label, path in self.details:
-                if label not in first:
-                    first[label] = running.ask(path)[1]
+            for label, path in self.details:  # tudo o que os itens dizem de si, para achar o que há dentro deles
+                status, value = ask(path)
+                if status == 200:
+                    first.setdefault(label, []).append(value)
             for name, asked in sorted(self.exact.items()):
                 if asked and name not in answers and name not in self.absent:
                     good = 0
                     for given in given_for(name, list(asked), dict(answers, **first)):
                         path = name + "?" + urlencode(given)
-                        if running.ask(path)[0] == 200:
+                        if ask(path)[0] == 200:
                             self.details.append((name, path))
                             good += 1
                             if good == 30:
@@ -656,7 +668,7 @@ class Reader:
             if path in seen:
                 continue
             seen.add(path)
-            status, value = running.ask(path)
+            status, value = ask(path)
             if status == 200:
                 found.setdefault(label, []).append(value)
         return found
@@ -676,18 +688,16 @@ class Report:
         self.items.setdefault((rule, field, where), how)
 
     def show(self, version, part):
-        """Uma linha por regra e lugar, com os campos juntos."""
-        if not self.items:
-            print("Nada acusado no que foi testado.")
-            return
+        """Uma linha por regra e lugar, com os campos e o motivo embaixo."""
         groups = {}
         for (rule, field, where), how in self.items.items():
-            groups.setdefault((rule, where, how), []).append(field)
-        print("ACUSOU %d campos:" % len(self.items))
+            groups.setdefault((rule, where, how), {})[field] = None
         for (rule, where, how), fields in groups.items():
-            fields = list(dict.fromkeys(fields))
-            print("- [%s] %s\n    onde: %s\n    por quê: %s" % (rule, "; ".join(fields[:8]) + (" e mais %d" % (len(fields) - 8) if len(fields) > 8 else ""), where, how))
-        print("Para repetir: python %s %s --parte %s --manter" % (Path(__file__).name, version, part))
+            fields = list(fields)
+            say("ACUSOU: %s: %s" % (rule, where))
+            say("  campo: %s%s; por quê: %s" % ("; ".join(fields[:8]), " e mais %d" % (len(fields) - 8) if len(fields) > 8 else "", how))
+        if groups:
+            say('  para repetir: python %s --pasta "%s" --parte %s --manter' % (Path(__file__).name, version, part))
 
 
 def check_filter(report, secrets, free, bound):
@@ -1049,7 +1059,7 @@ class Writer:
                     self.probe("POST %s%s" % (route, " (%s)" % action if action else ""), free,
                                lambda target, text: running.ask(route, body(action, *way, target, text))[0] == 200, self.restricted)
             if not done:
-                self.fixture.missing.append("POST %s (nenhum pedido inventado foi aceito)" % route)
+                self.fixture.missing.append(("POST " + route, "nenhum pedido inventado foi aceito"))
 
     # Memória ------------------------------------------------------------------
     def person(self, number):
@@ -1134,29 +1144,50 @@ class Writer:
 
 
 # Execução -------------------------------------------------------------------------------------------------------------
-def reading_rules(report, fixture, scripts):
-    reader = Reader(scripts)
+def plain_routes(report, fixture, reader, step):
+    """As rotas sem id: filtro, vínculo e guardado."""
     known = {task["data"]["id"]: fixture.hidden.get(task["data"]["id"], "card comum") for task in fixture.store.list()}
     with Running(fixture, "livre") as running:
-        simple = reader.simple(running)
-        broken = [name for name, status in reader.failed.items() if status >= 500]
-        if broken or len(simple) < 5:
-            raise Untested("rotas que não responderam: " + ", ".join(broken or sorted(reader.failed)))
-        free = dict(simple, **reader.deep(running, simple))
+        free = answered(reader, running)
         with still_clock():
             reader.simple(running)  # deixa guardado o que o servidor guarda
             fixture.write_terms(OTHER_TERM, TERM)
             reader.simple(running)  # nas versões em que só algumas rotas releem a lista, elas já releram
             live = reader.simple(running)
+    step("lista de termos trocada")
     with Running(fixture, "restrita") as running:
         fresh = reader.simple(running)
-        bound = dict(fresh, **reader.deep(running, simple))
+    step("com o termo")
     with Running(fixture, "trabalho", WORK) as running:
         work = reader.simple(running)
-    check_filter(report, fixture.secrets, free, bound)
+    step("no trabalho")
+    check_filter(report, fixture.secrets, free, fresh)
     check_links(report, fixture.hidden, work, fresh)
     check_kept(report, fixture.secrets, known, live, fresh)
-    return reader, free
+    return free
+
+
+def routes_with_id(report, fixture, reader, step):
+    """As rotas que pedem id ou parâmetro: filtro."""
+    with Running(fixture, "livre") as running:
+        simple = answered(reader, running)
+        step("rotas sem id")
+        found = reader.deep(running, simple)
+    step("rotas com id")
+    fixture.write_terms(OTHER_TERM, TERM)
+    with Running(fixture, "restrita") as running:
+        check_filter(report, fixture.secrets, found, reader.deep(running, simple))
+    step("com o termo")
+    fixture.missing += [(name, "não respondeu a nenhum pedido com a base inventada") for name in reader.untested(dict(simple, **found))]
+    return found
+
+
+def answered(reader, running):
+    found = reader.simple(running)
+    broken = [name for name, status in reader.failed.items() if status >= 500]
+    if broken or len(found) < 5:
+        raise Untested("rotas que não responderam: " + ", ".join(broken or sorted(reader.failed)))
+    return found
 
 
 def check(version, base, part):
@@ -1166,7 +1197,7 @@ def check(version, base, part):
     if not (scripts / "tasks_runtime" / "server.py").is_file():
         raise Untested("não achei skills/yabook/scripts/tasks_runtime em %s" % version)
     base, home = isolate(base, version)
-    print("Base inventada: %s" % base, flush=True)
+    say("Base inventada: %s" % base)
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(scripts))
     from tasks_runtime import init as task_init
@@ -1175,12 +1206,18 @@ def check(version, base, part):
     fixture, report = Fixture(base, home), Report()
     if fixture.root != require_temporary(fixture.root):
         raise Untested("a base mudou de lugar")
-    fixture.build() if part == "respostas" else fixture.prepare()
-    if part == "respostas":
-        reader, free = reading_rules(report, fixture, scripts)
+    reading, steps = part in ("respostas", "detalhes"), [time.time()]
+
+    def step(name):
+        steps.append(time.time())
+        say("  %s: %.0f s" % (name, steps[-1] - steps[-2]))
+    fixture.build() if reading else fixture.prepare()
+    step("base")
+    if reading:
+        reader = Reader(scripts)
+        free = (plain_routes if part == "respostas" else routes_with_id)(report, fixture, reader, step)
         done = "%d rotas de leitura" % len(free)
         fixture.absent += sorted(reader.absent)
-        fixture.missing += reader.untested(free)
     else:
         writer = Writer(fixture, report)
         if part == "lotes":
@@ -1196,61 +1233,122 @@ def check(version, base, part):
                 writer.every_command("memória", yabook_memory.main, [], lambda target: writer.person(writer.tried + 1000)["e-mail"], everywhere=True)
         done = "%d gravações" % writer.tried
         if writer.idle:
-            print("Comandos que só leem ou que a base inventada não fez gravar; não mudam a saída: " + ", ".join(writer.idle))
+            say("Comandos que só leem ou que a base inventada não fez gravar; não mudam a saída: " + ", ".join(writer.idle))
         if not any(guarded for _, _, guarded, _ in writer.operations):
-            fixture.missing.append("gravação em %s (nenhum campo recusou dado, então não há o que comparar)" % part)
-    print("Testado em %s: %s, em %d s." % (part, done, time.time() - started))
+            fixture.missing.append(("gravação, " + part, "nenhum campo recusou dado, então não há o que comparar"))
+    say("Testado em %s: %s, em %d s." % (part, done, time.time() - started))
     if fixture.absent:
-        print("Não existe nesta versão: " + "; ".join(fixture.absent))
-    if fixture.missing:
-        print("NÃO TESTADO em %s: %s" % (part, "; ".join(fixture.missing)))
-    report.show(version, part)
+        say("Não existe nesta versão: " + "; ".join(fixture.absent))
+    for what, why in fixture.missing:
+        say("NAO TESTADO: %s: %s" % (what, why))
+    report.show(version, named(part))
     return FOUND if report.items else UNTESTED if fixture.missing else CLEAN
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("versao", help="pasta com o código a testar, a que tem `skills/yabook`")
-    parser.add_argument("--manter", action="store_true", help="não apaga a base inventada no fim")
-    parser.add_argument("--parte", choices=PARTS, help="roda só esta parte")
-    parser.add_argument("--filho", help=argparse.SUPPRESS)
-    args = parser.parse_args(argv)
-    args.versao = str(Path(args.versao).resolve())
-    if args.filho:
-        try:
-            return check(args.versao, args.filho, args.parte)
-        except BaseException as error:  # qualquer quebra é "não testei", nunca "nada achado"
-            if not isinstance(error, Untested):
-                traceback.print_exc()
-            print("NÃO TESTADO: %s" % (error if isinstance(error, Untested) else type(error).__name__), flush=True)
-            return UNTESTED
-    results = [run_part(args.versao, part, args.manter) for part in ([args.parte] if args.parte else PARTS)]
-    code = FOUND if FOUND in results else UNTESTED if UNTESTED in results else CLEAN
-    print("Resultado: " + {FOUND: "acusou", UNTESTED: "não consegui testar tudo; isto não é aprovação", CLEAN: "nada acusado"}[code])
-    return code
+def named(part):
+    return "%d/%d" % (PARTS.index(part) + 1, len(PARTS))
+
+
+def clean(base):
+    """Apaga a base. No Windows, um arquivo recém-fechado pode ficar preso por um instante."""
+    for _ in range(20):
+        shutil.rmtree(base, ignore_errors=True)
+        if not os.path.exists(base):
+            return
+        time.sleep(0.1)
+
+
+def leave_with(parent, base, keep):
+    """O processo de fora segura a outra ponta da entrada. Se ela fecha, ele morreu: este apaga a base e sai."""
+    parent.read()
+    os.chdir(TEMPORARY)
+    if not keep:
+        clean(base)
+    os._exit(UNTESTED)
+
+
+def work(version, part, base, keep):
+    """O processo que testa. Qualquer quebra é "não testei", nunca "nada achado" nem "acusou"."""
+    threading.Thread(target=leave_with, args=(sys.stdin, base, keep), daemon=True).start()
+    try:
+        return check(version, base, part)
+    except BaseException as error:
+        place = traceback.extract_tb(error.__traceback__)[-1]
+        say("NAO TESTADO: parte %s (%s): %s" % (named(part), part, error if isinstance(error, Untested) else "%s em %s:%s: %s" % (
+            type(error).__name__, Path(place.filename).name, place.lineno, str(error)[:200])))
+        return UNTESTED
 
 
 def run_part(version, part, keep):
     """Uma parte num processo próprio, com base própria e tempo contado."""
-    base = tempfile.mkdtemp(prefix=PREFIX)
+    base, child = tempfile.mkdtemp(prefix=PREFIX), None
     try:
-        done = subprocess.run([sys.executable, "-X", "utf8", "-B", str(Path(__file__).resolve()), version, "--parte", part, "--filho", base],
-                              timeout=LIMIT, env=dict(os.environ, YABOOK_CONFIG=str(Path(base) / "config.json")), stdin=subprocess.DEVNULL).returncode
+        child = subprocess.Popen([sys.executable, "-X", "utf8", "-B", str(Path(__file__).resolve()), "--pasta", version, "--parte", named(part), "--base", base,
+                                  *(["--manter"] if keep else [])], env=dict(os.environ, YABOOK_CONFIG=str(Path(base) / "config.json")), stdin=subprocess.PIPE)
+        done = child.wait(LIMIT)
+        if done not in (CLEAN, FOUND, UNTESTED):
+            say("NAO TESTADO: parte %s (%s): o teste terminou com %s" % (named(part), part, done))
     except subprocess.TimeoutExpired:
-        print("NÃO TESTADO: %s passou de %d s" % (part, LIMIT), flush=True)
+        say("NAO TESTADO: parte %s (%s): passou de %d s" % (named(part), part, LIMIT))
         done = UNTESTED
     finally:
+        if child and child.poll() is None:
+            child.kill()
+            child.wait()
         if not keep:
-            shutil.rmtree(base, ignore_errors=True)
-    if done not in (CLEAN, FOUND, UNTESTED):
-        print("NÃO TESTADO: %s terminou com %s" % (part, done), flush=True)
+            clean(base)
     return done if done in (CLEAN, FOUND) else UNTESTED
 
 
+def chosen(text):
+    if text not in map(named, PARTS):
+        raise argparse.ArgumentTypeError("use de 1/%d a %d/%d" % (len(PARTS), len(PARTS), len(PARTS)))
+    return PARTS[int(text.split("/")[0]) - 1]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--pasta", help="raiz da versão a testar, a que tem `skills/yabook`")
+    parser.add_argument("--parte", type=chosen, help="roda só esta, como 1/%d; sem isso, todas, uma por vez" % len(PARTS))
+    parser.add_argument("--partes", action="store_true", help="só imprime quantas partes são")
+    parser.add_argument("--manter", action="store_true", help="não apaga a base inventada no fim")
+    parser.add_argument("--base", help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if args.partes:
+        print(len(PARTS))
+        return CLEAN
+    if not args.pasta:
+        parser.error("informe --pasta")
+    version = str(Path(args.pasta).resolve())
+    if args.base:
+        return work(version, args.parte, args.base, args.manter)
+    results = [run_part(version, part, args.manter) for part in ([args.parte] if args.parte else PARTS)]
+    code = FOUND if FOUND in results else UNTESTED if UNTESTED in results else CLEAN
+    say("Resultado: " + {FOUND: "acusou", UNTESTED: "não consegui testar tudo; isto não é aprovação", CLEAN: "nada acusado"}[code])
+    return code
+
+
+def stop(*_):
+    raise SystemExit(UNTESTED)
+
+
+def safe_main():
+    """O Python sai com 1 num erro qualquer, e aqui 1 é acusação: erro do próprio programa sai com 2."""
+    try:
+        for stream in (sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        signal.signal(signal.SIGTERM, stop)
+        return main()
+    except SystemExit as end:
+        return end.code if end.code in (CLEAN, UNTESTED) else UNTESTED
+    except BaseException as error:
+        say("NAO TESTADO: roteiro: %s: %s" % (type(error).__name__, str(error)[:200]))
+        return UNTESTED
+
+
 if __name__ == "__main__":
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
-    code = main()
-    sys.stdout.flush()
+    code = safe_main()
+    with contextlib.suppress(Exception):
+        sys.stdout.flush()
     os._exit(code)  # o código testado pode deixar tarefa por trás; ela não segura a saída nem muda o resultado

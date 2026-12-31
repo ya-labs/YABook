@@ -6,10 +6,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import conferir_vazamento as roteiro  # noqa: E402
+SCRIPTS = Path(__file__).resolve().parent / "roteiros"
+sys.path.insert(0, str(SCRIPTS))
+import vazamento as roteiro  # noqa: E402
 
 SERVER = '''
 NAMES = ("resumo", "lista-longa")
@@ -65,7 +66,7 @@ import subprocess, sys
 from pathlib import Path
 profile = Path.home()
 sys.path.insert(0, sys.argv[1])
-import conferir_vazamento as roteiro
+import vazamento as roteiro
 roteiro.isolate(sys.argv[2], sys.argv[1])
 def blocked(call):
     try:
@@ -77,34 +78,75 @@ def blocked(call):
 print(blocked(lambda: (Path(sys.argv[3]) / "fora.txt").write_text("x")), blocked(lambda: list(profile.iterdir())),
       blocked(lambda: subprocess.run([sys.executable, "-V"])), Path.home() != profile)
 """
-            done = subprocess.run([sys.executable, "-c", code, str(Path(__file__).resolve().parent), base, outside], capture_output=True, text=True, timeout=30)
+            done = subprocess.run([sys.executable, "-c", code, str(SCRIPTS), base, outside], capture_output=True, text=True, timeout=30)
             self.assertEqual(done.stdout.split(), ["True"] * 4, done.stderr)
 
 
 class ExitTest(unittest.TestCase):
     def results(self, *codes):
         with patch.object(roteiro, "run_part", side_effect=codes):
-            return quiet(roteiro.main, ["pasta"])
+            return quiet(roteiro.main, ["--pasta", "pasta"])
 
     def test_part_not_tested_never_looks_approved(self):
-        self.assertEqual(self.results(0, 0, 0, 0)[0], roteiro.CLEAN)
-        code, output = self.results(0, 2, 0, 0)
+        self.assertEqual(self.results(0, 0, 0, 0, 0)[0], roteiro.CLEAN)
+        code, output = self.results(0, 2, 0, 0, 0)
         self.assertEqual(code, roteiro.UNTESTED)
         self.assertIn("não é aprovação", output)
-        self.assertEqual(self.results(2, 1, 0, 0)[0], roteiro.FOUND)
+        self.assertEqual(self.results(2, 1, 0, 0, 0)[0], roteiro.FOUND)
 
     def test_crash_and_time_limit_count_as_not_tested(self):
-        for outcome in (dict(return_value=subprocess.CompletedProcess([], 3221225477)), dict(side_effect=subprocess.TimeoutExpired("x", 1))):
-            with patch.object(roteiro.subprocess, "run", **outcome):
+        for wait in (dict(return_value=3221225477), dict(side_effect=[subprocess.TimeoutExpired("x", 1), None])):
+            with patch.object(roteiro.subprocess, "Popen") as started:
+                started.return_value.wait = Mock(**wait)
+                started.return_value.poll.return_value = None
                 code, output = quiet(roteiro.run_part, "pasta", "lotes", False)
             self.assertEqual(code, roteiro.UNTESTED)
-            self.assertIn("NÃO TESTADO: lotes", output)
+            self.assertIn("NAO TESTADO: parte 3/", output)
 
-    def test_folder_without_the_code_is_not_tested(self):
+    def run_script(self, *args):
+        return subprocess.run([sys.executable, "-X", "utf8", roteiro.__file__, *args], capture_output=True, text=True, encoding="utf-8", timeout=30)
+
+    def test_folder_without_the_code_is_not_tested_and_leaves_nothing_behind(self):
+        before = set(roteiro.TEMPORARY.glob(roteiro.PREFIX + "*"))
         with tempfile.TemporaryDirectory() as folder:
-            done = subprocess.run([sys.executable, "-X", "utf8", roteiro.__file__, folder, "--parte", "lotes"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+            done = self.run_script("--pasta", folder, "--parte", roteiro.named("lotes"))
         self.assertEqual(done.returncode, roteiro.UNTESTED, done.stdout + done.stderr)
-        self.assertIn("NÃO TESTADO", done.stdout)
+        self.assertIn("NAO TESTADO: parte", done.stdout)
+        self.assertEqual(set(roteiro.TEMPORARY.glob(roteiro.PREFIX + "*")) - before, set())
+
+    def test_own_error_never_looks_like_an_accusation(self):
+        with patch.object(roteiro, "main", side_effect=RuntimeError("quebrou")):
+            code, output = quiet(roteiro.safe_main)
+        self.assertEqual(code, roteiro.UNTESTED)
+        self.assertIn("NAO TESTADO", output)
+        self.assertEqual(self.run_script("--pasta", ".", "--parte", "9/9").returncode, roteiro.UNTESTED)
+
+    def test_counts_the_parts(self):
+        self.assertEqual(self.run_script("--partes").stdout.strip(), str(len(roteiro.PARTS)))
+
+    def test_worker_leaves_and_cleans_when_the_outer_process_dies(self):
+        base = tempfile.mkdtemp(prefix=roteiro.PREFIX)
+        code = "import sys, threading, time; sys.path.insert(0, sys.argv[1]); import vazamento as r; " \
+               "threading.Thread(target=r.leave_with, args=(sys.stdin, sys.argv[2], False), daemon=True).start(); print('ok', flush=True); time.sleep(20)"
+        worker = subprocess.Popen([sys.executable, "-c", code, str(SCRIPTS), base], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        worker.stdout.readline()
+        worker.stdin.close()
+        self.assertEqual(worker.wait(15), roteiro.UNTESTED)
+        worker.stdout.close()
+        self.assertFalse(Path(base).exists())
+
+    def test_never_prints_the_secret(self):
+        secrets = roteiro.Secrets()
+        text = secrets.restricted("campo")
+        _, output = quiet(roteiro.say, "ACUSOU: recusa: tarefas/%s.md pessoa7@lojainventada.com.br" % text)
+        self.assertNotIn(roteiro.TERM, output)
+        self.assertIsNone(roteiro.CODE.search(output))
+        self.assertNotIn("lojainventada", output)
+
+    def test_accusation_line(self):
+        report = roteiro.Report()
+        report.add("filtro", "card.nota", "/api/x em nota", "motivo")
+        self.assertTrue(quiet(report.show, "pasta", "1/5")[1].startswith("ACUSOU: filtro: /api/x em nota\n"))
 
     def test_missing_module_does_not_count_and_broken_part_counts(self):
         fixture = roteiro.Fixture(Path("base"), Path("pessoa"))
