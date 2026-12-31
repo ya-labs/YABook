@@ -558,6 +558,56 @@ process.stdout.write(JSON.stringify(vm.runInContext(`
         self.assertEqual(fronts.restore(self.store, "+Quadro")["nome"], "+Quadro")
         self.assertEqual(fronts.find(self.store, "+Tasks")["id"], "tasks")
 
+    def test_a_front_file_that_cannot_be_read_is_never_written_over(self):
+        path, other = self.root / "frentes/tasks.json", self.agent["numero"]
+        good = json.loads(path.read_text(encoding="utf-8"))
+        fronts.define(self.store, "+Loja")
+        writers = dict(define=lambda: fronts.define(self.store, "+Tasks", cares="telas"), plan=lambda: fronts.define(self.store, None, plan=self.plan()),
+                       novo=lambda: fronts.define(self.store, "Tasks", agent=str(other), developer="novo", machine="casa"),
+                       include=lambda: fronts.include(self.store, "+Tasks", self.ids[3]), withdraw=lambda: fronts.withdraw(self.tasks, "+Tasks", self.ids[0]),
+                       pause=lambda: fronts.pause(self.store, "+Tasks", True), rename=lambda: fronts.rename(self.store, "+Tasks", "+Quadro"),
+                       take=lambda: fronts.rename(self.store, "+Loja", "+Tasks"), delete=lambda: fronts.delete(self.store, "+Tasks"),
+                       plano=lambda: fronts.create_plan(self.store, "+Tasks", "Outro"), write=lambda: fronts._write(self.store, dict(good, id="tasks")))
+        folder = self.root / "frentes/excluidas/tasks"
+        folder.mkdir(parents=True)
+        (folder / "20260101-000000-000000.json").write_text(json.dumps(dict(frente=good, planos={})), encoding="utf-8")
+        writers.update(restore=lambda: fronts.restore(self.store, "+Tasks"), replace=lambda: fronts.restore(self.store, "+Tasks", replace=True))
+        for broken in ('{"nome": "+Tasks", "cards": [', "[]", "", json.dumps(dict(good, agente=7)), json.dumps(dict(good, cards={})), json.dumps(dict(good, nome=5))):
+            path.write_text(broken, encoding="utf-8")
+            before = {file: file.read_bytes() for file in self.root.rglob("*.json")}
+            for name, write in writers.items():
+                with self.subTest(name, broken=broken[:30]):
+                    with self.assertRaisesRegex((ValueError, KeyError), "frentes/tasks.json"):
+                        write()
+                    self.assertEqual({file: file.read_bytes() for file in self.root.rglob("*.json")}, before)
+
+    def test_a_broken_file_of_a_renamed_front_is_found_by_its_name(self):
+        fronts.rename(self.store, "+Tasks", "+Quadro")
+        path = self.root / "frentes/tasks.json"
+        good = path.read_text(encoding="utf-8")
+        for broken in (json.dumps(dict(json.loads(good), agente=7)), good[:len(good) // 2]):
+            path.write_text(broken, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "frentes/tasks.json"):
+                fronts.define(self.store, "+Quadro")
+            self.assertFalse((self.root / "frentes/quadro.json").exists())
+
+    def test_an_optional_field_of_another_type_reads_as_empty_and_is_kept_by_the_next_writes(self):
+        path = self.root / "frentes/tasks.json"
+        good = json.loads(path.read_text(encoding="utf-8"))
+        for field, value, empty in (("cuida", 7, None), ("assunto", ["a"], None), ("documentos", "doc", []), ("nomes_antigos", "x", []), ("desenvolvedor", ["$2"], None)):
+            with self.subTest(field):
+                path.write_text(json.dumps(dict(good, **{field: value, "cards": good["cards"] + ["solto"]})), encoding="utf-8")
+                self.assertEqual((fronts.find(self.store, "+Tasks")[field], len(self.order())), (empty, 3))
+                fronts.include(self.store, "+Tasks", self.ids[3])
+                saved = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual((saved[field], len(self.order()), saved["cards"][-1]), (value, 4, "solto"))
+                self.assertEqual({key: saved.get(key) for key in good if key not in ("cards", "atualizado", field)}, {key: good[key] for key in good if key not in ("cards", "atualizado", field)})
+        path.write_text(json.dumps(dict(good, nomes_antigos="x", cuida=7)), encoding="utf-8")
+        fronts.rename(self.store, "+Tasks", "+Quadro")  # o nome antigo entra no campo: o valor de antes vai para o lado
+        fronts.define(self.store, "+Quadro", cares="telas")
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((saved["nomes_antigos"], saved["cuida"], saved["ilegiveis"], len(saved["cards"])), (["+Tasks"], "telas", dict(nomes_antigos="x", cuida=7), 3))
+
 
 class PurposeTest(unittest.TestCase):
     def test_reads_what_each_front_is_for_from_the_docs(self):

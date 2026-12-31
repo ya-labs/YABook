@@ -81,8 +81,12 @@ class InterruptionsTest(unittest.TestCase):
         for known in (decisions._found, agents_screen._lists, agents_screen._messages, interruptions._endings):
             known.clear()
 
-    def write(self, path, rows):
+    def write(self, path, rows, minutes=0):
+        """`minutes`: há quanto tempo o arquivo não muda. Recém-gravado, o chat conta como em turno e nenhuma marca é conferida."""
         path.write_text("".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows), encoding="utf-8")
+        if minutes:
+            old = (NOW - datetime.timedelta(minutes=minutes)).timestamp()
+            os.utime(path, (old, old))
         agents_screen._lists.clear()
 
     def agent(self, number, chats, provider="claude"):
@@ -100,12 +104,12 @@ class InterruptionsTest(unittest.TestCase):
         return person["interrompido"]
 
     def claude(self, *rows):
-        self.write(self.projects / (CHAT % 1 + ".jsonl"), rows)
+        self.write(self.projects / (CHAT % 1 + ".jsonl"), rows, 30)
         self.agent(1, [1])
         return self.loose()
 
     def codex(self, *rows):
-        self.write(self.sessions / ("rollout-%s.jsonl" % (CHAT % 1)), rows)
+        self.write(self.sessions / ("rollout-%s.jsonl" % (CHAT % 1)), rows, 30)
         self.agent(1, [1], "codex")
         return self.loose()
 
@@ -187,6 +191,39 @@ class InterruptionsTest(unittest.TestCase):
         self.assertIsNone(self.loose())
         self.write(self.projects / (CHAT % 2 + ".jsonl"), [asked(4), said(STOP, 3)])
         self.assertEqual(self.loose(), self.mark(3, "pessoa"))
+
+    def test_a_newer_archived_chat_counts_even_without_its_recording(self):
+        old, new = self.projects / (CHAT % 2 + ".jsonl"), self.projects / (CHAT % 3 + ".jsonl")
+        self.write(old, [asked(95), said(STOP, 90)], 90)
+        self.record(3, isArchived=True)
+        self.agent(1, [2, 3])
+        for rows in ([asked(41), answer(40)], [asked(41), said(STOP, 40)]):
+            self.write(new, rows, 40)
+            self.assertIsNone(self.loose())
+        self.write(new, [asked(99), answer(98)], 98)  # o arquivado é o antigo: a marca é do chat de agora
+        self.assertEqual(self.loose(), self.mark(90, "pessoa"))
+        new.unlink()
+        agents_screen._lists.clear()
+        self.assertIsNone(self.loose())  # vale a hora do cadastro, de 1 minuto atrás
+
+    def test_a_field_of_an_unexpected_type_opens_the_screen_without_the_mark(self):
+        limits = lambda **window: event("token_count", 90, rate_limits=dict(primary=dict(dict(used_percent=100, resets_at=RENEWS), **window), secondary=dict(used_percent=100, resets_at=RENEWS)))
+        over = event("task_complete", 90, error=dict(codex_error_info="usage_limit_exceeded"))
+        for rows in ([asked(95), result(90, ["t1"])], [asked(95), tool(92, ident=["t1"]), began(92), result(90)], [asked(95), tool(92), began(92, ["t1"]), result(90)],
+                     [dict(asked(95), timestamp=7), dict(said(STOP, 90), timestamp=7)], [asked(95), dict(answer(90), message=dict(role="assistant", content=[dict(type="text", text=7)], stop_reason=["x"]))]):
+            with self.subTest(rows=rows):
+                self.assertIsNone(self.claude(*rows))
+        for path in self.projects.glob("*"):
+            path.unlink()
+        for rows in ([event("task_started", 95), limits(used_percent="100"), over], [event("task_started", 95), limits(resets_at="cedo"), over],
+                     [event("task_started", 95), item("function_call_output", 90, call_id=["c1"])], [event("task_started", 95), dict(event("turn_aborted", 90, reason="interrupted"), timestamp=[1])]):
+            with self.subTest(rows=rows):
+                self.assertIsNone(self.codex(*rows))
+
+    def test_the_reason_is_a_code_of_the_program_and_a_restricted_term_does_not_erase_it(self):
+        self.store.terms = ["pessoa", "limite", "erro", "fechou"]
+        self.assertEqual(self.claude(asked(95), said(STOP, 90)), self.mark(90, "pessoa"))
+        self.assertEqual(self.claude(asked(95), refused(90, "outro", False)), self.mark(90, "erro"))
 
     # Codex
     def test_codex_reasons(self):

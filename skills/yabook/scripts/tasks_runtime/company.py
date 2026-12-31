@@ -37,8 +37,14 @@ class Company:
         return any(value and _cites(str(value), self.terms) for value in values)
 
 
+class Fixed(str):
+    """Código que o programa escolhe, nunca texto lido: um termo restrito com a mesma palavra não o apaga."""
+
+
 def clean(company, value):
     """(o valor sem o que é da empresa, se um texto dele próprio a citava). Item de lista que cita sai inteiro."""
+    if isinstance(value, Fixed):
+        return value, False
     if isinstance(value, str):
         hit = not STAMP.fullmatch(value) and company.text(value)
         return "" if hit else value, hit

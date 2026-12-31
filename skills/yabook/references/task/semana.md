@@ -1,4 +1,4 @@
-# Tela Semana
+# Tela Uso e atividade
 
 A aba **Limites** mostra quanto a pessoa usou, até quanto pode ir hoje e o que
 pegar agora. É referência: nada aqui bloqueia trabalho.

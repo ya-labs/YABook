@@ -605,8 +605,8 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             app.menu.toggle.onclick();
             [first, current, [menuShown().length, app.menu.sum.hidden]]
         """, [])
-        pinned = ["quadro", "semana", "conversas", "ficha", "documentos"]
-        self.assertEqual(result, [[[*pinned, "perguntas"], 7, "false"], [[*pinned, "prazos", "perguntas"], 4, "page"], [15, True]])
+        pinned = ["quadro", "prazos", "semana", "conversas", "ficha", "documentos"]
+        self.assertEqual(result, [[[*pinned, "perguntas"], 4, "false"], [[*pinned, "perguntas"], 4, "page"], [15, True]])
 
     def test_menu_arrows_only_visit_visible_views(self):
         self.assertEqual(self.evaluate(self.MENU + """
@@ -634,13 +634,13 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             [broken, empty, unknown, visible, menuOrder().slice(0, 3), app.menu.buttons.perguntas["aria-keyshortcuts"],
              app.menu.sum.textContent, app.menu.pinned.children.map(n => n["data-view"])]
         """, [])
-        default = ["quadro", "semana", "conversas", "ficha", "documentos"]
+        default = ["quadro", "prazos", "semana", "conversas", "ficha", "documentos"]
         self.assertEqual(result, [[default, default], [], ["perguntas"], ["quadro", "perguntas"],
-                                  ["perguntas", "quadro", "semana"], "Alt+1", 7, ["perguntas"]])
+                                  ["perguntas", "quadro", "prazos"], "Alt+1", 7, ["perguntas"]])
 
     def test_navigation_keeps_every_view_legacy_routes_and_shortcuts(self):
         self.assertEqual(self.evaluate("[ORDER, Object.keys(VIEWS).filter(name => !ORDER.includes(name))]", []),
-                         [["quadro", "semana", "conversas", "ficha", "documentos", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"], []])
+                         [["quadro", "prazos", "semana", "conversas", "ficha", "documentos", "agentes", "anotacoes", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"], []])
         self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None] * 6)
         self.assertEqual(self.evaluate("[menuOrder().includes('equipe'), (app.estado.tela_equipe = true, menuOrder().includes('equipe'))]", []), [False, True])
         for route, title in [("documentos", "Documentos"), ("documentos/pagina/tasks%2Fplano.md/em-aberto", "Documentos"), ("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"), ("testes", "Testes"),
@@ -919,7 +919,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             const node = (text) => ({ getAttribute: () => "mapa-um", querySelector: () => ({ textContent: "Pronto" }), closest: () => ({ textContent: text }) });
             ({ same: detailKey(node("antes")) === detailKey(node("depois")), last: ORDER.at(-1), agents: viewShortcut(ORDER.indexOf("agentes")) })
         """, [])
-        self.assertEqual(found, {"same": True, "last": "mapa", "agents": "Alt+6"})
+        self.assertEqual(found, {"same": True, "last": "mapa", "agents": "Alt+7"})
 
     def test_sheet_code_opens_owner_instead_of_child_with_inherited_code(self):
         tasks = [dict(id="epico", tipo="projeto", projeto="1001"),

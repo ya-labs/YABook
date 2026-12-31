@@ -352,9 +352,8 @@ function waitingPill(task) {
     { icon: "ficha", title: `Aguardando desde ${fmtDate(task.aguardando_desde || app.estado.hoje)}` });
 }
 
-// Apresentação do quadro e do calendário: no celular, lista e agenda por padrão.
+// Apresentação do quadro: no celular, lista por padrão.
 const NARROW = () => matchMedia("(max-width: 760px)").matches;
-function calendarMode() { return pref("prazos.modo", NARROW() ? "agenda" : "mes"); }
 
 const MAX_SEGMENTS = 20;
 
@@ -4236,6 +4235,17 @@ function teamStopped(list, others) {
       teamItem(entry, h("b", {}, entry.face.nome), entry.person.turno ? "trabalhando " : "parado ", teamAgo(entry.since)))) : null];
 }
 
+// As frentes que a tela deixou de fora, por motivo; do que não pode aparecer neste PC, só a contagem.
+const SKIPPED = { sem_coordenador: "sem coordenador", arquivo: "arquivo não pôde ser lido" };
+function teamSkipped({ puladas = [], escondidas = 0 }) {
+  const lines = Object.entries(SKIPPED).map(([reason, text]) => {
+    const its = puladas.filter((item) => item.motivo === reason), names = its.filter((item) => item.nome).map((item) => shortFront(item.nome)), rest = its.length - names.length;
+    return its.length ? `Fora da lista, ${text}: ${names.join(", ")}${rest ? (names.length ? ` e mais ${rest}` : `${rest} ${rest > 1 ? "frentes" : "frente"}`) : ""}` : null;
+  });
+  const hidden = escondidas > 1 ? `${escondidas} frentes não aparecem neste PC` : escondidas ? "1 frente não aparece neste PC" : null;
+  return [...lines, hidden].filter(Boolean).map((line) => h("p", {}, line));
+}
+
 // Cada ponta da conversa: o ícone e o nome; o desenvolvedor leva o número, porque o nome é o da frente.
 const teamSide = (face) => [agentIcon(face, 24), h("b", {}, shortFront(face.nome)), face.papel === "desenvolvedor" && face.numero ? h("span", { class: "agt-num" }, personRef(face)) : null];
 const teamPair = ([from, to]) => [teamSide(from), h("span", { class: "seta" }, icon("seta")), h("span", { class: "sr-only" }, "para"), teamSide(to)];
@@ -4249,12 +4259,13 @@ function teamTalks({ text, total, talks }, reading) {
 }
 
 function teamDraw(model, usage, reading, chosen) {
-  const { text, precisa, trabalhando, parado, outro, talks } = model, none = (list) => !!text && !teamSeen(list), stopped = [...parado, ...outro];
+  const { text, precisa, trabalhando, parado, outro, talks } = model, none = (list) => !!text && !teamSeen(list), stopped = [...parado, ...outro], skipped = teamSkipped(reading.dados || {});
   const section = (kind, title, hidden, content) => h("section", { class: kind, "aria-labelledby": title, hidden }, content);
   return [teamNote(reading), h("div", { class: "agt-estado" }, h("div", { class: "agt-orqs" }, model.bosses.map(teamBossItem)), teamUsage(usage)),
     section("agt-solto", "agt-t-tra", none(trabalhando), teamWorking(trabalhando)),
     section("agt-precisam", "agt-t-pre", none(precisa), teamAsks(precisa, chosen)),
     section("agt-parados agt-bandeja", "agt-t-par", none(stopped) || !stopped.length, teamStopped(parado, outro)),
+    skipped.length ? h("div", { class: "agt-fora", "data-chave": "fora" }, skipped) : null,
     section("agt-conversas agt-bandeja", "agt-t-con", !!text && !talks.length, teamTalks(model, reading)),
     text && !talks.length && [precisa, trabalhando, stopped].every(none) ? h("p", { class: "agt-vazio" }, "Nenhum agente ou conversa com esse texto.") : null];
 }
@@ -5546,52 +5557,12 @@ const VIEWS = {
       return app.notas.node;
     },
   },
-  prazos: {
+  prazos: {  // desenho e leitura em calendario.js
     titulo: "Calendário",
-    descricao: "Calendário e agenda das tarefas com prazo.",
+    descricao: "O que os agentes têm agendado e o que você tem para fazer, por semana ou por mês.",
     icone: "prazos",
-    opcoes() {
-      return [h("select", { "aria-label": "Apresentação do calendário", onchange: (e) => { setPref("prazos.modo", e.target.value); render(); } },
-        [["mes", "Mês"], ["agenda", "Agenda"]].map(([value, text]) => h("option", { value, selected: calendarMode() === value }, text)))];
-    },
-    render(estado) {
-      const rows = deadlineTasks(filtered(work(estado)));
-      app.contagem = rows.length;
-      const agenda = app.prazoDia ? rows.filter((t) => t.prazo === app.prazoDia) : rows;
-      const groups = [
-        { title: "Atrasados", icon: "alerta", class: "atrasada", test: (days) => days < 0 },
-        { title: "Próximos 2 dias", icon: "calendario", class: "proximo", test: (days) => days >= 0 && days <= 2 },
-        { title: "Mais adiante", icon: "prazos", class: "", test: (days) => days > 2 },
-      ];
-      return h("section", { class: "prazos-visao" + (calendarMode() === "agenda" ? " so-agenda" : "") },
-        calendarMode() === "agenda" ? null : deadlineCalendar(rows, estado.hoje),
-        h("section", { class: "prazos-lista", "aria-label": "Agenda de prazos" },
-          h("div", { class: "prazos-agenda-topo" },
-            h("h2", { id: "prazos-agenda-titulo", tabindex: "-1" }, app.prazoDia ? "Prazos de " + fmtDate(app.prazoDia) : "Todos os prazos"),
-            app.prazoDia ? h("button", { class: "botao pequeno", type: "button", onclick: () => { app.prazoDia = null; render(); } }, "Ver todos") : null),
-          !agenda.length ? emptyState(app.prazoDia ? "Nenhum prazo neste dia" : app.busca ? "Nenhum prazo com esse filtro" : "Nenhuma tarefa aberta com prazo", "Os prazos aparecem aqui quando definidos nas tarefas.") : groups.map((group) => {
-            const items = agenda.filter((task) => group.test(daysUntil(task.prazo)));
-            if (!items.length) return null;
-            return h("section", { class: "prazo-grupo " + group.class },
-              h("header", {}, h("h3", {}, icon(group.icon), group.title), h("span", { class: "contador" }, items.length)),
-              items.map((task, index) => {
-                const days = daysUntil(task.prazo);
-                const sameDay = index > 0 && items[index - 1].prazo === task.prazo;  // mesma data: um cabeçalho só
-                const date = new Date(task.prazo + "T12:00:00");
-                const month = date.toLocaleDateString("pt-BR", { month: "short" }).replace(".", "");
-                const distance = days < 0 ? `${-days} dia${days === -1 ? "" : "s"} de atraso` : days === 0 ? "Hoje" : days === 1 ? "Amanhã" : `Em ${days} dias`;
-                return h("article", { class: "prazo-item " + group.class + (sameDay ? " mesma-data" : "") },
-                  h("time", { class: "prazo-data", datetime: task.prazo, "aria-label": fmtDate(task.prazo) },
-                    h("strong", {}, task.prazo.slice(8, 10)), h("span", {}, month + (task.prazo.slice(0, 4) !== estado.hoje.slice(0, 4) ? " " + task.prazo.slice(0, 4) : ""))),
-                  h("div", { class: "prazo-conteudo" }, h("div", { class: "prazo-titulo" }, stateIcon(task), titleLink(task)),
-                    h("div", { class: "prazo-meta" },
-                      pill((LEVEL[task.nivel] || LEVEL.tarefa)[0], (LEVEL[task.nivel] || LEVEL.tarefa)[1]),
-                      task.codigo ? pill(task.codigo, "gray", { icon: "repo", title: "Código" }) : null,
-                      h("span", { class: "selo neutro" }, h("span", { class: `status papel-${task.papel}` }), columnName(task.coluna)))),
-                  h("span", { class: "prazo-indicador" }, days < 0 ? icon("alerta") : icon("calendario"), distance));
-              }));
-          })));
-    },
+    semEstado: true,
+    render: () => window.Calendario.render(),
   },
   perguntas: {
     titulo: "Decisões",
@@ -5640,7 +5611,7 @@ const VIEWS = {
     },
   },
   semana: {
-    titulo: "Semana",
+    titulo: "Uso e atividade",
     descricao: "Limites de uso, atividade e rotinas da semana.",
     icone: "semana",
     parte: () => SNAPSHOT ? "" : pref("semana.aba", "limites"),
@@ -6467,8 +6438,8 @@ async function removeNote() {
 }
 
 // Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
-const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha", "documentos"];
-const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"];
+const DEFAULT_PINNED = ["quadro", "prazos", "semana", "conversas", "ficha", "documentos"];
+const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"];
 const inMenu = (name) => ORDER.includes(name) && !VIEWS[name].foraDoMenu?.();
 
 // As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
@@ -6490,76 +6461,6 @@ function viewShortcut(index) {
   return index < 10 ? `Alt+${(index + 1) % 10}` : null;
 }
 
-function deadlineMonth(iso, delta = 0) {
-  const date = new Date(iso.slice(0, 7) + "-01T12:00:00Z");
-  date.setUTCMonth(date.getUTCMonth() + delta);
-  return date.toISOString().slice(0, 10);
-}
-
-function deadlineCalendar(tasks, today) {
-  const month = app.prazoMes || deadlineMonth(today);
-  const start = new Date(month + "T12:00:00Z");
-  const offset = (start.getUTCDay() + 6) % 7;
-  const count = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
-  const groups = new Map();
-  for (const task of tasks) {
-    if (!groups.has(task.prazo)) groups.set(task.prazo, []);
-    groups.get(task.prazo).push(task);
-  }
-  const showMonth = (value, control) => {
-    app.prazoMes = value;
-    app.prazoDia = null;
-    render().then(() => document.querySelector(`[data-calendar-nav="${control}"]`)?.focus({ preventScroll: true }));
-  };
-  const selectDay = (day) => {
-    app.prazoDia = app.prazoDia === day ? null : day;
-    render().then(() => {
-      const agenda = document.getElementById("prazos-agenda-titulo");
-      agenda?.focus({ preventScroll: true });
-      agenda?.scrollIntoView({ block: "nearest" });
-    });
-  };
-  const navigateDay = (event, iso) => {
-    const steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
-    if (!(event.key in steps)) return;
-    event.preventDefault();
-    const next = new Date(iso + "T12:00:00Z");
-    next.setUTCDate(next.getUTCDate() + steps[event.key]);
-    const day = next.toISOString().slice(0, 10);
-    const focus = () => document.querySelector(`[data-calendar-day="${day}"]`)?.focus({ preventScroll: true });
-    if (day.slice(0, 7) !== month.slice(0, 7)) {
-      app.prazoMes = deadlineMonth(day);
-      app.prazoDia = null;
-      render().then(focus);
-    } else focus();
-  };
-  const title = start.toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
-  const monthTasks = tasks.filter((t) => t.prazo.slice(0, 7) === month.slice(0, 7)).length;
-  return h("section", { class: "calendario caixa", "aria-labelledby": "calendario-mes" },
-    h("header", { class: "calendario-topo" },
-      h("div", {}, h("h2", { id: "calendario-mes" }, title[0].toUpperCase() + title.slice(1)),
-        h("span", { class: "vazio" }, `${monthTasks} prazo${monthTasks === 1 ? "" : "s"} neste mês`)),
-      h("div", { class: "calendario-nav" },
-        h("button", { class: "botao-icone", type: "button", "aria-label": "Mês anterior", "data-calendar-nav": "anterior", onclick: () => showMonth(deadlineMonth(month, -1), "anterior") }, "‹"),
-        h("button", { class: "botao", type: "button", "data-calendar-nav": "hoje", onclick: () => showMonth(deadlineMonth(today), "hoje") }, "Hoje"),
-        h("button", { class: "botao-icone", type: "button", "aria-label": "Próximo mês", "data-calendar-nav": "proximo", onclick: () => showMonth(deadlineMonth(month, 1), "proximo") }, "›"))),
-    h("div", { class: "calendario-semana", "aria-hidden": "true" }, ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].map((day) => h("span", {}, day))),
-    h("div", { class: "calendario-grade", role: "group", "aria-label": "Dias de " + title },
-      Array.from({ length: Math.ceil((offset + count) / 7) * 7 }, (_, index) => {
-        const number = index - offset + 1;
-        if (number < 1 || number > count) return h("div", { class: "calendario-vazio", "aria-hidden": "true" });
-        const day = month.slice(0, 7) + "-" + String(number).padStart(2, "0");
-        const due = groups.get(day) || [];
-        const label = new Date(day + "T12:00:00Z").toLocaleDateString("pt-BR", { dateStyle: "full", timeZone: "UTC" });
-        return h("button", { class: "calendario-dia" + (day === today ? " hoje" : "") + (due.length && day < today ? " atrasado" : ""),
-          type: "button", "data-calendar-day": day, "aria-label": `${label}: ${due.length} prazo${due.length === 1 ? "" : "s"}`,
-          "aria-current": day === today ? "date" : null, "aria-pressed": String(app.prazoDia === day),
-          onclick: () => selectDay(day), onkeydown: (event) => navigateDay(event, day) },
-          h("span", { class: "calendario-dia-topo" }, h("time", { datetime: day }, number), due.length ? h("span", { class: "contador" }, due.length) : null),
-          h("span", { class: "calendario-tarefas", "aria-hidden": "true" }, due.slice(0, 2).map((task) => h("span", {}, stateIcon(task), h("span", {}, task.titulo))), due.length > 2 ? h("small", {}, `+${due.length - 2}`) : null));
-      })));
-}
-
 function hours(value) {
   const n = Math.round((value || 0) * 100) / 100;
   return (Number.isInteger(n) ? n : n.toFixed(2).replace(/0$/, "")).toString().replace(".", ",") + "h";
@@ -6579,7 +6480,7 @@ function longDay(iso) {
 function weekTabs(current) {
   const tab = (key, name) => h("button", { type: "button", "data-focus": "semana-" + key, "aria-pressed": String(key === current),
     onclick: () => { setPref("semana.aba", key); render(); } }, name);
-  return h("div", { class: "semana-abas", role: "group", "aria-label": "Abas da semana" },
+  return h("div", { class: "semana-abas", role: "group", "aria-label": "Abas de uso e atividade" },
     tab("limites", "Limites"), tab("atividade", "Atividade"), tab("rotinas", "Rotinas"));
 }
 
@@ -7604,6 +7505,8 @@ function showShortcuts() {
       h("dt", {}, h("kbd", {}, "Home"), " / ", h("kbd", {}, "End")), h("dd", {}, "Ir à primeira ou à última tela visível no menu"),
       h("dt", {}, h("kbd", {}, "Enter"), " / ", h("kbd", {}, "Espaço")), h("dd", {}, "Abrir o card em foco"),
       h("dt", {}, h("kbd", {}, "Esc")), h("dd", {}, "Fechar o painel e voltar ao item de origem"),
+      h("dt", {}, h("kbd", {}, "←"), " / ", h("kbd", {}, "→"), " / ", h("kbd", {}, "T")), h("dd", {}, "No Calendário: período anterior, próximo e hoje. Com o foco num dia do mês, as setas andam entre os dias"),
+      h("dt", {}, h("kbd", {}, "S"), " / ", h("kbd", {}, "M")), h("dd", {}, "No Calendário: semana ou mês"),
       window.Paineis?.mesa ? [h("dt", {}, h("kbd", {}, "\\")), h("dd", {}, "Ocultar os painéis abertos ou mostrá-los de novo"),
         h("dt", {}, h("kbd", {}, "F6")), h("dd", {}, "Passar o foco entre os painéis e a tela")] : null,
       h("dt", {}, h("kbd", {}, "?")), h("dd", {}, "Mostrar esta ajuda")),
