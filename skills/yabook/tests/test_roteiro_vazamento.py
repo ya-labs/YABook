@@ -161,7 +161,17 @@ class ExitTest(unittest.TestCase):
             import modulo_que_nao_existe  # noqa: F401
         with fixture.optional("parte quebrada"):
             raise ValueError("falhou")
-        self.assertEqual((len(fixture.absent), len(fixture.missing)), (1, 1))
+        with tempfile.TemporaryDirectory() as folder, patch.object(sys, "path", [folder, *sys.path]):
+            package = Path(folder) / "pacote_inventado"
+            package.mkdir()
+            (package / "__init__.py").write_text("", encoding="utf-8")
+            (package / "existe.py").write_text("", encoding="utf-8")
+            with fixture.optional("módulo de outra versão"):
+                from pacote_inventado import ausente  # noqa: F401
+            with fixture.optional("função que mudou de nome"):
+                from pacote_inventado.existe import funcao  # noqa: F401
+        self.assertEqual((fixture.absent, [what for what, _ in fixture.missing]),
+                         (["parte nova", "módulo de outra versão"], ["parte quebrada", "função que mudou de nome"]))
 
 
 class DiscoveryTest(unittest.TestCase):

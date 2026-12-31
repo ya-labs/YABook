@@ -219,8 +219,12 @@ class Fixture:
             yield
         except Untested:
             raise
-        except ModuleNotFoundError as error:
-            self.absent.append("%s (%s)" % (what, error.name))
+        except ImportError as error:
+            wanted = re.search(r"cannot import name '(\w+)' from '[\w.]+' \((.+)\)", str(error))  # `from pacote import modulo` que não existe
+            if isinstance(error, ModuleNotFoundError) or wanted and Path(wanted[2]).name == "__init__.py" and not Path(wanted[2]).with_name(wanted[1] + ".py").exists():
+                self.absent.append(what)
+            else:
+                self.missing.append((what, "ImportError: %s" % str(error)[:120]))
         except Exception as error:
             self.missing.append((what, "%s: %s" % (type(error).__name__, str(error)[:120])))
 
@@ -1264,7 +1268,7 @@ def check(version, base, part):
         done = "%d gravações" % writer.tried
         if writer.idle:
             say("Comandos que só leem ou que a base inventada não fez gravar; não mudam a saída: " + ", ".join(writer.idle))
-        if not any(guarded for _, _, guarded, _ in writer.operations):
+        if not any(guarded for _, _, guarded, _ in writer.operations) and (writer.operations or not fixture.absent):
             fixture.missing.append(("gravação, " + part, "nenhum campo recusou dado, então não há o que comparar"))
     say("Testado em %s: %s, em %d s." % (part, done, time.time() - started))
     if fixture.absent:
