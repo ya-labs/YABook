@@ -13,7 +13,7 @@ from pathlib import Path
 import friction
 from repo_identity import ADDRESSES
 
-from . import conversations, fmt, remote, rounds
+from . import conversations, events, fmt, remote, rounds
 from .observer_read import CARD, HOME, MEMORY, REPO_REF, Memory, Scope, first_folder, read
 
 DAYS = 8  # uma semana mais um dia de folga entre rodadas
@@ -26,6 +26,8 @@ LIMITS = dict(afirmacao=24, memoria=6, erro_ferramenta=6, correcao=8, pedido_rep
 ERROR_MIN = 3  # abaixo disso, erro de ferramenta é tentativa comum
 ERROR_HEADER = re.compile(r"(?i)\s*(?:(?:process )?exit(?:ed with)? code:? \d+|script (?:failed|error:)|wall time.*|output:)\s*$")
 SKILL_CALL = re.compile(r"yabook_\w+\.py")
+BATCH_FAILED = re.compile(r"^actions\[\d+\] \([^)\n]*\) failed: ", re.M)  # antes dela vêm as ações do lote que deram certo
+REFUSED = re.compile(r"\s*(?:The user doesn't want to (?:proceed with this tool use|take this action right now)|\[Request interrupted by user)")
 
 FENCE = re.compile(r"```.*?(?:```|\Z)", re.S)
 LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -124,15 +126,28 @@ def issue_history(node):
 
 
 class Board:
-    """Papel de cada card ao longo do tempo, pelo histórico do repositório do Tasks."""
+    """Papel de cada card ao longo do tempo, pelos eventos do Tasks e pelo histórico do repositório dele."""
 
     def __init__(self, store):
-        self.root, self._versions = store.root, {}
+        self.root, self._versions, self._events = store.root, {}, None
         self.roles = {column["id"]: column["papel"] for column in store.columns()}
 
+    def moves(self, identifier):
+        """(hora, coluna) de cada mudança registrada em evento."""
+        if self._events is None:
+            self._events = {}
+            for event in events.read_all(self.root):
+                column = event.get({"mover": "para", "criar": "coluna"}.get(event.get("acao")))
+                moment = rounds._moment(event.get("ts")) if column else None
+                if moment:
+                    self._events.setdefault(event.get("tarefa"), []).append((moment, column))
+        return self._events.get(identifier, [])
+
     def versions(self, identifier):
+        """(hora, papel, folga) de cada mudança: a hora é a do evento; sem ele, a do commit, que sai depois da mudança."""
         if identifier not in self._versions:
-            path, found, current = "tarefas/%s.md" % identifier, [], None
+            path, current = "tarefas/%s.md" % identifier, None
+            found = [(moment, column, TOLERANCE) for moment, column in self.moves(identifier)]
             log = remote.git(self.root, "log", "--format=%ct %H", "--", path, check=False).stdout.split("\n")
             for line in reversed([line for line in log if line.strip()]):
                 stamp, commit = line.split()
@@ -140,17 +155,21 @@ class Board:
                 if shown.returncode:
                     continue
                 column = fmt.split_frontmatter(shown.stdout)[0].get("coluna")
-                if column != current:
-                    current = column
-                    found.append((datetime.datetime.fromtimestamp(int(stamp), datetime.timezone.utc), self.roles.get(column, column)))
-            self._versions[identifier] = found
+                if column == current:
+                    continue
+                current, moment = column, datetime.datetime.fromtimestamp(int(stamp), datetime.timezone.utc)
+                known = max((item for item in found if item[0] <= moment), key=lambda item: item[0], default=None)
+                if not known or known[1] != column:
+                    found.append((moment, column, 15 * TOLERANCE))
+            found.sort(key=lambda item: item[0])
+            self._versions[identifier] = [(moment, self.roles.get(column, column), slack) for moment, column, slack in found]
         return self._versions[identifier]
 
     def around(self, identifier, when):
-        """Papéis possíveis na hora da fala. O commit vem depois da mudança, então as versões logo a seguir também valem."""
+        """Papéis possíveis na hora da fala; a mudança logo a seguir, dentro da folga dela, também vale."""
         versions = self.versions(identifier)
-        before = [role for stamp, role in versions if stamp <= when][-1:]
-        return set(before + [role for stamp, role in versions if when < stamp <= when + 15 * TOLERANCE])
+        before = [role for stamp, role, _ in versions if stamp <= when][-1:]
+        return set(before + [role for stamp, role, slack in versions if when < stamp <= when + slack])
 
 
 # Sinais -----------------------------------------------------------------
@@ -260,28 +279,37 @@ def _memory_pieces(turns, memory, code):
                          "o registro cita código que não existe na main: " + ", ".join(gone[:6]), "records/%s.json" % name, target=name)
 
 
+def failed_part(text):
+    """Em lote, o texto a partir da ação que falhou; fora dele, o texto inteiro."""
+    found = BATCH_FAILED.search(text or "")
+    return text[found.start():] if found else text or ""
+
+
 def error_signature(text):
     """Forma comum do erro, sem caminhos, números e códigos, para juntar ocorrências da mesma falha."""
-    lines = [line.strip() for line in (text or "").splitlines() if line.strip() and not ERROR_HEADER.match(line)]
-    line = (lines[-1] if "Traceback" in (text or "") else lines[0]) if lines else ""
+    text = failed_part(text)
+    lines = [line.strip() for line in text.splitlines() if line.strip() and not ERROR_HEADER.match(line)]
+    line = (lines[-1] if "Traceback" in text else lines[0]) if lines else ""
     line = re.sub(r"(?:[A-Za-z]:)?[\\/][^\s'\":]+", "<caminho>", line)
     return re.sub(r"\b[0-9a-f]{7,40}\b|\d+", "<n>", line)[:140]
 
 
 def _error_pieces(turns):
+    """Erros que se repetem, primeiro os de comando do YABook; ação que a pessoa recusou ou interrompeu não é erro."""
     groups = {}
     for conversation, turn in turns:
         for error in turn["erros"]:
             signature = error_signature(error["texto"])
-            if signature:
+            if signature and not REFUSED.match(error["texto"]):
                 groups.setdefault(signature, []).append((conversation, error))
-    for signature, uses in sorted(groups.items(), key=lambda item: -len(item[1])):
-        own = sum(bool(SKILL_CALL.search(error["chamada"])) for _, error in uses)
-        if len(uses) < ERROR_MIN and own < 2:
+    own = {signature: [use for use in uses if SKILL_CALL.search(use[1]["chamada"])] for signature, uses in groups.items()}
+    for signature, uses in sorted(groups.items(), key=lambda item: (-len(own[item[0]]), -len(item[1]))):
+        if len(uses) < ERROR_MIN and len(own[signature]) < 2:
             continue
-        conversation, error = uses[-1]
-        yield _piece("erro_ferramenta", (signature,), conversation, error["ts"], error["texto"],
-                     "%d ocorrência(s) em %d conversa(s), %d com comando do YABook" % (len(uses), len({item[0] for item in uses}), own),
+        conversation, error = (own[signature] or uses)[-1]
+        yield _piece("erro_ferramenta", (signature,), conversation, error["ts"], failed_part(error["texto"]),
+                     "%d ocorrência(s) em %d conversa(s), %d com comando do YABook" % (
+                         len(uses), len({item[0] for item in uses}), len(own[signature])),
                      "chamada: " + clip(error["chamada"], 240))
 
 
@@ -291,6 +319,8 @@ def _person_pieces(turns):
     for conversation, turn in turns:
         said = LINK.sub(" ", friction.own_text(turn["pessoa"])).strip()
         kinds = friction.from_prompt(said, states.setdefault(conversation, {})) if said else []
+        if turn["falas"] and "correcao" not in kinds and friction.restated(said, turn["falas"][-1][1]):
+            kinds.append("correcao")
         before = previous.get(conversation)
         kind = "correcao" if "correcao" in kinds else "pedido_repetido" if "pergunta_repetida" in kinds else None
         if kind and before:
