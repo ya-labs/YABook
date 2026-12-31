@@ -592,6 +592,26 @@ class PaineisTest(unittest.TestCase):
         self.web.clicar(".ap-co button[data-a=abrir]", "Pintura")
         self.assertEqual(self.web.js("document.querySelectorAll('.ap-aberto').length"), antes + 1)
 
+    def test_quem_so_espera_resposta_abre_e_recolhe_a_fila_em_precisam_de_voce(self):
+        linha = "[...document.querySelectorAll('[data-sec=pre] .ap-espera')].find((no) => no.textContent.includes('%s'))"
+        self.assertEqual(self.web.js("document.querySelectorAll('[data-sec=pre] [data-a=abrir]').length"), 0)  # sem equipe nem tarefa, nada a abrir
+        for largura in (400, 700, 1100):
+            with self.subTest(largura=largura):
+                self.largura(largura)
+                self.web.js("""(() => { const jardim = app.equipe.dados.coordenadores.find((um) => um.frente === '+Jardim'), obra = app.equipe.dados.coordenadores.find((um) => um.frente === '+Obra');
+                  jardim.desenvolvedores = [{ ...obra.desenvolvedores[1], turno: false, numero: 77, referencia: '$77@casa', fila: [{ id: 'c90', numero: 90, titulo: 'Podar a cerca', etapa: 'Backlog', fazendo: false }] }];
+                  app.equipe.esperas.push({ ...app.equipe.esperas[0], chave: 'q3', frente: '+Obra', agente: '$58@casa' }); document.dispatchEvent(new Event('visibilitychange')); })()""")
+                self.web.esperar("%s?.querySelector('[data-a=abrir]')" % (linha % "Jardim"), "a seta do Jardim")
+                self.assertFalse(self.web.js("Boolean(%s.querySelector('[data-a=abrir]'))" % (linha % "Obra")))  # trabalhando, a seta dela é a de lá
+                self.assertTrue(self.web.js("(() => { const no = %s, r = no.getBoundingClientRect(), s = no.querySelector('[data-a=abrir]').getBoundingClientRect(), p = no.querySelector('button').getBoundingClientRect(); return p.right <= s.left && s.right <= r.right + 1 && s.width >= 34 && s.width <= 44; })()" % (linha % "Jardim")))
+                self.web.clicar("[data-sec=pre] [data-a=abrir]")
+                aberto = "[data-sec=pre] .ap-aberto"
+                self.web.ver("Podar a cerca", aberto)
+                self.web.ver("Posso plantar a rosa?", aberto)
+                self.assertTrue(self.web.js("document.activeElement.matches('%s .ap-recolher')" % aberto))
+                self.web.clicar(aberto + " .ap-recolher")
+                self.assertEqual(self.web.js("[document.querySelectorAll('%s').length, document.activeElement.matches('[data-sec=pre] .ap-espera [data-a=abrir]')]" % aberto), [0, True])
+
     def test_parado_aberto_e_recolhido_volta_para_parados(self):
         self.largura(700)
         self.web.js("window.dispatchEvent(new CustomEvent('mesa:abrir', { detail: { id: 'agentes', foco: [...document.querySelectorAll('.ap-parado')].find((no) => no.getAttribute('aria-label').startsWith('Telhado')).dataset.k } }))")

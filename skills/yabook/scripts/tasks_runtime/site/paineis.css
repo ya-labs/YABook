@@ -312,7 +312,8 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 /* Recolhido, são dois alvos como no aberto: o nome abre os detalhes, a seta abre. */
 .ap-co { display: flex; align-items: center; gap: 6px; }
 .ap .ap-co > button:first-child { flex: 1; width: auto; min-width: 0; }
-.ap .ap-co > .ap-recolher { flex: none; width: 36px; min-height: 36px; padding: 0; justify-content: center; }
+.ap :is(.ap-co, .ap-espera) > .ap-recolher { flex: none; width: 36px; min-height: 36px; padding: 0; justify-content: center; }
+.ap .ap-espera > .ap-recolher:not(:hover) { background: light-dark(var(--tema-hover), var(--tema-linha-forte)); }
 .ap-curta { display: -webkit-box; overflow: hidden; color: var(--tema-texto-2); line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* Parados: a última seção da lista. */
 .ap-linha-parados { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 44px; }
