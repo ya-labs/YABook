@@ -6877,10 +6877,23 @@ function openRoutine(item) {
   dialog.showModal();
 }
 
+function routineRan(entry) {
+  if (!entry.rodou_em) return null;
+  const [date, time] = entry.rodou_em.split(" ");
+  return h("span", { class: "vazio" }, [entry.estado === "falhou" ? "falhou" : "rodou", weekday(date), time].filter(Boolean).join(" "));
+}
+
+function routineUndated(item) {
+  if (!item.quando) return "Horário a definir";
+  if (item.quando === "sem-dia") return "Sem dia fixo e sem data marcada";
+  const last = item.ultima;
+  return `${routineRule(item)}. ` + (last ? `Último registro: ${routineMoment(last.data)}: ${ROUTINE_STATES[last.estado || last.situacao][1].toLowerCase()}` : "Nenhum registro");
+}
+
 function routineToday(entry, item) {
   const run = entry.vez;
   return h("li", { "data-estado": entry.estado }, h("span", { class: "rotina-hora" }, entry.hora ? shortHour(entry.hora) : "—"),
-    h("div", {}, routineName(item),
+    h("div", {}, routineName(item), routineRan(entry),
       run ? [h("span", { class: "rotina-trouxe" }, run.resultado), run.pendente ? h("span", { class: "vazio" }, "Ficou pendente: " + run.pendente) : null, routineCards(run), routineDocument(run)]
         : item.nota ? h("span", { class: "vazio" }, item.nota) : null),
     routineTag(item), routineState(entry.estado));
@@ -6910,7 +6923,7 @@ function weekRoutines(data, ref) {
   const active = data.rotinas.filter((item) => item.situacao === "ativa");
   const next = active.filter((item) => item.proxima).sort((a, b) => a.proxima.localeCompare(b.proxima))[0];
   const late = active.filter((item) => item.atrasada), counted = active.filter((item) => item.quando === "entregas");
-  const undated = active.filter((item) => !item.quando || (item.quando === "sem-dia" && !item.proxima));
+  const undated = active.filter((item) => !item.quando || item.quando.startsWith("a-cada ") || (item.quando === "sem-dia" && !item.proxima));
   return [
     routineDecisions("Precisa de você", data.decisoes, byId),
     routineDecisions("Para depois", data.para_depois || [], byId),
@@ -6923,9 +6936,9 @@ function weekRoutines(data, ref) {
         h("article", { class: "dia-card" + (day.data === data.hoje ? " hoje" : ""), "aria-label": `${longDay(day.data)}, ${fmtDate(day.data)}` },
           h("div", { class: "dia-topo" }, h("span", {}, weekday(day.data)), h("strong", {}, day.data.slice(8, 10))),
           day.itens.length ? h("ul", {}, day.itens.map((entry) => h("li", {}, entry.hora ? h("span", { class: "rotina-hora" }, shortHour(entry.hora)) : null,
-            routineName(byId[entry.rotina]), routineTag(byId[entry.rotina]), routineState(entry.estado)))) : h("p", { class: "vazio" }, "Nada roda")))),
+            routineName(byId[entry.rotina]), routineTag(byId[entry.rotina]), routineRan(entry), routineState(entry.estado)))) : h("p", { class: "vazio" }, "Nada roda")))),
       counted.map((item) => h("p", { class: "rotinas-nada" }, h("span", {}, routineName(item), " ", routineTag(item)), h("span", { class: "vazio" }, "Sem dia: " + routineCounter(item)))),
-      undated.map((item) => h("p", { class: "rotinas-nada" }, routineName(item), h("span", { class: "vazio" }, item.quando ? "Sem dia fixo e sem data marcada" : "Horário a definir")))),
+      undated.map((item) => h("p", { class: "rotinas-nada" }, routineName(item), h("span", { class: "vazio" }, routineUndated(item))))),
     h("section", {}, h("h2", {}, "Ainda não funcionam"), h("div", { class: "rotinas-faltam" },
       routineGroup("Falta ligar", data.rotinas.filter((item) => item.situacao === "desligada"), "Já existem, mas não rodam sozinhas."),
       routineGroup("Só proposta", data.rotinas.filter((item) => item.situacao === "proposta"), "Ainda são ideia ou desenho.")))];

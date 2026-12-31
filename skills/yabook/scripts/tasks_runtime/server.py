@@ -37,7 +37,7 @@ PING_SECONDS = 15.0
 WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes", "plano", "assuntos", "frentes", "rotinas", "revisoes")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
 STATE_AGE = 10  # teto da resposta guardada do estado, além da marca
-CALENDAR_WAIT = 0.1  # o Calendário não espera a releitura das Decisões: mostra a guardada e diz que ela está atualizando
+CALENDAR_WAIT = 0.1  # o Calendário não espera a leitura das Decisões: mostra a guardada ou diz que ainda está lendo
 RECENT_NS = 2 * 10**9  # gravação mais nova que isto pode se repetir sem mudar data nem tamanho: a resposta não fica
 # O que o estado lê dentro do repositório de dados.
 STATE_SOURCES = (*(name + "/*" for name in WATCHED_DIRS), "frentes/planos/*", *WATCHED_FILES)
