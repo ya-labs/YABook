@@ -306,6 +306,23 @@ print(",".join(name for name in heavy if "tasks_runtime." + name in sys.modules)
         self.assertEqual(result.stdout.strip(), "")
 
 
+class WarmModulesTest(unittest.TestCase):
+    def test_starting_without_docs_does_not_load_the_docs_part(self):
+        code = """import sys, tempfile
+sys.path.insert(0, sys.argv[1])
+from tasks_runtime.server import Board
+from tasks_runtime.store import TaskStore, scaffold
+with tempfile.TemporaryDirectory() as tmp:
+    scaffold(tmp)
+    Board(TaskStore(tmp), dict(machine="casa", plano=dict(docs=tmp + "/nada"))).warm()
+    print("tasks_runtime.docs_screen" in sys.modules)
+    Board(TaskStore(tmp), dict(machine="casa", plano=dict(docs=tmp))).warm()
+    print("tasks_runtime.docs_screen" in sys.modules)
+"""
+        result = subprocess.run([sys.executable, "-c", code, str(SCRIPT.parent)], check=True, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.stdout.split(), ["False", "True"])
+
+
 @unittest.skipUnless(Path("/proc/self/status").exists(), "medição de memória usa /proc")
 class MemoryTest(unittest.TestCase):
     def test_server_memory_with_300_tasks(self):

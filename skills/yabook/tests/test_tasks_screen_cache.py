@@ -151,6 +151,7 @@ class WarmTest(unittest.TestCase):
             cache = screen_cache.ScreenCache(Path(folder), "a")
             board = server.Board.__new__(server.Board)
             board.screens, asked = cache, []
+            board.store, board.cfg = SimpleNamespace(root=Path(folder)), {}
             board.screen = asked.append
             board.warm()
             self.assertEqual(asked, [])

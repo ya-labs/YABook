@@ -429,11 +429,12 @@
     fixadas.length ? h("section", {}, h("h2", {}, svg(I.alfinete), "Fixados"), h("ul", {}, fixadas.map(item("fixa:")))) : null];
   }
   // [página, perguntas] do que ainda vale, da página que mudou há menos tempo à mais antiga.
+  // Aqui só o que pede resposta: a anotação em aberto fica no documento, e não toma o lugar de uma pergunta.
   function pendencias() {
     const grupos = new Map();
     for (const item of D.lista.pendentes || []) {
       const p = D.porCaminho.get(item.caminho);
-      if (p && sitDe(p) !== PASSADO) grupos.set(p, [...(grupos.get(p) || []), item]);
+      if (item.pergunta && p && sitDe(p) !== PASSADO) grupos.set(p, [...(grupos.get(p) || []), item]);
     }
     return [...grupos].sort(([a], [b]) => b.alterada - a.alterada);
   }
@@ -651,8 +652,9 @@
     tela.limpa = limpa;
     tela.addEventListener("click", clicou);
     tela.addEventListener("pointerdown", (ev) => { apertado = ev.button === 0; });
+    tela.addEventListener("keydown", (ev) => { if (ev.key === " " && ev.target.closest("button, summary")) apertado = true; });  // o Espaço também só vale ao soltar
     const soltou = () => { apertado = false; if (adiado) setTimeout(() => { const { foco } = adiado || {}; if (adiado && dentro && !apertado) { adiado = null; desenhar(foco); } }); };
-    for (const nome of ["pointerup", "pointercancel", "blur"]) window.addEventListener(nome, soltou);
+    for (const nome of ["pointerup", "pointercancel", "keyup", "blur"]) window.addEventListener(nome, soltou);
     rolo().addEventListener("scroll", () => { if (!dentro) return; espiar(); clearTimeout(relogioRolagem); relogioRolagem = setTimeout(guardar, 150); }, { passive: true });
     new ResizeObserver(() => { if (!dentro) return; if ($(".doc-painel")) porPainel(); espiar(); }).observe(tela);
   }

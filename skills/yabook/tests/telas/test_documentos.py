@@ -86,6 +86,27 @@ class DocumentosTest(unittest.TestCase):
         self.assertEqual(self.web.js("[...document.querySelectorAll('#doc-lado .espera b')].map((no) => no.textContent)"), ["Qual cor usar na entrada?", "Sair antes do almoço?"])
         self.assertFalse(self.web.js("!!document.querySelector('.barra-filtro .filtro')"))
 
+    def test_falta_decidir_mostra_so_perguntas_e_o_documento_mostra_tudo(self):
+        self.ligar(8)
+        for nome, itens in dict(notas=["Comprar tinta."], misto=["Comprar tinta.", "Pintar de verde?"]).items():
+            for n in range(6 if nome == "notas" else 1):  # seis anotações mais novas não podem ocupar as vagas
+                (self.docs / ("loja/plano-%s-%d.md" % (nome, n))).write_text("# Plano %s %d\n\n## Em aberto\n\n" % (nome, n) + "".join("- %s\n" % item for item in itens), encoding="utf-8")
+        self.entrar()
+        todas = self.web.js("[...document.querySelectorAll('#doc-lado .espera b')].map((no) => no.textContent)")
+        self.assertIn("Pintar de verde?", todas)
+        self.assertIn("Qual cor usar na entrada?", todas)
+        self.assertNotIn("Comprar tinta.", todas)
+        self.ler("loja/plano-misto-0.md", "Plano misto 0")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.doc-espera li')].map((no) => no.textContent)"), ["Comprar tinta.", "Pintar de verde?"])
+
+    def test_sem_nenhuma_pergunta_o_bloco_some(self):
+        self.ligar(8)
+        for caminho in self.docs.rglob("plano*.md"):
+            caminho.write_text(caminho.read_text(encoding="utf-8").replace("?", "."), encoding="utf-8")
+        self.entrar()
+        self.web.ver("Mudou nesta semana", "#doc-lado")
+        self.assertNotIn("Falta você decidir", self.web.texto("#doc-lado"))
+
     def test_abre_no_lugar_le_inteiro_e_volta_ao_mesmo_ponto(self):
         self.ligar(120)
         self.entrar()
@@ -378,6 +399,22 @@ class DocumentosTest(unittest.TestCase):
         self.web.js("responder(), 0")
         self.web.esperar("window.chegou", "a resposta")
         rato("mouseReleased")
+        self.web.esperar("document.documentElement.dataset.visao === 'mapa'", "a volta ao Mapa")
+
+    def test_texto_que_chega_com_o_espaco_apertado_nao_perde_o_clique(self):
+        self.ligar()
+        self.web.abrir(self.base.url + "#mapa")
+        self.web.esperar("document.documentElement.dataset.visao === 'mapa'", "o Mapa")
+        self.web.js("""window.pedido = window.fetch, window.fetch = (url, ...resto) => String(url).startsWith('/api/docs/pagina') ? new Promise((ok) => { window.responder = () => pedido(url, ...resto).then((r) => { ok(r); setTimeout(() => { window.chegou = true; }, 300); }); }) : pedido(url, ...resto), 0""")
+        self.web.js("location.hash = 'documentos/pagina/%s'" % PLANO.replace("/", "%2F"))
+        self.titulo("Plano da vitrine")
+        self.web.esperar("!!window.responder && !!app.estado", "o pedido do texto")
+        self.web.js("document.querySelector('.doc-voltar').focus(), 0")
+        tecla = lambda tipo, **mais: self.web.chamar("Input.dispatchKeyEvent", type=tipo, key=" ", code="Space", windowsVirtualKeyCode=32, **mais)
+        tecla("keyDown", text=" ")
+        self.web.js("responder(), 0")
+        self.web.esperar("window.chegou", "a resposta")
+        tecla("keyUp")
         self.web.esperar("document.documentElement.dataset.visao === 'mapa'", "a volta ao Mapa")
 
     def test_soltar_fora_do_botao_mostra_o_texto_que_chegou(self):

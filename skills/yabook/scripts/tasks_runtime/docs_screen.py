@@ -2,18 +2,27 @@
 
 A tela recebe a lista sem o texto, e o texto só da página aberta. Vale somente o `.md` que `_files` encontra dentro da
 pasta do Docs: o caminho pedido é procurado nessa lista e nunca vira caminho do disco por conta própria.
+
+Com o computador frio, abrir centenas de arquivos leva segundos. O que a lista usa de cada página fica em `local/telas` dos
+dados do Tasks, fora do Git, e só o arquivo que mudou é aberto de novo. O texto não é guardado. A página que cita um termo de
+`tasks.documentos_ocultos` ou da regra da empresa também não: ela é lida de novo a cada servidor.
 """
+import hashlib
 import json
 import os
 import re
 import subprocess
+import sys
 import threading
+import time
 import unicodedata
 from pathlib import Path
 
+import yabook_docs
 from yabook_docs import FENCE, blank
-from . import card_docs
+from . import card_docs, company, tree
 from .precommit_hook import find_terms
+from .store import _patient
 try:
     from . import fronts
 except ImportError:  # plugins separados: sem a parte de Agentes, as áreas saem sem cor
@@ -24,7 +33,9 @@ MAX_QUERY = 200
 MAX_WORDS = 12
 SHOWN = 12  # resultados em cada parte da busca
 EXCERPT = 130
+RECHECK = 30  # segundos: código novo de card da empresa também sai do guardado, sem ler o quadro a cada pedido
 MAX_ITEM = 280
+ASKS = re.compile(r"""\?[?!)\]"'”’»]*(?:\s|\(?@\d|$)""")  # fim de frase com "?"; o de um endereço (`x?a=1`) não conta
 MAX_SUMMARY = 150  # duas linhas na tela
 MAX_TITLE = 120
 MAX_GROUP = 40
@@ -47,6 +58,7 @@ ACCENT = re.compile("[\u0300-\u036f]+")
 LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 SMALL = set("a o e as os de do da dos das em no na nos nas um uma ao para por com que".split())
 
+_asked = set()  # pastas que a tela já pediu: o preparo de `prepare` não tira o que está em uso
 _cache, _lock = {}, threading.Lock()  # {pasta: dict(paginas={caminho: (chave, dados)}, head=..., datas=...)}
 
 
@@ -161,7 +173,20 @@ def open_items(name, title, text):
 
 def _parse(name, text):
     title = _title(name, text)
-    return dict(titulo=title, texto=text, resumo=summary(text), pendentes=open_items(name, title, text), busca_titulo=_simple(title), busca_texto=_simple(text))
+    return dict(titulo=title, resumo=summary(text), pendentes=open_items(name, title, text), busca_titulo=_simple(title), texto=text, busca_texto=_simple(text))
+
+
+def _complete(saved, root, name, key, data):
+    """Põe o texto na página que veio do guardado. O título, o resumo e os itens saem dele: o arquivo pode ter sido
+    trocado por outro com a mesma data e o mesmo tamanho."""
+    fresh = _parse(name, _read(root, name, key[1]))
+    if any(fresh[field] != data[field] for field in ("titulo", "resumo", "pendentes")):
+        saved["gravado"] = None  # o próximo pedido regrava
+    data.update(fresh)
+
+
+def _read(root, name, size):
+    return (root / name).read_text(encoding="utf-8-sig", errors="replace") if size <= MAX_BYTES else ""
 
 
 def _git(root):
@@ -207,7 +232,12 @@ def _history(root, git, saved):
             moment = int(line[1:])
         elif line:
             dates[line] = (moment, dates[line][1] if line in dates else moment)
-    saved["head"], saved["datas"] = head, dates
+    saved["head"], saved["datas"] = head, {_code(name): value for name, value in dates.items()}
+
+
+def _code(name):
+    """O caminho resumido: o guardado tem a data de toda página, e o nome da escondida não pode ir junto."""
+    return hashlib.sha256(name.encode("utf-8", "replace")).hexdigest()[:20]
 
 
 def _text(value):
@@ -240,47 +270,157 @@ def _index(root, saved):
 
 def _edited(git, saved, files):
     """Páginas com edição que ainda não entrou em commit. Só pergunta ao Git quando um arquivo ou o HEAD muda."""
-    key = (saved.get("head"), files)
+    key = [saved.get("head"), hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()]
     if saved.get("head") and saved.get("editadas_de") != key:
         diff = git("--no-optional-locks", "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--relative", "HEAD")
         if diff.returncode:
             return set()
-        saved["editadas_de"], saved["editadas"] = key, set(diff.stdout.split("\0"))
+        saved["editadas_de"], saved["editadas"] = key, {_code(name) for name in diff.stdout.split("\0") if name}
     return saved.get("editadas") or set()
 
 
-def _load(root):
-    """{caminho: dados} e {caminho: (criada, alterada)}, relendo só o arquivo que mudou."""
+def _stamp(root):
+    """Muda com a pasta e com as regras de leitura: o guardado por outra versão do programa não vale."""
+    return hashlib.sha256(b"\0".join([str(root).encode(), Path(__file__).read_bytes(), Path(yabook_docs.__file__).read_bytes()])).hexdigest()
+
+
+def _kept(store):
+    return store.root / "local" / "telas" / "documentos.json"
+
+
+def _recall(store, root):
+    """O guardado da última vez. De outra versão ou estragado, é apagado, e tudo é lido de novo."""
+    _forget(store, "documentos.*.tmp")  # sobra de uma gravação interrompida
+    try:
+        data = json.loads(_kept(store).read_text(encoding="utf-8"))
+        if data["marca"] == _stamp(root):
+            pages = {name: (tuple(key), {**{field: str(page[field]) for field in ("titulo", "resumo")}, "busca_titulo": _simple(page["titulo"]), "grande": bool(page["grande"]),
+                                         "pendentes": [dict(secao=str(item["secao"]), texto=str(item["texto"])) for item in page["pendentes"]]})
+                     for name, (key, page) in data["paginas"].items()}
+            return dict(paginas=pages, head=data["head"], datas={code: (int(first), int(last)) for code, (first, last) in data["datas"].items()},
+                        editadas_de=data["editadas_de"], editadas=set(data["editadas"]))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        pass
+    _forget(store)
+    return dict(paginas={})
+
+
+def _forget(store, names="documentos.*"):
+    for path in _kept(store).parent.glob(names):
+        try:
+            _patient(lambda: path.unlink(missing_ok=True))
+        except OSError as error:
+            print("tela documentos: %s" % error, file=sys.stderr, flush=True)
+
+
+def _private(store, cfg):
+    """O que não vai para o disco: os termos escondidos e os da regra da empresa, com os códigos dos cards dela."""
+    hidden = cfg.get("documentos_ocultos")
+    rule = company.Company(tree.index_of(store.view()), store.terms, cfg.get("machine"))
+    return Restricted(dict(documentos_ocultos=[*(hidden if isinstance(hidden, list) else []), *rule.terms]))
+
+
+def _keep(store, root, cfg, saved, index):
+    """Grava só quando algo muda. Termo novo tira do guardado a página que já estava nele."""
+    key = ({name: key for name, (key, _) in saved["paginas"].items()}, saved.get("head"), saved.get("editadas_de"), saved.get("indice_de"),
+           json.dumps([cfg.get("documentos_ocultos"), sorted(store.terms or ()), cfg.get("machine")], default=str))
+    if saved.get("gravado") == key and time.monotonic() - saved["conferido"] < RECHECK:
+        return
+    try:
+        private = _private(store, cfg)
+    except Exception as error:  # um card estragado não derruba a tela; sem saber o que esconder, nada fica no disco
+        print("tela documentos: %s" % error, file=sys.stderr, flush=True)
+        saved["gravado"], saved["conferido"] = key, time.monotonic()
+        return _forget(store)
+    pages = {name: (key, {field: page[field] for field in ("titulo", "resumo", "pendentes", "grande")}) for name, (key, page) in saved["paginas"].items()
+             if not private.match(name.replace("/", "\n"), page["titulo"], page["resumo"], index.get(name, {}).get("nome", ""),
+                                  *(value for item in page["pendentes"] for value in (item["secao"], item["texto"])))}
+    text = json.dumps(dict(marca=_stamp(root), head=saved.get("head"), datas=saved.get("datas") or {}, editadas_de=saved.get("editadas_de"),
+                           editadas=sorted(saved.get("editadas") or ()), paginas=pages), ensure_ascii=False)
+    path = _kept(store)
+    try:
+        if not path.exists() or path.read_text(encoding="utf-8") != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix(".%d.tmp" % os.getpid())
+            temporary.write_text(text, encoding="utf-8", newline="")
+            _patient(lambda: temporary.replace(path))
+        saved["gravado"], saved["conferido"] = key, time.monotonic()
+    except (OSError, ValueError):  # o anterior pode ter o que agora é escondido: sem conseguir trocar, sai
+        _forget(store)
+
+
+def _load(root, store, cfg, texts=()):
+    """{caminho: dados} e {caminho: (criada, alterada)}, relendo só o arquivo que mudou.
+
+    `texts`: páginas que precisam do texto; None são todas. Sem ele, a página que veio do guardado sai sem `texto`."""
     with _lock:
-        saved = _cache.setdefault(str(root), dict(paginas={}))
+        saved = _cache.get(str(root))
+        if saved is None:
+            saved = _cache[str(root)] = _recall(store, root)
         files, pages = _files(root), {}
         for name, key in files.items():
             old = saved["paginas"].get(name)
-            if not old or old[0] != key:
-                try:
-                    text = (root / name).read_text(encoding="utf-8-sig", errors="replace") if key[1] <= MAX_BYTES else ""
-                except OSError:
-                    continue
-                old = (key, dict(_parse(name, text), grande=key[1] > MAX_BYTES))
+            try:
+                if not old or old[0] != key:
+                    old = (key, dict(_parse(name, _read(root, name, key[1])), grande=key[1] > MAX_BYTES))
+                elif "texto" not in old[1] and (texts is None or name in texts):
+                    _complete(saved, root, name, key, old[1])
+            except OSError:
+                continue
             pages[name] = old
         saved["paginas"] = pages
         git = _git(root)
         _history(root, git, saved)
         commits, edited, dates = saved.get("datas") or {}, _edited(git, saved, files), {}
+        index = _index(root, saved)
+        _keep(store, root, cfg, saved, index)
         for name, (key, _) in pages.items():  # sem commit, ou com edição depois dele, vale a data do arquivo
             written = key[0] // 10**9
-            first, last = commits.get(name) or (written, written)
+            first, last = commits.get(_code(name)) or (written, written)
             # O arquivo gravado antes do commit guarda a hora da mudança: o commit do texto já lido não o torna novo.
-            dates[name] = (first, written if name in edited else min(last, written))
-        index = _index(root, saved)
+            dates[name] = (first, written if _code(name) in edited else min(last, written))
         return {name: {**data, **dict.fromkeys(FIELDS, ""), "resumo": data["resumo"], **{key: value for key, value in index.get(name, {}).items() if value}}
                 for name, (_, data) in pages.items()}, dates
+
+
+def _texts_behind(root):
+    """Lê os textos que faltam para a busca, um por vez, sem segurar quem pede a lista ou uma página."""
+    saved = _cache.get(str(root))
+    if not saved or saved.get("lendo") or all("texto" in data for _, data in saved["paginas"].values()):
+        return
+    saved["lendo"] = True
+
+    def run():
+        try:
+            for name, (key, data) in list(saved["paginas"].items()):
+                with _lock:
+                    if "texto" not in data:
+                        try:
+                            _complete(saved, root, name, key, data)
+                        except OSError:  # apagado no meio: a próxima lista já não o traz
+                            continue
+        finally:
+            saved["lendo"] = False
+    threading.Thread(target=run, daemon=True).start()
+
+
+def prepare(store, cfg):
+    """Ao ligar o quadro: deixa em dia o guardado da lista, para a tela abrir na hora. Nada fica na memória."""
+    root = card_docs.root_of(cfg)
+    if not root:
+        return _forget(store)
+    root = Path(os.path.realpath(root))
+    _load(root, store, cfg)
+    with _lock:
+        if str(root) not in _asked:
+            _cache.pop(str(root), None)
 
 
 class Restricted:
     """O que não aparece neste PC: área e título com termo de `tasks.documentos_ocultos`. Só exibição."""
 
     def __init__(self, cfg):
+        self.cfg = cfg
         hidden = cfg.get("documentos_ocultos")  # escrita à mão: o que não for texto numa lista é ignorado
         hidden = [term for term in hidden if isinstance(term, str)] if isinstance(hidden, list) else []
         self.terms = [form for term in hidden for form in self._forms(term)]
@@ -306,14 +446,14 @@ class Restricted:
         return self.match(name.replace("/", "\n"), data["titulo"], data["nome"])
 
 
-def _visible(root, restricted):
+def _visible(root, store, restricted, texts=()):
     """Páginas da lista. A que só tem o termo no título ou no nome fica fora daqui, mas abre pelo endereço."""
-    pages, dates = _load(root)
+    pages, dates = _load(root, store, restricted.cfg, texts)
     return {name: data for name, data in pages.items() if not restricted.page(name, data)}, dates
 
 
 def listing(store, root, restricted):
-    pages, dates = _visible(root, restricted)
+    pages, dates = _visible(root, store, restricted)
     clean = restricted.clean
 
     def extra(data):  # só o que a página tem
@@ -334,7 +474,7 @@ def listing(store, root, restricted):
                       resumo=clean(data["resumo"], MAX_SUMMARY), grupo=clean(data["grupo"], MAX_GROUP), **extra(data))
                  for name, data in sorted(pages.items())],
         grupos=groups,
-        pendentes=[dict(item, texto=_short(item["texto"], MAX_ITEM), caminho=name) for name, data in sorted(pages.items()) for item in data["pendentes"]
+        pendentes=[dict(item, texto=_short(item["texto"], MAX_ITEM), caminho=name, **({"pergunta": True} if ASKS.search(item["texto"]) else {})) for name, data in sorted(pages.items()) for item in data["pendentes"]
                    if not restricted.match(item["secao"], item["texto"])],
         frentes={name: data for item, data in _fronts(store, root, restricted) for name in fronts.names(item) if not restricted.match(name)},
     )
@@ -361,11 +501,11 @@ def _fronts(store, root, restricted):
     return found
 
 
-def page(root, name, restricted):
+def page(store, root, name, restricted):
     parts = name.split("/") if isinstance(name, str) else [""]
     if any(part.startswith(".") or not part for part in parts) or re.search(r"[\\:\0]", name) or not name.lower().endswith(".md"):
         raise ValueError("Página inválida")
-    pages, dates = _load(root)
+    pages, dates = _load(root, store, restricted.cfg, (name,))
     if name not in pages or restricted.area(name):  # a mesma resposta: não conta que a página existe
         raise KeyError("Página não encontrada")
     text = pages[name]["texto"]
@@ -414,7 +554,7 @@ def search(store, root, query, restricted):
     if not words:
         return dict(palavras=[], titulo=dict(total=0, itens=[]), texto=dict(total=0, itens=[]))
     rules, phrase, found = [_word(word) for word in words], " ".join(everything), []
-    pages, dates = _visible(root, restricted)
+    pages, dates = _visible(root, store, restricted, None)
     owners = {}  # {pasta: nomes da frente}
     for item, _ in _fronts(store, root, restricted):
         for name in filter(lambda name: not restricted.match(name), fronts.names(item)):
@@ -447,10 +587,13 @@ def answer(store, cfg, path, query):
     if not root:
         return dict(ligado=False)
     root, restricted = Path(os.path.realpath(root)), Restricted(cfg)
+    _asked.add(str(root))
     if path == "/api/docs":
-        return listing(store, root, restricted)
+        result = listing(store, root, restricted)
+        _texts_behind(root)
+        return result
     if path == "/api/docs/pagina":
-        return page(root, query.get("caminho", ""), restricted)
+        return page(store, root, query.get("caminho", ""), restricted)
     if path == "/api/docs/busca":
         return search(store, root, query.get("q", ""), restricted)
     raise KeyError("Não encontrado")

@@ -167,6 +167,15 @@ class Board:
                 self.screen(name)
             except Exception as error:  # a tela pede de novo e mostra o erro
                 print("tela %s: %s" % (name, error), file=sys.stderr, flush=True)
+        if not self.docs() and not self.screens.stored("documentos"):
+            return  # sem Docs neste PC, nem carrega a parte dele
+        try:
+            from . import docs_screen
+            docs_screen.prepare(self.store, self.cfg)  # só o que a lista usa, em disco: a memória continua leve
+        except ImportError:  # plugins separados
+            pass
+        except Exception as error:
+            print("tela documentos: %s" % error, file=sys.stderr, flush=True)
 
     # Mudanças ---------------------------------------------------------------
     def fingerprint(self):
@@ -697,6 +706,7 @@ class Handler(BaseHTTPRequestHandler):
                     from . import docs_screen
                 except ImportError:  # plugins separados
                     return self._error(HTTPStatus.NOT_FOUND, "Parte Docs não instalada")
+                self.board.fresh_terms()  # só relê a lista de termos, um arquivo pequeno
                 return self._send(HTTPStatus.OK, docs_screen.answer(self.board.store, self.board.cfg, url.path, query))
             if url.path == "/api/estado":
                 return self._send(HTTPStatus.OK, self.board.shared(
