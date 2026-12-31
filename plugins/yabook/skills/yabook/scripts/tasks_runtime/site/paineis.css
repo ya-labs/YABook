@@ -106,10 +106,10 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 :is(.projeto, .chats-topo):has(> .pn-faixa[data-modo="linha"]) { flex-wrap: wrap; row-gap: 8px; }
 .projeto:has(> .pn-faixa[data-modo="linha"]) > .projeto-titulo { flex: 1 1 0; min-width: 0; }
 
-/* Na tela Agentes a busca sobe para a linha do título: aqui ela para antes dos botões dos painéis ou, sem largura, fica na linha dela. */
+/* Nas telas Agentes e Calendário a busca sobe para a linha do título: aqui ela para antes dos botões dos painéis ou, sem largura, fica na linha dela. */
 @media (min-width: 1101px) {
-  :root[data-visao="agentes"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (950px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 950px) * 999, 450px); }
-  :root[data-visao="agentes"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (1010px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 1010px) * 999, min(640px, 50% - 28px) + 98px); }
+  :root[data-visao="agentes"] .projeto:has(.pn-atalho) + .barra-filtro, :root[data-visao="prazos"] .projeto:has(.pn-atalho) + .barra-filtro:not(.editando) { margin-top: clamp(-52px, (950px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 950px) * 999, 450px); }
+  :root[data-visao="agentes"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro, :root[data-visao="prazos"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro:not(.editando) { margin-top: clamp(-52px, (1010px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 1010px) * 999, min(var(--busca-meio, 640px), 50% - 28px) + 98px); }
 }
 /* Sem largura para o nome, como entre dois painéis fixos: fica o ícone, e o nome continua para o leitor de tela. */
 .projeto.apertado .pn-atalho { width: 34px; padding: 0; justify-content: center; }
