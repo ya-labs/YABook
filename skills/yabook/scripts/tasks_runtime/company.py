@@ -3,11 +3,13 @@
 Módulo leve de propósito: o `/api/estado` o usa em toda tela, e não pode carregar a tela Agentes junto.
 """
 import functools
+import re
 
 from . import tree
 from .precommit_hook import find_terms
 
 WORK_MACHINE = "trabalho"
+STAMP = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?")  # data não é texto: um código de quatro dígitos casaria com o ano
 
 
 @functools.lru_cache(maxsize=4096)
@@ -33,6 +35,19 @@ class Company:
 
     def text(self, *values):
         return any(value and _cites(str(value), self.terms) for value in values)
+
+
+def clean(company, value):
+    """(o valor sem o que é da empresa, se um texto dele próprio a citava). Item de lista que cita sai inteiro."""
+    if isinstance(value, str):
+        hit = not STAMP.fullmatch(value) and company.text(value)
+        return "" if hit else value, hit
+    if isinstance(value, list):
+        return [kept for kept, hit in (clean(company, item) for item in value) if not hit], False
+    if isinstance(value, dict):
+        found = {key: clean(company, item) for key, item in value.items()}
+        return {key: kept for key, (kept, _) in found.items()}, any(hit for _, hit in found.values())
+    return value, False
 
 
 def hidden(store, cfg, tasks, fronts):

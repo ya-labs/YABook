@@ -16,6 +16,7 @@ from pathlib import Path
 from . import reviews, rounds
 from .events import _append, _machine
 from .general_docs import CRITICAL, LOCAL_PATH
+from .materials import SAO_PAULO
 from .precommit_hook import find_terms
 from .recorded import LIMITS as DECISION
 from .store import slug
@@ -30,6 +31,7 @@ RULE = re.compile(r"^(todo-dia|(?:%s)(?:,(?:%s))*)(?: (\d{2}:\d{2})(?:-(\d{2}:\d
 EVERY = re.compile(r"^a-cada ([1-9]\d{0,3})min$")  # sem horário certo: nunca acusa falta de registro
 TOLERANCE = datetime.timedelta(hours=1)  # hora sem faixa: só acusa atraso depois disso
 SCHEDULERS = ("windows", "claude", "github")
+CLOCK_SKEW = datetime.timedelta(minutes=2)  # relógio de outro PC um pouco adiantado
 CHECKED_FOR = datetime.timedelta(hours=26)  # conferência do agendador mais velha que isto não diz se a rotina vai rodar
 MAX_TEXT = 200
 RUN_ID = re.compile(r"vez-[0-9a-f]{8}")
@@ -40,7 +42,8 @@ SHOWN, CLIP = 3, 90  # itens por linha e letras por item no aviso do início da 
 
 
 def _now():
-    return datetime.datetime.now().astimezone().replace(tzinfo=None)
+    """A hora de São Paulo, sem fuso: a mesma base das vezes e dos horários previstos, seja qual for o fuso do PC."""
+    return datetime.datetime.now(SAO_PAULO).replace(tzinfo=None)
 
 
 class Refused(ValueError):
@@ -78,14 +81,14 @@ def _checked(line):
     try:
         entry = json.loads(line)
         kind = entry.get("tipo")
-        if kind == "disparo":  # a linha combinada não tem `ts`: vale a hora da conferência
-            moment = _local(entry["conferida_em"])
+        if kind == "disparo":  # a linha combinada não tem `ts`: vale a hora da conferência, que sem fuso não prova nada
+            moment = _local(entry["conferida_em"], zoned=True)
             entry = dict(entry, ts=entry["conferida_em"], conferida_em=moment, proxima=_local(entry["proxima"]) if entry.get("proxima") else None)
         moment = rounds._moment(entry["ts"])
         words = lambda *fields: all(isinstance(entry[field], str) and entry[field].strip() for field in fields)
         if not moment or not words("rotina"):
             return None
-        moment.astimezone()
+        moment.astimezone(SAO_PAULO)
         if kind == "definicao":
             entry = dict(dict(quando="", quem="pessoa"), **entry)
             _rule(entry["quando"])
@@ -124,7 +127,7 @@ def _state(store):
                 lines.append(checked)
     found = {}
     for moment, item in sorted(lines, key=lambda pair: pair[0]):
-        current = found.setdefault(item["rotina"], dict(definicao=None, desde=None, vezes=[], decididas={}, respostas={}, disparos={}))
+        current = found.setdefault(item["rotina"], dict(definicao=None, desde=None, vezes=[], decididas={}, respostas={}, disparos=[]))
         if item.get("tipo") == "vez":
             same = next((run for run in current["vezes"] if run["id"] == item["id"]), None)
             if same:  # a mesma rodada gravada em duas máquinas
@@ -137,12 +140,12 @@ def _state(store):
         elif item.get("tipo") == "decidida":
             current["decididas"][item.get("vez")] = item.get("resposta") or ""
         elif item.get("tipo") == "disparo":
-            current["disparos"][item["onde"]] = item  # a conferência mais recente de cada agendador
+            current["disparos"].append(item)
         elif item.get("tipo") == "definicao":
             before = current["definicao"] or {}
             # O atraso só conta a partir de quando a rotina passou a valer com este horário.
             if any(before.get(key) != item.get(key) for key in ("quando", "situacao", "inicio")):
-                current["desde"] = moment.astimezone().replace(tzinfo=None)
+                current["desde"] = moment.astimezone(SAO_PAULO).replace(tzinfo=None)
             current["definicao"] = item
     return {key: value for key, value in found.items() if value["definicao"]}
 
@@ -191,10 +194,14 @@ def _owner(store, name):
     return fronts.find(store, name)["id"] if name else ""
 
 
-def _local(value):
-    """Data e hora de qualquer fuso, na hora desta máquina; sem fuso, já é a dela."""
+def _local(value, zoned=False):
+    """Data e hora de qualquer fuso, na de São Paulo; sem fuso, já é a dela, a não ser que `zoned` o exija."""
+    if ":" not in value:
+        raise ValueError("Informe a data e a hora: AAAA-MM-DD HH:MM")
     moment = datetime.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    return moment.astimezone().replace(tzinfo=None) if moment.tzinfo else moment
+    if zoned and not moment.tzinfo:
+        raise ValueError("Hora sem fuso")
+    return moment.astimezone(SAO_PAULO).replace(tzinfo=None) if moment.tzinfo else moment
 
 
 def dispatch(store, machine, name, place, on=True, following=None, checked=None):
@@ -206,7 +213,7 @@ def dispatch(store, machine, name, place, on=True, following=None, checked=None)
     checked = _local(checked) if checked else now
     if checked > now:
         raise ValueError("A conferência não pode estar no futuro")
-    stamp = lambda moment: moment.astimezone().isoformat(timespec="minutes")
+    stamp = lambda moment: moment.replace(tzinfo=SAO_PAULO).isoformat(timespec="minutes")
     with store.lock():
         if key not in _state(store):
             raise KeyError("Rotina inexistente: %s; veja task rotina" % name)
@@ -539,16 +546,20 @@ def _occurrences(rule, start_day, count, first=None):
 def _bind(rule, since, runs, first=None):
     """Prende cada vez ao horário previsto dela e põe `estado`, `previsto` e `dia`, o dia em que ela aparece.
 
-    Vale o horário anterior, pelo que passou do fim dele, ou o que ainda viria no mesmo dia, o que estiver mais perto: a
-    vez das 0h10 é das 23h da véspera, e a das 6h50 é das 7h. Horário já cumprido não recebe vez de fora dele, que fica
+    Vale o horário anterior, pelo que passou do fim dele, ou o seguinte, o que estiver mais perto: a vez das 0h10 é das 23h
+    da véspera, e a das 6h50 é das 7h. A vez da véspera só adianta o horário no último quarto do intervalo entre os dois:
+    a das 23h50 é da 0h10, mas a das 20h não é das 7h do dia seguinte. Horário já cumprido não recebe vez de fora dele, que fica
     solta no próprio dia. Atraso só conta com hora marcada e depois que a rotina passou a valer assim."""
     match, fulfilled = RULE.match(rule), set()
     for run in sorted(runs, key=lambda run: _done(run["data"])):
         done, failed = _done(run["data"]), run["situacao"] == "falhou"
         run.update(estado="falhou" if failed else "rodou", previsto=None, dia=done.date().isoformat())
-        near = list(_occurrences(rule, done.date() - datetime.timedelta(days=7), 8, first)) if match else []
+        near = list(_occurrences(rule, done.date() - datetime.timedelta(days=7), 9, first)) if match else []
         before = next((item for item in reversed(near) if item[0] <= done), None)
         after = next((item for item in near if item[0] > done), None)
+        if after and after[0].date() > done.date():  # sem a hora da vez, não se sabe se ela adiantou o do dia seguinte
+            gap = after[0] - (before[0] if before else after[0] - datetime.timedelta(days=1))
+            after = after if " " in run["data"] and (after[0] - done) * 4 <= gap else None
         slot = after if after and (not before or after[0] - done < done - before[1]) else before
         if not slot:
             continue
@@ -566,9 +577,10 @@ def _bind(rule, since, runs, first=None):
 
 def _scheduler(checks, now):
     """O que a última conferência disse. Entre vários agendadores, vale o conferido em dia, e nele o que está ligado."""
+    checks = {item["onde"]: item for item in checks if item["conferida_em"] <= now + CLOCK_SKEW}  # a do futuro não vale nem substitui
     if not checks:
         return None
-    fresh = lambda item: abs(now - item["conferida_em"]) <= CHECKED_FOR
+    fresh = lambda item: now - item["conferida_em"] <= CHECKED_FOR
     best = max(checks.values(), key=lambda item: (fresh(item), fresh(item) and item["ligada"], item["conferida_em"]))
     text = lambda moment: moment.isoformat(sep=" ", timespec="minutes") if moment else None
     return dict(onde=best["onde"], ligada=best["ligada"], proxima=text(best["proxima"]), conferida_em=text(best["conferida_em"]), em_dia=fresh(best))
@@ -693,11 +705,14 @@ def days(rows, start, count, now):
             date, bound = datetime.date.fromisoformat(run["dia"]), bool(run["previsto"])
             if date in found and (date, bound) not in seen:
                 seen.add((date, bound))
-                found[date].append(dict(rotina=row["id"], estado=run["estado"], hora=run["data"][11:] or clock, vez=run,
+                # Fora do dia ou com atraso, a hora é a prevista, e a da vez vai à parte: não parece ter rodado na hora.
+                moved = bound and (run["estado"] == "rodou_atrasada" or run["data"][:10] != run["dia"])
+                found[date].append(dict(rotina=row["id"], estado=run["estado"], hora=clock if moved else run["data"][11:] or clock, vez=run,
+                                        rodou_em=run["data"] if moved else "",
                                         previsto=clock if bound else "", ate=until if bound else ""))
         for date, state, hour, end in _planned(row, start, count, now):
             if date in found:
-                found[date].append(dict(rotina=row["id"], estado=state, hora=hour, vez=None, previsto=hour, ate=end))
+                found[date].append(dict(rotina=row["id"], estado=state, hora=hour, vez=None, rodou_em="", previsto=hour, ate=end))
     return {date: sorted(items, key=lambda item: item["hora"] or "99") for date, items in found.items()}
 
 
@@ -710,10 +725,10 @@ def week(store, cfg=None, day=None, now=None):
             if row["situacao"] != "encerrada" or any(run["decisao"] and not run["decidida"] or asks(run, "", "depois") for run in row["historico"])]
 
     today, back = now.date(), 7
-    recent = days(rows, today - datetime.timedelta(days=back), back + 1, now)
-    # O que começou antes e ainda está no horário, ou só terminou hoje, também é notícia de hoje.
-    night = [item for date, items in recent.items() if date < today for item in items
-             if (item["vez"]["data"][:10] == today.isoformat() if item["vez"] else item["estado"] != "sem_registro")]
+    recent = days(rows, today - datetime.timedelta(days=back), back + 2, now)
+    # O que começou antes e ainda está no horário, ou só terminou hoje, e o de amanhã que rodou hoje também são notícia de hoje.
+    night = [item for date, items in recent.items() if date != today for item in items
+             if (item["vez"]["data"][:10] == today.isoformat() if item["vez"] else date < today and item["estado"] != "sem_registro")]
     reference = datetime.date.fromisoformat(day) if day else today
     monday = reference - datetime.timedelta(days=reference.weekday())
     decisions = [dict(rotina=row["id"], vez=run) for row in rows for run in row["historico"] if run["decisao"] and not run["decidida"]]

@@ -42,8 +42,8 @@ continuam iniciando cada rotina. Rotina não vira card.
   confidencial desta máquina. Só o aviso de que ele existe e a máquina sincronizam.
 - **Situações:** `Rodou atrasada` é a vez depois do fim da faixa ou, sem faixa, mais de 1 h depois do horário; `Falhou`
   vale mesmo tarde. Sem vez gravada, é `Aguardando registro` na tolerância e `Sem registro` depois dela, o que não
-  prova que a rotina deixou de rodar. Sem hora marcada, nunca atrasa. A vez fica no horário previsto mais próximo.
-- **Vai rodar:** só com o agendador ligado e conferido há até 26 h por `rotina disparo`; com conferência velha ou sem ela,
+  prova que a rotina deixou de rodar. Sem hora marcada, nunca atrasa. A vez fica no horário previsto mais próximo; a da véspera só adianta o de logo depois.
+- **Vai rodar:** só com o agendador ligado e conferido há até 26 h por `rotina disparo`; com conferência velha, no futuro, sem fuso ou ausente,
   `Marcada`; com `--desligada`, `Desligada no computador`. O Tasks não lê agendador nenhum.
 - **Calendário:** `GET /api/calendario`; o formato está no topo de `calendar_data.py`.
 - O resultado sincroniza: escreva sem dados confidenciais. Termo

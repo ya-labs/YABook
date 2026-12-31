@@ -124,15 +124,92 @@ class CalendarTest(unittest.TestCase):
                 self.assertEqual((read[name], len(read["prazos"])), ([], 1))
                 self.assertNotIn("caminho", json.dumps(read))
         self.assertFalse(read["prazos"][0]["sem_dona"])  # sem as frentes, não se afirma que falta dona
-        with mock.patch.object(self.store, "view", side_effect=OSError):  # sem os cards, nada que possa citar a empresa
+        with mock.patch.object(self.store, "view", side_effect=OSError):
+            self.assertEqual(self.unread(self.read()), 6)
+        self.store.terms = None
+        self.assertEqual(self.unread(calendar_data.reading(self.store, dict(machine="casa", terms="lista.txt"), None, None, lambda: dict(decisoes=[]), now=NOW)), 6)
+
+    def unread(self, read):
+        self.assertFalse(any(value for value in read.values() if isinstance(value, list)))
+        return sum(not value["lido"] for value in read["fontes"].values())
+
+    def test_every_field_goes_through_the_same_barrier(self):
+        words = ("Segredo", "Casa Azul", "99123")
+        self.store.terms = []
+        cards = [self.tasks.add("tarefa", "Rever " + word, descricao="x", prazo="2026-12-31") for word in words]
+        gone = self.tasks.add("tarefa", "Sumiu", descricao="x")
+        for card in cards:
+            self.tasks.edit(card["id"], dict(titulo="Titulo limpo"))
+            self.assertEqual(reminders.create(self.root, "casa", "Rever isto", "tarefa:" + card["id"], due="2026-12-31", store=self.store)["destino"]["valor"], card["id"])
+            self.decision(card["id"][:16], tarefa=card["id"], nome="Horta")
+        reminders.create(self.root, "casa", "Ver isto", "tarefa:" + gone["id"], due="2026-12-31", store=self.store)
+        self.store.path(gone["id"]).unlink()
+        (self.root / "frentes").mkdir(exist_ok=True)
+        (self.root / "frentes" / "casa-azul.json").write_text(json.dumps(dict(nome="+Limpa", nomes_antigos=["+Casa Azul"], cards=[dict(tarefa=cards[0]["id"])])), encoding="utf-8")
+        base = dict(tipo="definicao", ts="2026-12-01T08:00:00-03:00", quando="todo-dia 07:00", situacao="ativa", frente="casa-azul")
+        rows = [dict(base, rotina="ver-casa-azul", nome="Regar", quem="Segredo", onde="99123", nota="Casa Azul"), dict(base, rotina="outra", nome="Outra", quem="agente"),
+                dict(tipo="vez", ts="2026-12-30T08:00:00-03:00", id="vez-segredo", rotina="ver-casa-azul", data="2026-12-30 07:00", resultado="Sobre 99123", situacao="falhou")]
+        (self.root / "rotinas").mkdir(exist_ok=True)
+        (self.root / "rotinas" / "casa.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        self.store.terms = [*words, "2026"]  # um código igual ao ano não apaga as datas
+        read = self.read()
+        found = []
+
+        def walk(value, path=""):
+            if isinstance(value, (dict, list)):
+                for key, item in value.items() if isinstance(value, dict) else enumerate(value):
+                    walk(item, "%s.%s" % (path, key))
+            elif isinstance(value, str) and any(word.lower().replace(" ", "") in value.lower().replace("-", "").replace(" ", "") for word in (*words, gone["id"])):
+                found.append(path)
+        walk(read)
+        self.assertEqual(found, [])
+        self.assertEqual([len(read[name]) for name in ("frentes", "prazos", "lembretes", "decisoes", "rotinas")], [1, 3, 4, 3, 2])
+        self.assertEqual({item["id"] for item in read["prazos"]} | {item["destino"]["valor"] for item in read["lembretes"]}, {None})
+        front, = {item["frente"] for item in read["rotinas"]}  # a tela continua ligando a vez à rotina e a rotina à frente
+        self.assertEqual((front, read["prazos"][0]["data"]), (read["frentes"][0]["id"], "2026-12-31"))
+        self.assertTrue(front and {item["rotina"] for item in read["vezes"]} == {item["id"] for item in read["rotinas"]})
+        self.assertEqual(len({item["id"] for item in read["rotinas"]}), 2)
+
+    def test_unreadable_reminder_is_counted(self):
+        reminders.create(self.root, "casa", "Bom", "maquina:casa", due="2026-12-31")
+        bad = dict(reminders.dated(self.root, "casa")[0])
+        with mock.patch.object(reminders, "dated", return_value=[dict(bad, data="amanha"), dict(bad, data=5), dict(bad, data="0001-01-01T00:00:00+14:00"), bad]):
             read = self.read()
-        self.assertEqual({key for key, value in read["fontes"].items() if not value["lido"]}, {"prazos", "lembretes", "decisoes"})
+        self.assertEqual((read["fontes"]["lembretes"], len(read["lembretes"])), (dict(lido=True, ocultos=0, ilegiveis=3), 1))
+
+    def test_decisions_still_being_read_do_not_hold_the_answer(self):
+        import threading
+        import time
+        board, release = server.Board(self.store, dict(machine="casa")), threading.Event()
+        self.addCleanup(release.set)
+
+        def slow(*args, **kwargs):
+            release.wait(5)
+            return dict(decisoes=[])
+
+        def read():
+            started = time.perf_counter()
+            found = board.calendar("2026-12-28", "2027-01-03")["fontes"]["decisoes"]
+            self.assertLess(time.perf_counter() - started, 2)
+            return found["lido"], found["lendo"]
+        with mock.patch.object(calendar_data.decisions, "overview", slow), mock.patch.object(server.rounds, "signature", return_value=""), \
+                mock.patch("tasks_runtime.duels.signature", return_value=""):
+            self.assertEqual(read(), (False, True))
+            release.set()
+            limit = time.monotonic() + 5
+            while read() != (True, False) and time.monotonic() < limit:
+                time.sleep(0.02)
+            self.assertEqual(read(), (True, False))
+            release.clear()
+            board.screens.drop("decisoes")
+            self.assertEqual(read(), (False, True))
+            release.set()
 
     def test_period_goes_up_to_six_weeks(self):
         read = self.read("2026-12-28", "2027-02-07")
         self.assertEqual((read["inicio"], read["fim"]), ("2026-12-28", "2027-02-07"))
         self.assertEqual((self.read(None, None)["inicio"], self.read(None, None)["fim"]), ("2026-12-28", "2027-01-03"))
-        for first, last in (("2026-12-28", "2027-02-08"), ("2026-12-28", "2026-12-27"), ("ontem", None)):
+        for first, last in (("2026-12-28", "2027-02-08"), ("2026-12-28", "2026-12-27"), ("ontem", None), ("9999-12-31", None), ("0001-01-01", None), ("9999-12-25", "9999-12-31"), ("2026-W53-1", None)):
             with self.assertRaises(ValueError):
                 self.read(first, last)
 
