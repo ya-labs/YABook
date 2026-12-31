@@ -20,6 +20,7 @@ import aviso_entrega
 import contexto_aviso
 import continuacao
 import friction
+import troca
 from diff_runtime import capture as diff_capture
 from background import launch, run_apart
 from memory_runtime.core import Vault, project_scope, read_json, write_json
@@ -2272,7 +2273,8 @@ def answer_prompt(event, deadline):
     SESSION["id"] = session_key(path)
 
     def work():
-        if not by_subagent(event) and cfg.get("tasks") and os.environ.get("CLAUDE_CODE_HOST_SESSION_ID"):
+        if not by_subagent(event) and cfg.get("tasks") and (
+                os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or continuacao.fora(event.get("session_id"))):
             ready["card"] = tasks_capture("continue_card", path.stem, lambda: chat_before(event), CATCH_UP_WAIT)
         ready["resposta"] = run(dict(event, limpar=clean, direto_guardado=held), ready)
         if pending:
@@ -2406,8 +2408,11 @@ def left_by_chat(event):
 
     def look():
         found["deixada"] = continuacao.situacao(session) == "deixada"
+        if found["deixada"] and not continuacao.endereco():  # fora do aplicativo, só chega aqui a que a pessoa reabriu
+            continuacao.soltar(session)
+            found["deixada"] = False
         found["outras"] = continuacao.conversas(session, recados.tem_fila, ramo=True)
-        found["passagem"] = continuacao.passagem(session)
+        found["passagem"] = continuacao.passagem(session, pedido=event.get("prompt") or "")
     with contextlib.suppress(Exception):
         within(time.monotonic() + CHAT_WAIT, look, {})
     return dict(dict(deixada=False, passagem=("", None), outras=[]), **found)
@@ -2425,6 +2430,9 @@ def respond(event, age):
     if name not in ("SessionStart", "UserPromptSubmit"):
         return run(event), []
     left = -age() if age else 0
+    if os.environ.get(troca.AMBIENTE) and not by_subagent(event):  # a troca limpou a conversa neste processo
+        with contextlib.suppress(Exception):
+            troca.adotar_do_ambiente(event)
     if name == "SessionStart":
         if event.get("source") == "clear" and not by_subagent(event):
             contexto_aviso.nasceu_limpa(event, config(), config_path().parent / "contexto")
@@ -2441,8 +2449,9 @@ def respond(event, age):
         return output, after
     built = (output.get("hookSpecificOutput") or {}).get("additionalContext") or ""
     line, spent = chat["passagem"]
-    if line and len(built) + len(line) < PROMPT_LIMIT:
-        output, built = with_text(output, line), line + "\n" + built
+    if spent and len(built) + len(line) < PROMPT_LIMIT:
+        if line:
+            output, built = with_text(output, line), line + "\n" + built
         after = [*after, spent]
     try:  # o host corta o hook inteiro em 10.000: a fila só usa o que o turno deixou livre
         kept, confirm = recados.tomar(event.get("session_id"), PROMPT_LIMIT - len(built) - 1, outras=chat["outras"])
@@ -2475,7 +2484,8 @@ def run(event, ready=None):
         return {}
     if event_name == "UserPromptSubmit":
         prompt = own_prompt(event.get("prompt"))
-        if not prompt and (event.get("prompt") or "").strip():
+        # A mensagem da troca de conversa (#1327) não é da pessoa, mas abre o turno que recebe card e lembretes.
+        if not prompt and (event.get("prompt") or "").strip() and not troca.mensagem(event["prompt"]):
             # Aviso automático não abre turno: sem busca, título, atrito nem rodada do diff (#841).
             record_stats(event_name, 0, result="aviso_automatico")
             ready["registrado"] = True

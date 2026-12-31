@@ -15,6 +15,7 @@ import re
 import sys
 from pathlib import Path
 
+import continuacao
 from background import read_many
 from . import tree
 from .store import atomic_write
@@ -304,7 +305,7 @@ def _earlier_conversations(conversation, texts=None):
         if any(data.get("cliSessionId") == old and data.get("sessionId") not in own and not index_only(data, old)
                for data in _app_records(texts, old)):
             del left[old]
-    return sorted(left, key=left.get, reverse=True)
+    return sorted(left, key=left.get, reverse=True) or continuacao.fora(conversation)
 
 
 def current_conversations(conversations):
@@ -315,6 +316,8 @@ def current_conversations(conversations):
             new = data.get("cliSessionId")
             if isinstance(new, str) and new != old and old in _earlier_conversations(new, texts):
                 found[old] = new
+        if old not in found and (new := continuacao.seguinte(old)):  # fora do aplicativo, só o vínculo da troca (#1327)
+            found[old] = new
     return found
 
 

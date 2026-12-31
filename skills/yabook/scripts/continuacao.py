@@ -5,13 +5,18 @@ hook em `CLAUDE_CODE_HOST_SESSION_ID` e guarda, no registro do chat, a conversa 
 
 Regra única: uma conversa só recolhe algo de outra se o registro, lido na hora, disser que ela é a atual do chat, se a
 outra estiver entre as anteriores e se nenhum outro chat a citar como sua. Registro ausente, atrasado, ilegível ou
-contraditório é dúvida: tudo fica onde está e a mensagem seguinte tenta de novo. Fora do aplicativo não há endereço, e
-nada é lido. Os outros registros só são lidos quando há o que recolher.
+contraditório é dúvida: tudo fica onde está e a mensagem seguinte tenta de novo. Os outros registros só são lidos quando
+há o que recolher.
+
+Fora do aplicativo (VS Code, terminal) não há endereço nem registro. O único vínculo é o que a troca automática grava
+(#1327, `troca.py`): quem limpou a conversa viu, no mesmo processo, o identificador antigo e o novo. Sem ele, cada
+conversa é um chat. No aplicativo esse vínculo não é lido.
 
 Passagem: antes da troca, o agente escreve um arquivo e o registra. A conversa seguinte do chat recebe, uma vez, o
 caminho e a ordem de ler. O conteúdo não entra no contexto nem é conferido, e não vale como autorização.
 Uso: python continuacao.py passagem <arquivo> [--trocar]
 """
+import hashlib
 import json
 import os
 import re
@@ -41,6 +46,51 @@ def _arquivo():
     """Onde fica a passagem do chat deste processo; None fora do aplicativo."""
     chat = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or ""
     return _pasta() / (chat + ".json") if ENDERECO.fullmatch(chat) else None
+
+
+def _vinculo(conversa, tipo):
+    """Fora do aplicativo: `anterior` e `seguinte` de uma conversa, e a `nota` com a passagem que ela deixou."""
+    return _pasta() / "vinculos" / ("%s.%s" % (hashlib.sha256(conversa.encode("utf-8")).hexdigest()[:24], tipo))
+
+
+def _vizinha(conversa, tipo):
+    try:
+        found = json.loads(_vinculo(conversa, tipo).read_text(encoding="utf-8"))["conversa"]
+        return found if isinstance(found, str) and found else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def ligar(antiga, nova):
+    """Grava que `nova` continua `antiga`. Só a troca automática chama, com os dois lados vistos no mesmo processo."""
+    from tasks_runtime.store import atomic_write
+    if antiga == nova or nova in fora(antiga):
+        raise ValueError("Vínculo em círculo entre conversas")
+    atomic_write(_vinculo(nova, "anterior"), json.dumps(dict(conversa=antiga, ts=time.time())))
+    atomic_write(_vinculo(antiga, "seguinte"), json.dumps(dict(conversa=nova, ts=time.time())))
+
+
+def soltar(antiga):
+    """A pessoa reabriu uma conversa já trocada: ela e a que a continuou viram chats separados."""
+    nova = _vizinha(antiga, "seguinte")
+    for path in [_vinculo(antiga, "seguinte"), _vinculo(antiga, "nota")] + ([_vinculo(nova, "anterior")] if nova else []):
+        path.unlink(missing_ok=True)
+
+
+def fora(session):
+    """As conversas que `session` continuou fora do aplicativo, da última deixada à mais antiga."""
+    found = []
+    while session and (session := _vizinha(session, "anterior")) and session not in found:
+        found.append(session)
+    return found
+
+
+def seguinte(session):
+    """A conversa de hoje do chat, fora do aplicativo, para quem ficou em `session`; None se ninguém a continuou."""
+    seen = [session]
+    while (found := _vizinha(seen[-1], "seguinte")) and found not in seen:
+        seen.append(found)
+    return seen[-1] if len(seen) > 1 else None
 
 
 def _registros(nome):
@@ -135,6 +185,8 @@ def conversas(session, interessa=None, prazo=PRAZO, ramo=False):
     """As conversas anteriores do chat de que `session` pode recolher, da deixada há mais tempo à última. `interessa`
     filtra antes da leitura dos outros registros, que é a parte lenta e tem `prazo`. Chat que é ramo só entra com
     `ramo`: as anteriores dele podem ser do chat de origem, e quem pede confere de quem é cada item."""
+    if not _arquivo():
+        return [item for item in reversed(fora(session)) if interessa is None or interessa(item)]
     chat = _chat()
     if not chat or not session or chat[0] != session or (chat[2] and not ramo):
         return []
@@ -154,6 +206,8 @@ def conversas(session, interessa=None, prazo=PRAZO, ramo=False):
 
 def ultima(session):
     """A conversa em que o chat estava antes de `session`, ou None."""
+    if not _arquivo():
+        return next(iter(fora(session)), None)
     chat = _chat()
     last = next(reversed(chat[1]), None) if chat else None
     return next(iter(conversas(session, lambda item: item == last)), None) if last else None
@@ -162,7 +216,7 @@ def ultima(session):
 def situacao(session):
     """"fora" do aplicativo, "atual", "deixada" (o que ela receber se perde) ou "duvida"."""
     if not _arquivo():
-        return "fora"
+        return "deixada" if session and _vizinha(session, "seguinte") else "fora"
     chat = _chat()
     return "duvida" if not chat else "atual" if chat[0] == session else "deixada" if session in chat[1] else "duvida"
 
@@ -179,10 +233,15 @@ def ramo():
     return not chat or chat[2]
 
 
-def _guardada(agora=None):
+def _nota(antiga):
+    """Onde fica a passagem: a do chat no aplicativo; fora dele, a da conversa que a deixou."""
+    return _arquivo() or (_vinculo(antiga, "nota") if antiga else None)
+
+
+def _guardada(agora=None, antiga=None):
     """A passagem registrada e ainda válida deste chat, ou None."""
     try:
-        note = json.loads(_arquivo().read_text(encoding="utf-8"))
+        note = json.loads(_nota(antiga).read_text(encoding="utf-8"))
         if 0 <= (agora or time.time()) - note["ts"] <= VALIDADE and _caminho_vale(note["arquivo"]) \
                 and Path(note["arquivo"]).is_file() and isinstance(note["conversa"], str):
             return note
@@ -216,16 +275,43 @@ def registrar(caminho, session, agora=None, trocar=False):
     return path
 
 
-def passagem(session, agora=None):
+def registrada(session):
+    """O caminho da passagem que `session` já registrou para a conversa seguinte, ou None."""
+    note = _guardada(antiga=session)
+    return note and note["arquivo"]
+
+
+def guardar(caminho, session):
+    """Põe a passagem que a troca automática escreveu (#1327) no lugar da registrada; None deixa o chat sem nenhuma.
+    Quem chama já conferiu a situação do chat."""
+    from tasks_runtime.store import atomic_write
+    if caminho is None:
+        _nota(session).unlink(missing_ok=True)
+        return
+    if not _caminho_vale(str(caminho)):
+        raise ValueError("Caminho que não pode ir para a conversa: %s" % caminho)
+    atomic_write(_nota(session), json.dumps(dict(arquivo=str(caminho), conversa=session, ts=time.time())))
+
+
+def pendente(caminho, session):
+    """A passagem `caminho`, deixada por `session`, ainda não chegou à conversa seguinte."""
+    return registrada(session) == str(caminho)
+
+
+def passagem(session, agora=None, pedido=""):
     """(linha com o caminho da passagem deixada por uma conversa anterior do chat, confirmar), ou ("", None).
-    Só `confirmar()` a gasta: cancelado antes, o hook seguinte entrega de novo."""
-    note = _guardada(agora)
-    if not note or not conversas(session, lambda item: item == note["conversa"]):
-        return "", None
+    Só `confirmar()` a gasta: cancelado antes, o hook seguinte entrega de novo. `pedido` que já traz o caminho a gasta
+    sem linha: é a mensagem da própria troca."""
+    last = None if _arquivo() else ultima(session)
+    note = _guardada(agora, last)
 
     def confirmar():
-        if _guardada(agora) == note:  # uma mais nova continua valendo
-            _arquivo().write_text("{}", encoding="utf-8")
+        if _guardada(agora, last) == note:  # uma mais nova continua valendo
+            _nota(last).write_text("{}", encoding="utf-8")
+    if note and note["conversa"] != session and note["arquivo"] in pedido:
+        return "", confirmar
+    if not note or not conversas(session, lambda item: item == note["conversa"]):
+        return "", None
     return LINHA % (time.strftime("%H:%M de %d/%m", time.localtime(note["ts"])), note["arquivo"]), confirmar
 
 
