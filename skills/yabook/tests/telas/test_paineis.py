@@ -1031,7 +1031,7 @@ class PaineisTest(unittest.TestCase):
 
     def test_nada_em_andamento_destaca_o_primeiro_da_fila(self):
         self.mudar("obra.desenvolvedores.forEach((dev) => { dev.turno = false; dev.fila = dev.fila.filter((card) => !card.fazendo); }); obra.filas_livres[1].fila = obra.filas_livres[1].fila.filter((card) => !card.fazendo)")
-        self.assertEqual(self.web.texto(".ap-nada"), "Nada em andamento")
+        self.assertEqual(self.web.texto(".ap-nada"), "Nenhum card em andamento")
         self.assertRegex(self.web.texto(".destaque"), r"1 \$8 Desenvolvedor .*Lixar a porta Cozinha @13")
         self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-proximos .ap-ordem')].map((no) => no.textContent)"), ["2", "3"])
 
@@ -1040,6 +1040,39 @@ class PaineisTest(unittest.TestCase):
         self.assertEqual(self.web.js(self.PARTES)["seguida"], ["c14", "c15", "c20"])
         self.web.clicar(".ap-plano", "Cozinha")
         self.assertRegex(self.web.texto(".ap-lista"), r"Lixar a porta Em espera \$8 ?@13")
+        # Com nada em andamento vale o mesmo: o destaque é o primeiro que dá para começar.
+        for largura in (620, 1100):
+            with self.subTest(largura=largura):
+                self.largura(largura)
+                self.mudar("obra.desenvolvedores.forEach((dev) => { dev.turno = false; dev.fila = dev.fila.filter((card) => !card.fazendo); }); obra.filas_livres[1].fila = obra.filas_livres[1].fila.filter((card) => !card.fazendo); obra.desenvolvedores[0].fila[0].espera = true")
+                seguida = self.web.js(self.PARTES)["seguida"]
+                self.assertEqual((seguida[0], "c13" in seguida, self.web.texto(".destaque .ap-num")), ("c14", False, "@14"))
+                self.mudar("[...obra.desenvolvedores.flatMap((dev) => dev.fila), ...obra.filas_livres.flatMap((plano) => plano.fila)].forEach((card) => { card.espera = true; })")
+                v = self.web.js(self.PARTES)
+                self.assertEqual((v["seguida"], v["contas"]), ([], [0, 0, v["total"]]))
+
+    def test_dois_abertos_ficam_separados_e_o_cabecalho_preso(self):
+        for largura in (400, 620, 1100):
+            with self.subTest(largura=largura):
+                self.duas_equipes(largura)
+                vao = "(() => { const a = document.querySelector('.ap-aberto'), b = a.nextElementSibling; return [b.className, Math.round(b.getBoundingClientRect().top - a.querySelector('.ap-equipe').getBoundingClientRect().bottom)]; })()"
+                self.assertEqual(self.web.js(vao), ["ap-aberto", 40])
+                self.web.js("document.querySelectorAll('.ap-aberto .ap-recolher')[1].click()")
+                self.assertEqual(self.web.js(vao), ["ap-co", 40])  # fechado, a distância é a mesma
+                self.web.js("document.querySelector('.ap-aberto + .ap-co .ap-recolher').click()")
+                self.interromper("+Obra", "limite", 18)  # com o motivo e o chat, o cabeçalho é o mais alto
+                topos = """((n, desce) => { const rola = document.querySelector('.ap-rola'), no = document.querySelectorAll('.ap-aberto')[n], r = (item) => item.getBoundingClientRect(); rola.scrollTop += r(no).top - r(rola).top + desce;
+                  return new Promise((fim) => setTimeout(() => { const c = r(no.querySelector('header')), topo = r(rola).top + (parseInt(rola.style.getPropertyValue('--presa'), 10) || 0);
+                    fim([Math.round(c.top - topo), no.querySelector('header').contains(document.elementFromPoint(c.left + 60, c.top + 20)), Math.round(r(no).bottom - topo)]); }, 200)); })(%d, %s)"""
+                self.assertEqual(self.web.js(topos % (0, 150))[:2], [0, True])  # preso no alto, por cima dos cartões
+                saindo = self.web.js(topos % (0, "document.querySelector('.ap-aberto').offsetHeight - 20"))
+                self.assertLess(saindo[0], 0)  # o bloco terminou: o cabeçalho sai com ele
+                # Voltando pelo teclado, o item em foco não fica embaixo do cabeçalho.
+                self.web.js("(() => { const rola = document.querySelector('.ap-rola'); rola.scrollTop = 0; [...document.querySelectorAll('.ap-aberto')][0].querySelector('.ap-dobra').focus(); rola.scrollTop += 200; })()")
+                for _ in range(12):
+                    self.web.tecla("Tab", shift=True)
+                    livre = self.web.js("(() => { const no = document.activeElement, aberto = no.closest('.ap-aberto'), cabeca = aberto?.querySelector('header'); return !aberto || cabeca.contains(no) || no.getBoundingClientRect().top >= cabeca.getBoundingClientRect().bottom - 1; })()")
+                    self.assertTrue(livre, self.web.js("document.activeElement.dataset.foco"))
 
     def test_o_plano_aberto_o_foco_e_a_rolagem_ficam_na_atualizacao(self):
         for largura in (620, 1100):

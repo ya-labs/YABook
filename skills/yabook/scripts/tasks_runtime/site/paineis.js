@@ -1121,7 +1121,7 @@
       const { key: k, item, face: { papel } } = entrada, largo = desenhada >= 880, { agora, proximos, depois, blocos, soltos } = momentos(entrada, largo);
       const vendo = ui.vendo.has(k), dados = ui.feitas.get(k)?.dados, hoje = new Date().toDateString(), todos = ui.todos.has(k), nada = !agora.length && !soltos.length, primeiro = nada && proximos[0];
       const deHoje = dados && new Set(dados.grupos.flatMap((grupo) => grupo.cards).filter((card) => card.em && new Date(card.em).toDateString() === hoje).map((card) => card.id)).size;
-      return [nada ? papel === "orquestrador" ? null : h("p", { class: "ap-nada", "data-chave": "nada" }, "Nada em andamento") : momento("agora", "Agora", agora.length,
+      return [nada ? papel === "orquestrador" ? null : h("p", { class: "ap-nada", "data-chave": "nada" }, "Nenhum card em andamento") : momento("agora", "Agora", agora.length,
         agora.length ? h("ul", { class: "ap-cartoes" + (largo ? " largo" : "") }, (todos ? agora : agora.slice(0, VISTOS)).map((um) => h("li", { class: "ap-cartao", "data-chave": um.card.id, "data-e": um.tipo }, cartao(entrada, um, etapaDe(entrada, um))))) : null,
         agora.length > VISTOS ? h("button", { type: "button", class: "ap-alem", "data-a": "todos", "data-k": k, "data-foco": "n" + k, "aria-expanded": String(todos) }, todos ? "Mostrar menos" : "Mais " + (agora.length - VISTOS)) : null,
         soltos.length ? h("ul", { class: "ap-soltos" }, soltos.map((gente) => solto(entrada, gente))) : null),
