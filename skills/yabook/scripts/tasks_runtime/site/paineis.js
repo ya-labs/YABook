@@ -1601,7 +1601,7 @@
       return [id, botao];
     }));
     // Dois botões no mesmo centro, o da área sem o menu: ocultar embaixo, só com painel aberto, ou, se os painéis tomam o fim da
-    // tela, na barra de cima ou no menu lateral; mostrar na barra de cima, só com oculto. Com o card por cima da barra, ficam embaixo, por cima do card.
+    // tela, na barra de cima ou no cabeçalho de um painel; mostrar na barra de cima, só com oculto. Com o card por cima da barra, ficam embaixo, por cima do card.
     const raiz = document.documentElement, contagem = h("span", { "aria-hidden": "true" });
     const botaoDeTudo = (classe, nome, risco) => {
       const botao = h("button", { type: "button", class: "botao pn-olho " + classe, title: nome + " (\\)", hidden: true, onclick: (e) => { clique = e.detail ? e : null; mesa.tudo(); },
@@ -1639,9 +1639,11 @@
     };
 
     // Embaixo, no centro. Se um painel passa por ali, vai para o ponto livre mais perto. Sem ponto livre, vai para a barra de
-    // cima ou, com ela coberta, para o menu lateral. Se não couber em nenhum, fica no centro, e o painel guarda uma faixa vazia no fim: nada dele passa atrás do botão.
+    // cima ou, com ela coberta, para o cabeçalho de um painel. Se não couber em nenhum, fica no centro, e o painel guarda uma faixa vazia no fim: nada dele passa atrás do botão.
     function porEmbaixo(botao, { esquerda, base, alto }) {
       faixa.dataset.modo = "inteiro";  // a conta é sempre com o nome: o botão não fica indo e vindo
+      delete botao.dataset.cabeca;
+      if (botao === ocultar) ponto = null;
       const { l, a } = medida(botao), fim = innerWidth - l - FOLGA;
       const casa = { x: Math.round((esquerda + innerWidth - l) / 2), y: base - a - (base < innerHeight ? FOLGA : 20) };
       const paineis = [...document.querySelectorAll(".pn:not([hidden])")].map((no) => ({ no, partes: descoberto(no.getBoundingClientRect()) }));
@@ -1649,7 +1651,7 @@
       const xs = [casa.x, ...obstaculos.flatMap((r) => [Math.floor(r.left) - l - FOLGA, Math.ceil(r.right) + FOLGA])].filter((x) => x >= esquerda + FOLGA && x <= fim);
       const ys = [casa.y, ...obstaculos.map((r) => Math.floor(r.top) - a - FOLGA)].filter((y) => y >= alto + FOLGA && y <= casa.y);
       const bate = ({ x, y }) => (r) => batem({ left: x, top: y, right: x + l, bottom: y + a }, r), longe = ({ x, y }) => Math.hypot(x - casa.x, y - casa.y);
-      const lugar = xs.flatMap((x) => ys.map((y) => ({ x, y }))).filter((ponto) => !obstaculos.some(bate(ponto))).sort((um, outro) => longe(um) - longe(outro))[0] || (botao === ocultar && (naBarra(botao, ["inteiro", "curto"]) || naLateral(botao)) ? null : casa);
+      const lugar = xs.flatMap((x) => ys.map((y) => ({ x, y }))).filter((ponto) => !obstaculos.some(bate(ponto))).sort((um, outro) => longe(um) - longe(outro))[0] || (botao === ocultar && (naBarra(botao, ["inteiro", "curto"]) || naCabeca(botao, (esquerda + innerWidth) / 2)) ? null : casa);
       if (!lugar) {
         for (const { no } of paineis) no.style.setProperty("--pn-faixa-do-botao", "0px");
         delete raiz.dataset.olho;
@@ -1669,25 +1671,44 @@
     // No centro da barra de cima: com o nome, só com o ícone e a quantidade ou, se ainda bater em algo, numa linha própria.
     const pouso = h("span", { hidden: true });  // o lugar dos dois na página, fora da barra
     const vigiaAbas = new MutationObserver(() => { if (ultimo) verBotoes(ultimo); });
-    const lateral = document.querySelector(".navegacao-acoes"), medidas = new Map();
-    // O tamanho do botão solto: no menu compacto ele encolhe, e a conta mudaria de resposta a cada vez.
-    const medida = (botao) => {
-      if (botao.parentElement !== lateral || !medidas.has(botao)) medidas.set(botao, { l: botao.offsetWidth, a: botao.offsetHeight });
-      return medidas.get(botao);
-    };
-    // No menu lateral, se ele está à vista e o botão cabe sem fazer o menu rolar.
-    function naLateral(botao) {
-      const nav = document.querySelector(".navegacao"), caixa = nav.getBoundingClientRect(), tampa = caixaDoCard();
-      if (caixa.width >= innerWidth / 2 || tampa && tampa.left < caixa.right) return false;
-      levar(botao, lateral);
-      if (nav.scrollHeight <= nav.clientHeight + 1 && lateral.getBoundingClientRect().bottom <= innerHeight) return true;
+    const medida = (botao) => ({ l: botao.offsetWidth, a: botao.offsetHeight });
+    let ponto = null;  // o centro do ocultar no cabeçalho: o mostrar aparece no mesmo ponto, e o segundo clique não pede mover o mouse
+    // No vão do cabeçalho de um painel, o mais perto do centro da barra de cima: com o nome ou, se não couber em nenhum, só o ícone.
+    function naCabeca(botao, meio) {
+      if (document.querySelector(".navegacao").offsetWidth >= innerWidth / 2) return false;  // tela estreita: o painel toma tudo, e o botão fica embaixo
+      const tampa = caixaDoCard(), painelEm = (x, y) => document.elementsFromPoint(x, y).map((no) => no.closest(".pn")).find(Boolean);
       levar(botao, document.body);
+      for (const modo of ["nome", "curto"]) {
+        botao.dataset.cabeca = modo;
+        const { l, a } = medida(botao), lugares = [];
+        for (const no of document.querySelectorAll(".pn:not([hidden])")) {
+          const cab = no.querySelector(".pn-cab"), caixa = cab.getBoundingClientRect(), y = Math.round(caixa.top + (caixa.height - a) / 2);
+          let de = caixa.left;
+          for (const { left, right } of [...cab.children].filter((filho) => filho.offsetWidth).map((filho) => {
+            const r = filho.getBoundingClientRect();
+            if (!filho.matches(".pn-nome")) return r;
+            const texto = document.createRange();  // o título ocupa a sobra toda: vale até onde ele está escrito
+            texto.selectNodeContents(filho);
+            return { left: r.left, right: Math.min(r.right, texto.getBoundingClientRect().right) };
+          })) {
+            if (left - de >= l + 2 * FOLGA) lugares.push({ no, x: Math.round(Math.min(Math.max(meio - l / 2, de + FOLGA), left - FOLGA - l)), y });
+            de = right;
+          }
+        }
+        const [lugar] = lugares.filter(({ no, x, y }) => y >= 0 && !(tampa && x < tampa.right && tampa.left < x + l) && [x, x + l - 1].every((px) => painelEm(px, y + a / 2) === no))
+          .sort((um, outro) => Math.hypot(um.x + l / 2 - meio, um.y) - Math.hypot(outro.x + l / 2 - meio, outro.y));
+        if (!lugar) continue;
+        Object.assign(botao.style, { left: lugar.x + "px", top: lugar.y + "px" });
+        ponto = lugar.x + l / 2;
+        return true;
+      }
+      delete botao.dataset.cabeca;
       return false;
     }
     function levar(botao, lugar) {
       if (botao.parentElement === lugar) return;
       const foco = document.activeElement === botao;
-      if (lugar === faixa) faixa.append(botao); else if (lugar === lateral) lateral.prepend(botao); else pouso.before(botao);
+      if (lugar === faixa) faixa.append(botao); else pouso.before(botao);
       if (foco) botao.focus({ preventScroll: true });
     }
     function porVoltar() {
@@ -1705,6 +1726,7 @@
         if (barra) vigiaAbas.observe(barra.querySelector(".chats-barra"), { childList: true });
       }
       faixa.dataset.modo = "inteiro";
+      botao.style.translate = "";
       const { left, right } = lugar.getBoundingClientRect(), meio = (left + right) / 2, metade = medida(botao).l / 2, tampa = caixaDoCard();
       const paineis = caixasDe(document.querySelectorAll(".pn:not([hidden])")), { top, bottom } = lugar.getBoundingClientRect();
       if (botao === ocultar && paineis.some((r) => batem({ left: meio - metade, right: meio + metade, top, bottom }, r))) return false;
@@ -1714,7 +1736,14 @@
       const outros = caixasDe(barra ? barra.querySelectorAll(":scope > button, .chats-recortes, .chat-aba") : document.querySelectorAll(".visao-icone, #visao-titulo, .projeto-acoes > *, .barra-filtro > *"));
       for (const modo of modos) {
         faixa.dataset.modo = modo;
-        if (modo === "linha" || !outros.some((r) => batem(botao.getBoundingClientRect(), r))) return true;
+        if (modo === "linha") return true;
+        const r = botao.getBoundingClientRect();
+        for (const desvio of botao === voltar && ponto !== null ? [ponto - (r.left + r.right) / 2, 0] : [0]) {
+          const aqui = { left: r.left + desvio, right: r.right + desvio, top: r.top, bottom: r.bottom };
+          if (aqui.left < left + FOLGA || aqui.right > right - FOLGA || outros.some((outro) => batem(aqui, outro))) continue;
+          if (desvio) botao.style.translate = desvio + "px";
+          return true;
+        }
       }
       faixa.dataset.modo = "inteiro";
       return false;
@@ -1776,7 +1805,7 @@
     }).observe(raiz, { attributeFilter: ["data-visao"] });
     new MutationObserver(() => { if (ultimo) verBotoes(ultimo); }).observe(card, { attributeFilter: ["hidden", "class", "style"] });  // o card abriu, fechou ou mudou de largura
     const medir = new ResizeObserver(() => { if (ultimo) verBotoes(ultimo); });
-    for (const no of [topo.querySelector(".projeto-acoes"), document.getElementById("visao-titulo")]) medir.observe(no);
+    for (const no of [topo.querySelector(".projeto-acoes"), document.getElementById("visao-titulo"), ...document.querySelectorAll(".pn-conta")]) medir.observe(no);
     // O aviso do painel fica acima da mensagem do rodapé, quando as duas aparecem juntas.
     const mensagem = document.getElementById("feedback");
     new ResizeObserver(() => raiz.style.setProperty("--pn-mensagem", mensagem.offsetHeight ? mensagem.offsetHeight + 12 + "px" : "0px")).observe(mensagem);
