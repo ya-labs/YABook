@@ -2552,6 +2552,8 @@ div.agt-membro { padding: 10px 14px !important; }
 /* Parados e conversas: uma bandeja só, sem cartões. */
 .agt-bandeja { margin-top: 12px; padding: 0 10px 10px; border-radius: 14px; background: var(--bandeja); }
 .agt-parados { margin-top: 34px; }
+.agt-fora { padding: 10px 20px 0; color: var(--tema-texto-2); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.agt-fora p { margin: 0; }
 .agt-bandeja > .agt-grupo { min-height: 48px; padding: 0 10px; }
 .agt-conversas > .agt-grupo { justify-content: space-between; }
 .agt-bandeja .agt-icone.neutro { background: var(--tema-linha-forte); }

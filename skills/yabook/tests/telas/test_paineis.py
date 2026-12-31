@@ -729,25 +729,45 @@ class PaineisTest(unittest.TestCase):
                 self.assertEqual((contas, linhas > 1, barras), (True, True, True))
                 self.web.clicar("[data-a=uso]")
 
-    def test_parados_no_fim_com_o_excedente_em_mais(self):
-        self.web.js("""(() => { const c = app.equipe.dados.coordenadores, um = c.at(-1);
-          for (let n = 0; n < 30; n++) c.push({ ...um, numero: 200 + n, frente: '+Parada' + n, agente: { ...um.agente, numero: 200 + n, referencia: '$' + (200 + n) + '@casa' } });
-          document.dispatchEvent(new Event('visibilitychange')); })()""")
-        linha = "(() => { const no = document.querySelector('.ap-linha-parados'), r = no.getBoundingClientRect(), p = document.querySelector('.ap').getBoundingClientRect(); return [no.querySelectorAll('.ap-um:not([hidden]) .ap-parado').length, no.querySelector('.ap-mais').textContent, Math.round(r.height), r.right <= p.right && no.scrollWidth <= no.clientWidth]; })()"
-        vistos, mais, altura, cabe = self.web.js(linha)
-        self.assertEqual((vistos + int(mais[1:]), altura < 90, cabe), (32, True, True))  # o título em faixa e uma linha de ícones
-        self.web.js("document.querySelector('.ap-parado').focus()")
-        self.web.tecla("Tab")
-        self.assertTrue(self.web.js("!document.querySelector('.ap-dica').hidden"))
-        self.web.clicar(".ap-mais")
-        self.assertEqual(self.web.js("[document.querySelectorAll('.ap-um:not([hidden]) .ap-nome').length, document.querySelector('.ap-linha-parados h3 button').getAttribute('aria-expanded')]"), [32, "true"])
+    def test_parados_mostram_o_nome_de_todos_em_quantas_linhas_precisar(self):
+        mais = """(() => { const c = app.equipe.dados.coordenadores, um = c.at(-1);
+          for (const [n, nome] of ['Reforma do Telhado e da Varanda Azul', 'Impermeabilizaçãodavarandaedoterraço', 'Horta', 'Piscina', 'Muro', 'Portas'].entries())
+            c.push({ ...um, numero: 200 + n, frente: '+' + nome, agente: { ...um.agente, numero: 200 + n, referencia: '$' + (200 + n) + '@casa' } });
+          document.dispatchEvent(new Event('visibilitychange')); })()"""
+        lido = """(() => { const p = document.querySelector('.ap-rola').getBoundingClientRect(), nomes = [...document.querySelectorAll('.ap-parado .ap-nome')], caixa = (no) => no.getBoundingClientRect();
+          return [nomes.map((no) => no.textContent), new Set(nomes.map((no) => Math.round(caixa(no.closest('.ap-um')).top))).size > 1,
+            nomes.every((no) => caixa(no).width > 20 && caixa(no).left >= p.left && caixa(no).right <= p.right && no.scrollWidth <= no.clientWidth && getComputedStyle(no).textOverflow !== 'ellipsis'), !!document.querySelector('.ap-mais')]; })()"""
+        for largura, tela in ((356, (1366, 630)), (430, (1920, 1080))):
+            with self.subTest(largura=largura):
+                self.largura(largura, tela)
+                self.web.js(mais)
+                self.assertEqual(self.web.js(lido), [["Telhado", "Garagem", "Reforma do Telhado e da Varanda Azul", "Impermeabilizaçãodavarandaedoterraço", "Horta", "Piscina", "Muro", "Portas"], True, True, False])
+
+    def test_quem_ficou_de_fora_aparece_no_fim_do_painel_e_da_pagina(self):
+        def avisos(seletor, puladas, escondidas):
+            self.web.js("Object.assign(app.equipe.dados, { puladas: %s, escondidas: %d }); document.dispatchEvent(new Event('visibilitychange')); if (location.hash === '#agentes') render()" % (json.dumps(puladas), escondidas))
+            return self.web.js("[...document.querySelectorAll('%s p')].map((no) => no.textContent)" % seletor)
+        sem, arquivo = (lambda nome: dict(nome=nome, motivo="sem_coordenador")), (lambda nome: dict(nome=nome, motivo="arquivo"))
+        for seletor in (".ap-fora", ".agt-fora"):
+            with self.subTest(seletor=seletor):
+                if seletor == ".agt-fora":
+                    self.web.js("location.hash = 'agentes'")
+                    self.web.esperar("document.querySelector('.agt-tela')", "a tela Agentes")
+                    self.web.js(AGENTES)
+                self.assertEqual(avisos(seletor, [], 0), [])
+                self.assertFalse(self.web.js("!!document.querySelector('%s')" % seletor))
+                self.assertEqual(avisos(seletor, [sem("+Horta"), sem("+Muro"), arquivo("jardim"), arquivo(None)], 1),
+                                 ["Fora da lista, sem coordenador: Horta, Muro", "Fora da lista, arquivo não pôde ser lido: jardim e mais 1", "1 frente não aparece neste PC"])
+                self.assertEqual(avisos(seletor, [arquivo(None)], 2), ["Fora da lista, arquivo não pôde ser lido: 1 frente", "2 frentes não aparecem neste PC"])
+        self.assertTrue(self.web.js("document.querySelector('.agt-parados').nextElementSibling.matches('.agt-fora')"))
+        self.assertTrue(self.web.js("document.querySelector('.ap-rola').lastElementChild.matches('.ap-fora')"))
 
     def test_preferencia_do_arranjo_antigo_nao_esconde_ninguem(self):
         for guardada, esperada in (("trab,pre,par,con,orq", ["pre", "trab", "outros", "con", "orq"]), ("orq,con,par,pre,trab", ["orq", "con", "pre", "trab", "outros"])):
             self.web.js("localStorage['yabook.agentes.ordem'] = '%s'" % guardada)
             self.recarregar()
             self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-rola [data-sec]')].map((item) => item.dataset.sec)"), esperada)
-            self.assertEqual(self.web.js("document.querySelectorAll('.ap-um:not([hidden]) .ap-parado').length"), 2)
+            self.assertEqual(self.web.js("document.querySelectorAll('.ap-parado').length"), 2)
 
     FAIXAS = """(() => { const q = document.querySelector('.ap-quadro'), r = (no) => no.getBoundingClientRect(), dif = (lista) => (lista.length ? Math.max(...lista) - Math.min(...lista) : 0);
       return { colunas: q.querySelectorAll('.ap-pessoa').length, cabecalhos: Math.round(dif([...q.querySelectorAll('.ap-pessoa')].map((no) => r(no).height))),

@@ -1133,7 +1133,7 @@
     const presa = () => (modelo.pre.length ? h("div", { class: "ap-presa", "data-chave": "presa" }, h("button", { type: "button", "data-a": "ir", "data-foco": "ir" }, ponto("pede"), SECOES.pre, h("small", {}, modelo.pre.length),
       h("span", { class: "ap-nomes" }, modelo.pre.map((entrada) => shortFront(entrada.face.nome)).join(", ")))) : null);
 
-    // "Parados", a última seção da lista: o total e os ícones; o nome aparece ao apontar ou com o teclado.
+    // "Parados", a última seção da lista: o total e cada um com o nome, em quantas linhas precisar.
     function parados(lista, outros) {
       if (!lista.length) return null;
       const quantos = lista.filter((entrada) => recente(entrada.interrompido)).length;
@@ -1141,27 +1141,14 @@
         const nome = shortFront(entrada.face.nome), parada = entrada.interrompido, quando = entrada.since ? "parado " + ha(entrada.since) : "sem chat neste PC";
         const sobre = [nome, parada ? quandoParou(parada) : quando, resumo(entrada.item)].filter(Boolean).join("\n");
         const botao = h("button", { type: "button", class: "ap-parado", "data-a": "detalhe", "data-k": entrada.key, "data-foco": "a" + entrada.key, "aria-label": nome + ", " + (parada ? quandoParou(parada) : "parado"), "data-dica": ui.parados ? null : sobre },
-          icone(entrada, 28, { luz: false }), ui.parados ? h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome), parada ? textoParou(parada) : h("small", {}, quando)) : null);
+          icone(entrada, 28, { luz: false }), ui.parados ? h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome), parada ? textoParou(parada) : h("small", {}, quando)) : h("span", { class: "ap-nome" }, nome));
         return h("div", { class: "ap-um", "data-chave": "l" + entrada.key }, botao, ui.parados ? chatDe(entrada.person?.link, nome, recente(parada)) : null);
       };
       return h("div", { class: "ap-linha-parados" + (ui.parados ? " todos" : "") },
         h("h3", { class: "ap-sec" }, h("button", { type: "button", "data-a": "parados", "data-foco": "parados", "aria-expanded": String(ui.parados) }, ponto("para"), outros ? "Outros parados" : "Parados", h("small", {}, lista.length),
           quantos ? h("span", { class: "ap-quantos" }, `· ${quantos} ${quantos > 1 ? "interrompidos" : "interrompido"}`) : null, seta())),
-        lista.map(um),
-        h("button", { type: "button", class: "ap-mais", "data-a": "parados", "data-foco": "mais", "data-chave": "mais", hidden: true }));
+        lista.map(um));
     }
-    // Os ícones que couberem numa linha e "+N" para os demais, que o clique abre em lista.
-    function encaixar() {
-      const linha = rola.querySelector(".ap-linha-parados");
-      if (!linha) return;
-      const icones = [...linha.querySelectorAll(".ap-um")], mais = linha.querySelector(".ap-mais");
-      icones.forEach((botao) => { botao.hidden = false; });
-      const cabem = Math.max(1, Math.floor((linha.clientWidth + 4) / 38)), sobra = !ui.parados && icones.length > cabem;
-      mais.hidden = !sobra;
-      mais.textContent = "+" + (icones.length - cabem + 1);
-      if (sobra) icones.slice(cabem - 1).forEach((botao) => { botao.hidden = true; });
-    }
-
     function outros(lista) {
       if (!lista.length) return null;
       const abertos = ui.outros || Boolean(modelo.texto);
@@ -1231,6 +1218,8 @@
         h("div", { class: "ap-cab", "data-chave": "cabpar" }, h("h3", { class: "ap-sec" }, ponto("para"), "Parados", h("small", {}, m.parouAberto.length))), m.parouAberto.map(aberto)));
       const noPe = m.par.filter((entrada) => !m.parouAberto.includes(entrada));
       if (noPe.length) lista.push(h("div", { class: "ap-bloco ap-paradas", "data-chave": "secpe" }, parados(noPe, noPe.length < m.par.length)));
+      const fora = teamSkipped(leitura.dados);
+      if (fora.length) lista.push(h("div", { class: "ap-bloco ap-fora", "data-chave": "secfora" }, fora));
       return [presa(), lista, m.texto && !lista.length && !m.par.length ? h("p", { class: "ap-nota" }, "Nenhum agente ou conversa com esse texto.") : null];
     }
 
@@ -1260,8 +1249,7 @@
       largura = new win.ResizeObserver(() => {
         if (!visivel || !raiz.offsetWidth) return;
         raiz.classList.toggle("baixa", raiz.closest(".pn")?.offsetHeight < BAIXA);  // em painel baixo, a lista vale mais que o uso das contas
-        if (raiz.offsetWidth !== desenhada) return desenhar();  // quantas pessoas cabem lado a lado depende da largura
-        encaixar();
+        if (raiz.offsetWidth !== desenhada) desenhar();  // quantas pessoas cabem lado a lado depende da largura
       });
       largura.observe(raiz);
       altura = new win.ResizeObserver(() => { medirPainel(); olharPre(); });
@@ -1297,7 +1285,6 @@
       patchChildren(rola, h("div", {}, conteudo(leitura)));
       medirPainel();
       patchChildren(uso, h("div", {}, rodape(teamAccounts(leitura.uso))));
-      encaixar();
       rola.querySelectorAll(".ap-aberto > header").forEach((cabeca) => { medirCabeca(cabeca); olhar(cabecas, cabeca); });
       rola.querySelectorAll(".ap-cabs").forEach((nomes) => olhar(cabecas, nomes));
       if (doc === document) rola.querySelectorAll(".agt-icone.gira").forEach((marca) => teamAway?.observe(marca));
