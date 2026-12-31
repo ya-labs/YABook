@@ -28,7 +28,6 @@ MAX_EXCERPT = 400_000
 CUT = "\n[… trecho cortado …]\n"
 PERSON, AGENT, VOICE, PASTE = "PESSOA", "AGENTE", "ASSISTENTE DE VOZ", "TEXTO COLADO"
 SPOKEN = re.compile(r"(?:^|\n)\s*(User|Claude) \(voice\):\s*(.*?)(?=\n\s*(?:User|Claude) \(voice\):|\Z)", re.S)
-FROM_CALL = re.compile(r"^Spoken on a voice call[^:]*:\s*")
 NOT_SPEECH = ("Another Claude", "Base directory for this skill", "This session is being continued", "Tool loaded", "<")
 ROWS = (b'"user"', b'"assistant"', b'"voice_call_talk"', b'"queued_command"', b'"response_item"')
 PASTED = re.compile(rb"<pasted_content\b.*?</pasted_content[^>]*>", re.S)
@@ -141,7 +140,7 @@ def _claude(item, asked):
     text = conversations._person(item)
     if not text or text.startswith(NOT_SPEECH):
         return []
-    return [(PERSON, FROM_CALL.sub("", text), "voice call" in json.dumps(item, ensure_ascii=False))]
+    return [(PERSON, text, "voice call" in json.dumps(item, ensure_ascii=False))]
 
 
 def _codex(item):
