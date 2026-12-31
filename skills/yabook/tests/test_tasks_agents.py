@@ -474,8 +474,8 @@ class AgentsTest(unittest.TestCase):
                 capture.set_active(self.store, session, self.fix)
                 self.assertEqual(self.app_prompt(session, "siga", "Meu nome", **case), (None, "antes"))
                 title, notice = self.app_prompt(session, "yabook assume desenvolvedor", "Meu nome", assumed=True, **case)
-                self.assertRegex(title, r"^\$\d+ Meu nome$")
-                self.assertIn("renomeie a conversa para", notice)
+                self.assertIsNone(title)  # só o pedido: com o `sessionTitle` o motor mudaria e a tela não
+                self.assertRegex(notice, r'renomeie a conversa para "\$\d+ Meu nome"')
                 self.assertEqual(self.app_prompt(session, "siga", "Meu nome", **case), (None, "antes"))
 
     def test_app_record_missing_or_unreadable_changes_nothing(self):

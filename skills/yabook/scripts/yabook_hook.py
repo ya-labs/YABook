@@ -1606,10 +1606,9 @@ def apply_chat_title(event, session, result, assumed=False):
         return
     if agent == "claude":
         output = result.setdefault("hookSpecificOutput", {"hookEventName": "UserPromptSubmit"})
-        source, shown = app or ("auto", "")
-        if source != "tool":  # em nome dado por agente o motor mudaria e o aplicativo não
+        if not app or app[0] in ("auto", "sem_nome"):
             output["sessionTitle"] = title
-        if source not in ("auto", "sem_nome") and shown:  # o aplicativo ignora o `sessionTitle` nestes nomes (#919)
+        else:  # nos demais nomes o aplicativo ignora o `sessionTitle` (#919), e só o motor mudaria (#1294)
             number = re.match(r"\W*?([$%>]\d+)", title)  # no chat de um chamado o nome não traz o número (#1219)
             line = RENAME_CHAT % ("do agente " + number.group(1) if number else "de um chamado",
                                   "renomeie a conversa para " + json.dumps(title, ensure_ascii=False))
@@ -1985,8 +1984,10 @@ def role_sheet(event, session):
     return "\n" + text if text else ""
 
 
-def team_prompt(event, session, prompt):
-    """"YABook assume <cargo>" no começo da mensagem (#1103), ou a ficha que o coordenador mandou: o texto para o agente."""
+def team_prompt(event, session, prompt, ready):
+    """"YABook assume <cargo>" no começo da mensagem (#1103), ou a ficha que o coordenador mandou: o texto para o agente.
+
+    Em `ready["cargo"]` fica o cargo que o chat assumiu nesta mensagem; sem ele, nenhum."""
     started, asked = time.monotonic(), None
     try:
         cfg = config()
@@ -2005,8 +2006,8 @@ def team_prompt(event, session, prompt):
                 return ""
         else:
             text = team.assume(store, machine, session, host(event), event.get("session_id", ""), asked,
-                               role_sheet.chat_title(event), local, TASKS_WAIT)
-            details = dict(result="assumiu" if text.startswith("YABook: o chat") else "recusado")
+                               role_sheet.chat_title(event), local, TASKS_WAIT, ready)
+            details = dict(result="assumiu" if ready.get("cargo") else "recusado")
     except BlockingIOError:
         text, details = "" if asked is None else "YABook assume: os dados do Tasks estão em uso; repita o comando.", dict(result="trava_ocupada")
     except Exception as error:  # o cargo nunca atrapalha o pedido
@@ -2491,7 +2492,7 @@ def run(event, ready=None):
         # O Tasks vem antes da busca, que é a parte lenta: o registro do pedido não depende dela.
         ready["registro"] = tasks_record(with_time(event), prompt)
         tasks_text = tasks_capture("prompt", path.stem, *ready["registro"], TASKS_WAIT)
-        if team_text := team_prompt(event, path.stem, prompt):  # depois do registro: o agente do chat já existe
+        if team_text := team_prompt(event, path.stem, prompt, ready):  # depois do registro: o agente do chat já existe
             lines.append(team_text)
 
         def so_far():
@@ -2556,7 +2557,7 @@ def run(event, ready=None):
         parts = dict(regras=rules_len, memoria=memory_len, tarefa=len(tasks_text or ""))
         result = context(event_name, so_far(), parts=parts, **details)
         if ready["registrado"]:  # sem a trava dos cards o título também esperaria
-            apply_chat_title(event, path.stem, result, bool(team_text) and team_text.startswith("YABook: o chat $"))
+            apply_chat_title(event, path.stem, result, bool(ready.get("cargo")))
         return result
     if event_name == "PreToolUse":
         state["pretool_seen"] = True

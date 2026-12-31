@@ -220,6 +220,25 @@ class AssumeTest(Base):
         self.assertEqual(self.saved(self.worker)["equipe"], dict(self.saved(self.worker)["equipe"], frente="compras", cargo="desenhista"))
         self.assertIn("Desenhista de telas da frente +Compras.", self.hook_text("SessionStart", "c-dev", source="compact"))
 
+    def test_app_name_of_the_person_gets_the_number_only_when_the_role_was_taken(self):
+        """Quem diz que o cargo foi assumido é o dado, e não o texto da resposta, que pode mudar (#1294)."""
+        folder = self.home / "app/claude-code-sessions/a/b"
+        folder.mkdir(parents=True)
+        (folder / "local_1.json").write_text(json.dumps(dict(sessionId="local_1", cliSessionId="c-dev", title="Meu nome",
+                                                             titleSource="user")), encoding="utf-8")
+        real, asks = team.assume, "renomeie a conversa para"
+        reworded = lambda *args, **more: "Texto novo. " + real(*args, **more)
+        say = lambda prompt: self.hook_text("UserPromptSubmit", "c-dev", prompt=prompt, session_title="Meu nome")
+        with patch.object(agents, "app_folders", return_value=[self.home / "app"]), patch.object(team, "assume", reworded), \
+                patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT="claude-desktop"):
+            self.assertNotIn(asks, say("siga"))
+            self.assertNotIn(asks, say("YABook assume desenvolvedor do +Nada"))  # recusado
+            team.give(self.store, self.saved(self.worker), "desenhista", "coordenador", title="")
+            pending = say("siga")
+            self.assertIn("o coordenador mudou o cargo", pending)
+            self.assertNotIn(asks, pending)  # não foi a pessoa que assumiu neste chat
+            self.assertIn(asks, say("YABook assume desenvolvedor"))
+
     def test_orchestrator_is_refused_in_every_role(self):
         self.say("c-orq", "oi")
         fronts.define(self.store, "+Compras")
