@@ -220,36 +220,53 @@
     return endereco;
   }
   // Só no Ampliar: a página no tamanho real, que recebe clique, rolagem e teclado. O isolamento é o mesmo da prévia, e nada
-  // do que ela manda é ouvido. `sair`: o botão de fora, para onde o foco volta se a página o tomar sozinha.
-  function criarPagina(item, { renovar, sair, aoVoltar }) {
+  // do que ela manda é ouvido. `sair`: o botão de fora, para onde o foco volta se a página o tomar sozinha. `atual`: a versão de agora do item.
+  function criarPagina(item, { renovar, atual, sair, aoVoltar }) {
     const aviso = h("span", { role: "status" }), osso = h("i", { class: "mp-osso" }), espera = h("div", { class: "mp-espera" }, osso, aviso), no = h("div", { class: "mp-cena" }, espera);
     const doc = sair.ownerDocument, win = doc.defaultView, toque = win.matchMedia("(any-pointer: coarse)").matches;  // o dedo não avisa que está em cima
-    let quadro = null, chegou = 0, fugas = 0, barrou = false, acabou = false, sobre = false, dentro = false, tab = 0, saiu = 0, puxoes = 0, puxou = 0;
+    let quadro = null, chegou = 0, fugas = 0, acabou = false, sobre = false, dentro = false, tab = 0, saiu = 0, puxoes = 0, puxou = 0;
     const dizer = (texto, falhou) => { [espera.hidden, osso.hidden, aviso.textContent] = [false, falhou, texto]; };
     const fechar = (motivo) => { quadro.remove(); quadro = null; dizer(motivo, true); };
+    // Um link ou um script levou a página para outro lugar: ela volta ao começo. A que faz isso logo que abre, sem parar, é fechada.
+    function voltarPagina() {
+      const tomou = doc.activeElement === quadro;
+      fugas = Date.now() - chegou < 1000 ? fugas + 1 : 0;
+      if (fugas > 2) fechar("Esta página tenta sair sozinha e não fica aberta aqui."); else { montar(); aoVoltar(); }
+      if (tomou) sair.focus();
+    }
+    // O mesmo arquivo mostrado de novo troca de id: a volta abre a versão nova, mesmo que a lista ainda não a tenha lido.
+    async function endereco() {
+      const agora = atual(), achado = await enderecoDaTela(agora, renovar);
+      if (achado || acabou) return achado;
+      await renovar(agora.id);
+      const nova = atual();
+      return nova.id === agora.id ? "" : enderecoDaTela(nova, renovar);
+    }
     async function montar() {
       quadro?.remove();
-      [quadro, barrou, sobre] = [null, false, false];
+      [quadro, sobre] = [null, false];
       dizer("Carregando a tela…", false);
-      const endereco = await enderecoDaTela(item, renovar);
+      const src = await endereco();
       if (acabou) return;
-      if (!endereco) return dizer("A tela não abriu.", true);
-      const novo = h("iframe", { class: "mp-viva", sandbox: "allow-scripts", referrerpolicy: "no-referrer", title: item.titulo, src: endereco });
-      let abriu = false;
-      novo.addEventListener("load", () => {
-        if (!abriu) { [abriu, chegou, espera.hidden] = [true, Date.now(), true]; return; }
-        // Um link levou a página para outro lugar: ela volta. A prévia deste PC pode andar dentro dela, menos para onde foi barrada;
-        // o próprio Tasks, aberto ali, sai para um endereço barrado (index.html).
-        if (!item.arquivo && !barrou) return;
-        fugas = Date.now() - chegou < 1000 ? fugas + 1 : 0;
-        const tomou = doc.activeElement === novo;
-        if (fugas > 2) fechar("Esta página tenta sair sozinha e não fica aberta aqui."); else { montar(); aoVoltar(); }
-        if (tomou) sair.focus();
-      });
-      novo.addEventListener("pointerenter", () => { sobre = true; });
-      novo.addEventListener("pointerleave", () => { sobre = false; });
-      quadro = novo;
-      no.append(novo);
+      if (!src) return dizer("A tela não abriu.", true);
+      // Um quadro nosso, vazio, em volta dela, com a política do que pode abrir: a de arquivo, só o endereço de arquivo do Mapa; a prévia,
+      // só servidor deste PC. O navegador barra o resto antes do pedido e do primeiro `load`, e avisa aqui. Quem se reescreve sem sair, fica.
+      // O próprio Tasks, aberto na prévia, sai para um endereço barrado (index.html).
+      const url = new URL(src, doc.baseURI), pode = item.arquivo ? url.origin + url.pathname : "http://127.0.0.1:* http://localhost:*";
+      const moldura = h("iframe", { class: "mp-viva", title: item.titulo, srcdoc: `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src ${pode}">` });
+      const pagina = h("iframe", { sandbox: "allow-scripts", referrerpolicy: "no-referrer", title: item.titulo, src });
+      pagina.style.cssText = "position:fixed;inset:0;width:100%;height:100%;border:0;background:Canvas;color-scheme:light";
+      pagina.addEventListener("load", () => { if (quadro === moldura) [chegou, espera.hidden] = [Date.now(), true]; }, { once: true });
+      moldura.addEventListener("load", () => {
+        const dela = moldura.contentDocument;
+        dela.addEventListener("securitypolicyviolation", (e) => { if (e.effectiveDirective === "frame-src" && quadro === moldura) voltarPagina(); });
+        dela.body.append(pagina);
+      }, { once: true });
+      moldura.addEventListener("pointerenter", () => { sobre = true; });
+      moldura.addEventListener("pointerleave", () => { sobre = false; });
+      chegou = Infinity;  // sair antes de abrir conta sempre como saída sozinha, por mais que demore
+      quadro = moldura;
+      no.append(moldura);
     }
     // A janela perde o foco quando ele entra no quadro. Sem o Tab nem o ponteiro em cima, ou logo depois de a pessoa sair, foi a página
     // que o puxou: ele volta para o botão. A que insiste é fechada, porque o navegador não tem como impedi-la.
@@ -265,13 +282,11 @@
       if (puxoes > 3) fechar("Esta página não larga o teclado e não fica aberta aqui.");
       setTimeout(tomar, 50);  // dentro do próprio aviso, o navegador deixaria o teclado na página
     };
-    const aoBarrar = (e) => { if (e.effectiveDirective === "frame-src") barrou = true; };
     doc.addEventListener("focusin", aoFocar);
     doc.addEventListener("keydown", aoTab, true);
-    doc.addEventListener("securitypolicyviolation", aoBarrar);
     win.addEventListener("blur", aoSair);
     montar();
-    return { no, palco: no, obra: { w: 0, h: 0 }, parar() { acabou = true; doc.removeEventListener("focusin", aoFocar); doc.removeEventListener("keydown", aoTab, true); doc.removeEventListener("securitypolicyviolation", aoBarrar); win.removeEventListener("blur", aoSair); } };
+    return { no, palco: no, obra: { w: 0, h: 0 }, parar() { acabou = true; doc.removeEventListener("focusin", aoFocar); doc.removeEventListener("keydown", aoTab, true); win.removeEventListener("blur", aoSair); } };
   }
 
   // Obra ----------------------------------------------------------------------------------------------------------------
@@ -697,7 +712,7 @@
       let perto = null;
       const arrumar = () => { const [W, H] = [grandeCena.palco.clientWidth, grandeCena.palco.clientHeight]; if (grandeCena.obra.w && W) grandeCena.ajustar(perto ?? escalaInteira(grandeCena.obra, W, H) < escalaLegivel(grandeCena.obra)); };
       const grandeCena = item.tipo === "texto" ? criarTexto(item, { renovar, aoMudar: () => {}, inicio: 0 })
-        : viva ? criarPagina(item, { renovar, sair, aoVoltar: () => { quando.textContent = "Os links desta página não abrem aqui. Ela voltou ao começo."; } })
+        : viva ? criarPagina(item, { renovar, sair, atual: () => achar(item.id) || item.alvo && entregas?.find(({ alvo }) => alvo === item.alvo) || item, aoVoltar: () => { quando.textContent = "Os links desta página não abrem aqui. Ela voltou ao começo."; } })
         : criarCena(item, { renovar, dica: dicaGrande, aoMudar: arrumar, aoTocar: () => { perto = !grandeCena.corta; arrumar(); } });
       if (!grandeCena.texto && !viva) grandeCena.palco.setAttribute("aria-label", item.titulo + ". Enter alterna entre inteiro e de perto.");
       grande = h("dialog", { class: "dc mp-grande", "aria-label": item.titulo }, h("header", { class: "mp-topo" }, folha(item, 40), h("div", {}, h("h2", {}, item.titulo), quando, viva ? null : dicaGrande),

@@ -914,7 +914,7 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
         self.abrir()
         self.web.clicar(".mp-foco .mp-palco")
         self.web.esperar("document.querySelector('dialog.mp-grande[open]') && !document.querySelector('dialog').getAnimations().length", "ampliar")
-        self.assertEqual(self.web.js("document.querySelector('dialog iframe').getAttribute('sandbox')"), "allow-scripts")
+        self.assertEqual(self.web.js("document.querySelector('dialog iframe').contentDocument.querySelector('iframe').getAttribute('sandbox')"), "allow-scripts")
         self.web.clicar("dialog .botao", "Voltar")
         self.web.esperar("!document.querySelector('dialog.mp-grande')", "voltar")
         self.web.js("document.querySelector('.mp-foco .mp-palco').focus()")
@@ -928,7 +928,9 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
         """Amplia a página inventada e devolve o que ela contou ao pai, que o Tasks nunca lê."""
         self.mostras.por("p", "design", 2, "tela", "Horta", conteudo=conteudo, **dict(dict(fonte="C:/exemplo/horta.html"), **campos))
         self.abrir()
-        self.web.js("window.contou = []; window.addEventListener('message', (e) => contou.push(e.data))")
+        # Só a ampliada: a prévia do painel, que é a mesma página, também conta.
+        self.web.js("""window.contou = []; window.addEventListener('message', (e) => { const q = document.querySelector('dialog iframe')?.contentWindow;
+          if (q && [q, q.length && q[0]].includes(e.source)) contou.push(e.data); })""")
         self.web.clicar(".mp-acoes button", "Ampliar")
         self.web.esperar("document.querySelector('dialog iframe') && document.querySelector('dialog .mp-espera').hidden && !document.querySelector('dialog').getAnimations().length", "ampliar")
 
@@ -946,7 +948,7 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
 
     HORTA = """<!doctype html><meta charset="utf-8"><style>body{margin:0;height:3000px}button,a,input{position:absolute;left:0;width:200px;height:40px}</style>
       <button style="top:0" onclick="diz('clicou')">Canteiro</button><input style="top:50px" onkeydown="diz('tecla ' + event.key)">%s
-      <script>const diz = (t) => parent.postMessage(t, "*"); addEventListener("scroll", () => diz("rolou")); diz("largura " + innerWidth); diz("abriu")</script>"""
+      <script>const diz = (t) => top.postMessage(t, "*"); addEventListener("scroll", () => diz("rolou")); diz("largura " + innerWidth); diz("abriu")</script>"""
 
     def test_pagina_ampliada_recebe_clique_rolagem_e_teclado(self):
         self.ampliar(self.HORTA % "")
@@ -962,7 +964,7 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
         self.web._mouse("mouseWheel", 900, 600, deltaX=0, deltaY=400)
         self.contou("rolou")
         # A prévia do painel continua parada, e o isolamento das duas é o mesmo.
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.mp-foco iframe, dialog iframe')].map((q) => [q.inert, q.getAttribute('sandbox'), q.getAttribute('allow'), q.contentDocument])"),
+        self.assertEqual(self.web.js("[document.querySelector('.mp-foco iframe'), document.querySelector('dialog iframe').contentDocument.querySelector('iframe')].map((q) => [q.inert, q.getAttribute('sandbox'), q.getAttribute('allow'), q.contentDocument])"),
                          [[True, "allow-scripts", None, None], [False, "allow-scripts", None, None]])
 
     def test_com_o_foco_na_pagina_o_botao_de_fora_fecha_e_o_foco_volta(self):
@@ -988,7 +990,7 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
         self.assertEqual(self.web.js("document.activeElement.dataset.a"), "ampliar")
 
     def test_pagina_que_puxa_o_foco_nao_prende_o_teclado(self):
-        self.ampliar("<!doctype html><input autofocus><script>setInterval(() => document.querySelector('input').focus(), 50); parent.postMessage('abriu', '*')</script>")
+        self.ampliar("<!doctype html><input autofocus><script>setInterval(() => document.querySelector('input').focus(), 50); top.postMessage('abriu', '*')</script>")
         self.contou("abriu")
         self.assertEqual(self.web.js("new Promise((fim) => setTimeout(() => fim(document.activeElement.tagName), 700))"), "BUTTON")
         for ponteiro in ("em cima", "fora"):  # depois de um clique dentro dela, o navegador deixa a página puxar
@@ -1016,8 +1018,8 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
         self.web.esperar("!document.querySelector('dialog.mp-grande')", "o Esc fechar")
 
     def test_recado_da_pagina_nao_fecha_nem_faz_nada(self):
-        self.ampliar("""<!doctype html><script>for (const recado of ["close", "fechar", "Escape", { type: "close" }, { acao: "tirar", id: "p" }]) parent.postMessage(recado, "*");
-          try { parent.document.querySelector("dialog").close(); } catch (e) { parent.postMessage("sem pai", "*"); }</script>""")
+        self.ampliar("""<!doctype html><script>for (const recado of ["close", "fechar", "Escape", { type: "close" }, { acao: "tirar", id: "p" }]) top.postMessage(recado, "*");
+          try { top.document.querySelector("dialog").close(); } catch (e) { top.postMessage("sem pai", "*"); }</script>""")
         self.contou("sem pai")
         self.assertTrue(self.existe("dialog.mp-grande[open]"))
         self.assertEqual([pedido for pedido in self.mostras.pedidos if pedido[0] != "visto"], [])
@@ -1075,6 +1077,87 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
             self.contou("abriu /um")
             self.web.js("new Promise((fim) => setTimeout(fim, 1100))")
         self.assertEqual(self.web.js("document.querySelectorAll('dialog iframe').length"), 1)
+        self.web.erros.clear()
+
+    def vizinho(self):
+        """Um servidor deste PC, com o que pediram a ele."""
+        pedidos = []
+
+        class Vizinho(Pagina):
+            def do_GET(rota):
+                pedidos.append(rota.path)
+                super().do_GET()
+        servidor = ThreadingHTTPServer(("127.0.0.1", 0), Vizinho)
+        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        self.addCleanup(servidor.server_close)
+        self.addCleanup(servidor.shutdown)
+        return "http://127.0.0.1:%d" % servidor.server_address[1], pedidos
+
+    def test_pagina_de_arquivo_nao_leva_o_quadro_a_um_servidor_deste_pc(self):
+        endereco, pedidos = self.vizinho()
+        self.ampliar(self.HORTA % ('<a style="top:100px" href="%s/link">x</a>' % endereco))
+        self.no_quadro(100, 120)
+        self.web.ver("Os links desta página não abrem aqui", "dialog .mp-quando")
+        self.assertEqual(pedidos, [])
+        self.web.erros.clear()
+
+    def test_pagina_de_arquivo_que_sai_antes_do_primeiro_load_nao_chega_ao_servidor_deste_pc(self):
+        endereco, pedidos = self.vizinho()
+        self.mostras.por("p", "design", 2, "tela", "Horta", conteudo="<p>oi", fonte="C:/exemplo/horta.html")
+        self.abrir()
+        # Trocada só para a ampliada: a prévia do painel já está aberta.
+        self.mostras.arquivos["p"] = ("text/html; charset=utf-8", "<!doctype html><script>location.replace('%s/cedo')</script><p>oi" % endereco)
+        self.web.clicar(".mp-acoes button", "Ampliar")
+        self.web.ver("Esta página tenta sair sozinha", "dialog .mp-espera")
+        self.assertEqual((pedidos, self.existe("dialog iframe")), ([], False))
+        self.web.erros.clear()
+
+    def test_pagina_que_se_reescreve_continua_aberta(self):
+        self.ampliar("""<!doctype html><meta charset="utf-8"><body style="margin:0"><button style="width:300px;height:60px" onclick="setTimeout(relatorio, 50, 1)">Gerar</button><script>
+          const relatorio = (n) => { document.open(); document.write('<!doctype html><body style="margin:0"><button style="width:300px;height:60px">Relatório ' + n + '</button><script>top.postMessage("relatorio ' + n + '", "*"); document.querySelector("button").onclick = () => { ' + (n < 4 ? 'setTimeout(relatorio, 50, ' + (n + 1) + ')' : 'top.postMessage("fim", "*")') + ' }<' + '/script>'); document.close(); };
+          top.postMessage("abriu", "*")</script>""")
+        self.web.js("window.antes = document.querySelector('dialog iframe')")
+        for n in range(1, 5):  # seguidos, como quem clica depressa
+            self.no_quadro(100, 30)
+            self.contou("relatorio %d" % n)
+        self.web.js("new Promise((fim) => setTimeout(fim, 500))")
+        self.no_quadro(100, 30)
+        self.contou("fim")
+        self.assertEqual(self.web.js("[document.querySelector('dialog iframe') === antes, document.querySelector('dialog .mp-espera').hidden, contou.filter((t) => t === 'abriu').length]"), [True, True, 1])
+        self.assertNotIn("não abrem aqui", self.web.texto("dialog .mp-quando"))
+
+    def test_a_volta_abre_a_versao_atual_sem_recarregar_antes(self):
+        pagina = self.HORTA % '<a style="top:100px" href="https://exemplo.com/">x</a><script>top.postMessage("versao %d", "*")</script>'
+        self.ampliar(pagina % 1, alvo="horta")
+        for nova, lida in ((2, True), (3, False)):  # `lida`: a lista já trouxe a versão nova antes do link
+            self.web.js("contou.length = 0; window.antes = document.querySelector('dialog iframe')")
+            velha = self.mostras.entregas.pop()["id"]
+            self.mostras.sumidos.add(velha)
+            self.mostras.por("p%d" % nova, "design", 0, "tela", "Horta", conteudo=pagina % nova, fonte="C:/exemplo/horta.html", alvo="horta")
+            if lida:
+                self.reler()
+            self.assertEqual(self.web.js("[document.querySelector('dialog iframe') === antes, contou.length]"), [True, 0])
+            self.no_quadro(100, 120)
+            self.contou("versao %d" % nova)
+            self.web.ver("Os links desta página não abrem aqui", "dialog .mp-quando")
+            self.web.js("new Promise((fim) => setTimeout(fim, 1100))")
+        self.web.erros.clear()
+
+    def test_previa_que_sai_cedo_para_fora_nao_deixa_a_area_em_branco(self):
+        class Previa(Pagina):
+            def do_GET(rota):
+                rota.send_response(200)
+                rota.send_header("Content-Type", "text/html")
+                rota.end_headers()
+                rota.wfile.write(b"<script>if (innerWidth > 1300) location.replace('https://exemplo.com/')</script>")
+        servidor = ThreadingHTTPServer(("127.0.0.1", 0), Previa)
+        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        self.addCleanup(servidor.server_close)
+        self.addCleanup(servidor.shutdown)
+        self.mostras.por("p", "design", 2, "tela", "Horta", fonte="http://127.0.0.1:%d/" % servidor.server_address[1])
+        self.abrir()
+        self.web.clicar(".mp-acoes button", "Ampliar")
+        self.web.ver("Esta página tenta sair sozinha", "dialog .mp-espera")
         self.web.erros.clear()
 
     # Trocar e teclado

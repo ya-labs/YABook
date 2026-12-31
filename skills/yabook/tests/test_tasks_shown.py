@@ -908,6 +908,17 @@ class ScreenTest(Base):
                 self.assertNotIn(open_door, policy)
         self.assertNotIn("allow-scripts", policies["desenho"])
 
+    def test_a_page_that_reloads_its_own_address_gets_the_way_out_and_no_content(self):
+        self.file("a.html").write_text("<p>segredo da horta", "utf-8")
+        self.show("[tela](a.html)")
+        address = "/api/mostras/arquivo?" + self.listing()[0]["arquivo"].partition("?")[2]
+        for path in (address, "/api/mostras/arquivo?x"):  # endereço assinado ou não, a resposta é a mesma
+            status, response, data = self.request(path, **{"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"})
+            self.assertEqual((status, data), (403, b'<script>location.replace("https://tasks.invalid/")</script>'))
+            self.assertEqual(response.getheader("Content-Security-Policy"), "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'")
+        status, _, data = self.request(address, **{"Sec-Fetch-Dest": "image", "Sec-Fetch-Site": "cross-site"})
+        self.assertEqual((status, b"segredo" in data), (403, False))
+
     def test_the_tasks_opens_inside_a_frame_of_the_extension(self):
         for path in ("/", "/?projeto=loja"):  # a aba do VS Code (#1229) é um quadro numa página de outra origem
             status, _, data = self.request(path, **{"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"})
