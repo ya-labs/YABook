@@ -270,7 +270,7 @@ def assume(store, machine, session, provider, conversation, text, title="", loca
     if role_sheet.fila and role_sheet.fila.ligadas():
         if item and item["id"] in role_sheet.fila.ligadas():
             sheet += "\n\n" + role_sheet.fila.assumiu(item["id"], earlier, conversation)
-        role_sheet.fila.chegou()
+        role_sheet.fila.chegou(conversation)
     return "YABook: o chat $%d assumiu o cargo de %s.\n%s" % (data["numero"], done, sheet)
 
 

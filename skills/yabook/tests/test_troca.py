@@ -132,7 +132,7 @@ class DesligadoTest(TrocaBase):
         self.on()
         self.ask()
         troca.mudar_chave(False, chat="antiga")
-        self.assertFalse(troca._marca_geral().exists())
+        self.assertFalse(troca._ler(troca._marca_geral())["chats"]["antiga"])  # fica gravado: ligar a frente depois não o liga junto
         self.assertEqual((self.box(), self.now()["etapa"]), ([], "recusou"))
         self.assertEqual(self.check(), dict(acao="nada"))
 
@@ -144,6 +144,27 @@ class DesligadoTest(TrocaBase):
         self.assertFalse(troca.situacao(dict(conversa="de-outra-frente"))["ligado"])
         troca.mudar_chave(False, chat="antiga")
         self.assertFalse(troca.situacao(dict(conversa="antiga"))["ligado"])
+
+    def off_on_purpose(self, address):
+        agent = agents.create(self.store, "claude", "casa", "antiga", None)
+        fronts.define(self.store, "Rel", agent=agents.reference(agent), machine="casa")
+        troca.mudar_chave(True, frente=troca._frente("+Rel"))
+        agent["chats"].append(dict(agent["chats"][0], conversa="nova"))
+        agents.save(self.store, agent)
+        self.assertTrue(troca.ligado("nova", "nova"))  # sem a chave do chat, a frente liga
+        troca.mudar_chave(False, chat="antiga")  # por quem só sabe a conversa
+        self.assertFalse(troca.situacao(dict(conversa="antiga", endereco=address))["ligado"])
+        self.assertFalse(troca.seguir(dict(antiga="antiga", conversa="nova", endereco=address))["ligado"])
+        self.assertFalse(troca.situacao(dict(conversa="nova", endereco=address))["ligado"])
+        self.assertEqual(continuacao.fora("nova"), [])
+        troca.mudar_chave(True, chat=troca.chat_de("nova"))  # quem liga de fora acha a mesma chave
+        self.assertTrue(troca.situacao(dict(conversa="nova", endereco=address))["ligado"])
+
+    def test_off_on_purpose_stays_off_after_clearing(self):
+        self.off_on_purpose(None)
+
+    def test_off_on_purpose_stays_off_after_clearing_in_the_app(self):
+        self.off_on_purpose("local_chat")
 
 
 class PedidoTest(TrocaBase):
@@ -252,6 +273,22 @@ class CaixaTest(TrocaBase):
         number = self.wake()
         self.assertIn("uma hora", self.check(rodando=None)["motivo"])
         self.assertEqual(self.check(rodando=None)["id"], number)
+
+    def test_swap_waiting_for_a_whole_answer_lets_the_wake_pass(self):
+        self.on(); swap = self.ask()
+        waiting = self.check(rodando=None)
+        self.assertEqual((waiting["espera"], waiting.get("ate_mensagem"), self.now()["etapa"]), (True, None, "espera"))
+        first, second = self.wake("um"), self.wake("dois")
+        self.assertTrue(self.check(rodando=None, parou=True)["ate_mensagem"])
+        self.assertEqual(self.check(rodando=None)["id"], first)
+        for running in (None, []):  # enviado e sem turno: nem o outro, nem a troca saem junto
+            self.assertEqual(self.check(rodando=running), dict(acao="nada"))
+        self.later()
+        self.assertEqual(self.check(rodando=None)["id"], first)
+        troca.comecou(dict(id=first, conversa="antiga"))
+        self.assertEqual(self.box(), [swap, second])
+        self.assertEqual(self.check()["id"], swap)  # a resposta destravou a troca, que volta a ser a primeira
+        self.assertEqual(self.box(), [swap, second])
 
     def test_number_with_two_chats_asks_for_the_exact_conversation(self):
         agent = agents.create(self.store, "claude", "casa", "antiga", "demanda-1001")
@@ -712,7 +749,9 @@ class ModTest(TrocaBase):
         folder.mkdir()
         (folder / "troca.mjs").write_text(source, encoding="utf-8")
         shutil.copy(Path(__file__).with_name("troca_mod.mjs"), folder)
-        done = subprocess.run([node, "troca_mod.mjs"], cwd=folder, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.on(); self.ask()
+        real = dict(python=sys.executable, programa=str(ROOT / "skills/yabook/scripts/troca.py"), gravacao=str(self.transcript), pasta=str(self.repo))
+        done = subprocess.run([node, "troca_mod.mjs"], cwd=folder, env=dict(os.environ, TROCA_REAL=json.dumps(real)), capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_step_takes_the_chat_from_the_mod_and_answers_json(self):

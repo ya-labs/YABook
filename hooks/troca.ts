@@ -29,6 +29,7 @@ let resposta = ''
 let parou = false // Stop da pessoa: o Claude Code recusa a limpeza até chegar mensagem
 let trocando = false
 let marcaDeMensagens = -1 // com a limpeza pedida, quantas mensagens havia na conferência
+let limpando = '' // a conversa que está sendo limpa
 let chegou = false // a limpeza foi cancelada porque chegou mensagem
 let naoAntes = 0 // hora em que se pode olhar a caixa de novo; mensagem nova zera
 let avisado = '' // último motivo mostrado; mensagem nova zera
@@ -130,6 +131,7 @@ async function olhar($: EngineInterface) {
   } finally {
     trocando = false
     marcaDeMensagens = -1
+    limpando = ''
     $.ui.status(undefined)
   }
 }
@@ -174,12 +176,10 @@ async function limpar($: EngineInterface, id: string, antiga: string, antes: num
   let motivo = ''
   chegou = false
   marcaDeMensagens = antes
-  await $.env.set('YABOOK_TROCA', id)
   // A conferência leva segundos: a chave e o rascunho são lidos de novo, por último.
   const livre = await passo($, 'liberar', { id, conversa: antiga })
   if (livre.acao !== 'limpar') {
     marcaDeMensagens = -1
-    await $.env.set('YABOOK_TROCA', undefined)
     await responder($, livre, antiga)
     return
   }
@@ -190,7 +190,10 @@ async function limpar($: EngineInterface, id: string, antiga: string, antes: num
     chegou = true
   } else {
     $.ui.status('YABook: trocando de conversa')
+    limpando = antiga
     try {
+      // Só agora: todo `claude -p` aberto daqui herda a variável, e nesta conversa ele levaria o bilhete.
+      await $.env.set('YABOOK_TROCA', id)
       const saida = await $.command.run({ command: 'clear' })
       motivo = `a limpeza foi recusada${saida?.text ? `: ${saida.text}` : ''}`
     } catch (erro) {
@@ -199,6 +202,7 @@ async function limpar($: EngineInterface, id: string, antiga: string, antes: num
   }
   const nova = await $.session.id()
   marcaDeMensagens = -1
+  limpando = ''
   if (nova === antiga) {
     await $.env.set('YABOOK_TROCA', undefined)
     if (chegou) motivo = 'chegou mensagem no instante da troca'
@@ -269,6 +273,8 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       rodando = agendadas = undefined
       resposta = ''
+      // Mensagem passou à frente da limpeza, que vai parar em `session.load`: este turno não pode deixar a variável a quem abrir.
+      if (limpando && (await $.session.id()) === limpando) await $.env.set('YABOOK_TROCA', undefined)
     }
     const id = enviado
     if (id && e.agentId === undefined && e.text.includes(id)) {
@@ -317,8 +323,8 @@ export const register: Register = on => {
 
   on('session.end', async ($, e, next) => {
     const saida = await next(e)
-    // A própria pessoa limpou um chat ligado: ele continua ligado na conversa nova.
-    if (e.reason === 'clear' && sinal && !trocando) {
+    // A própria pessoa limpou: o chat continua ligado, ou desligado de propósito, na conversa nova.
+    if (e.reason === 'clear' && versao !== undefined && !trocando) {
       const antiga = e.sessionId
       $.clock.after(1_000, async () => {
         try {

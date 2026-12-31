@@ -465,6 +465,35 @@ class EventosTest(FilaBase):
         self.assertEqual(len(troca.pedidos("dev1")), 1)
         self.assertIn(self.n(self.cards[1]), self.mod("dev1", "dev1-b")[1])
 
+    def test_cut_answer_is_unlocked_without_anyone(self):
+        self.turn_on()
+        self.first()
+        self.mod("dev1", rodando=None)
+        self.rotina("dev1", cortado=True)
+        self.assertIn("responda só ok", self.mod("dev1", rodando=None)[1])
+        self.assertEqual(self.mod("dev1", "dev1-b")[0], "enviar")
+        self.rotina("dev1-b")
+        self.assertEqual(self.notes("parado"), [])
+
+    def test_chat_off_on_purpose_stays_off_when_the_front_is_turned_on(self):
+        troca.mudar_chave(True, chat="dev1")
+        troca.mudar_chave(False, chat="dev1")
+        fila.ligar("+Vendas")
+        self.assertFalse(troca.situacao(dict(conversa="dev1"))["ligado"])
+        self.assertTrue(troca.situacao(dict(conversa="dev2"))["ligado"])
+        troca.mudar_chave(True, chat="dev1")
+        fila.desligar()
+        self.assertFalse(troca._marca_geral().exists())
+        self.turn_on("dev1")
+
+    def test_old_coordinator_that_assumes_again_is_heard_again(self):
+        self.turn_on()
+        self.submit("yabook assume coordenador do +Vendas", "novo")
+        self.assertFalse(troca.situacao(dict(conversa="coord"))["ligado"])
+        self.submit("yabook assume coordenador do +Vendas", "coord")
+        self.assertTrue(troca.situacao(dict(conversa="coord"))["ligado"])
+        self.assertFalse(troca.situacao(dict(conversa="novo"))["ligado"])
+
     def test_stop_is_shown_and_told_once(self):
         self.turn_on()
         self.first()
@@ -486,6 +515,16 @@ class EventosTest(FilaBase):
         self.assertEqual(self.mod("dev1", rodando=None)[0], "avisar")
         for _ in range(3):
             self.rotina("dev1", cortado=True)
+        self.assertEqual((self.notes("parado"), len(troca.pedidos("dev1"))), ([], 2))
+        did, text = self.mod("dev1", rodando=None)  # um turno curto para destravar, que também é cortado
+        self.assertIn("responda só ok", text)
+        self.rotina("dev1", cortado=True)
+        self.assertEqual(self.mod("dev1", rodando=None)[0], "avisar")
+        path = fila.pasta() / "vendas.json"
+        dados = troca._ler(path)
+        dados["avisos"][-1]["destravar"] -= fila.DE_NOVO
+        troca._gravar(path, dados)
+        self.rotina("dev1", cortado=True)
         clock = time.time()
         with patch.object(troca.time, "time", return_value=clock + troca.VALIDADE + 60):
             self.assertEqual(self.mod("dev1", rodando=None)[0], "avisar")  # venceu: o motor solta a caixa

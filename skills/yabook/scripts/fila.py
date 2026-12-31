@@ -124,6 +124,7 @@ def desligar(nome=None):
         troca.mudar_chave(False, frente=ident)
     for chat in () if nome else [key for key, value in (marca.get("chats") or {}).items() if value]:
         troca.mudar_chave(False, chat=chat)
+        troca.mudar_chave(None, chat=chat)  # parou com tudo; não é uma escolha contra este chat
 
 
 def _pendente():
@@ -255,10 +256,17 @@ class Fila:
                     return
             else:
                 visto = _visto(chat)
-                preso = visto.get("cortado") and any(item["tipo"] == "trocar" for item in troca.pedidos(chat))  # a troca segura o que vem atrás
+                preso = visto.get("cortado") and aviso["pedido"] == "trocar"  # a troca espera uma resposta completa
+                if preso and not visto.get("parou") and time.time() - aviso.setdefault("destravar", time.time()) < DE_NOVO:
+                    with contextlib.suppress(ValueError, OSError):  # uma vez por aviso: o número é sempre o mesmo
+                        if not aviso.get("destravou"):
+                            troca.pedir(visto["conversa"], "Sua última resposta foi cortada. Não comece nem continue nada: responda só ok. A próxima tarefa chega em seguida.",
+                                        tipo="acordar", numero=_id("destravar", aviso["id"]))
+                            aviso["destravou"] = True
+                    return
                 if visto.get("parou") or preso:
                     aviso["motivo"] = "%s; nada acorda este chat até alguém escrever nele" % (
-                        "a pessoa apertou Stop" if visto.get("parou") else "a última resposta não terminou, por erro ou limite")
+                        "a pessoa apertou Stop" if visto.get("parou") else "as últimas respostas foram cortadas, por erro ou limite")
                     if aviso["para"] != "coordenador":
                         aviso["avisou"] = True  # basta um aviso sobre o mesmo pedido
                         self.avisar(dados, "parado", "coordenador", "O chat %s tem aviso esperando (%s): %s. Conte à pessoa." % (
@@ -894,8 +902,13 @@ def assumiu(frente, antigo, conversa):
     return texto
 
 
-def chegou():
-    """Um chat mudou de cargo: os mods leem a chave de novo quando a data dela muda."""
+def chegou(conversa=None):
+    """Um chat mudou de cargo: os mods leem a chave de novo quando a data dela muda. Assumir desfaz o desligamento que ele
+    recebeu ao perder a frente."""
+    if conversa and ligadas():
+        chat = troca.chat_de(conversa, troca.continuacao.endereco())
+        if troca._desligado(chat):
+            troca.mudar_chave(None, chat=chat)
     with contextlib.suppress(OSError):
         os.utime(troca._marca_geral())
 
@@ -921,7 +934,7 @@ def rotina(dados):
     conversa = dados["conversa"]
     chat = troca.chat_de(conversa, dados.get("endereco"))
     troca._gravar(pasta() / "vistos" / (troca._nome(chat) + ".json"), dict(
-        ts=time.time(), parou=bool(dados.get("parou")), cortado=bool(dados.get("cortado")), livre=(dados.get("livre") or 0) / 1000))
+        ts=time.time(), conversa=conversa, parou=bool(dados.get("parou")), cortado=bool(dados.get("cortado")), livre=(dados.get("livre") or 0) / 1000))
     from tasks_runtime import agents, fronts, team
     store, _ = troca._tasks()
     agente = store and troca._agente(store, conversa)
