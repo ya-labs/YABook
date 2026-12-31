@@ -147,4 +147,37 @@ async function abrir(ambiente = { HOME: '/h' }, muda = {}) {
   await minuto(61)
   assert.deepEqual([m.dados('gatilho'), m.dados('rotina').cortado], [undefined, true])
 }
+{ // chat reaberto, sem mensagem nem resposta desde então: também é cortado, e diz desde quando está parado
+  const m = await abrir(undefined, { turnos: 3 })
+  m.agora += 60_000; m.relogios.find(r => r.ms === 60_000).f(); await m.espera()
+  assert.deepEqual([m.dados('rotina').cortado, m.dados('rotina').livre, m.dados('gatilho')], [true, 1e6, undefined])
+}
+{ // uma noite de 12 horas com a troca recusada sempre: o turno que o gatilho abre não arma outro; mensagem de alguém arma
+  const m = await abrir()
+  const parou = async () => { await m.evento('classic.Stop', { background_tasks: [], session_crons: [] }); await m.evento('turn.complete'); await m.espera() }
+  const vezes = () => m.passos.filter(p => p[0] === 'gatilho' && p[1].motivo === 'frio').length
+  const noite = async minutos => {
+    for (let i = 0; i < minutos; i++) {
+      const antes = vezes()
+      m.agora += 60_000; m.relogios.find(r => r.ms === 60_000).f(); await m.espera()
+      if (vezes() === antes) continue
+      const text = 'The yabook plugin sent a message:\n<yabook-pedido id="x">\nescreva o bilhete\n</yabook-pedido>'
+      await m.evento('prompt.submit', { text, origin: { kind: 'plugin', name: 'yabook' } }); await m.evento('turn.start', { text }); await parou()
+    }
+  }
+  m.resposta.proximo = { acao: 'nada' }
+  await m.evento('prompt.submit', { text: 'oi', origin: { kind: 'human' } }); await parou()
+  await noite(12 * 60)
+  assert.equal(vezes(), 1)
+  assert.deepEqual([m.dados('gatilho').rodando, m.dados('gatilho').ajudantes, m.dados('gatilho').caixa], [[], 0, ''])
+  await m.evento('prompt.submit', { text: 'bom dia', origin: { kind: 'human' } }); await parou()
+  await noite(60)
+  assert.equal(vezes(), 2)
+}
+{ // pedido de permissão aberto: vai no sinal de vida desde quando
+  const m = await abrir()
+  await m.evento('session.state', { status: 'waiting', waitingFor: 'permission prompt' })
+  m.agora += 60_000; m.relogios.find(r => r.ms === 60_000).f(); await m.espera()
+  assert.deepEqual([m.dados('rotina').esperando, m.dados('rotina').livre], [1e6, 0])
+}
 process.exit(0)

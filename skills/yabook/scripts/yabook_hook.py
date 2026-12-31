@@ -1048,6 +1048,7 @@ PR_CREATE = re.compile(r"\b(?:gh\s+pr|tea\s+(?:pr|pulls?))\s+create\b")
 PR_MERGE = re.compile(r"\b(?:gh\s+pr|tea\s+(?:pr|pulls?))\s+merge\s+(?:--(?:auto|squash|merge|rebase|admin|delete-branch)\s+)*"
                       r"(?:\S*/pull/)?(\d+)")
 PR_URL = re.compile(r"https?://[^/\s]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls?/\d+")
+STAGE = re.compile(r"\bgit\b[^;&|\n]*\scommit\b|\b(?:gh\s+pr|tea\s+(?:pr|pulls?))\s+(?:create|merge)\b")
 AUTO_MERGE_WAIT = 1800  # segundos que o segundo plano espera os checks de um `gh pr merge --auto`
 
 
@@ -2642,6 +2643,9 @@ def run(event, ready=None):
             missing = capture_diff(event, state, root, "after")
             session.save(state)
         track_task_origin(command, state)
+        if command and not by_subagent(event) and STAGE.search(command) and not failed(event.get("tool_response")):
+            with contextlib.suppress(Exception):  # etapa concluída: a troca de conversa confere o tamanho no fim da resposta (#1327)
+                troca.etapa(event.get("session_id"))
         tasks_work(event, path.stem, command)
         subagent = by_subagent(event)
         activated = "" if subagent else tasks_started(event, path.stem)

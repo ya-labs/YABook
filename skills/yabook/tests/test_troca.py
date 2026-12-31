@@ -724,6 +724,87 @@ class AplicativoTest(TrocaBase):
         self.assertIn("não confirma", self.check(endereco=self.CHAT)["motivo"])
 
 
+class SozinhaTest(TrocaBase):
+    """A troca ligada num chat, sem fila, sem Tasks, sem frente e sem card."""
+    def setUp(self):
+        super().setUp()
+        self.config.write_text("{}", encoding="utf-8")
+        troca.mudar_chave(True, chat="antiga")
+        self.assertTrue(troca.situacao(dict(conversa="antiga"))["ligado"])
+
+    def size(self, tokens, text="Feito."):
+        self.write([self.person("Primeiro pedido"), dict(self.answer(text), message=dict(self.answer(text)["message"], usage=dict(
+            input_tokens=tokens, cache_read_input_tokens=0, cache_creation_input_tokens=0)))])
+
+    def trigger(self, reason, **change):
+        return troca.gatilho(self.facts(motivo=reason, **change))["pediu"]
+
+    def turn(self):
+        """O turno que o mod abriria, com a resposta gravada."""
+        sent = troca.proximo(self.facts())
+        self.assertEqual(sent["acao"], "enviar", sent)
+        self.record_turn(sent); troca.comecou(dict(conversa="antiga", id=sent["id"]))
+        return sent["texto"]
+
+    def test_triggers_note_and_resumption_need_nothing_of_the_queue(self):
+        self.assertFalse((troca.pasta() / "fila").exists())
+        self.size(125_000); self.assertFalse(self.trigger("frio"))
+        self.size(250_000); self.assertFalse(self.trigger("etapa"))
+        for tokens, reason in ((125_001, "frio"), (250_001, "etapa")):
+            with self.subTest(reason):
+                self.size(tokens)
+                self.assertTrue(self.trigger(reason)); self.assertFalse(self.trigger(reason))
+                self.assertIn("## Próximo passo", self.turn())
+                troca.guardar_parte(PARTE, "antiga")
+                troca.esvaziar("antiga") if reason == "frio" else None
+        found = self.check()
+        self.assertEqual(found["acao"], "limpar", found)
+        sent = troca.retomar(dict(self.facts(conversa="nova"), id=found["id"]))
+        note = next((troca.pasta() / "bilhetes").glob("*.md"))
+        self.assertIn(str(note), sent["texto"])
+        self.assertIn("Usar a trava que já existe", note.read_text(encoding="utf-8"))
+        troca.comecou(dict(conversa="nova", id=sent["id"]))
+        self.assertEqual((troca.ver("nova")["conversa"], self.box(), troca.chat_de("nova")), ("nova", [], "antiga"))
+        self.assertFalse((troca.pasta() / "fila").exists())
+
+    def test_commit_and_pull_request_end_a_stage(self):
+        mark = Path(str(troca._sinal("antiga")) + ".etapa")
+        for command, ends in (("git commit -m x", True), ("git -C a commit -m x", True), ("gh pr create --fill", True), ("tea pr merge 3", True), ("git status", False)):
+            for wrong in (False, True):
+                hook.respond(dict(hook_event_name="PostToolUse", tool_name="Bash", tool_input=dict(command=command), session_id="antiga", cwd=self.tmp.name,
+                                  tool_response=dict(is_error=wrong, stdout="")), None)
+                self.assertEqual(mark.exists(), ends and not wrong, command)
+                mark.unlink(missing_ok=True)
+
+    def test_open_question_and_persistent_refusal_spend_no_turn(self):
+        self.size(300_000, "Resumo.\n\n**Você decide:** apago a tabela antiga ou guardo?")
+        for reason in ("frio", "etapa"):
+            self.assertFalse(self.trigger(reason))
+        self.size(300_000)
+        for change in (dict(rodando=["x"]), dict(agendadas=["x"]), dict(rodando=None)):
+            self.assertFalse(self.trigger("frio", **change))
+        (self.repo / "a.txt").write_text("x"); self.git("add", "a.txt")
+        self.assertFalse(self.trigger("frio"))
+        self.assertEqual(self.box(), [])
+
+    def test_off_works_at_any_point_and_keeps_the_link(self):
+        import fila
+        for number, off in enumerate((lambda: troca.mudar_chave(False, chat="antiga"), fila.desligar)):
+            old, new = ("antiga", "nova") if not number else ("nova", "outra")
+            with self.subTest(number):
+                troca.mudar_chave(True, chat="antiga"); self.old("antiga")
+                self.size(300_000); troca.guardar_parte(PARTE, old)
+                self.assertTrue(troca.pedir(old, por=old))
+                found = troca.proximo(self.facts(conversa=old))
+                self.assertEqual(troca.liberar(dict(self.facts(conversa=old), id=found["id"]))["acao"], "limpar")
+                off()
+                self.assertFalse(troca.situacao(dict(conversa=old))["ligado"])
+                self.assertEqual(troca.retomar(dict(self.facts(conversa=new), id=found["id"]))["acao"], "enviar")  # já limpou: o bilhete chega
+                self.assertEqual(troca.chat_de(new), "antiga")
+                troca.comecou(dict(conversa=new, id=found["id"]))
+        self.assertFalse(troca._marca_geral().exists())
+
+
 class ModTest(TrocaBase):
     def test_steps_and_paths_the_mod_uses_exist(self):
         source = (ROOT / "hooks/troca.ts").read_text(encoding="utf-8")

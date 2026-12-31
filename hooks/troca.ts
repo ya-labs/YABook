@@ -21,6 +21,8 @@ let sinal = '' // caminho do sinal de pedido deste chat; vazio com a função de
 let vista = '' // a conversa que já se apresentou
 let vigiando = false
 let estado = 'idle'
+let esperando = 0 // desde quando um pedido de permissão ou pergunta espera a pessoa
+let aberto = 0 // quando este processo abriu o chat
 let mexeu = 0 // última mensagem ou resposta
 let mensagens = 0 // as que chegaram ao chat, de qualquer origem menos deste mod
 let rodando: readonly unknown[] | undefined // undefined: não dá para saber
@@ -37,7 +39,7 @@ let enviado = '' // pedido cuja mensagem foi enviada e cujo turno ainda não com
 let enviadoEm = 0
 let relogio: { cancel: () => void } | undefined // o do pedido, só com a função ligada neste chat
 let minutos = 0
-let esfriou = 0 // a pausa, pela hora em que começou, que já teve a sua conferência
+let esfriou = -1 // quantas mensagens havia na última conferência da pausa: o turno que ela abre não a repete
 let retomando = '' // já limpou, e a mensagem deste pedido ainda não abriu turno: desligar agora não a perde
 let medir = false // a próxima resposta é a primeira da conversa nova
 
@@ -92,16 +94,21 @@ async function ritmo($: EngineInterface) {
   if (!sinal || trocando) return
   try {
     const conversa = await $.session.id()
-    const parado = estado === 'idle' && mexeu ? (await $.clock.now()) - mexeu : 0
-    if (parado >= FRIO && parado < TARDE && esfriou !== mexeu && !parou) {
-      esfriou = mexeu
+    const agora = await $.clock.now()
+    const desde = mexeu || aberto // chat reaberto ainda não teve mensagem nem resposta
+    const parado = estado === 'idle' ? agora - desde : 0
+    if (mexeu && parado >= FRIO && parado < TARDE && esfriou !== mensagens && !parou) {
+      esfriou = mensagens
       await gatilho($, conversa, 'frio')
     }
     const fila = marca.replace(/ligado\.json$/, 'fila/')
     if (!(await $.fs.exists(`${fila}ligada.json`))) return
     if (minutos++ % RITMO === 0 || (await $.fs.exists(`${fila}pendente`))) {
-      // Sem o Stop da última resposta, ela foi cortada por erro ou limite, e a troca espera mensagem.
-      await passo($, 'rotina', { conversa, parou, cortado: parado > 0 && rodando === undefined, livre: parado && !rodando?.length ? mexeu : 0 }) // desde quando está sem nada a fazer
+      // Sem o Stop da última resposta, ela foi cortada por erro ou limite, ou o chat foi reaberto: a troca espera uma resposta.
+      await passo($, 'rotina', {
+        conversa, parou, esperando, cortado: parado > 0 && rodando === undefined,
+        livre: parado && !rodando?.length ? desde : 0, // desde quando está sem nada a fazer
+      })
     }
   } catch (erro) {
     $.ui.log(`YABook: rotina da fila falhou: ${erro}`, { to: 'debug' })
@@ -109,7 +116,16 @@ async function ritmo($: EngineInterface) {
 }
 
 async function gatilho($: EngineInterface, conversa: string, motivo: string) {
-  await passo($, 'gatilho', { conversa, motivo, transcript: (await $.session.info()).transcriptPath, cwd: await $.session.cwd() })
+  await passo($, 'gatilho', { ...(await fatos($)), conversa, motivo })
+}
+
+// O que só o Claude Code sabe e a conferência da troca precisa.
+async function fatos($: EngineInterface): Promise<Resposta> {
+  const ajudantes = (await $.agent.list()).filter(a => !['completed', 'failed', 'killed', 'idle'].includes(a.status)).length
+  return {
+    estado, parou, rodando, agendadas, ajudantes, resposta,
+    transcript: (await $.session.info()).transcriptPath, cwd: await $.session.cwd(), caixa: (await $.prompt.read()).text,
+  }
 }
 
 async function olhar($: EngineInterface) {
@@ -139,11 +155,7 @@ async function olhar($: EngineInterface) {
 async function atender($: EngineInterface) {
   const antes = mensagens
   const conversa = await $.session.id()
-  const ajudantes = (await $.agent.list()).filter(a => !['completed', 'failed', 'killed', 'idle'].includes(a.status)).length
-  const dito = await passo($, 'proximo', {
-    conversa, estado, parou, rodando, agendadas, ajudantes, resposta,
-    transcript: (await $.session.info()).transcriptPath, cwd: await $.session.cwd(), caixa: (await $.prompt.read()).text,
-  })
+  const dito = await passo($, 'proximo', { ...(await fatos($)), conversa })
   if (dito.acao !== 'enviar' && !dito.espera && retomando) retomando = '' // alguém já levou o bilhete, ou acabou
   if (dito.acao === 'nada') naoAntes = (await $.clock.now()) + 10_000 // outro processo cuida, ou acabou de sair
   if (dito.acao === 'limpar') await limpar($, dito.id, conversa, antes)
@@ -239,6 +251,7 @@ export const register: Register = on => {
       const casa = (await $.env.get('USERPROFILE')) || (await $.env.get('HOME')) // no Windows, o Python usa a primeira
       const pasta = config ? config.replace(/[\\/][^\\/]*$/, '') : `${casa}/.config/yabook`
       marca = `${pasta.replace(/^~(?=[\\/])/, casa ?? '~')}/troca/ligado.json`
+      aberto = await $.clock.now()
       rodando = agendadas = (await $.session.turns()) === 0 ? [] : undefined
       $.clock.every(VIGIA, () => void vigiar($).then(() => ritmo($)))
       void vigiar($)
@@ -250,6 +263,8 @@ export const register: Register = on => {
 
   on('session.state', async ($, e, next) => {
     estado = e.status
+    if (e.status !== 'waiting') esperando = 0
+    else if (!esperando) esperando = await $.clock.now()
     return next(e)
   })
 
@@ -259,6 +274,7 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    if (e.origin?.kind === 'plugin' && e.text.includes('<yabook-pedido ')) return next(e) // o turno que este mod abriu não é mensagem de ninguém
     mensagens++
     parou = false
     naoAntes = 0

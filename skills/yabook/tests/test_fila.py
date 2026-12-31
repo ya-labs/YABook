@@ -553,7 +553,7 @@ class GatilhoTest(FilaBase):
                 input_tokens=tokens, cache_read_input_tokens=0, cache_creation_input_tokens=0))), separators=(",", ":")) + "\n")
 
     def trigger(self, chat, reason):
-        return fila.gatilho(self.facts(conversa=chat, motivo=reason))["pediu"]
+        return troca.gatilho(self.facts(conversa=chat, motivo=reason))["pediu"]
 
     def test_developer_with_card_goes_straight_and_the_limits_differ(self):
         self.turn_on()
