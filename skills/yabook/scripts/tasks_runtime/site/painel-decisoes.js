@@ -566,7 +566,7 @@
 
   window.Paineis.painelDecisoes = painelDecisoes;
   // A faixa mini lê e responde pelas mesmas regras do painel.
-  window.Paineis.decisoes = { agrupar, marcaDe, limpo, pergunta, assunto, longa, nomeDe, permissao, prazoDe };
+  window.Paineis.decisoes = { agrupar, marcaDe, limpo, pergunta, fala, temResposta, frenteDe, cores, nomeDe, permissao, prazoDe };
   window.Paineis.conteudos.push({ id: "decisoes", nome: "Decisões", montar: painelDecisoes,
     desenho: '<path d="M2.5 3h11v8H8l-3 2.5V11H2.5z"/><path d="M5.5 7l1.8 1.8L10.8 5.4"/>' });
 })();
