@@ -7,7 +7,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from tasks_runtime import capture, issue_cost, metrics, model_usage, tokens
@@ -173,6 +173,25 @@ class GastoAutomaticoTest(unittest.TestCase):
             return real(path, mode, *args, **options)
         return patch.object(Path, "open", held)
 
+    def half(self):
+        """Disco cheio: parte da linha de gasto entra e a escrita falha."""
+        real = Path.open
+
+        def cut(path, mode="r", *args, **options):
+            if mode != "a" or path.parent.name != "tokens":
+                return real(path, mode, *args, **options)
+            real(path, mode, *args, **options).close()  # abrir cria o arquivo
+            stream = MagicMock()
+
+            def partial(text):
+                with real(path, mode, *args, **options) as target:
+                    target.write(text[:self.keep])
+                raise OSError("disco cheio")
+            stream.__enter__.return_value.write = partial
+            stream.__exit__.return_value = False
+            return stream
+        return patch.object(Path, "open", cut)
+
     def point(self):
         return json.loads(capture._session_file(self.store, "s").read_text(encoding="utf-8"))["gasto_lido"]
 
@@ -208,6 +227,34 @@ class GastoAutomaticoTest(unittest.TestCase):
         self.say("a2"); self.stop("Dois.")
         self.assertEqual(self.spent(), [2])
         self.assertWhole()
+
+    def test_row_written_in_part_does_not_swallow_the_next(self):
+        for self.keep in (40, -2):  # -2: falta só o fecho, com o identificador já escrito
+            with self.subTest(self.keep):
+                self.setUp()
+                self.person("p1"); self.say("a1")
+                before = self.point()
+                with self.half():
+                    self.stop("Um.")
+                self.assertEqual(self.point(), before)
+                self.stop("Um.")
+                [path] = (self.root / "tokens").glob("*-automatico.jsonl")
+                cut, row = path.read_text(encoding="utf-8").splitlines()
+                self.assertEqual((json.loads(row)["requisicoes"], self.point()[0]), (1, self.path.stat().st_size))
+
+    def test_split_answer_of_the_person_survives_an_interrupted_write(self):
+        self.person("p1"); self.say("a1", "p2")
+        self.ask(); self.say("p2", "p3"); self.crash()
+        self.say("a2"); self.stop("Dois.")
+        self.assertEqual((self.spent(), self.spent(False)), ([1, 3], [1]))
+        self.assertWhole()
+
+    def test_stretch_without_spending_does_not_open_the_recorded_rows(self):
+        self.person("p1"); self.say("a1"); self.stop("Um.")
+        read, real = [], Path.read_bytes
+        with patch.object(Path, "read_bytes", lambda path: read.append(path.name) or real(path)):
+            self.say("n1", type="user"); self.stop("Dois.")
+        self.assertEqual([name for name in read if "automatico" in name], [])
 
     def test_failed_row_before_turns_of_the_person_does_not_count_them_twice(self):
         self.person("p1"); self.say("a1")

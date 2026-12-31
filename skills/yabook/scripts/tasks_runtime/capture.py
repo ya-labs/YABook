@@ -805,27 +805,29 @@ def _stretch(store, tasks_cfg, session, line, start, stop, last, first):
         counts, trail = tokens.read(reading["gravacao"], start, end, [key for key in (last, *first) if key], own=True)
         ident = "%s|%s|%s|%s" % (session, start, trail["ate"], (trail["ids"] or [None])[0])
         return counts, trail, hashlib.sha256(ident.encode("utf-8")).hexdigest()[:16]
-    try:
-        while start < stop:
+    while start < stop:
+        counts, trail, ident = read(stop)
+        if not counts["requisicoes"] or str(trail["entrada"] or "").startswith("sdk"):
+            return [trail["ate"], trail["ids"][-1] if trail["ids"] else last]
+        try:
             for row in _stretches_from(store, tasks_cfg, start):
-                _, trail, ident = read(row["trecho"][1])
-                if row["rodada"] == ident:
-                    start, last = trail["ate"], trail["ids"][-1]
+                again, old, same = read(row["trecho"][1])
+                if row["rodada"] == same:
                     break
             else:
-                break
-    except OSError:
-        return None  # sem saber o que já entrou, espera o próximo fim de resposta
-    if start >= stop:
-        return [start, last]
-    counts, trail, ident = read(stop)
-    if counts["requisicoes"] and not str(trail["entrada"] or "").startswith("sdk"):
+                row = None
+        except OSError:
+            return None  # sem saber o que já entrou, espera o próximo fim de resposta
+        if row:  # com contagem diferente, a última resposta ficou fora da linha: era de um turno da pessoa
+            start, last = old["ate"], old["ids"][-1] if again["requisicoes"] == row["requisicoes"] else None
+            continue
         begun, final = (rounds._moment(trail[key]) or datetime.datetime.fromisoformat(line["quando"]) for key in ("comeco", "fim"))
         turn = dict(desde=begun.astimezone().isoformat(timespec="seconds"), agente=line["agente"], tarefa=None)
         extra = dict(automatico=True, card_do_chat=reading["card"], trecho=[start, trail["ate"]])
         if not _record_tokens(store, tasks_cfg, session, turn, final.astimezone(), counts=counts, automatic=extra, ident=ident):
             return None
-    return [trail["ate"], trail["ids"][-1] if trail["ids"] else last]
+        return [trail["ate"], trail["ids"][-1]]
+    return [start, last]
 
 
 def _stretches_from(store, tasks_cfg, start):
@@ -1006,13 +1008,22 @@ def _record_tokens(store, tasks_cfg, session, turn, when=None, reply="", agent_i
         path.parent.mkdir(parents=True, exist_ok=True)
         if ident:
             entry["rodada"] = ident
-            if path.exists() and ('"rodada":"%s"' % ident).encode() in path.read_bytes():
+            if path.exists() and ('"rodada":"%s"}' % ident).encode() in path.read_bytes():  # com o fecho: a cortada não conta
                 return counts
         with path.open("a", encoding="utf-8", newline="\n") as stream:
-            stream.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+            stream.write(_unfinished(path) + json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
         return counts
     except (OSError, ValueError):
         pass  # medição nunca atrapalha o fim do turno
+
+
+def _unfinished(path):
+    """A quebra que falta quando a última linha do arquivo foi cortada, para ela não levar a seguinte."""
+    with path.open("rb") as stream:
+        if not stream.seek(0, os.SEEK_END):
+            return ""
+        stream.seek(-1, os.SEEK_END)
+        return "" if stream.read(1) == b"\n" else "\n"
 
 
 def _round_key(item):
