@@ -4,12 +4,12 @@ A busca é a mesma: só saem do texto dela o que o aplicativo acrescenta na cham
 A lista e o mínimo de termos foram medidos com casos reais; mudar um deles exige medir de novo."""
 import re
 
+from notices import VOICE
+
 from .retrieval import QUERY_CHARS, retrieve
 from .search import STOPWORDS, fold, trivial
 from .views import clip
 
-# Texto fixo que o aplicativo põe antes da fala na chamada de voz.
-VOICE = re.compile(r"\ASpoken on a voice call, by a caller who may not know of the latest messages above:\s*")
 # Palavras que ligam a frase e não dizem o assunto. Em mensagem curta elas podem ser o assunto ("exporta tudo").
 FILLER = frozenset("""cada tudo todo toda todos todas nada algum alguma alguns algumas nenhum nenhuma mesmo mesma mesmos
 mesmas outro outra outros outras antes depois dentro fora ainda sempre nunca nesta neste nessa nesse nestas nestes nisso

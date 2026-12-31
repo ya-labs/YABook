@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from tasks_runtime import conversations, events, metrics, panel, rounds, server
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
+from test_memory_focus import VOICE
 from test_tasks_store import GIT_ENV
 
 TASK_CHAT = "11111111-1111-4111-8111-111111111111"
@@ -97,6 +98,12 @@ class ConversationsTest(unittest.TestCase):
             for text, expected in ((notice, None), (notice + "\najuste a tela", "ajuste a tela"), ("ajuste a tela\n" + notice, "ajuste a tela")):
                 with self.subTest(text=text):
                     self.assertEqual(conversations._person(person(text)), expected)
+
+    def test_voice_call_opening_is_not_what_the_person_wrote(self):
+        self.assertEqual(conversations._person(person(VOICE + "ajuste a tela")), "ajuste a tela")
+        self.assertIsNone(conversations._person(person(VOICE)))
+        quoted = "por que aparece isto? " + VOICE.strip()
+        self.assertEqual(conversations._person(person(quoted)), quoted)
 
     def test_notice_quoted_in_the_middle_of_a_line_is_kept(self):
         for quoted in ("por que apareceu <agent-message> na tela?", "o texto [SYSTEM NOTIFICATION some quando?"):
