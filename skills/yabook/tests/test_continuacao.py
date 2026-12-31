@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import continuacao
 import recados
 import yabook_hook as hook
-from tasks_runtime import agents
+from tasks_runtime import agents, reminders
+from tasks_runtime.store import TaskStore, scaffold
 from test_recados import Base, peer
 
 CHAT = "local_chat"
@@ -178,6 +179,55 @@ class RecadosDoChatTest(ChatBase):
         self.hold("[recado] da própria conversa", "nova")
         with patch.object(continuacao, "conversas", side_effect=RuntimeError("x")):
             self.assertIn("da própria conversa", self.submit("oi", "nova"))
+
+
+class LembretesDoChatTest(ChatBase):
+    def setUp(self):
+        super().setUp()
+        self.root = Path(self.tmp.name, "dados")
+        scaffold(self.root)
+        self.store = TaskStore(self.root)
+
+    def deliver(self, conversation, agent="claude"):
+        return [item["texto"] for item in reminders.deliver(self.store, "casa", agent=agent, conversation=conversation)]
+
+    def test_reminder_for_the_old_conversation_shows_in_the_current_one_without_rewriting_it(self):
+        reminders.create(self.root, "casa", "Conferir o resultado", "conversa:claude:antiga")
+        self.record("nova", ["antiga"])
+        self.assertEqual(self.deliver("nova"), ["Conferir o resultado"])
+        item, = reminders.pending(self.root)
+        self.assertEqual(item["destino"], dict(tipo="conversa", valor="claude:antiga"))
+        self.assertEqual(item["entregue_a"]["conversa"], "nova")
+
+    def test_reminder_follows_the_chat_back_when_the_clearing_is_undone(self):
+        self.record("antiga")
+        self.deliver("antiga")
+        self.record("nova", ["antiga"])
+        reminders.create(self.root, "casa", "Criado depois", "conversa:claude:nova")
+        self.assertEqual(self.deliver("nova"), ["Criado depois"])
+        self.record("antiga", ["nova"])
+        self.assertEqual(self.deliver("antiga"), ["Criado depois"])
+
+    def test_other_chats_and_other_providers_stay_apart(self):
+        reminders.create(self.root, "casa", "Só de lá", "conversa:claude:antiga")
+        reminders.create(self.root, "casa", "Do Codex", "conversa:codex:antiga")
+        self.record("nova", ["antiga"])
+        self.assertEqual(self.deliver("nova", agent="codex"), [])
+        self.assertEqual(self.deliver("nova"), ["Só de lá"])
+        with self.chat("local_outro"):
+            self.assertEqual(self.deliver("outra"), [])
+
+    def test_link_is_only_read_when_a_reminder_points_to_another_conversation(self):
+        with patch.object(continuacao, "conversas", return_value=[]) as looked:
+            reminders.create(self.root, "casa", "Do agente", "agente:claude")
+            reminders.create(self.root, "casa", "Daqui", "conversa:claude:nova")
+            self.assertEqual(self.deliver("nova"), ["Do agente", "Daqui"])
+            reminders.create(self.root, "casa", "De outra", "conversa:claude:antiga")
+            looked.assert_not_called()
+            self.deliver("nova")
+            looked.assert_called_once()
+        with patch.object(continuacao, "conversas", side_effect=OSError("disco")):
+            self.assertEqual(self.deliver("nova"), ["Do agente", "Daqui"])
 
 
 if __name__ == "__main__":
