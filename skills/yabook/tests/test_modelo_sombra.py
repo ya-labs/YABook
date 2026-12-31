@@ -328,13 +328,69 @@ class ModeloSombraTest(unittest.TestCase):
                           item["modelo"], item["esforco"]), ("t1", 2, 20, 10, 200, "sonnet", "low"))
         self.assertGreater(item["custo_usd"], 0)
         self.assertNotIn("secret", json.dumps(item))
+        (self.home / "modelo-sombra-fim.jsonl").unlink()
         with patch.object(sombra, "TRANSCRICAO_MAX", 10):
             grande = sombra.fim(evento)
         self.assertEqual((grande["transcricao_grande"], grande["saida"], grande["tool_use_id"]), (True, None, "t1"))
 
+    def fins(self):
+        return [json.loads(texto) for texto in (self.home / "modelo-sombra-fim.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def ajudante(self, agente, chamada, respostas, tipo="general-purpose", **ficha):
+        pasta = self.home / "s1/subagents"; pasta.mkdir(parents=True, exist_ok=True)
+        uso = {"input_tokens": 1, "output_tokens": 2, "cache_read_input_tokens": 3, "cache_creation_input_tokens": 4}
+        linhas = [{"type": "user", "timestamp": "2026-12-30T10:00:00.000Z", "message": {"content": "pedido"}}]
+        linhas += [{"type": "assistant", "effort": "medium", "timestamp": "2026-12-30T10:0%d:00.000Z" % n, "message": {
+            "id": "m%d" % n, "model": "claude-opus-5-6", "usage": uso, "content": [], "stop_reason": "end_turn"}}
+            for n in range(1, respostas + 1)]
+        path = pasta / ("agent-%s.jsonl" % agente)
+        path.write_text("".join(json.dumps(linha) + "\n" for linha in linhas), encoding="utf-8")
+        path.with_name("agent-%s.meta.json" % agente).write_text(json.dumps(dict(ficha, toolUseId=chamada, agentType=tipo)), encoding="utf-8")
+        return {"session_id": "s1", "agent_id": agente, "agent_type": tipo, "transcript_path": str(self.home / "s1.jsonl"),
+                "agent_transcript_path": str(path)}
+
+    def test_retomado_tem_uma_linha_com_o_total_substituido(self):
+        sombra.fim(self.ajudante("a1", "t1", 1)); sombra.fim(self.ajudante("a2", "t2", 1))
+        fins = self.home / "modelo-sombra-fim.jsonl"
+        with fins.open("a", encoding="utf-8") as stream:  # a versão anterior do plugin acrescenta em vez de trocar
+            stream.write(json.dumps(dict(tool_use_id="t1", respostas=2, entrada=2)) + "\nquebrado\n")
+        evento = self.ajudante("a1", "t1", 3)
+        sombra.fim(evento)
+        linhas = [texto for texto in fins.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((len(linhas), linhas.count("quebrado")), (3, 1))
+        item = json.loads(linhas[-1])
+        self.assertEqual([item[campo] for campo in ("tool_use_id", "entrada", "saida", "cache_leitura", "cache_escrita", "modelo_completo",
+                                                    "esforco", "comeco", "como_terminou", "regra")],
+                         ["t1", 3, 6, 9, 12, "claude-opus-5-6", "medium", "2026-12-30T10:00:00+00:00", "ok", sombra.REGRA])
+        self.assertTrue(item["fim"])
+        with patch.object(sombra, "_ler", side_effect=PermissionError):  # leitura que falhou não apaga os números
+            sombra.fim(evento)
+        self.assertEqual([json.loads(t)["entrada"] for t in fins.read_text(encoding="utf-8").splitlines() if '"t1"' in t], [3])
+        fins.replace(fins.with_suffix(".jsonl.1"))  # rodou para o arquivo antigo: sai de lá
+        sombra.fim(self.ajudante("a1", "t1", 4))
+        self.assertEqual([item["entrada"] for item in self.fins()], [4])
+        self.assertNotIn('"t1"', fins.with_suffix(".jsonl.1").read_text(encoding="utf-8"))
+
+    def test_fim_de_agente_interno_do_claude_nao_ganha_linha(self):
+        self.assertIsNone(sombra.fim({"session_id": "s1", "agent_id": "a9", "agent_type": "", "agent_transcript_path": str(self.home / "nada.jsonl")}))
+        self.assertFalse((self.home / "modelo-sombra-fim.jsonl").exists())
+
+    def test_ajudante_que_terminou_sem_aviso_e_recolhido(self):
+        for chamada in ("t1", "t2", "t3"):
+            sombra.gravar("Agent", {"subagent_type": "web-fetch"}, "s1", tool_use_id=chamada)
+        self.ajudante("a1", "t1", 2, "web-fetch", finished=True)
+        self.ajudante("a2", "t2", 1, "web-fetch")  # ainda trabalhando
+        self.ajudante("a4", "t4", 1, "web-fetch", finished=True)  # sem abertura gravada
+        interno = {"session_id": "s1", "agent_id": "a9", "agent_type": "", "transcript_path": str(self.home / "s1.jsonl")}
+        for _ in range(2):  # a segunda vez não repete
+            sombra.hook_fim(io.StringIO(json.dumps(interno)))
+        [item] = self.fins()
+        self.assertEqual((item["tool_use_id"], item["agent_id"], item["agent_type"], item["entrada"], item["modelo"], item["fim"]),
+                         ("t1", "a1", "web-fetch", 2, "opus", "2026-12-30T10:02:00+00:00"))
+
     def test_fim_sem_transcricao_grava_a_linha_com_nulos(self):
         for caminho in ("", str(self.home)):
-            item = sombra.fim({"session_id": "s1", "agent_id": "a1", "agent_transcript_path": caminho})
+            item = sombra.fim({"session_id": "s1", "agent_id": "a1", "agent_type": "Explore", "agent_transcript_path": caminho})
             self.assertEqual((item["agent_id"], item["saida"], item["custo_usd"], item["transcricao_grande"]),
                              ("a1", None, None, False))
         self.assertEqual(len((self.home / "modelo-sombra-fim.jsonl").read_text(encoding="utf-8").splitlines()), 2)

@@ -17,7 +17,8 @@ Para a conta de escolha de modelo (#1070), a abertura leva ainda o tamanho do pe
 chars/4), quantos caminhos e PRs ou issues ele cita, e o card de quem abriu com o Size, que é só informação: o card em que
 o ajudante trabalhou é decidido no fim dele (#1273). `tipo_tarefa` é a ação no nome que a versão anterior do plugin lê. Só
 números e categorias: o texto do pedido não sai daqui. O fim do subagente (SubagentStop, `--fim`) grava em
-`modelo-sombra-fim.jsonl` os tokens e o custo, ligados à abertura pelo `tool_use_id`. Com o Tasks configurado, o fim
+`modelo-sombra-fim.jsonl` uma linha por ajudante, com o modelo real, os tokens, o custo, o começo e o fim, ligada à
+abertura pelo `tool_use_id`; o retomado troca a sua. Com o Tasks configurado, o fim
 grava também a participação do ajudante no card (`tasks_runtime/participations.py`).
 
 Uso: python modelo_sombra.py [--dias 7] [--json]   soma o registro local por ação
@@ -26,6 +27,7 @@ Uso: python modelo_sombra.py [--dias 7] [--json]   soma o registro local por aç
      python modelo_sombra.py --retroativo [--json]  aplica a mesma regra aos subagentes já gravados pelo Claude
                                                     (só leitura; mostra quantos, quantos editaram e o custo Opus)
 """
+import contextlib
 import json
 import os
 import re
@@ -289,19 +291,70 @@ def gravar(tool_name, tool_input, sessao="", path=None, tool_use_id=None, transc
         return None
 
 
-def _anexar(path, item):
-    """Uma linha inteira por vez, com a trava entre processos em volta da rotação e da escrita: no Windows, dois
-    hooks ao mesmo tempo perdiam e misturavam linhas."""
+@contextlib.contextmanager
+def _trava(path):
+    """A trava entre processos em volta da rotação e da escrita: no Windows, dois hooks ao mesmo tempo perdiam e
+    misturavam linhas."""
     if (pasta := str(Path(__file__).resolve().parent)) not in sys.path:
         sys.path.insert(0, pasta)
     from memory_runtime.file_lock import file_lock
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_name(path.name + ".lock"), "a+b") as trava, file_lock(trava, timeout=1):
-        if path.exists() and path.stat().st_size > LIMITE:
-            path.replace(path.with_suffix(".jsonl.1"))
-        with path.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(item, ensure_ascii=False) + "\n")
+        yield
+
+
+def _acrescentar(path, item):
+    if path.exists() and path.stat().st_size > LIMITE:
+        path.replace(path.with_suffix(".jsonl.1"))
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(item, ensure_ascii=False) + "\n")
+
+
+def _anexar(path, item):
+    """Uma linha inteira por vez."""
+    with _trava(path):
+        _acrescentar(path, item)
     return item
+
+
+def _trocar(path, item):
+    """Deixa uma linha só por ajudante, a de mais respostas e, no empate, a nova: cada fim relê a gravação inteira, então o
+    total substitui, nunca soma. Junta também as repetidas que a versão anterior do plugin acrescentou."""
+    chave = item["tool_use_id"]
+    marca = json.dumps(chave).encode()
+    with _trava(path):
+        antigas, mudou = [], {}
+        for arquivo in (path.with_suffix(".jsonl.1"), path):
+            linhas = arquivo.read_bytes().split(b"\n") if arquivo.exists() else []
+            ficam = []
+            for texto in linhas:
+                anterior = _lida(texto) if marca in texto else {}
+                if anterior.get("tool_use_id") == chave:
+                    antigas.append(anterior)
+                else:
+                    ficam.append(texto)
+            if len(ficam) < len(linhas):
+                mudou[arquivo] = ficam
+        item = max([item, *reversed(antigas)], key=lambda linha_: linha_.get("respostas") or 0)
+        if not mudou:
+            _acrescentar(path, item)
+            return item
+        from tasks_runtime.store import atomic_write
+        # primeiro o arquivo que recebe a linha: parar no meio deixa uma repetida, que o próximo fim junta, e não a perde
+        ficam = mudou.pop(path) if path in mudou else path.read_bytes().split(b"\n") if path.exists() else []
+        nova = json.dumps(item, ensure_ascii=False).encode()
+        atomic_write(path, b"\n".join([texto for texto in ficam if texto] + [nova, b""]))
+        for arquivo, ficam in mudou.items():
+            atomic_write(arquivo, b"\n".join(ficam))
+    return item
+
+
+def _lida(texto):
+    try:
+        item = json.loads(texto)
+    except ValueError:
+        return {}
+    return item if isinstance(item, dict) else {}
 
 
 def _rotulo(item):
@@ -521,7 +574,7 @@ def medir(transcricao, dados, parou=False):
     from datetime import datetime
     item = dict(modelo=familia(dados.get("model")) if dados.get("model") else None, modelo_completo=dados.get("model"),
                 esforco=None, respostas=None, entrada=None, saida=None, cache_leitura=None, cache_escrita=None,
-                custo_usd=None, transcricao_grande=False, comeco=None, como_terminou=None, leitura_falhou=True,
+                custo_usd=None, transcricao_grande=False, comeco=None, ultima=None, como_terminou=None, leitura_falhou=True,
                 lido=datetime.now().astimezone().isoformat(timespec="milliseconds"),  # antes de ler: de duas leituras, vale a última
                 titulo=dados.get("description"), pasta=None, turnos=[])  # do card (#1273): texto só na memória, nunca no registro
     try:  # caminho vazio ou que não é arquivo: a linha sai com os campos nulos
@@ -593,6 +646,8 @@ def _ler(transcricao, parou):
         if isinstance(linha_, dict) and linha_.get("type") in ("user", "assistant"):
             item["como_terminou"] = como_terminou(linha_, parou)
             break
+    ultima = next((achado[1] for texto in reversed(cauda) if (achado := CARIMBO.search(texto))), None)
+    item["ultima"] = ultima and ultima + "+00:00"
     por_turno, custo = {}, 0
     for chave, mensagem in mensagens.items():
         por_turno.setdefault(dono[chave], []).append(mensagem)
@@ -617,22 +672,58 @@ def _ler(transcricao, parou):
 
 def fim(event, path=None):
     """Linha do fim do subagente (SubagentStop): agent_id, o `tool_use_id` da abertura (do .meta.json que o Claude
-    grava ao lado da transcrição), o modelo e os tokens e o custo somados das respostas. Sem texto. O SubagentStop não
-    traz tokens: eles saem da transcrição do subagente, só até TRANSCRICAO_MAX. Depois, a participação no Tasks."""
+    grava ao lado da transcrição), o modelo, os tokens e o custo somados das respostas, o começo e o fim. Sem texto. O
+    SubagentStop não traz tokens: eles saem da transcrição do subagente, só até TRANSCRICAO_MAX. Depois, a participação no
+    Tasks.
+
+    O Claude também avisa o fim de agentes internos dele, sem tipo, sem gravação e sem chamada: não são ajudantes, não têm o
+    que ligar e não ganham linha."""
     transcricao = Path(str(event.get("agent_transcript_path") or "")).expanduser()
+    if not event.get("agent_type") and not transcricao.is_file():
+        return None
     dados = ficha(transcricao)
     medido = medir(transcricao, dados, parou=True)
+    return _gravar_fim(path, transcricao, dados, medido, event.get("session_id", ""), event.get("agent_id"),
+                       event.get("agent_type"), medido["lido"])
+
+
+def _gravar_fim(path, transcricao, dados, medido, sessao, agent_id, agent_type, quando):
+    path = Path(path or fim_path())
+    item = dict(ts=time.strftime("%Y-%m-%dT%H:%M:%S"), sessao=sessao, agent_id=agent_id, agent_type=agent_type,
+                tool_use_id=dados.get("toolUseId"), regra=REGRA, comeco=medido["comeco"], fim=quando,
+                **{campo: medido[campo] for campo in ("modelo", "modelo_completo", "esforco", "respostas", "entrada", "saida",
+                                                      "cache_leitura", "cache_escrita", "custo_usd", "como_terminou",
+                                                      "transcricao_grande")})
     try:
-        return _anexar(Path(path or fim_path()), dict(
-            ts=time.strftime("%Y-%m-%dT%H:%M:%S"), sessao=event.get("session_id", ""), agent_id=event.get("agent_id"),
-            agent_type=event.get("agent_type"), tool_use_id=dados.get("toolUseId"),
-            **{campo: medido[campo] for campo in ("modelo", "esforco", "respostas", "entrada", "saida", "cache_leitura",
-                                                  "cache_escrita", "custo_usd", "transcricao_grande")}))
+        return _trocar(path, item) if item["tool_use_id"] else _anexar(path, item)
     finally:  # o registro local preso por outro processo não perde a participação
-        participacao(event, transcricao, dados, medido)
+        participacao(sessao, agent_type, transcricao, dados, medido, quando)
 
 
-def participacao(event, transcricao, dados, medido):
+def recolher(event, path=None):
+    """Grava o fim dos ajudantes desta conversa que o Claude deu por terminados (`finished` na ficha) sem avisar: o
+    web-fetch nunca dispara SubagentStop. Só os abertos nesta regra; roda no fim de qualquer outro, fora da conversa."""
+    sessao, conversa = event.get("session_id"), event.get("transcript_path")
+    if not sessao or not conversa:
+        return
+    faltam = {chave for chave, aberta in aberturas(sessao).items() if aberta.get("sessao") == sessao and aberta.get("regra")}
+    fins = Path(path or fim_path())
+    for arquivo in (fins.with_suffix(".jsonl.1"), fins):
+        if faltam and arquivo.exists():
+            faltam -= {_lida(texto).get("tool_use_id") for texto in arquivo.read_bytes().split(b"\n") if sessao.encode() in texto}
+    if not faltam:
+        return
+    for meta in (Path(conversa).with_suffix("") / "subagents").glob("agent-*.meta.json"):
+        transcricao = meta.with_name(meta.name[:-len(".meta.json")] + ".jsonl")
+        dados = ficha(transcricao)
+        if dados.get("toolUseId") in faltam and dados.get("finished") is True:
+            medido = medir(transcricao, dados, parou=True)
+            if medido["ultima"]:
+                _gravar_fim(path, transcricao, dados, medido, sessao, transcricao.stem[len("agent-"):], dados.get("agentType"),
+                            medido["ultima"])
+
+
+def participacao(sessao, agent_type, transcricao, dados, medido, quando):
     """Grava o ajudante no card em que ele trabalhou, um por turno (`tasks_runtime/helper_card.py`). Sem o Tasks, ou sem o
     `tool_use_id` que o liga à abertura, não faz nada."""
     config = registro_path().with_name("config.json")
@@ -647,8 +738,8 @@ def participacao(event, transcricao, dados, medido):
     store = TaskStore(tasks["root"], tasks.get("terms"))
     aberta = aberturas(dados["toolUseId"]).get(dados["toolUseId"], {})
     participations.record(store, tasks.get("machine"), participations.build_turns(
-        store, dados["toolUseId"], event.get("session_id"), event.get("agent_type") or dados.get("agentType"),
-        chamada_do_pai(transcricao, dados, aberta), aberta, medido, end=medido["lido"]))
+        store, dados["toolUseId"], sessao, agent_type or dados.get("agentType"),
+        chamada_do_pai(transcricao, dados, aberta), aberta, medido, end=quando))
 
 
 def aberturas(so=""):
@@ -703,7 +794,10 @@ def hook_fim(stream):
         dados = stream.read()
         event = json.loads((dados.decode("utf-8", "replace") if isinstance(dados, bytes) else dados) or "{}")
         avisar_tamanho(event)  # antes da conta, que lê a gravação inteira: quem abriu pode responder logo
-        fim(event)
+        try:
+            fim(event)
+        finally:
+            recolher(event)
     except Exception:  # o fim nunca falha o subagente
         pass
     return 0
