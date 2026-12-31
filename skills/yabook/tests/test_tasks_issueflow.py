@@ -87,7 +87,7 @@ class IssueFlowTest(unittest.TestCase):
             self.assertEqual([path for path in following.repo.rglob("*") if path.is_file() and path.stat().st_nlink > 1], [])
             self.assertEqual([task["data"]["coluna"] for task in following.store.view()], ["backlog"])
         finally:
-            following.doCleanups()
+            self.assertTrue(following.doCleanups())  # chamada à mão, não levanta o erro
         self.assertEqual(files(model()), original)
 
     def test_broken_setup_leaves_nothing_behind(self):
