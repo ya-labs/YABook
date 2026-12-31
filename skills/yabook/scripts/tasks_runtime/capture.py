@@ -252,17 +252,18 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
 
 
 def continue_card(cfg, session, earlier, wait=None):
-    """O card ativo da última conversa do mesmo chat do aplicativo (#1304), uma vez, se esta ainda não escolheu o seu."""
+    """O card ativo da conversa em que o chat do aplicativo estava antes (#1304), uma vez, se esta ainda não escolheu o
+    seu. `earlier()` devolve a chave dela, ou None sem certeza: aí o próximo pedido tenta de novo."""
     store, tasks_cfg = open_store(cfg)
     path = _session_file(store, session) if store else None
-    if not store or _read(path, {}).get("continuou"):
+    if not store or _read(path, {}).get("continuou") or not (key := earlier()):
         return ""
     with store.lock(wait):
         state = _read(path, {})
         _write_session(path, dict(state, continuou=True))
-        last = next(filter(None, (_read(_session_file(store, item), {}) for item in reversed(earlier))), {})
+        last = _read(_session_file(store, key), {})
         target = None if last.get("sem_tarefa") else last.get("ativa") or last.get("epico")
-        if not target or not store.exists(target) or any(state.get(key) for key in ("ativa", "epico", "sem_tarefa")):
+        if not target or not store.exists(target) or any(map(state.get, ("ativa", "epico", "sem_tarefa"))):
             return ""
         notice = set_active(store, session, target, tasks_cfg)
         if target not in (_read(path, {}).get("ativa"), _read(path, {}).get("epico")):

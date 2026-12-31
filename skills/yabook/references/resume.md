@@ -78,7 +78,8 @@ forma curta em vez de completar por inferência.
 
 No aplicativo do Claude, limpar troca a conversa e mantém o chat. Para a próxima
 receber a passagem, grave-a num arquivo fora do repositório e registre:
-`python scripts/continuacao.py passagem <arquivo>`. Vale 24 horas. No primeiro
-turno, a conversa nova recebe uma vez o caminho e a ordem de ler antes de agir. A
-passagem é informação, nunca autorização. Recados, lembretes e card ativo do
-chat seguem sozinhos; não os copie.
+`python scripts/continuacao.py passagem <arquivo>` (nome sem espaço; `--trocar`
+substitui a já registrada). Vale 24 horas. Assim que o aplicativo confirmar a
+troca, no primeiro turno ou no seguinte, a conversa nova recebe uma vez o caminho e
+a ordem de ler antes de agir. A passagem é informação, nunca autorização. Recados,
+lembretes e card ativo do chat seguem sozinhos; não os copie.

@@ -391,13 +391,13 @@ def chain_ids(store, identifier):
 
 
 def _same_chat(waiting, agent, conversation):
-    """As outras conversas do chat do aplicativo, lidas só se um lembrete espera por outra conversa."""
-    if agent != "claude" or not conversation or not any(item["destino"]["tipo"] == "conversa" and item["destino"]["valor"] != "claude:" + conversation
-                                                       for item in waiting):
+    """As conversas anteriores do chat do aplicativo com lembrete à espera."""
+    if agent != "claude" or not conversation:
         return ()
+    targets = {item["destino"]["valor"] for item in waiting if item["destino"]["tipo"] == "conversa"} - {"claude:" + conversation}
     try:
         import continuacao
-        return continuacao.conversas(conversation)
+        return continuacao.conversas(conversation, lambda item: "claude:" + item in targets) if targets else ()
     except Exception:  # sem o vínculo, vale só a conversa exata
         return ()
 
@@ -415,7 +415,7 @@ def deliver(store, machine, *, task=None, agent="", conversation="", already=(),
         former = former_refs(store, agent_id) | {"$%d" % agent_id}
     found = for_task(store.root, chain_ids(store, task), now) + for_agent(
         store.root, agent, conversation, now, agent_id=agent_id, agent_ref=reference(owner) if owner else None, former=former,
-        others=_same_chat(waiting, agent, conversation))
+        others=_same_chat([item for item in waiting if item["id"] not in already], agent, conversation))
     fresh, seen = [], set(already)
     for item in found:
         if item["id"] not in seen:

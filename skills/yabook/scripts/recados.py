@@ -14,9 +14,9 @@ um token da lista fechada. Sem token, a mensagem passa na hora; a da pessoa nunc
 A fila de cada conversa só muda com a trava dela. O que sai num turno fica reservado até o fim do hook; se o host
 cancelar o hook antes disso, a reserva volta depois de `ORFAO` segundos: melhor entregar duas vezes que perder.
 
-A fila segue o chat (#1304): a conversa que toma a fila antes recolhe para a sua o que ficou nas outras do mesmo chat
-(`continuacao`), nos dois sentidos. Quem espera por uma conversa que o chat já deixou não entrega nada. Se a primeira
-mensagem da conversa nova for só um `[recado]`, é ela que passa a esperar pela `[junta]` que ficou na antiga.
+A fila segue o chat (#1304): a conversa atual, antes de tomar a sua, recolhe a das anteriores do mesmo chat
+(`continuacao`). O arquivo muda de dono inteiro, sem cópia, então nada sai duas vezes. A conversa que o chat já deixou
+não entrega nada. Se a primeira mensagem da nova for só um `[recado]`, ela passa a esperar pela `[junta]` da antiga.
 
 `"juntar_recados": false` na configuração do YABook desliga. Os logs só têm contagens e atrasos, nunca o texto.
 """
@@ -48,7 +48,8 @@ ABERTURA = re.compile(LEMBRETES + r"(?:" + re.escape(PREFIXO) + r"[ \t]*\n)?"
 MARCA = "<cross-session-message"
 NOME = re.compile(r'\bfrom-name="([^"]*)"')
 AVISO = {"recado": "YABook: recado de {de} guardado, sem acordar a conversa; entra no próximo turno.",
-         "junta": "YABook: mensagem de {de} juntada; entra no próximo turno ou em até 10 minutos."}
+         "junta": "YABook: mensagem de {de} juntada; entra no próximo turno. Sem turno, acorda a conversa em 10 minutos, "
+                  "salvo se ela for limpa antes: aí espera a primeira mensagem da nova."}
 
 
 def config_path():
@@ -114,14 +115,14 @@ def fila(session_id, espera=5):
 
 def _ler(path):
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+        lines = path.read_bytes().split(b"\n")
+    except FileNotFoundError:  # os outros erros sobem: o que não abriu não pode ser tratado como vazio e apagado
         return []
     items = []
     for line in lines:
         try:
             item = json.loads(line)
-        except ValueError:  # linha cortada: o resto vale
+        except ValueError:  # linha cortada, até no meio de uma letra: o resto vale
             continue
         if isinstance(item, dict) and isinstance(item.get("texto"), str):
             items.append(item)
@@ -208,28 +209,33 @@ def _vencidas(stem, agora):
     return found
 
 
-def _partes(session_id):
-    """Fila e reservas gravadas da conversa."""
-    path = pasta() / (raiz(session_id) + ".jsonl")
-    return [part for part in (path, *pasta().glob(raiz(session_id) + ".*.reserva")) if part.exists()]
+def tem_fila(session_id):
+    """Há fila ou reserva gravada desta conversa, sem abrir os arquivos."""
+    stem = raiz(session_id)
+    return (pasta() / (stem + ".jsonl")).exists() or any(pasta().glob(stem + ".*.reserva"))
 
 
 def _recolher(path, outras, agora):
-    """Passa para `path`, já com a trava, o que ficou nas filas das outras conversas do chat. Grava aqui antes de apagar
-    lá: interrompido no meio, repete a cópia, e a mensagem já copiada é reconhecida."""
-    for outra in outras:
-        if not _partes(outra):
-            continue
+    """Passa para a conversa de `path`, já com a trava, a fila das `outras`: cada arquivo vira uma reserva vencida dela.
+    O que não der para passar fica na origem, para o próximo turno."""
+    for outra in filter(tem_fila, outras):
         try:
             with fila(outra, espera=1) as origem:
-                partes = [origem, *_vencidas(raiz(outra), agora)]
-                novos = [item for parte in partes for item in _ler(parte)]
-                if novos:  # nada legível: fica como está
-                    todos = {(item.get("id"), item.get("ts")): item for item in [*_ler(path), *novos]}
-                    _escrever(path, sorted(todos.values(), key=lambda item: item.get("ts", 0)))
-                    _apagar(partes)
-        except OSError:  # trava ocupada: fica para o próximo turno
+                for n, parte in enumerate((origem, *_vencidas(raiz(outra), agora))):  # `n`: no mesmo instante, um cobriria o outro
+                    if _ler(parte):
+                        os.utime(parte, (agora - ORFAO - 1,) * 2)
+                        os.replace(parte, pasta() / ("%s.%d.%d.%s.reserva" % (path.stem, time.time_ns(), n, raiz(outra))))
+        except OSError:
             continue
+
+
+def _tem_junta(session_id):
+    try:
+        with fila(session_id, espera=1) as path:
+            return any(item.get("tipo") == "junta" for parte in (path, *pasta().glob(path.stem + ".*.reserva"))
+                       for item in _ler(parte))
+    except OSError:
+        return False
 
 
 def tomar(session_id, limite=LIMITE, tudo=False, agora=None, outras=()):
@@ -336,10 +342,12 @@ def acordar(event, espera=None, dormir=None, agora=time.time, pausa=None, procur
     if event.get("hook_event_name") != "UserPromptSubmit" or not kind or not ligado():
         return nada
     session, own = event.get("session_id"), ident(event)
-    if kind == "recado" and not any(item.get("tipo") == "junta" for outra in continuacao.conversas(session)
-                                    for parte in _partes(outra) for item in _ler(parte)):
-        return nada
     limite = time.monotonic() + procurar
+    if kind == "recado":  # só espera se for a primeira mensagem de uma conversa nova, com `[junta]` parada na anterior
+        while continuacao.atrasado(session) and time.monotonic() < limite:
+            pausa(0.25)
+        if not any(map(_tem_junta, continuacao.conversas(session, tem_fila))):
+            return nada
     while not _procurar(session, own):  # o hook que grava roda junto com este
         if time.monotonic() >= limite:
             return nada  # não foi gravada (o hook falhou e a mensagem passou) ou um turno já a entregou
@@ -358,7 +366,7 @@ def acordar(event, espera=None, dormir=None, agora=time.time, pausa=None, procur
                 if continuacao.deixada(session):  # fica na fila, para a conversa que continuar esta
                     dona.close()
                     return nada
-                outras = continuacao.conversas(session)
+                outras = continuacao.conversas(session, tem_fila)
                 _recolher(path, outras, agora())
                 bilhete, gasto = continuacao.passagem(session)
                 texto, confirmar = _tomar(session, path, LIMITE - len(bilhete) - 2, True, agora())
@@ -369,8 +377,9 @@ def acordar(event, espera=None, dormir=None, agora=time.time, pausa=None, procur
     if texto and bilhete:  # acordada sem nenhum pedido antes, a conversa nova ainda não leu a passagem
 
         def ambos(via="acordar"):
+            with contextlib.suppress(OSError):  # sem a baixa, a passagem sai de novo; a mensagem não depende dela
+                gasto()
             confirmar(via)
-            gasto()
         return 2, bilhete + "\n\n" + texto, ambos
     return (2, texto, confirmar) if texto else nada
 
@@ -383,7 +392,8 @@ def main(argv=None, stream=None, out=None):
             code, texto, confirmar = acordar(event)
             if texto:
                 print(texto, file=out or sys.stderr, flush=True)
-                confirmar("acordar")  # depois de entregar: cancelado antes, a reserva volta à fila
+                with contextlib.suppress(Exception):  # o texto só vale com o código 2: nada daqui pode trocá-lo
+                    confirmar("acordar")  # depois de entregar: cancelado antes, a reserva volta à fila
             return code
     except Exception as error:  # nunca derruba a conversa
         print("YABook recados: " + type(error).__name__, file=sys.stderr)
