@@ -1589,8 +1589,8 @@ RENAME_CHAT = ("YABook Tasks: esta conversa é %s. Antes de responder, %s, com a
                "(ccd_session_mgmt) e session_id self. Se ela faltar ou for recusada, siga sem insistir.")
 
 
-def apply_chat_title(event, session, result):
-    """Título automático no chat: Claude pelo `sessionTitle`; Codex pelo app-server."""
+def apply_chat_title(event, session, result, assumed=False):
+    """Título automático no chat: Claude pelo `sessionTitle`; Codex pelo app-server. `assumed`: a mensagem deu um cargo ao chat."""
     agent, thread = host(event), event.get("session_id", "")
     if agent == "claude":
         current = event.get("session_title") or ""
@@ -1598,15 +1598,18 @@ def apply_chat_title(event, session, result):
         current = codex_thread_name(thread) if tasks_title_applied(session) else ""
     else:
         return
-    app = claude_app(agent)
-    extra = (True, friction.own_text(own_prompt(event.get("prompt", "")))) if app else (False, "", claude_numbered(agent))
+    # No aplicativo vale o nome que ele mostra e quem o deu, lidos antes da trava dos cards (#1294).
+    app = (tasks_capture("app_name", thread, current) or ("", current)) if claude_app(agent) else None
+    extra = (app, friction.own_text(own_prompt(event.get("prompt", ""))), False, assumed) if app else (None, "", claude_numbered(agent))
     title = tasks_capture("chat_title", session, agent, thread, current, *extra)
     if not title:
         return
     if agent == "claude":
         output = result.setdefault("hookSpecificOutput", {"hookEventName": "UserPromptSubmit"})
-        output["sessionTitle"] = title
-        if app and current:  # o aplicativo ignora o `sessionTitle` em nome dado por outro agente ou pela pessoa (#919)
+        source, shown = app or ("auto", "")
+        if source != "tool":  # em nome dado por agente o motor mudaria e o aplicativo não
+            output["sessionTitle"] = title
+        if source not in ("auto", "sem_nome") and shown:  # o aplicativo ignora o `sessionTitle` nestes nomes (#919)
             number = re.match(r"\W*?([$%>]\d+)", title)  # no chat de um chamado o nome não traz o número (#1219)
             line = RENAME_CHAT % ("do agente " + number.group(1) if number else "de um chamado",
                                   "renomeie a conversa para " + json.dumps(title, ensure_ascii=False))
@@ -2553,7 +2556,7 @@ def run(event, ready=None):
         parts = dict(regras=rules_len, memoria=memory_len, tarefa=len(tasks_text or ""))
         result = context(event_name, so_far(), parts=parts, **details)
         if ready["registrado"]:  # sem a trava dos cards o título também esperaria
-            apply_chat_title(event, path.stem, result)
+            apply_chat_title(event, path.stem, result, bool(team_text) and team_text.startswith("YABook: o chat $"))
         return result
     if event_name == "PreToolUse":
         state["pretool_seen"] = True

@@ -65,9 +65,10 @@ número, o YABook não insiste. No VS Code e no terminal, só recebe o número o
 que já tem agente.
 
 No aplicativo, o agente nasce na mensagem que pede trabalho numa tarefa aberta ou ao
-assumir uma. O aplicativo ignora o hook em nome
-dado por outro agente ou pela pessoa: nesse caso o YABook pede uma vez ao agente
-que use `set_session_title`.
+assumir uma. O nome automático muda pelo hook, sem pedido ao agente, e a troca que não
+pegou sai de novo na mensagem seguinte. O aplicativo ignora o hook em nome dado por
+agente: nesse caso o YABook pede uma vez ao agente que use `set_session_title`. Nome
+dado pela pessoa, ou de origem desconhecida, só recebe o `$n` quando o chat assume um cargo.
 
 Conversa que assume tarefa com demanda própria fica com o título desse chamado
 até assumir outro: issue, branch, merge ou volta ao épico não o mudam. No Codex, um chat

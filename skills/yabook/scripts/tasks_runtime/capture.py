@@ -869,27 +869,90 @@ def _app_agent(store, tasks_cfg, state, agent, conversation, text=""):
     return agents.ensure(store, agent, tasks_cfg.get("machine"), conversation, task or (cited.pop() if len(cited) == 1 else None))
 
 
-def _app_title(store, path, state, data, automatic, current):
+HOOK_NAMES = ("auto", "sem_nome")  # o aplicativo aceita o `sessionTitle` do hook só nestas origens
+
+
+def app_name(cfg, conversation, current=""):
+    """(origem, nome) do chat no aplicativo do Claude, pelo registro local dele, que só é lido (#1294).
+
+    Origem "auto" (do aplicativo ou do próprio hook), "tool" (dado por agente), "user" (a pessoa, também pelo `/rename`
+    ou pelo celular), "sem_nome" ou "", quando não dá para saber. `current`: o nome no motor, para o chat sem registro."""
+    found, unread = None, False
+    paths = [path for folder in agents.app_folders() for path in folder.glob("claude-code-sessions/*/*/local_*.json")]
+    for path in sorted(paths, key=_modified, reverse=True):  # o chat em uso está entre os mais novos
+        try:
+            raw = path.read_bytes()
+            data = json.loads(raw) if conversation.encode() in raw else None
+        except (OSError, ValueError):
+            unread = True
+            continue
+        if isinstance(data, dict) and data.get("cliSessionId") == conversation:
+            found = found or data
+            if data.get("sessionId") != "local_" + conversation:  # este é só o índice que o aplicativo faz do transcript
+                found = data
+                break
+    if found is None and unread:
+        return "", current
+    source, title = (found or {}).get("titleSource"), (found or {}).get("title")
+    if not isinstance(title, str) or not title.strip():
+        return ("", current) if current else ("sem_nome", "")
+    if source == "auto" and (found.get("titleTypedInEngine") or found.get("titleRenamedRemotely")):
+        source = "user"
+    return source if source in ("auto", "tool", "user") else "", title
+
+
+def _modified(path):
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+def _as_shown(name):
+    """O nome como o aplicativo o grava: "…" vira "...", os espaços se juntam e o texto para em 200 caracteres."""
+    return " ".join(unicodedata.normalize("NFKC", name).split())[:200].rstrip()
+
+
+def _app_title(store, path, state, data, automatic, current, app=None, assumed=False):
     """`$n` na frente do nome do chat. Só o nome automático do YABook acompanha a tarefa; qualquer outro é mantido.
 
-    Chat aberto para um chamado fica só com o código dele; o nome que a pessoa deu não muda (#1219)."""
+    Chat aberto para um chamado fica só com o código dele; o nome que a pessoa deu não muda (#1219).
+    `app`: (origem, nome) no aplicativo, que vale mais que o nome do motor; o nome da pessoa e o de origem desconhecida
+    só mudam quando o chat assume um cargo (#1294)."""
     applied = [title for title in (state.get("titulo_aplicado"), *state.get("titulos_anteriores", [])) if title]
-    own = not current or current in applied or bool(agents.OLD_TITLE.match(current))
-    name = automatic if own else current
     ticket = agents.tickets(store, [data])
+    names, clean, silent = [current], str, False
+    if app:
+        source, shown = app
+        silent = source in HOOK_NAMES
+        if not silent and source != "tool" and not assumed:
+            return ""
+        # O motor sem nome, ou já com o nosso, pede o nome do YABook, salvo se a tela já mostra o número certo.
+        engine = [current] if silent and (ticket or agents.numbered(store, data, shown) != shown) else []
+        names, current, clean = [shown] + engine, shown, _as_shown
+    known = {clean(title) for title in applied}
+    own = any(not name or clean(name) in known or agents.OLD_TITLE.match(name) for name in names)
+    name = automatic if own else current
     desired = agents.numbered(store, data, name) if name and not ticket else name
-    # Uma vez por nome: se o aplicativo recusar ou a pessoa tirar o `$n`, o YABook não insiste.
-    if not desired or desired == current or state.get("titulo_pedido") == desired:
+    if not desired or clean(desired) == clean(current):
         return ""
-    state.update(titulo_pedido=desired, agente_id=data["numero"])
-    if own:
+    before = dict(state)
+    state["agente_id"] = data["numero"]
+    if not silent:  # uma vez por nome: se o aplicativo recusar ou a pessoa tirar o `$n`, o YABook não insiste
+        if state.get("titulo_pedido") == desired:
+            return ""
+        state["titulo_pedido"] = desired
+    if own and state.get("titulo_aplicado") != desired:
         state.update(titulo_aplicado=desired, titulos_anteriores=applied[:5])
-    _write_session(path, state)
+    if state != before:
+        _write_session(path, state)
     return desired
 
 
 def app_number(cfg, session, agent="", conversation="", wait=None):
-    """Número da conversa que assumiu uma tarefa no meio da resposta; vazio se o `$n` já foi pedido."""
+    """Número da conversa que assumiu uma tarefa no meio da resposta; vazio se o `$n` já foi pedido.
+
+    Só o nome dado por agente precisa do pedido: o automático recebe o número do hook na mensagem seguinte (#1294)."""
     store, tasks_cfg = open_store(cfg)
     if store is None or not conversation:
         return ""
@@ -901,19 +964,20 @@ def app_number(cfg, session, agent="", conversation="", wait=None):
         data = agents.find_chat(store, agent, conversation) or _app_agent(store, tasks_cfg, state, agent, conversation)
         if not data or agents.tickets(store, [data]):
             return ""
-        state.update(numero_pedido=data["numero"], agente_id=data["numero"])
+        asks = app_name(cfg, conversation)[0] == "tool"
+        state.update(agente_id=data["numero"], **(dict(numero_pedido=data["numero"]) if asks else {}))
         _write_session(path, state)
-        return "$%d" % data["numero"]
+        return "$%d" % data["numero"] if asks else ""
 
 
-def chat_title(cfg, session, agent="", conversation="", current="", app=False, text="", number=False):
+def chat_title(cfg, session, agent="", conversation="", current="", app=None, text="", number=False, assumed=False):
     """Título automático a aplicar nesta conversa.
 
     Conversa que assumiu um chamado mantém o título dele, mesmo com outra tarefa ativa ou renomeada (#804).
     Nas demais, vazio quando já foi aplicado ou quando `current` é um nome dado pela pessoa: fora dos últimos títulos
     aplicados aqui (a renomeação do Codex pode falhar) e do formato antigo, com `$n`.
 
-    `app`: no aplicativo do Claude o agente nasce já na mensagem e o nome, de quem for, recebe o `$n` (#919).
+    `app`: o `app_name` do chat. No aplicativo do Claude o agente nasce já na mensagem e o nome recebe o `$n` (#919).
     `number`: no VS Code e no terminal o nome também recebe o `$n`, só de quem já tem agente."""
     store, tasks_cfg = open_store(cfg)
     if store is None or not conversation:
@@ -939,7 +1003,7 @@ def chat_title(cfg, session, agent="", conversation="", current="", app=False, t
             _write_session(path, state)
         desired = agents.title(store, data, ticket or task)
         if app or number:
-            return _app_title(store, path, state, data, desired, current)
+            return _app_title(store, path, state, data, desired, current, app, assumed)
         applied = [title for title in (state.get("titulo_aplicado"), *state.get("titulos_anteriores", [])) if title]
         named = not ticket and current and current not in applied and not agents.OLD_TITLE.match(current)
         renamed = ticket and current and current != desired
