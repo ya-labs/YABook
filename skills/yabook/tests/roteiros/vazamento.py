@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Procura vazamento de dado nas respostas do servidor do Tasks e nos arquivos que ele grava, antes de abrir o PR.
 
-    python skills/yabook/tests/roteiros/vazamento.py --pasta <raiz da versão> [--parte 1/7]
+    python skills/yabook/tests/roteiros/vazamento.py --pasta <raiz da versão> [--parte 1/10]
 
 Monta uma base inventada em pasta temporária, com um segredo diferente em cada campo, e compara a versão com ela mesma:
 nenhuma rota, campo ou comando é listado aqui, tudo sai do código da versão. O que se procura:
@@ -23,6 +23,7 @@ import functools
 import http.client
 import inspect
 import io
+import itertools
 import json
 import os
 import re
@@ -39,10 +40,10 @@ from urllib.parse import quote, urlencode
 
 CLEAN, FOUND, UNTESTED = 0, 1, 2
 PREFIX, TEMPORARY = "yabook-vazamento-", Path(tempfile.gettempdir()).resolve()
-DETAILS = 40  # itens pedidos em cada rota com id
+DETAILS = 30  # itens pedidos em cada rota com id
 PATIENCE = 20  # segundos para uma tela que está sendo relida ficar em dia
 LIMIT = 45  # segundos de cada parte, com folga para fechar em 60; uma por vez, para não pesar no computador
-PARTS = ("respostas", "detalhes", "capturas", "lotes", "tela", "memória", "comandos")
+PARTS = ("respostas", "detalhes", "parâmetros", "capturas", "lotes", "quadro", "escritas", "memória", "comandos", "comandos da memória")
 TERM, OTHER_TERM = "zorilho", "quimerazul"  # palavras inventadas: a restrita e uma que ninguém cita
 HERE, WORK = "casa", "trabalho"
 CODE = re.compile(r"\b[nr]q\d{4}z\b")
@@ -275,6 +276,7 @@ class Fixture:
         for number, wanted in enumerate(("titulo", "resumo", "texto", None), 1):
             text = {part: (self.secrets.restricted if part == wanted else self.secrets.plain)("página do Docs.%s" % part) for part in ("titulo", "resumo", "texto")}
             (self.docs / "docs" / ("pagina-%d.md" % number)).write_text("# %(titulo)s\n\n%(resumo)s.\n\n## Seção\n\n%(texto)s.\n" % text, encoding="utf-8")
+        (self.docs / "docs" / "README.md").write_text("# Docs\n", encoding="utf-8")  # é o que faz dela uma pasta onde guardar
         for words in (("init", "-q"), ("add", "."), ("commit", "-q", "-m", "docs: base inventada")):
             subprocess.run(["git", *words], cwd=self.docs, check=True, capture_output=True, stdin=subprocess.DEVNULL)
 
@@ -286,7 +288,7 @@ class Fixture:
             text = {part: (self.secrets.restricted if part == wanted else self.secrets.plain)("mostra.%s" % part) for part in ("titulo", "chat", "texto")}
             path = (self.base / "YABook" / ("mostra-%d.md" % number)).resolve()
             path.write_text("# %s\n" % text["texto"], encoding="utf-8")
-            entries.append(dict(id="%032x" % number, alvo="arquivo|%s|" % os.path.normcase(path), tipo="texto", fonte=str(path), titulo=text["titulo"], hora=self.now.isoformat(),
+            entries.append(dict(id="abcdef%026x" % number, alvo="arquivo|%s|" % os.path.normcase(path), tipo="texto", fonte=str(path), titulo=text["titulo"], hora=self.now.isoformat(),
                                 agente=None, referencia=None, chat=text["chat"], conversa=None, card=None, pasta=str(path.parent)))
         shown.append(shown.path(), entries)
 
@@ -583,7 +585,7 @@ def distance(route, name):
     return -next((place for place, (one, two) in enumerate(zip(route, name)) if one != two), min(len(route), len(name)))
 
 
-def given_for(route, asked, answers, limit=200):
+def given_for(route, asked, answers, limit=160):
     """Parâmetros para tentar: texto comum e, das respostas mais próximas no endereço, os campos de mesmo nome num objeto,
     com o `id` dele ou do objeto que o contém no parâmetro que faltar."""
     text, tried = tuple((key, "texto") for key in asked), {}
@@ -596,7 +598,7 @@ def given_for(route, asked, answers, limit=200):
             for spare in (owner, value.get("id")):
                 full = dict({key: spare for key in asked}, **own)
                 if all(isinstance(item, str) for item in full.values()) and (own or len(asked) == 1) and (len(asked) == 1 or len(set(full.values())) > 1):
-                    tried.setdefault(tuple(full.items()))
+                    tried.setdefault(tuple(full.items()), tuple(own))
             for item in value.values():
                 walk(item, value.get("id") if isinstance(value.get("id"), str) else owner)
         elif isinstance(value, list):
@@ -604,7 +606,11 @@ def given_for(route, asked, answers, limit=200):
                 walk(item, owner)
     for name in sorted(answers, key=lambda name: distance(route, name)):
         walk(answers[name], None)
-    return [dict(items) for items in [*list(tried)[:limit], *([text] if text not in tried else [])]]
+    groups = {}  # um de cada jeito por vez: o parâmetro que veio com nome num objeto diz qual faltou preencher
+    for items, own in tried.items():
+        groups.setdefault(own, []).append(items)
+    turns = [items for turn in itertools.zip_longest(*groups.values()) for items in turn if items]
+    return [dict(items) for items in [*turns[:limit], *([text] if text not in tried else [])]]
 
 
 class Reader:
@@ -639,8 +645,8 @@ class Reader:
             self.named = [path for path in candidates if path in found]
         return found
 
-    def deep(self, running, answers):
-        """As rotas com id no fim e as com parâmetro obrigatório; na primeira vez, descobre que campo serve em cada uma."""
+    def deep(self, running, answers, with_id):
+        """As rotas com id no fim (`with_id`) ou as com parâmetro; na primeira vez, descobre que campo serve em cada uma."""
         pool, tried = pool_of(answers), {}
 
         def ask(path):
@@ -652,25 +658,23 @@ class Reader:
             # Lista curta de palavras sem número é situação ou tipo, não id; e o começo com rotas conhecidas não leva id.
             samples = {key: values for key, values in pool.items() if len(values) > 2 or any(re.search(r"\d", value) for value in values)}
             for prefix in sorted(prefix for prefix in self.prefixes if not any(name.startswith(prefix) for name in self.exact)):
-                working, asked = [], set()
+                working = []
                 for key in sorted(samples, key=lambda key: distance(prefix, key[0])):
                     sample = [prefix + quote(value, safe="") for value in samples[key][:2]]
-                    asked.update(sample)
                     if any([ask(path)[0] == 200 for path in sample]):
                         working.append(samples[key])
-                    if working and len(asked) > 25:
-                        break  # os ids que faltam são os mesmos, repetidos em rotas mais distantes
                 if not working:  # o fim da rota não é id: é um dos nomes que o módulo lista
                     working = [[word for word in self.words if ask(prefix + word)[0] == 200]]
                 ids = dict.fromkeys(value for values in sorted(working, key=len, reverse=True) for value in values)
-                self.details += [(prefix, prefix + quote(value, safe="")) for value in list(ids)[:DETAILS]]
+                good = (path for path in [prefix + quote(value, safe="") for value in list(ids)[:2 * DETAILS]] if ask(path)[0] == 200)
+                self.details += [(prefix, path) for path in itertools.islice(good, DETAILS if with_id else 12)]
             first = {}
             for label, path in self.details:  # tudo o que os itens dizem de si, para achar o que há dentro deles
                 status, value = ask(path)
                 if status == 200:
                     first.setdefault(label, []).append(value)
             for name, asked in sorted(self.exact.items()):
-                if asked and name not in answers and name not in self.absent:
+                if asked and name not in answers and name not in self.absent and not with_id:
                     good, bad = 0, 0
                     for given in given_for(name, list(asked), dict(answers, **first)):
                         path = name + "?" + urlencode(given)
@@ -679,8 +683,10 @@ class Reader:
                             good += 1
                         else:
                             bad += 1
-                        if good == 20 or good and bad > 20:
+                        if good == 20 or good and bad > 8:
                             break
+            if not with_id:  # as com id serviram só para achar os parâmetros
+                self.details = [(label, path) for label, path in self.details if label not in self.prefixes]
         found, seen = {}, set()
         for label, path in self.details:
             if path in seen:
@@ -691,9 +697,9 @@ class Reader:
                 found.setdefault(label, []).append(value)
         return found
 
-    def untested(self, found):
+    def untested(self, found, with_id):
         """As rotas da versão que nenhuma tentativa fez responder."""
-        return sorted(name for name in self.exact if name not in found and name not in self.absent) + sorted(
+        return sorted(name for name in self.exact if name not in found and name not in self.absent) if not with_id else sorted(
             prefix for prefix in self.prefixes if prefix.rstrip("/") not in self.absent and not any(name.startswith(prefix) for name in found))
 
 
@@ -1042,45 +1048,46 @@ class Writer:
                 return running.ask("/api/salvar", value)[0] == 200
             self.probe("POST /api/salvar", targets, call, self.restricted)
             self.halves("POST /api/salvar", targets, lambda target, text: call(target, text, [dict(id=self.cards[0], revision="outra", campos=dict(ordem=1))]))
-            with self.fixture.optional("outras rotas de escrita"):
-                self.posts(running, store)
 
-    def posts(self, running, store):
+    def posts(self):
         """As outras rotas de escrita, com cada ação que o código delas compara."""
         with self.fixture.optional("fatores da calibração"):
             from tasks_runtime import calibration
             factors = list(calibration.FACTORS)[:1]
         shapes = dict(tarefa=self.cards[0], escopo="loja/site", fatores=factors, base64="dGV4dG8gY29tdW0=", chave="0123456789abcdef", vagas=1,
                       ligado=True, memoria="kn-inventada", conferido=True, pasta="docs", pagina="docs/pagina-1.md")
-        for route, (fields, actions) in declared_posts(Path(sys.modules["tasks_runtime"].__file__).parent).items():
-            status, own = running.ask(route)
-            own = [value for (_, key), values in pool_of({route: own} if status == 200 else {}).items() if key in ("id", *fields) for value in values]
-            named = [key for key in ("id", "vez") if key in fields]
-            free = [key for key in sorted(fields) if key not in shapes and key not in named and key not in ("revision", "revisao") and self.value(key, "x") == "x"]
+        from tasks_runtime.store import TaskStore
+        with Running(self.fixture, "escritas", source=self.root) as running:
+            store = TaskStore(running.root, [TERM])
+            for route, (fields, actions) in declared_posts(Path(sys.modules["tasks_runtime"].__file__).parent).items():
+                status, own = running.ask(route)
+                own = [value for (_, key), values in pool_of({route: own} if status == 200 else {}).items() if key in ("id", *fields) for value in values]
+                named = [key for key in ("id", "vez") if key in fields]
+                free = [key for key in sorted(fields) if key not in shapes and key not in named and key not in ("revision", "revisao") and self.value(key, "x") == "x"]
 
-            def body(action, full, given, target=None, text="texto comum"):
-                found = {key: shapes[key] for key in fields if key in shapes}
-                found.update({key: text if key == target else "texto comum" for key in free if full or key == target})
-                found.update({key: given for key in named if given})
-                if "base64" in fields:
-                    found["nome"] = "%s.md" % (text if target == "nome" else "texto comum %d" % self.tried)
-                if "revision" in fields:
-                    found["revision"] = store.get(self.cards[0])["revision"]
-                self.tried += 1
-                return dict(found, **(dict(acao=action) if action else {}))
+                def body(action, full, given, target=None, text=None):
+                    common = self.neutral()  # diferente a cada pedido: nome repetido é recusado por outro motivo
+                    found = {key: shapes[key] for key in fields if key in shapes}
+                    found.update({key: text if key == target else common for key in free if full or key == target})
+                    found.update({key: given for key in named if given})
+                    if "base64" in fields:
+                        found["nome"] = "%s.md" % (text if target == "nome" else common)
+                    if "revision" in fields:
+                        found["revision"] = store.get(self.cards[0])["revision"]
+                    return dict(found, **(dict(acao=action) if action else {}))
 
-            ways = [(full, given) for given in (None, "11111111-2222-4333-8444-555555555555", *own[:12]) for full in (True, False)]
-            done, unknown = False, running.ask(route, body("zzz", *ways[2]))
-            for action in actions:
-                if action and running.ask(route, body(action, *ways[2])) == unknown and running.ask(route, body(action, *ways[1])) == unknown:
-                    continue  # a palavra não é ação desta rota
-                way = next((way for way in ways if running.ask(route, body(action, *way))[0] == 200), None)
-                if way:
-                    done = True
-                    self.probe("POST %s%s" % (route, " (%s)" % action if action else ""), free,
-                               lambda target, text: running.ask(route, body(action, *way, target, text))[0] == 200, self.restricted)
-            if not done:
-                self.fixture.missing.append(("POST " + route, "nenhum pedido inventado foi aceito"))
+                ways = [(full, given) for given in ((None, "11111111-2222-4333-8444-555555555555", *dict.fromkeys(own[:12])) if named else (None,)) for full in (True, False)]
+                done, unknown = False, running.ask(route, body("zzz", *ways[-1]))
+                for action in actions:
+                    if action and running.ask(route, body(action, *ways[-1])) == unknown and running.ask(route, body(action, *ways[0])) == unknown:
+                        continue  # a palavra não é ação desta rota
+                    way = next((way for way in ways if running.ask(route, body(action, *way))[0] == 200), None)
+                    if way:
+                        done = True
+                        self.probe("POST %s%s" % (route, " (%s)" % action if action else ""), free,
+                                   lambda target, text: running.ask(route, body(action, *way, target, text))[0] == 200, self.restricted)
+                if not done:
+                    self.fixture.missing.append(("POST " + route, "nenhum pedido inventado foi aceito"))
 
     # Memória ------------------------------------------------------------------
     def person(self, number):
@@ -1188,18 +1195,18 @@ def plain_routes(report, fixture, reader, step):
     return free
 
 
-def routes_with_id(report, fixture, reader, step):
-    """As rotas que pedem id ou parâmetro: filtro."""
+def routes_with_id(report, fixture, reader, step, with_id):
+    """As rotas que pedem id, ou as que pedem parâmetro: filtro."""
     with Running(fixture, "livre") as running:
         simple = answered(reader, running, words=False)
         step("rotas sem id")
-        found = reader.deep(running, simple)
-    step("rotas com id")
+        found = reader.deep(running, simple, with_id)
+    step("rotas com id" if with_id else "rotas com parâmetro")
     fixture.write_terms(OTHER_TERM, TERM)
     with Running(fixture, "restrita") as running:
-        check_filter(report, fixture.secrets, found, reader.deep(running, simple))
+        check_filter(report, fixture.secrets, found, reader.deep(running, simple, with_id))
     step("com o termo")
-    fixture.missing += [(name, "não respondeu a nenhum pedido com a base inventada") for name in reader.untested(dict(simple, **found))]
+    fixture.missing += [(name, "não respondeu a nenhum pedido com a base inventada") for name in reader.untested(dict(simple, **found), with_id)]
     return found
 
 
@@ -1227,31 +1234,34 @@ def check(version, base, part):
     fixture, report = Fixture(base, home), Report()
     if fixture.root != require_temporary(fixture.root):
         raise Untested("a base mudou de lugar")
-    reading, steps = part in ("respostas", "detalhes"), [time.time()]
+    reading, steps = part in ("respostas", "detalhes", "parâmetros"), [time.time()]
 
     def step(name):
         steps.append(time.time())
         say("  %s: %.0f s" % (name, steps[-1] - steps[-2]))
-    fixture.build() if reading else fixture.prepare(part == "tela")
+    fixture.build() if reading else fixture.prepare(part == "escritas")
     step("base")
     if reading:
         reader = Reader(scripts)
-        free = (plain_routes if part == "respostas" else routes_with_id)(report, fixture, reader, step)
+        free = plain_routes(report, fixture, reader, step) if part == "respostas" else routes_with_id(report, fixture, reader, step, part == "detalhes")
         done = "%d rotas de leitura" % len(free)
         fixture.absent += sorted(reader.absent)
     else:
-        writer = Writer(fixture, report, part == "tela")
+        writer = Writer(fixture, report, part == "escritas")
         if part == "capturas":
             writer.batches_of(False)
         elif part == "lotes":
             writer.batches_of(True)
-        elif part == "tela":
+        elif part == "quadro":
             writer.saves()
+        elif part == "escritas":
+            writer.posts()
         elif part == "memória":
             with fixture.optional("lote da memória"):
                 writer.memory()
-        else:
+        elif part == "comandos":
             writer.every_command("task", writer.tasks_main, ["--config", writer.config], writer.restricted)
+        else:
             with fixture.optional("comandos da memória"):
                 import yabook_memory
                 writer.every_command("memória", yabook_memory.main, [], lambda target: writer.person(writer.tried + 1000)["e-mail"], everywhere=True)
@@ -1283,8 +1293,18 @@ def clean(base):
 
 
 def leave_with(parent, base, keep):
-    """O processo de fora segura a outra ponta da entrada. Se ela fecha, ele morreu: este apaga a base e sai."""
-    parent.read()
+    """Espera o processo de fora acabar; se acabou antes deste, foi interrompido: este apaga a base e sai. A espera não
+    pode ser pela entrada padrão: no Windows, uma leitura pendente nela trava todo programa que este abrir."""
+    if os.name == "nt":
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel.OpenProcess(0x00100000, False, parent)  # SYNCHRONIZE
+        if handle:
+            kernel.WaitForSingleObject(ctypes.c_void_p(handle), 0xFFFFFFFF)
+    else:
+        while os.getppid() == parent:
+            time.sleep(0.5)
     os.chdir(TEMPORARY)
     if not keep:
         clean(base)
@@ -1293,7 +1313,7 @@ def leave_with(parent, base, keep):
 
 def work(version, part, base, keep):
     """O processo que testa. Qualquer quebra é "não testei", nunca "nada achado" nem "acusou"."""
-    threading.Thread(target=leave_with, args=(sys.stdin, base, keep), daemon=True).start()
+    threading.Thread(target=leave_with, args=(os.getppid(), base, keep), daemon=True).start()
     try:
         return check(version, base, part)
     except BaseException as error:
@@ -1308,7 +1328,7 @@ def run_part(version, part, keep):
     base, child = tempfile.mkdtemp(prefix=PREFIX), None
     try:
         child = subprocess.Popen([sys.executable, "-X", "utf8", "-B", str(Path(__file__).resolve()), "--pasta", version, "--parte", named(part), "--base", base,
-                                  *(["--manter"] if keep else [])], env=dict(os.environ, YABOOK_CONFIG=str(Path(base) / "config.json")), stdin=subprocess.PIPE)
+                                  *(["--manter"] if keep else [])], env=dict(os.environ, YABOOK_CONFIG=str(Path(base) / "config.json")), stdin=subprocess.DEVNULL)
         done = child.wait(LIMIT)
         if done not in (CLEAN, FOUND, UNTESTED):
             say("NAO TESTADO: parte %s (%s): o teste terminou com %s" % (named(part), part, done))

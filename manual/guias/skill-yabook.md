@@ -774,7 +774,7 @@ temporária, sem navegador e sem ler os seus dados:
 
 ```bash
 python skills/yabook/tests/roteiros/vazamento.py --pasta .               # todas as partes, uma por vez
-python skills/yabook/tests/roteiros/vazamento.py --pasta . --parte 1/7   # só uma; `--partes` diz quantas são
+python skills/yabook/tests/roteiros/vazamento.py --pasta . --parte 1/10  # só uma; `--partes` diz quantas são
 ```
 
 Cada parte leva até 60 segundos. Termina com 0 sem nada acusado, com 1 se acusou (`ACUSOU:`, com o lugar, o campo e como

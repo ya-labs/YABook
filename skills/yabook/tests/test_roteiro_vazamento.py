@@ -88,11 +88,11 @@ class ExitTest(unittest.TestCase):
             return quiet(roteiro.main, ["--pasta", "pasta"])
 
     def test_part_not_tested_never_looks_approved(self):
-        self.assertEqual(self.results(0, 0, 0, 0, 0, 0, 0)[0], roteiro.CLEAN)
-        code, output = self.results(0, 2, 0, 0, 0, 0, 0)
+        self.assertEqual(self.results(*[0] * len(roteiro.PARTS))[0], roteiro.CLEAN)
+        code, output = self.results(0, 2, *[0] * (len(roteiro.PARTS) - 2))
         self.assertEqual(code, roteiro.UNTESTED)
         self.assertIn("não é aprovação", output)
-        self.assertEqual(self.results(2, 1, 0, 0, 0, 0, 0)[0], roteiro.FOUND)
+        self.assertEqual(self.results(2, 1, *[0] * (len(roteiro.PARTS) - 2))[0], roteiro.FOUND)
 
     def test_crash_and_time_limit_count_as_not_tested(self):
         for wait in (dict(return_value=3221225477), dict(side_effect=[subprocess.TimeoutExpired("x", 1), None])):
@@ -126,14 +126,21 @@ class ExitTest(unittest.TestCase):
 
     def test_worker_leaves_and_cleans_when_the_outer_process_dies(self):
         base = tempfile.mkdtemp(prefix=roteiro.PREFIX)
-        code = "import sys, threading, time; sys.path.insert(0, sys.argv[1]); import vazamento as r; " \
-               "threading.Thread(target=r.leave_with, args=(sys.stdin, sys.argv[2], False), daemon=True).start(); print('ok', flush=True); time.sleep(20)"
-        worker = subprocess.Popen([sys.executable, "-c", code, str(SCRIPTS), base], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        worker.stdout.readline()
-        worker.stdin.close()
-        self.assertEqual(worker.wait(15), roteiro.UNTESTED)
-        worker.stdout.close()
+        inner = "import os, sys, threading, time; sys.path.insert(0, sys.argv[1]); import vazamento as r; " \
+                "threading.Thread(target=r.leave_with, args=(os.getppid(), sys.argv[2], False), daemon=True).start(); print('ok', flush=True); time.sleep(20)"
+        outer = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', *sys.argv[1:]]); time.sleep(20)"
+        process = subprocess.Popen([getattr(sys, "_base_executable", None) or sys.executable, "-c", outer, inner, str(SCRIPTS), base], stdout=subprocess.PIPE)
+        process.stdout.readline()
+        process.kill()
+        process.wait()
+        process.stdout.read()  # termina quando o de dentro também sai
+        process.stdout.close()
         self.assertFalse(Path(base).exists())
+
+    def test_programs_opened_by_the_worker_do_not_hang(self):
+        code = "import os, subprocess, sys, threading; sys.path.insert(0, sys.argv[1]); import vazamento as r; " \
+               "threading.Thread(target=r.leave_with, args=(os.getppid(), 'x', True), daemon=True).start(); subprocess.run(['git', '--version'], timeout=15)"
+        self.assertEqual(subprocess.run([sys.executable, "-c", code, str(SCRIPTS)], capture_output=True, timeout=30).returncode, 0)
 
     def test_never_prints_the_secret(self):
         secrets = roteiro.Secrets()
