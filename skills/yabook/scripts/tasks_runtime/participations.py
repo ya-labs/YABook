@@ -9,7 +9,7 @@ não se sabe fica null.
 `pr_visto_em` traz, na ordem de `pr`, a hora em que cada PR apareceu para ele, para conferir com a criação no GitHub.
 `card_do_chat` é o ativo na abertura, só informação. A linha antiga, sem `turno`, cobre o ajudante inteiro até ali, se tem
 números, e guarda em `tarefa` esse card ativo: não é reescrita e não entra no gasto do card. Sem conseguir ler a gravação, a
-linha sai com `turno` null e sem tokens, e some quando os turnos dela são lidos. `motivo` e `prova_do_motivo` ainda não são preenchidos.
+linha sai com `turno` null e sem tokens, e some quando os turnos dela são lidos. `motivo` e `prova_do_motivo` ainda não são preenchidos. `acao`, `origem_acao` e `regra` são os da abertura e não mudam mais.
 
 Só no turno de revisor, `resultado` (passou ou barrou), `barram`, `pr_revisado` e `commit_revisado` vêm da linha fixa do relatório
 (`verdict.py`), com `origem_resultado` "hook" e `resultado_lido`, a hora da leitura. Origem preenchida e `resultado` null: a linha
@@ -23,6 +23,7 @@ import datetime
 import functools
 import hashlib
 import json
+import re
 import uuid
 from pathlib import Path
 
@@ -38,9 +39,12 @@ ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhis
          "yabook:revisor-as-cegas": "Revisor", "yabook:critico": "Crítico", "yabook:provador-real": "Provador real",
          "yabook:conferente-de-docs": "Conferente de documentação", "yabook:analista-de-gravacoes": "Analista de gravações"}
 OPENING = ("card_do_chat", "sessao", "tool_use_id_pai", "cargo", "agent_type", "papel", "tipo_tarefa", "comeco")
+ACTION = ("acao", "origem_acao", "regra")  # a ação dita na abertura e a versão da regra que a leu (`modelo_sombra.REGRA`)
 DECIDED = ("tarefa", "origem_card", "frente", "size")
 VERDICT = (*verdict.FIELDS, "origem_resultado", "resultado_lido")
 COUNTS = ("respostas", "entrada", "cache_leitura", "cache_escrita", "saida")
+# Rótulo do papel genérico que manda procurar a linha do veredito, que tem formato fixo. Não diz a ação dele, que segue "não sei".
+REVIEW = re.compile(r"\s*(?:revis|review|audit|confer|cr[ií]tic|valid)", re.I)
 LABEL = 60  # tamanho da descrição na abertura (`modelo_sombra.DESCRICAO`)
 APPROVAL_DAYS = 7
 UNKNOWN = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)  # horário que não se conhece vem antes
@@ -129,7 +133,8 @@ def build_turns(store, tool_use_id, session, agent_type, parent, opening, measur
 
 
 def _reviews(agent_type, opening):
-    return agent_type == "yabook:revisor-as-cegas" or opening.get("tipo_tarefa") == "revisao"
+    return (agent_type == "yabook:revisor-as-cegas" or opening.get("tipo_tarefa") == "revisao"
+            or not ROLES.get(agent_type) and bool(REVIEW.match(opening.get("descricao") or "")))
 
 
 def build(store, tool_use_id, session, agent_type, parent, opening, measured, end=None, decided=None):
@@ -155,7 +160,8 @@ def build(store, tool_use_id, session, agent_type, parent, opening, measured, en
         **{field: (decided or {}).get(field) for field in (*DECIDED, "pr", "pr_visto_em")}, card_do_chat=opening.get("tarefa"), motivo=None, prova_do_motivo=None,
         sessao=hashlib.sha256(session.encode()).hexdigest() if session else None,  # a mesma de `tokens/`
         tool_use_id=tool_use_id, turno=turn, tool_use_id_pai=parent, cargo=role, agent_type=shown, papel=shown,
-        **reviewed, tipo_tarefa=opening.get("tipo_tarefa"), modelo=measured.get("modelo_completo"),
+        **reviewed, tipo_tarefa=opening.get("tipo_tarefa"),
+        **{field: opening.get(field) for field in ACTION}, modelo=measured.get("modelo_completo"),
         esforco=measured.get("esforco") or opening.get("esforco_real"), comeco=began, fim=end, lido=measured.get("lido"),
         como_terminou=measured.get("como_terminou"), fork=fork, leitura_falhou=bool(measured.get("leitura_falhou")),
         **{field: measured.get(field) if measured.get("respostas") and not fork else None for field in COUNTS}, versao=_version())
@@ -228,7 +234,9 @@ def _combined(rows):
     for row in rows:
         turn = identity(row)[1]
         old = found.get(turn)
-        found[turn] = dict(joined(old, row), **{field: old.get(field) for field in OPENING}) if old else row
+        # a versão anterior do plugin regrava a linha sem a ação: vale a primeira que a trouxe
+        known = next((side for side in (old, row) if side and side.get("regra")), {})
+        found[turn] = dict(joined(old, row), **{field: old.get(field) for field in OPENING}, **{field: known.get(field) for field in ACTION}) if old else row
     at = lambda row, field: instant(row.get(field)) or UNKNOWN
     if 0 in found and _numbered(found[0]):
         found = {turn: row for turn, row in found.items() if not turn or at(row, "comeco") >= at(found[0], "fim")}

@@ -47,50 +47,34 @@ class ModeloSombraTest(unittest.TestCase):
             self.assertFalse(filtro.match(nome), nome)
         self.assertIn("modelo_sombra.py", " ".join(grupo["hooks"][0]["args"]))
 
-    def test_tipo_vem_do_token_ou_do_papel_nunca_do_texto(self):
-        self.assertEqual(sombra.tipo_da_tarefa({"prompt": "Tipo_tarefa: Mecânico\nAjuste o README"}), ("mecanico", "token"))
-        self.assertEqual(sombra.tipo_da_tarefa({"background": "tipo_tarefa: decisão"}), ("decisao", "token"))
-        self.assertEqual(sombra.tipo_da_tarefa({"subagent_type": "Explore", "prompt": "revise o plano"}), ("leitura", "papel"))
-        self.assertEqual(sombra.tipo_da_tarefa({"subagent_type": "general-purpose", "prompt": "revise o código",
-                                                "run_in_background": True}), (sombra.SEM_TIPO, None))
+    def test_acao_vem_do_cargo_e_vence_o_campo(self):
+        for papel, acao in (("yabook:revisor-as-cegas", "revisar"), ("yabook:critico", "criticar"), ("Plan", "planejar"),
+                            ("yabook:provador-real", "provar"), ("yabook:pesquisador", "ler"), ("web-fetch", "ler")):
+            for resto in ({}, {"prompt": "Só leitura, não edite nada."}, {"prompt": "tipo_tarefa: programar"},
+                          {"description": "Implementar a tela", "run_in_background": False}):
+                item = sombra.linha("Agent", dict(resto, subagent_type=papel))
+                self.assertEqual((item["acao"], item["origem_acao"], item["regra"]), (acao, "cargo", sombra.REGRA), (papel, resto))
 
-    def test_regra_estrutural_marca_leitura(self):
-        fundo = {"subagent_type": "general-purpose", "run_in_background": True}
-        # papel de pesquisa ou de plano
-        self.assertEqual(sombra.tipo_da_tarefa(dict(fundo, subagent_type="Explore")), ("leitura", "papel"))
-        self.assertEqual(sombra.tipo_da_tarefa(dict(fundo, subagent_type="Plan")), ("decisao", "papel"))
-        # primeiro plano: só com run_in_background falso escrito (booleano ou texto)
-        for valor in (False, "false"):
-            self.assertEqual(sombra.tipo_da_tarefa({"subagent_type": "general-purpose", "prompt": "implemente",
-                                                    "run_in_background": valor}), ("leitura", "estrutural"), valor)
-        # fork, remoto e sessão nunca contam como primeiro plano
-        for extra in ({"subagent_type": "fork"}, {"isolation": "remote"}):
-            self.assertEqual(sombra.tipo_da_tarefa(dict(extra, run_in_background=False)), (sombra.SEM_TIPO, None), extra)
-        self.assertEqual(sombra.tipo_da_tarefa({"run_in_background": False}, "sessao"), (sombra.SEM_TIPO, None))
-        item = sombra.linha("Agent", {"prompt": "ache os testes", "model": "opus", "run_in_background": False})
-        self.assertEqual((item["tipo"], item["origem_tipo"], item["comparacao"]), ("leitura", "estrutural", "mais_barato"))
-        # marca combinada da lista fechada, sem acento e em qualquer caixa
-        for pedido in ("Só leitura: ache o defeito", "Trabalho somente leitura.", "NÃO EDITE nada", "read-only, por favor"):
-            self.assertEqual(sombra.tipo_da_tarefa(dict(fundo, prompt=pedido)), ("leitura", "estrutural"), pedido)
-        self.assertEqual(sombra.tipo_da_tarefa({"initiation": "user_asked", "background": "não edite"}, "sessao"),
-                         ("leitura", "estrutural"))
+    def test_todo_cargo_do_plugin_tem_acao(self):
+        for path in (ROOT / "skills/yabook/agents").glob("*.md"):
+            self.assertIn("yabook:" + path.stem, sombra.CARGOS)
 
-    def test_sem_o_campo_o_padrao_e_segundo_plano_e_nao_ha_sinal(self):
-        # o padrão do Agent aqui é segundo plano e o PreToolUse não traz o requestShape: sem o campo, sem sinal
-        for entrada in ({"subagent_type": "general-purpose", "prompt": "implemente"}, {}, {"run_in_background": None}):
-            self.assertEqual(sombra.tipo_da_tarefa(entrada), (sombra.SEM_TIPO, None), entrada)
-            self.assertEqual(sombra.linha("Agent", entrada)["escolha"], "padrao")
+    def test_generico_so_tem_acao_pelo_campo_na_primeira_linha(self):
+        for papel in ("general-purpose", "claude", "fork", "", "outro:revisor-as-cegas"):
+            campo = lambda pedido: sombra.acao_da_chamada({"subagent_type": papel, "prompt": pedido, "description": "Revisar o PR"})
+            for pedido in ("tipo_tarefa: revisar", "\ntipo_tarefa: revisar\r\nVeja o PR"):
+                self.assertEqual(campo(pedido), ("revisar", "campo"), (papel, pedido))
+            # frase livre, campo citado no meio, com mais texto na linha ou com valor fora da lista
+            for pedido in ("", "revise o código", "Só leitura: ache o defeito", "read-only", "Corrija `tipo_tarefa: ler`",
+                           "Contexto\ntipo_tarefa: ler", "tipo_tarefa: ler ou programar", "tipo_tarefa: mecanico"):
+                self.assertEqual(campo(pedido), ("não sei", None), (papel, pedido))
+        # esperar o ajudante terminar não diz o que ele faz
+        self.assertEqual(sombra.acao_da_chamada({"run_in_background": False}), ("não sei", None))
+        self.assertEqual(sombra.acao_da_chamada({"background": "tipo_tarefa: decidir"}), ("decidir", "campo"))
 
-    def test_sem_sinal_fica_sem_tipo_e_frase_livre_nao_conta(self):
-        fundo = {"subagent_type": "general-purpose", "run_in_background": True}
-        for pedido in ("", "leia o código e responda", "não editei nada", "evite editar", "apenas leia"):
-            self.assertEqual(sombra.tipo_da_tarefa(dict(fundo, prompt=pedido)), (sombra.SEM_TIPO, None), pedido)
-        self.assertEqual(sombra.linha("Agent", dict(fundo, prompt="x"))["comparacao"], "sem_tabela")
-
-    def test_token_vence_a_regra_estrutural(self):
-        self.assertEqual(sombra.tipo_da_tarefa({"prompt": "tipo_tarefa: codigo-aberto\nsó leitura do README",
-                                                "run_in_background": False}), ("codigo-aberto", "token"))
-        self.assertEqual(sombra.tipo_da_tarefa({"subagent_type": "Explore", "prompt": "não edite"}), ("leitura", "papel"))
+    def test_versao_anterior_do_plugin_ainda_le_o_tipo(self):
+        for papel, tipo in (("yabook:revisor-as-cegas", "revisao"), ("Explore", "leitura"), ("general-purpose", "desconhecido")):
+            self.assertEqual(sombra.linha("Agent", {"subagent_type": papel})["tipo_tarefa"], tipo)
 
     def test_valor_real_do_herdado_vem_da_conversa_ou_fica_null(self):
         conversa = self.transcricao()
@@ -133,7 +117,6 @@ class ModeloSombraTest(unittest.TestCase):
         self.assertEqual(sombra.linha("Agent", dict(fundo, model="opus"))["escolha"], "agente")
         self.assertEqual(sombra.linha("Agent", dict(fundo, effort="low", subagent_type="Explore"))["escolha"], "agente")
         self.assertEqual(sombra.linha("Agent", {"subagent_type": "Explore"})["escolha"], "regra")
-        self.assertEqual(sombra.linha("Agent", {"run_in_background": False})["escolha"], "regra")  # regra estrutural
         self.assertEqual(sombra.linha("Agent", fundo)["escolha"], "padrao")
         # fork usa o modelo do pai: model ou effort na chamada não é escolha do agente
         self.assertEqual(sombra.linha("Agent", {"subagent_type": "fork", "model": "haiku", "effort": "low"})["escolha"],
@@ -162,23 +145,26 @@ class ModeloSombraTest(unittest.TestCase):
     def test_cobertura_reaplica_a_regra_ao_registro_sem_gravar(self):
         raiz = self.home / "projects"
         self.sessao_gravada(raiz, [
-            ("2026-12-27T15:00:00.000Z", "t1", {"prompt": "ache", "run_in_background": False}),
+            ("2026-12-27T15:00:00.000Z", "t1", {"prompt": "tipo_tarefa: ler"}),
             ("2026-12-27T15:10:00.000Z", "t2", {"prompt": "implemente"}),
-            ("2026-12-27T15:20:00.000Z", "t3", {"prompt": "só leitura"})])
+            ("2026-12-27T15:20:00.000Z", "t3", {"subagent_type": "Plan"})])
         hora = lambda utc: time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(calendar.timegm(
             time.strptime(utc, "%Y-%m-%dT%H:%M:%S")) + 20))
         registro = self.home / "modelo-sombra.jsonl"
         registro.write_text("\n".join(json.dumps(item) for item in (
             {"forma": "subagente", "tipo": "sem-tipo", "sessao": "s1", "ts": hora("2026-12-27T15:00:00")},
             {"forma": "subagente", "tipo": "sem-tipo", "sessao": "s1", "ts": hora("2026-12-27T15:10:00")},
-            # o tool_use_id vence a hora: aponta para t3, que tem a marca
+            # o tool_use_id vence a hora: aponta para t3, que tem cargo
             {"forma": "subagente", "tipo": "sem-tipo", "sessao": "s1", "ts": hora("2026-12-27T15:10:00"),
              "tool_use_id": "t3"},
             {"forma": "subagente", "tipo": "sem-tipo", "sessao": "s2", "ts": hora("2026-12-27T15:10:00")},
+            {"forma": "subagente", "acao": "revisar", "regra": 2, "sessao": "s2", "papel": "yabook:revisor-as-cegas"},
             {"forma": "sessao", "tipo": "sem-tipo", "sessao": "s1"})) + "\nquebrado\n", encoding="utf-8")
         antes = self.foto()
         self.assertEqual(sombra.cobertura_do_registro(raiz=raiz), {
-            "sem-tipo -> leitura (estrutural)": 2, "sem-tipo -> sem-tipo": 1, "sem-tipo -> sem chamada achada": 1})
+            "regra antiga: sem-tipo -> ler (campo)": 1, "regra antiga: sem-tipo -> planejar (cargo)": 1,
+            "regra antiga: sem-tipo -> não sei": 1, "regra antiga: sem-tipo -> sem chamada achada": 1,
+            "revisar -> revisar (cargo)": 1})
         self.assertEqual(antes, self.foto())
 
     def test_retroativo_le_os_subagentes_gravados_sem_mudar_nada(self):
@@ -187,7 +173,7 @@ class ModeloSombraTest(unittest.TestCase):
         pasta.mkdir(parents=True)
         # a chamada da conversa é o que o hook via; o requestShape do meta não entra na regra
         self.sessao_gravada(raiz, [("2026-12-27T15:00:00.000Z", "ta", {"subagent_type": "general-purpose",
-                                                                       "prompt": "ache o bug", "run_in_background": False}),
+                                                                       "prompt": "tipo_tarefa: ler"}),
                                    ("2026-12-27T15:01:00.000Z", "te", {"subagent_type": "general-purpose",
                                                                        "prompt": "ache o bug"})])
         opus = {"input_tokens": 1_000_000, "output_tokens": 0}
@@ -204,19 +190,19 @@ class ModeloSombraTest(unittest.TestCase):
                 [editar("C:/repo/relatorio.md")])
         gravado("c", {"agentType": "general-purpose", "requestShape": "foreground"}, "implemente",
                 [editar("C:/repo/app.py"), editar("C:/Temp/x.py")])
-        gravado("d", {"agentType": "Explore", "requestShape": "background"}, "tipo_tarefa: mecanico")
+        gravado("d", {"agentType": "yabook:critico", "requestShape": "background"}, "tipo_tarefa: ler")
         antes = self.foto()
         soma = sombra.retroativo(raiz)
         grupo = lambda total, achada, codigo, texto: {"total": total, "chamada_achada": achada, "editou_codigo": codigo,
                                                       "escreveu_texto": texto, "opus": total, "custo_opus_usd": 4.0 * total}
-        self.assertEqual(soma, {"leitura (estrutural)": grupo(2, 1, 0, 1), "sem-tipo": grupo(2, 1, 1, 0),
-                                "mecanico (token)": grupo(1, 0, 0, 0)})
+        self.assertEqual(soma, {"ler (campo)": grupo(1, 1, 0, 0), "não sei": grupo(3, 1, 1, 1),
+                                "criticar (cargo)": grupo(1, 0, 0, 0)})
         self.assertEqual(antes, self.foto())
         # main --retroativo também só lê: nada novo nem alterado na pasta, nenhum registro da sombra
         saida = io.StringIO()
         with patch.object(sombra.Path, "home", return_value=self.home), redirect_stdout(saida):
             self.assertEqual(sombra.main(["--retroativo"]), 0)
-        self.assertIn("leitura (estrutural): 2 subagentes", saida.getvalue())
+        self.assertIn("não sei: 3 subagentes", saida.getvalue())
         self.assertEqual(antes, self.foto())
         self.assertFalse((self.home / "modelo-sombra.jsonl").exists())
 
@@ -224,7 +210,7 @@ class ModeloSombraTest(unittest.TestCase):
         item = sombra.linha("Agent", {"subagent_type": "Explore", "model": "opus", "effort": "high"})
         self.assertEqual((item["teria_modelo"], item["teria_esforco"], item["comparacao"]), ("sonnet", "low", "mais_barato"))
         self.assertNotIn("prompt", item)
-        self.assertEqual(sombra.linha("Agent", {"prompt": "tipo_tarefa: decisao", "model": "claude-opus-5-5",
+        self.assertEqual(sombra.linha("Agent", {"prompt": "tipo_tarefa: decidir", "model": "claude-opus-5-5",
                                                 "effort": "high"})["comparacao"], "igual")
         self.assertEqual(sombra.linha("Agent", {"subagent_type": "Plan"})["comparacao"], "sem_dado")
         self.assertEqual(sombra.linha("Agent", {"subagent_type": "Explore", "model": "opus"})["comparacao"], "mais_barato")
@@ -240,7 +226,7 @@ class ModeloSombraTest(unittest.TestCase):
         fresh = sombra.linha(abrir, {"initiation": "user_asked", "context": "fresh", "model": "opus", "effort": "low"})
         self.assertEqual((fresh["forma"], fresh["modelo"], fresh["esforco"]), ("sessao", "opus", "low"))
         sem_context = sombra.linha(abrir, {"initiation": "user_asked", "model": "claude-sonnet-5-6", "effort": "low",
-                                           "prompt": "tipo_tarefa: leitura"})
+                                           "prompt": "tipo_tarefa: ler"})
         self.assertEqual((sem_context["modelo"], sem_context["esforco"], sem_context["comparacao"]), ("sonnet", "low", "igual"))
         for extra in ({"context": "fork"}, {"context": "fresh", "target": "cloud"}, {"preset": "staging"}):
             item = sombra.linha(abrir, dict(extra, initiation="user_asked", effort="high",
@@ -257,10 +243,9 @@ class ModeloSombraTest(unittest.TestCase):
                                    capture_output=True, env=dict(os.environ), timeout=30)
             self.assertEqual((feito.returncode, feito.stdout, feito.stderr), (0, b"", b""))
         [item] = self.linhas()
-        # sem run_in_background na chamada, não há sinal de primeiro plano
-        self.assertEqual((item["forma"], item["tipo"], item["origem_tipo"], item["modelo"], item["esforco"],
+        self.assertEqual((item["forma"], item["acao"], item["origem_acao"], item["modelo"], item["esforco"],
                           item["teria_modelo"], item["sessao"]),
-                         ("subagente", "sem-tipo", None, "sonnet", "herdado", None, "s1"))
+                         ("subagente", "não sei", None, "sonnet", "herdado", None, "s1"))
         self.assertEqual((item["modelo_real"], item["esforco_real"], item["escolha"], item["tool_use_id"], item["descricao"]),
                          ("sonnet", None, "agente", "toolu_9", "Achar testes"))
         self.assertNotIn("ache os testes", json.dumps(item, ensure_ascii=False))
@@ -271,29 +256,13 @@ class ModeloSombraTest(unittest.TestCase):
         path.replace(path.with_suffix(".jsonl.1"))
         sombra.gravar("Agent", {"subagent_type": "Explore", "model": "sonnet", "effort": "low"})
         sombra.gravar("mcp__ccd_session__start_session", {"initiation": "user_asked", "context": "fresh",
-                                                          "background": "tipo_tarefa: revisao", "model": "opus",
+                                                          "background": "tipo_tarefa: revisar", "model": "opus",
                                                           "effort": "medium"})
         with path.open("a", encoding="utf-8") as stream:
-            stream.write("1\n[]\nquebrado\n")
-        self.assertEqual(sombra.somar(), {"leitura": {"total": 2, "mais_barato": 1, "igual": 1},
-                                          "revisao": {"total": 1, "igual": 1}})
+            stream.write("1\n[]\nquebrado\n" + json.dumps(dict(ts="9999", tipo="leitura", comparacao="mais_barato")) + "\n")
+        self.assertEqual(sombra.somar(), {"ler": {"total": 2, "mais_barato": 1, "igual": 1}, "revisar": {"total": 1, "igual": 1},
+                                          "regra antiga: leitura": {"total": 1, "mais_barato": 1}})
 
-
-    def test_tipo_tarefa_por_regra_fixa(self):
-        self.assertEqual(sombra.tipo_tarefa({"subagent_type": "Explore", "description": "Corrigir o bug"}), ("leitura", "papel"))
-        self.assertEqual(sombra.tipo_tarefa({"prompt": "tipo_tarefa: codigo-aberto"}), ("edicao", "token"))
-        casos = {"Revisar o plano do Quadro": "revisao", "Decidir o formato": "decisao", "Implementar a busca": "edicao",
-                 "Renomear arquivos": "mecanico", "Buscar SubagentStart nos hooks": "leitura",
-                 "Fetch hooks docs fields": "leitura", "Olá": "desconhecido",
-                 # a primeira raiz da descrição vale, não a primeira da lista (revisão do #1073)
-                 "Implementar validação do campo": "edicao", "Corrigir bug crítico no hook": "edicao",
-                 "Atualizar a planilha de custos": "edicao", "Revisar o plano": "revisao",
-                 "Atualizar versão do pacote": "mecanico", "Fixing the parser": "edicao", "Fixed tests": "edicao",
-                 "Alterar o hook": "edicao", "Mudança no cadastro": "edicao",
-                 "Listar alternativas": "leitura", "Mudo de ideia": "desconhecido"}
-        for descricao, tipo in casos.items():
-            self.assertEqual(sombra.tipo_tarefa({"subagent_type": "general-purpose", "description": descricao})[0], tipo,
-                             descricao)
 
     def test_medidas_so_numeros(self):
         texto = ("Veja skills/yabook/scripts/x.py, C:/Users/a/b.md e hooks/claude.json; o #974, o PR 1043 e "
@@ -313,8 +282,8 @@ class ModeloSombraTest(unittest.TestCase):
         pedido = "Leia skills/a.py e diga o que faz o segredo-unico"
         item = sombra.gravar("Agent", {"subagent_type": "general-purpose", "description": "Ler o script",
                                        "prompt": pedido, "model": "sonnet"}, "s1", tool_use_id="t1")
-        self.assertEqual((item["tipo_tarefa"], item["tarefa"], item["card"], item["size"], item["caminhos"], item["modelo_pedido"]),
-                         ("leitura", "issue-x", 1061, 3, 1, "sonnet"))
+        self.assertEqual((item["acao"], item["tarefa"], item["card"], item["size"], item["caminhos"], item["modelo_pedido"]),
+                         ("não sei", "issue-x", 1061, 3, 1, "sonnet"))
         self.assertEqual(item["pedido_chars"], len(pedido))
         self.assertNotIn("segredo-unico", (self.home / "modelo-sombra.jsonl").read_text(encoding="utf-8"))
         self.assertEqual(sombra.card_ativo("outra"), (None, None, None))

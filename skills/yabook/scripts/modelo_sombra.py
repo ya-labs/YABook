@@ -1,27 +1,25 @@
 #!/usr/bin/env python3
-"""Modelo automático em sombra (#1015): a cada agente aberto, grava o tipo da tarefa, o modelo e o esforço usados
+"""Modelo automático em sombra (#1015): a cada agente aberto, grava a ação, o modelo e o esforço usados
 e o que a tabela teria escolhido. Não muda nada no que é aberto; ligar a escolha depende do duelo do `%96`.
 
 Roda como hook próprio do Claude (`hooks/claude.json`, só para Agent, Task e start_session), fora do hook principal:
 nunca devolve texto, nunca bloqueia e não grava o texto do pedido.
 
-O tipo vem, nesta ordem, de token explícito (`tipo_tarefa: codigo-delimitado`) no pedido, do papel do subagente ou
-da regra estrutural (#1032), que marca `leitura` com origem `estrutural` quando a chamada pede primeiro plano
-(`run_in_background: false` escrito) ou o pedido traz uma das marcas de MARCAS_LEITURA. O programa nunca adivinha pelo texto livre: as marcas são tokens
-combinados, numa lista fechada. Sem tipo, a linha fica `sem-tipo` e a tabela não opina.
+A ação (`acao`: ler, programar, revisar, provar, decidir, planejar, criticar, escrever ou "não sei") sai do cargo, por
+tabela fechada, ou da linha `tipo_tarefa: revisar` sozinha no começo do pedido (#1309). O texto livre nunca decide.
 
 Cada linha leva também o modelo e o esforço reais (`modelo_real`, `esforco_real`; null sem fonte, sem palpite),
-quem escolheu (`escolha`: agente, pessoa, regra ou padrao), o `tool_use_id` e a `descricao` curta da chamada.
+quem escolheu (`escolha`: agente, pessoa, cargo ou padrao), o `tool_use_id`, a `descricao` curta da chamada e `regra`, a
+versão desta regra. Linha sem `regra` é da antiga, que chamava de leitura a revisão, e é contada à parte.
 
-Para a conta de escolha de modelo (#1070), a abertura leva ainda `tipo_tarefa` (leitura, revisao, decisao, mecanico,
-edicao ou desconhecido, por regra fixa sobre o papel e a descrição), o tamanho do pedido (`pedido_chars`,
-`pedido_tokens` = chars/4), quantos caminhos e PRs ou issues ele cita, e o card ativo da conversa com o Size, que é só
-informação: o card em que o ajudante trabalhou é decidido no fim dele (#1273). Só
+Para a conta de escolha de modelo (#1070), a abertura leva ainda o tamanho do pedido (`pedido_chars`, `pedido_tokens` =
+chars/4), quantos caminhos e PRs ou issues ele cita, e o card de quem abriu com o Size, que é só informação: o card em que
+o ajudante trabalhou é decidido no fim dele (#1273). `tipo_tarefa` é a ação no nome que a versão anterior do plugin lê. Só
 números e categorias: o texto do pedido não sai daqui. O fim do subagente (SubagentStop, `--fim`) grava em
 `modelo-sombra-fim.jsonl` os tokens e o custo, ligados à abertura pelo `tool_use_id`. Com o Tasks configurado, o fim
 grava também a participação do ajudante no card (`tasks_runtime/participations.py`).
 
-Uso: python modelo_sombra.py [--dias 7] [--json]   soma o registro local por tipo
+Uso: python modelo_sombra.py [--dias 7] [--json]   soma o registro local por ação
      python modelo_sombra.py --hook                 lê o evento PreToolUse da entrada (uso do hook)
      python modelo_sombra.py --fim                  lê o evento SubagentStop da entrada (uso do hook)
      python modelo_sombra.py --retroativo [--json]  aplica a mesma regra aos subagentes já gravados pelo Claude
@@ -32,7 +30,6 @@ import os
 import re
 import sys
 import time
-import unicodedata
 from collections import deque
 from pathlib import Path
 
@@ -45,18 +42,21 @@ TABELA = {
     "leitura": ("sonnet", "low"),
     "mecanico": ("haiku", "medium"),
 }
-# Papel do subagente que já diz o tipo; os genéricos (general-purpose, claude, fork) dependem do token.
-PAPEIS = {"Explore": "leitura", "Plan": "decisao", "claude-code-guide": "leitura", "web-fetch": "leitura",
-          "statusline-setup": "mecanico"}
-SEM_TIPO = "sem-tipo"
+REGRA = 2  # versão gravada em cada linha; muda junto com CARGOS, com o campo do pedido ou com a escolha
+# Cargo que já diz a ação. Fora desta tabela, e nos genéricos (general-purpose, claude, fork), só o campo do pedido diz.
+CARGOS = {"yabook:revisor-as-cegas": "revisar", "yabook:critico": "criticar", "yabook:provador-real": "provar",
+          "yabook:pesquisador": "ler", "yabook:analista-de-gravacoes": "ler", "yabook:conferente-de-docs": "ler",
+          "yabook:desenvolvedor": "programar", "Explore": "ler", "Plan": "planejar", "claude-code-guide": "ler",
+          "web-fetch": "ler"}
+NAO_SEI = "não sei"
+# Ação: o `tipo_tarefa` que a versão anterior do plugin e as participações já gravadas usam.
+ACOES = {"ler": "leitura", "programar": "edicao", "escrever": "edicao", "revisar": "revisao", "decidir": "decisao",
+         "planejar": "decisao", "criticar": "decisao", "provar": "desconhecido", NAO_SEI: "desconhecido"}
 HERDADO = "herdado"  # campo ausente ou ignorado: vale o modelo ou o esforço de quem abriu
 MODELOS = ("haiku", "sonnet", "opus", "fable")
 ESFORCOS = ("low", "medium", "high", "xhigh", "max")
-TOKEN = re.compile(r"\btipo_tarefa\s*[:=]\s*([a-z-]+)")
-# Marcas combinadas de "não edita", comparadas sem acento e em minúsculas. Lista fechada: frase fora dela não conta.
-MARCAS_LEITURA = ("so leitura", "somente leitura", "apenas leitura", "nao edite", "read-only")
-MARCA = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(re.escape(marca) for marca in MARCAS_LEITURA))
-CAMPOS = ("description", "prompt", "title", "background", "brief")
+CAMPO = re.compile(r"\s*tipo_tarefa:[ \t]*([a-z]+)[ \t]*(?:\r?\n|$)")  # só a primeira linha escrita, sem mais nada nela
+PEDIDOS = ("prompt", "background", "brief")
 LIMITE = 2_000_000
 CARIMBO = re.compile(r'"timestamp":\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)')
 
@@ -81,61 +81,14 @@ def familia(modelo):
     return next((nome for nome in MODELOS if nome in texto), texto or HERDADO)
 
 
-def sem_acento(texto):
-    return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
-
-
-def primeiro_plano(forma, tool_input):
-    """Subagente que a conversa espera terminar: só com `run_in_background` falso escrito na chamada. Sem o campo, o
-    padrão do ambiente decide (em geral, segundo plano) e o PreToolUse não diz qual foi: o `requestShape` só aparece
-    depois, no .meta.json. Fork e `isolation: remote` rodam sempre em segundo plano; sessão nunca conta."""
-    return (forma == "subagente" and tool_input.get("run_in_background") in (False, "false")
-            and tool_input.get("subagent_type") != "fork" and tool_input.get("isolation") != "remote")
-
-
-def tipo_da_tarefa(tool_input, forma="subagente"):
-    texto = sem_acento("\n".join(str(tool_input.get(campo) or "") for campo in CAMPOS))
-    if (achado := TOKEN.search(texto)) and achado.group(1) in TABELA:
-        return achado.group(1), "token"
-    papel = tool_input.get("subagent_type") or ""
-    if papel in PAPEIS:
-        return PAPEIS[papel], "papel"
-    if primeiro_plano(forma, tool_input) or MARCA.search(texto):
-        return "leitura", "estrutural"
-    return SEM_TIPO, None
-
-
-# Tipo para a conta do #974, que separa edição de mecânico e não usa o tamanho do código. Regra fixa: token, papel,
-# marca de leitura e, por fim, a primeira palavra da lista abaixo achada na descrição. Nunca um modelo.
-DESCONHECIDO = "desconhecido"
-DO_TOKEN = {"codigo-delimitado": "edicao", "codigo-aberto": "edicao", "edicao": "edicao"}
-# Vale a raiz que aparece primeiro na descrição, que em geral é o verbo: "Implementar validação" é edição. No empate de
-# posição, a mais longa, e depois a ordem abaixo. Raiz curta que é começo de outra palavra leva o espaço do fim.
-PALAVRAS = (
-    ("revisao", ("revis", "review", "audit", "confer", "critic", "valid")),
-    ("decisao", ("decid", "decisao", "plano", "planej", "plann", "plan ", "estrateg", "arquitet", "escolher",
-                 "design")),
-    ("edicao", ("implement", "corrig", "fix ", "fixes", "fixing", "fixed", "edit", "criar", "adicion", "escrev", "refator", "ajust",
-                "add ", "write", "build", "construir", "migr", "atualiz", "updat", "alterar", "altera ", "mudar", "mudanc")),
-    ("mecanico", ("renome", "rename", "format", "commit", "push", "rodar", "run ", "executar", "mover", "copiar",
-                  "atualizar versao", "bump", "publicar")),
-    ("leitura", ("busc", "procur", "ler ", "leia", "read", "mapear", "pesquis", "investig", "explor", "resum",
-                 "find", "search", "fetch", "list", "achar", "encontr", "localiz", "analis", "analyz", "estud",
-                 "levantar", "verificar", "check", "inspec", "entender", "how ", "como ")),
-)
-PALAVRA = [(tipo, re.compile(r"(?<![\w-])(%s)" % "|".join(re.escape(raiz) for raiz in raizes)))
-           for tipo, raizes in PALAVRAS]
-
-
-def tipo_tarefa(tool_input):
-    """(tipo, origem) para a conta: origem token, papel, estrutural, descricao ou None."""
-    tipo, origem = tipo_da_tarefa(tool_input)
-    if origem:
-        return DO_TOKEN.get(tipo, tipo), origem
-    descricao = sem_acento(str(tool_input.get("description") or tool_input.get("title") or "")) + " "
-    achados = [(achado.start(), -len(achado.group(1)), ordem, tipo) for ordem, (tipo, regra) in enumerate(PALAVRA)
-               for achado in regra.finditer(descricao)]
-    return (min(achados)[3], "descricao") if achados else (DESCONHECIDO, None)
+def acao_da_chamada(tool_input):
+    """(ação, origem): do cargo, do campo no começo do pedido ou, sem nenhum dos dois, "não sei"."""
+    if (cargo := tool_input.get("subagent_type") or "") in CARGOS:
+        return CARGOS[cargo], "cargo"
+    for campo in PEDIDOS:
+        if (achado := CAMPO.match(str(tool_input.get(campo) or ""))) and achado[1] in ACOES:
+            return achado[1], "campo"
+    return NAO_SEI, None
 
 
 CAMINHO = re.compile(r"(?<![\w/\\:.])(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|/)?(?:[\w.@-]+[\\/])+[\w.@-]+"
@@ -258,15 +211,15 @@ def linha(tool_name, tool_input, sessao="", tool_use_id=None, transcript_path=No
     tool_input = tool_input if isinstance(tool_input, dict) else {}
     if not (forma := abertura(tool_name or "", tool_input)):
         return None
-    tipo, origem = tipo_da_tarefa(tool_input, forma)
+    acao, origem = acao_da_chamada(tool_input)
     modelo, esforco = usados(forma, tool_input)
     precisa = forma == "subagente" and modelo not in MODELOS and transcript_path  # sessão não lê a transcrição
     modelo_real, esforco_real = reais(forma, tool_input, modelo, esforco,
                                       da_conversa(transcript_path) if precisa else None)
-    teria = TABELA.get(tipo)
+    teria = TABELA.get(ACOES[acao])
     rotulo = str(tool_input.get("description") or tool_input.get("title") or "")[:DESCRICAO]
     return dict(ts=time.strftime("%Y-%m-%dT%H:%M:%S"), forma=forma, papel=tool_input.get("subagent_type") or "",
-                tipo=tipo, origem_tipo=origem, modelo=modelo, esforco=esforco,
+                acao=acao, origem_acao=origem, tipo_tarefa=ACOES[acao], regra=REGRA, modelo=modelo, esforco=esforco,
                 modelo_real=modelo_real, esforco_real=esforco_real, escolha=escolha(forma, tool_input, origem),
                 teria_modelo=teria[0] if teria else None, teria_esforco=teria[1] if teria else None,
                 comparacao=comparar(modelo, esforco, teria), sessao=sessao, tool_use_id=tool_use_id,
@@ -274,12 +227,11 @@ def linha(tool_name, tool_input, sessao="", tool_use_id=None, transcript_path=No
 
 
 def conta(forma, tool_input, sessao, agente=None):
-    """Campos da conta de escolha de modelo (#1070): tipo, tamanho, citações e card. Só para subagente."""
+    """Campos da conta de escolha de modelo (#1070): tamanho, citações e card. Só para subagente."""
     if forma != "subagente":
         return {}
-    tipo, origem = tipo_tarefa(tool_input)
     tarefa, card, size = card_ativo(sessao)
-    return dict(tipo_tarefa=tipo, origem_tipo_tarefa=origem, agente_pai=agente or None,
+    return dict(agente_pai=agente or None,
                 modelo_pedido=tool_input.get("model") or None, esforco_pedido=tool_input.get("effort") or None,
                 **medidas(tool_input.get("prompt")), tarefa=tarefa, card=card, size=size)
 
@@ -324,8 +276,13 @@ def _anexar(path, item):
     return item
 
 
+def _rotulo(item):
+    """A ação gravada na linha; a da regra antiga aparece com o nome que tinha."""
+    return item["acao"] if item.get("regra") else "regra antiga: %s" % item.get("tipo", "sem-tipo")
+
+
 def somar(path=None, dias=7):
-    """Soma por tipo e comparação; lê também o arquivo da última rotação."""
+    """Soma por ação e comparação, com as linhas da regra antiga à parte; lê também o arquivo da última rotação."""
     path = Path(path or registro_path())
     corte = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - dias * 86400))
     soma = {}
@@ -337,7 +294,7 @@ def somar(path=None, dias=7):
                 continue
             if not isinstance(item, dict) or str(item.get("ts", "")) < corte:
                 continue
-            grupo = soma.setdefault(item.get("tipo", SEM_TIPO), {"total": 0})
+            grupo = soma.setdefault(_rotulo(item), {"total": 0})
             grupo["total"] += 1
             chave = item.get("comparacao", "sem_dado")
             grupo[chave] = grupo.get(chave, 0) + 1
@@ -358,10 +315,10 @@ def _texto_do_pedido(conteudo):
 
 
 def subagente_gravado(arquivo, chamadas=None):
-    """Tipo previsto, o que escreveu fora de pasta temporária ('codigo', 'texto' ou None), custo Opus e se a chamada
-    foi achada, de um subagente já gravado pelo Claude. O tipo sai da entrada da chamada Agent (achada pelo
-    `toolUseId` do .meta.json em `chamadas`), que é o que o hook vê; sem ela, do papel e do pedido, sem o sinal de
-    primeiro plano. O pedido só é lido para achar token e marca; não sai daqui."""
+    """Ação, origem dela, o que escreveu fora de pasta temporária ('codigo', 'texto' ou None), custo Opus e se a chamada
+    foi achada, de um subagente já gravado pelo Claude. A ação sai da entrada da chamada Agent (achada pelo
+    `toolUseId` do .meta.json em `chamadas`), que é o que o hook vê; sem ela, do cargo e do pedido. O pedido só é lido
+    para achar o campo `tipo_tarefa`; não sai daqui."""
     from tasks_runtime import accounts  # a única tabela de preços
     meta_path = arquivo.with_name(arquivo.name[:-len(".jsonl")] + ".meta.json")
     try:
@@ -393,10 +350,10 @@ def subagente_gravado(arquivo, chamadas=None):
     chamada = (chamadas or {}).get(meta.get("toolUseId"))
     entrada = chamada if isinstance(chamada, dict) else {
         "subagent_type": meta.get("agentType") or "", "description": meta.get("description") or "", "prompt": pedido or ""}
-    tipo, origem = tipo_da_tarefa(entrada)
+    acao, origem = acao_da_chamada(entrada)
     custo = sum(map(accounts.cost, usos.values()))
     escreveu = ("codigo" if sufixos - set(TEXTO) else "texto") if sufixos else None
-    return tipo, origem, escreveu, bool(usos), custo, chamada is not None
+    return acao, origem, escreveu, bool(usos), custo, chamada is not None
 
 
 def retroativo(raiz=None):
@@ -409,10 +366,10 @@ def retroativo(raiz=None):
             cache[projeto, sessao] = {item["id"]: item["entrada"]
                                       for item in chamadas_da_sessao(raiz, sessao, projeto)}
         try:
-            tipo, origem, escreveu, opus, custo, achada = subagente_gravado(arquivo, cache[projeto, sessao])
+            acao, origem, escreveu, opus, custo, achada = subagente_gravado(arquivo, cache[projeto, sessao])
         except OSError:
             continue
-        grupo = soma.setdefault("%s (%s)" % (tipo, origem) if origem else tipo,
+        grupo = soma.setdefault("%s (%s)" % (acao, origem) if origem else acao,
                                 {"total": 0, "chamada_achada": 0, "editou_codigo": 0, "escreveu_texto": 0, "opus": 0,
                                  "custo_opus_usd": 0.0})
         grupo["total"] += 1
@@ -463,7 +420,7 @@ def cobertura_do_registro(path=None, raiz=None, folga=60):
     """Reaplica a regra às linhas de subagente já gravadas na sombra, achando a chamada na transcrição pelo
     `tool_use_id` ou, nas linhas antigas sem ele, pela hora: a mais perto, até `folga` segundos, porque a transcrição
     data a resposta e o hook roda depois dela.
-    Devolve {"tipo antigo -> tipo novo (origem)": n}. Só lê."""
+    Devolve {"o que está gravado -> ação (origem)": n}. Só lê."""
     path, raiz = Path(path or registro_path()), Path(raiz or Path.home() / ".claude/projects")
     linhas = []
     for arquivo in (path.with_suffix(".jsonl.1"), path):
@@ -490,12 +447,10 @@ def cobertura_do_registro(path=None, raiz=None, folga=60):
             perto = [(distancia, indice) for indice, chamada in enumerate(chamadas) if chamada["hora"]
                      and (distancia := abs(time.mktime(time.strptime(chamada["hora"], "%Y-%m-%dT%H:%M:%S")) - alvo))
                      <= folga]
-        if perto:
-            tipo, origem = tipo_da_tarefa(chamadas[min(perto)[1]]["entrada"])
-            novo = "%s (%s)" % (tipo, origem) if origem else tipo
-        else:
-            novo = "sem chamada achada"
-        chave = "%s -> %s" % (item.get("tipo", SEM_TIPO), novo)
+        # sem a chamada na transcrição, o cargo gravado na linha ainda pode dizer
+        acao, origem = acao_da_chamada(chamadas[min(perto)[1]]["entrada"] if perto else {"subagent_type": item.get("papel")})
+        novo = "%s (%s)" % (acao, origem) if origem else acao if perto else "sem chamada achada"
+        chave = "%s -> %s" % (_rotulo(item), novo)
         soma[chave] = soma.get(chave, 0) + 1
     return soma
 

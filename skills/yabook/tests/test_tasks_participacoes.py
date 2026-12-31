@@ -114,6 +114,18 @@ class ParticipacoesTest(unittest.TestCase):
         [row] = self.gravadas()
         self.assertEqual((row["entrada"], row["cargo"]), (30, "Crítico"))
 
+    def test_acao_da_abertura_nao_muda_nem_some_com_a_versao_anterior(self):
+        self.abrir("t1", "yabook:revisor-as-cegas"); self.registro("a1", "t1", 1); self.terminar("a1", "yabook:revisor-as-cegas")
+        acao = lambda: [(row["acao"], row["origem_acao"], row["regra"], row["tipo_tarefa"], row["entrada"]) for row in self.gravadas()]
+        self.assertEqual(acao(), [("revisar", "cargo", sombra.REGRA, "revisao", 10)])
+        with patch.dict(sombra.CARGOS, {"yabook:revisor-as-cegas": "ler"}):  # a tabela mudou depois da abertura
+            self.registro("a1", "t1", 2); self.terminar("a1", "yabook:revisor-as-cegas")
+        self.assertEqual(acao(), [("revisar", "cargo", sombra.REGRA, "revisao", 20)])
+        [path] = (self.root / "participacoes").glob("*.jsonl")  # a versão anterior regrava sem os campos novos
+        path.write_text("".join(json.dumps({k: v for k, v in row.items() if k not in participations.ACTION}, separators=(",", ":")) + "\n" for row in self.gravadas()), encoding="utf-8")
+        self.registro("a1", "t1", 3); self.terminar("a1", "yabook:revisor-as-cegas")
+        self.assertEqual(acao(), [("revisar", "cargo", sombra.REGRA, "revisao", 30)])
+
     def test_virada_do_mes_continua_em_uma_linha(self):
         store, medido = self.store, dict(comeco="2026-11-15T12:00:00+00:00", respostas=1, entrada=1, saida=1,
                                          cache_leitura=1, cache_escrita=1)
@@ -853,6 +865,7 @@ class ParticipacoesTest(unittest.TestCase):
             self.evento("--hook", {"session_id": "s1", "tool_name": "Agent", "tool_use_id": "t-a1", "tool_input": {
                 "subagent_type": "general-purpose", "description": descricao, "prompt": "x"}})
             self.assertEqual(self.veredito(boa, tipo="general-purpose"), [esperado])
+            self.assertEqual(self.gravadas()[0]["acao"], "não sei")  # a palavra do rótulo não diz a ação
 
     def test_veredito_e_do_turno_que_trouxe_a_linha(self):
         passos = self.disse("Faltou rodar."), self.recado("Rode o PR 41"), self.disse(self.linha(), 1)
