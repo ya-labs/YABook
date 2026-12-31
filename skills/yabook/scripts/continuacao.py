@@ -16,12 +16,15 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 ENDERECO = re.compile(r"local_[\w-]{1,100}")
+PRAZO = 2.0  # segundos para ler os outros registros: disco preso ou frio adia, não segura o pedido
+RECENTE = 3_600  # registro alheio que não abre só é dúvida se mudou há menos tempo que isto
 VALIDADE = 86_400  # segundos em que a passagem ainda é entregue
 # O caminho entra no contexto: o nome não tem espaço, para não caber uma frase nele; a pasta pode ter.
 CAMINHO, NOME = re.compile(r"[\w .:/\\~()+-]{1,240}"), re.compile(r"[\w.-]{1,60}")
@@ -49,36 +52,58 @@ def _ids(value):
     return [item for item in value if isinstance(item, str) and item] if isinstance(value, list) else []
 
 
+def _copias(paths):
+    """Os registros legíveis do chat. Com mais de uma cópia, a que não abre é relida, porque pode estar sendo gravada."""
+    found = []
+    for path in paths:
+        for _ in range(3 if len(paths) > 1 else 1):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                time.sleep(0.05)
+                continue
+            if isinstance(data, dict):
+                found.append(data)
+            break
+    return found
+
+
 def _chat():
-    """(conversa atual, {anterior: hora em que o chat saiu dela}, na ordem de saída) deste chat, ou None na dúvida."""
+    """(conversa atual ou None, {anterior: hora em que o chat saiu dela}, na ordem de saída, é ramo) deste chat, ou None
+    na dúvida. Com cópias em mais de uma pasta de dados, vale a de atividade mais recente; empate é dúvida."""
     path = _arquivo()
-    if not path:
-        return None
-    try:
-        found = [json.loads(item.read_text(encoding="utf-8")) for item in _registros(path.stem)]
-        if len(found) > 1:  # cópia do registro em outra pasta de dados: vale a mais recente
-            found.sort(key=lambda data: data["lastActivityAt"], reverse=True)
-            if found[0]["lastActivityAt"] == found[1]["lastActivityAt"]:
-                return None
-        data = found[0]
-        current, moments = data["cliSessionId"], data.get("priorCliSessionLeftAt")
-    except (OSError, ValueError, KeyError, IndexError, TypeError):
-        return None
-    if not isinstance(current, str) or not current or data.get("sessionId") != path.stem or data.get("forkedFromSessionId"):
+    paths = _registros(path.stem) if path else []
+    found = _copias(paths)
+    if len(paths) > 1:
+        active = lambda data: data["lastActivityAt"]
+        found = sorted((data for data in found if isinstance(data.get("lastActivityAt"), (int, float))), key=active, reverse=True)
+        if len(found) > 1 and active(found[0]) == active(found[1]):
+            return None
+    data = found[0] if found else {}
+    current, moments = data.get("cliSessionId"), data.get("priorCliSessionLeftAt")
+    if data.get("sessionId") != (path and path.stem) or not data or not (current is None or isinstance(current, str)):
         return None
     prior = [item for item in _ids(data.get("priorCliSessionIds")) if item != current]
     left = {item: moments.get(item) if isinstance(moments, dict) else None for item in prior}
     if all(isinstance(when, (int, float)) for when in left.values()):  # faltando alguma hora, vale a ordem da lista
         left = dict(sorted(left.items(), key=lambda pair: pair[1]))
-    return current, left
+    return current or None, left, bool(data.get("forkedFromSessionId"))
 
 
 def _de_outro_chat(chat, left):
     """As conversas de `left` que algum outro registro cita como dele. O índice que o aplicativo faz de uma conversa
-    antiga, parado desde antes da saída, não é outro chat. Registro que não abre levanta OSError."""
+    antiga, parado desde antes da saída, não é outro chat. Registro que não abre e mudou há pouco levanta OSError; parado
+    há mais tempo, fica de fora: senão, um arquivo estragado prenderia para sempre a fila de todos os chats."""
     found = set()
     for path in _registros("local_*"):
-        raw = path.read_bytes() if path.stem != chat else b""
+        if path.stem == chat or not path.is_file():
+            continue
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            if time.time() - path.stat().st_mtime < RECENTE:
+                raise
+            continue
         cited = [item for item in left if item.encode() in raw]
         if not cited:
             continue
@@ -96,18 +121,24 @@ def _de_outro_chat(chat, left):
     return found
 
 
-def conversas(session, interessa=None):
+def conversas(session, interessa=None, prazo=PRAZO):
     """As conversas anteriores do chat de que `session` pode recolher, da deixada há mais tempo à última. `interessa`
-    filtra antes da leitura dos outros registros, que é a parte lenta."""
+    filtra antes da leitura dos outros registros, que é a parte lenta e tem `prazo`."""
     chat = _chat()
-    if not chat or chat[0] != session:
+    if not chat or not session or chat[0] != session or chat[2]:
         return []
-    left = {item: when for item, when in chat[1].items() if interessa is None or interessa(item)}
-    try:
-        outside = _de_outro_chat(_arquivo().stem, left) if left else ()
-    except OSError:
-        return []
-    return [item for item in left if item not in outside]
+    left, outside = {item: when for item, when in chat[1].items() if interessa is None or interessa(item)}, []
+
+    def look():
+        try:
+            outside.append(_de_outro_chat(_arquivo().stem, left))
+        except OSError:
+            pass
+    if left:
+        thread = threading.Thread(target=look, daemon=True)
+        thread.start()
+        thread.join(prazo)
+    return [item for item in left if item not in outside[0]] if outside else []
 
 
 def ultima(session):
@@ -117,16 +148,18 @@ def ultima(session):
     return next(iter(conversas(session, lambda item: item == last)), None) if last else None
 
 
-def deixada(session):
-    """O chat já está em outra conversa: o que esta receber se perde."""
+def situacao(session):
+    """"fora" do aplicativo, "atual", "deixada" (o que ela receber se perde) ou "duvida"."""
+    if not _arquivo():
+        return "fora"
     chat = _chat()
-    return bool(chat and chat[0] != session and session in chat[1])
+    return "duvida" if not chat else "atual" if chat[0] == session else "deixada" if session in chat[1] else "duvida"
 
 
-def atrasado(session):
-    """Dentro do aplicativo, com o registro ainda sem dizer que `session` é a conversa atual."""
-    chat = _chat()
-    return bool(_arquivo()) and not (chat and chat[0] == session)
+def endereco():
+    """O chat deste processo, para gravar em quem recebeu; None fora do aplicativo."""
+    path = _arquivo()
+    return path and path.stem
 
 
 def _guardada(agora=None):
@@ -153,7 +186,7 @@ def registrar(caminho, session, agora=None, trocar=False):
     if not _caminho_vale(str(path)):
         raise ValueError("Use nome de arquivo com até 60 letras, números, ponto, hífen ou _, sem espaço, em pasta de nome simples")
     chat = _chat()
-    if not chat or chat[0] != session:
+    if not chat or chat[0] != session or chat[2]:
         raise ValueError("Não deu para confirmar que esta é a conversa atual de um chat do aplicativo do Claude")
     note = _guardada(agora)
     if note and note["arquivo"] != str(path) and not trocar:

@@ -1955,7 +1955,7 @@ def session_of(event, path, root):
 OPENING_LIMIT = 9.0  # segundos desde o início do processo; o plugin já instalado é cancelado em 15 s
 PROMPT_TIME = 11.0  # o mesmo para o pedido, também cancelado em 15 s
 TASKS_WAIT = 3.0  # espera pela trava dos cards
-CHAT_WAIT = 2.0  # espera pelos registros do aplicativo, para achar as conversas do mesmo chat
+CHAT_WAIT = continuacao.PRAZO  # o mesmo limite para tudo que lê os registros do aplicativo
 CATCH_UP_WAIT = 1.0  # a mesma espera depois de cada ferramenta, só quando há pedido adiado
 PROMPT_LIMIT = 9_800  # o Claude entrega até 10.000 caracteres por hook
 LATE_PROMPT = "YABook: computador ocupado; parte das pistas deste pedido não ficou pronta a tempo. Se precisar, use retrieve."
@@ -2378,8 +2378,9 @@ def tasks_record(event, prompt):
 
 def chat_before(event):
     """Chave do estado da conversa em que este chat do aplicativo estava antes (#1304), ou None."""
-    last = continuacao.ultima(event.get("session_id"))
-    return state_path(dict(event, session_id=last)).stem if last else None
+    found = {}
+    within(time.monotonic() + CHAT_WAIT, lambda: found.update(last=continuacao.ultima(event.get("session_id"))), {})
+    return state_path(dict(event, session_id=found["last"])).stem if found.get("last") else None
 
 
 def left_by_chat(event):
@@ -2387,8 +2388,9 @@ def left_by_chat(event):
     session, found = event.get("session_id"), {}
 
     def look():
-        found.update(deixada=continuacao.deixada(session), passagem=continuacao.passagem(session),
-                     outras=continuacao.conversas(session, recados.tem_fila))
+        found["deixada"] = continuacao.situacao(session) == "deixada"
+        found["outras"] = continuacao.conversas(session, recados.tem_fila)
+        found["passagem"] = continuacao.passagem(session)
     with contextlib.suppress(Exception):
         within(time.monotonic() + CHAT_WAIT, look, {})
     return dict(dict(deixada=False, passagem=("", None), outras=[]), **found)

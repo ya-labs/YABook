@@ -51,10 +51,10 @@ class ConversasTest(ChatBase):
         self.record("nova", ["antiga"])
         self.assertEqual(continuacao.conversas("nova"), ["antiga"])
         self.assertEqual(continuacao.conversas("antiga"), [])
-        self.assertTrue(continuacao.deixada("antiga"))
+        self.assertEqual([continuacao.situacao(item) for item in ("nova", "antiga", "de-dentro")], ["atual", "deixada", "duvida"])
         self.record("antiga", ["nova"])  # limpeza desfeita
         self.assertEqual((continuacao.conversas("antiga"), continuacao.conversas("nova")), (["nova"], []))
-        self.assertFalse(continuacao.deixada("antiga"))
+        self.assertEqual(continuacao.situacao("antiga"), "atual")
 
     def test_any_doubt_in_the_record_means_no_link(self):
         self.assertEqual(continuacao.conversas("nova"), [])  # sem registro
@@ -66,7 +66,7 @@ class ConversasTest(ChatBase):
         path = self.app / "claude-code-sessions" / "conta" / "projeto" / (CHAT + ".json")
         for raw in ("", "{", "[]", "5"):
             path.write_text(raw, encoding="utf-8")
-            self.assertEqual((continuacao.conversas("nova"), continuacao.deixada("antiga")), ([], False), raw)
+            self.assertEqual((continuacao.conversas("nova"), continuacao.situacao("antiga")), ([], "duvida"), raw)
         self.record("nova", ["antiga"])
         for chat in ("", "../fora", "local_/../x", "local_outro"):
             with self.chat(chat):
@@ -78,11 +78,37 @@ class ConversasTest(ChatBase):
         folder = other / "claude-code-sessions" / "a" / "b"
         folder.mkdir(parents=True)
         for order in ([other, self.app], [self.app, other]):
-            for moment, expected in ((10, ["antiga"]), (20, []), (30, []), (None, [])):
+            for moment, expected in ((10, ["antiga"]), (20, []), (30, []), (None, ["antiga"])):
                 (folder / (CHAT + ".json")).write_text(json.dumps(dict(
                     sessionId=CHAT, cliSessionId="antiga", lastActivityAt=moment)), encoding="utf-8")
                 with patch.object(agents, "app_folders", return_value=order):
                     self.assertEqual(continuacao.conversas("nova"), expected, moment)
+            (folder / (CHAT + ".json")).write_text('{"sessionId":', encoding="utf-8")
+            with patch.object(agents, "app_folders", return_value=order):
+                self.assertEqual(continuacao.conversas("nova"), ["antiga"])
+
+    def test_record_of_another_chat_that_never_opens_does_not_hold_every_chat(self):
+        self.record("nova", ["antiga"])
+        self.record("z", chat="local_ruim")
+        bad = self.app / "claude-code-sessions" / "conta" / "projeto" / "local_ruim.json"
+        real = Path.read_bytes
+
+        def read(path):
+            if path == bad:
+                raise PermissionError("em uso")
+            return real(path)
+        with patch.object(Path, "read_bytes", read):
+            self.assertEqual(continuacao.conversas("nova"), [])  # mudou agora: pode estar sendo gravado
+            os.utime(bad, (time.time() - continuacao.RECENTE - 5,) * 2)
+            self.assertEqual(continuacao.conversas("nova"), ["antiga"])
+
+    def test_slow_reading_of_the_other_records_postpones(self):
+        self.record("nova", ["antiga"])
+        with patch.object(continuacao, "_de_outro_chat", side_effect=lambda *a: time.sleep(1) or set()):
+            began = time.monotonic()
+            self.assertEqual(continuacao.conversas("nova", prazo=0.1), [])
+            self.assertLess(time.monotonic() - began, 0.8)
+            self.assertEqual(continuacao.conversas("nova"), ["antiga"])
 
     def test_conversation_that_another_chat_ever_had_is_left_out(self):
         self.record("nova", ["antiga"], priorCliSessionLeftAt=dict(antiga=2000))
@@ -244,6 +270,50 @@ class RecadosDoChatTest(ChatBase):
         self.record("nova", ["antiga"])
         self.assertEqual(self.wake("[junta] não se perca", "antiga")[0], 0)
         self.assertIn("não se perca", self.submit("oi", "nova"))
+
+    def test_waiter_delivers_only_to_the_conversation_the_record_confirms(self):
+        path = self.app / "claude-code-sessions" / "conta" / "projeto" / (CHAT + ".json")
+        doubts = (lambda: self.record(None, ["antiga"]), lambda: self.record(None), path.unlink,
+                  lambda: path.write_text('{"sessionId":', encoding="utf-8"),
+                  lambda: self.record("nova", ["antiga"], forkedFromSessionId="local_x"))
+        with patch.object(recados, "DUVIDA", 0.1):
+            for n, doubt in enumerate(doubts):
+                self.record("antiga")
+                self.hold("[junta] vale %d" % n, "antiga")
+                doubt()
+                self.assertEqual(self.wake("[junta] vale %d" % n, "antiga")[0], 0, n)
+                self.record("nova", ["antiga"])
+                self.assertEqual(self.submit("oi", "nova").count("vale %d" % n), 1, n)
+
+    def test_waiter_reads_again_before_giving_up_and_serves_a_fork(self):
+        self.record(None)
+        self.hold("[junta] vale", "ramo")
+        code, text, _ = self.wake("[junta] vale", "ramo", pausa=lambda s: self.record("ramo", ["x"], forkedFromSessionId="local_x"))
+        self.assertEqual(code, 2)
+        self.assertIn("vale", text)
+
+    def test_waiter_gives_up_when_the_chat_moves_while_it_reads(self):
+        self.record("antiga")
+        self.hold("[junta] vale", "antiga")
+        with patch.object(continuacao, "conversas", side_effect=lambda *a, **k: self.record("nova", ["antiga"]) or []):
+            self.assertEqual(self.wake("[junta] vale", "antiga")[0], 0)
+        self.assertIn("vale", self.submit("oi", "nova"))
+
+    def test_fork_does_not_register_a_note(self):
+        note = Path(self.tmp.name) / "b.md"
+        note.write_text("x", encoding="utf-8")
+        self.record("ramo", ["x"], forkedFromSessionId="local_x")
+        with self.assertRaises(ValueError):
+            continuacao.registrar(str(note), "ramo")
+
+    def test_message_received_by_another_chat_is_not_collected(self):
+        self.record("nova", ["antiga"], priorCliSessionLeftAt=dict(antiga=2000))
+        self.record("antiga", chat="local_antiga", adoptedFromOtherSurface=True, lastActivityAt=1000)  # o índice, aberto
+        with self.chat("local_antiga"):
+            self.submit(peer("[recado] para o chat do índice"), "antiga")
+        self.assertEqual(self.submit("oi", "nova"), "")
+        with self.chat("local_antiga"):
+            self.assertIn("para o chat do índice", self.submit("oi", "antiga"))
 
     def test_first_message_of_the_new_conversation_gives_the_old_junta_a_waiter(self):
         self.record("antiga")
@@ -507,6 +577,15 @@ class CardDoChatTest(ChatBase):
         self.submit("voltei", "antiga")
         self.record("terceira", ["nova", "antiga"])
         self.assertIn("demanda-1001 continua ativa", self.submit("oi", "terceira"))
+
+    def test_slow_records_do_not_delay_the_prompt(self):
+        self.record("nova", ["antiga"])
+        reminders.create(self.root, "casa", "Lento", "conversa:claude:antiga")
+        with patch.object(continuacao, "_de_outro_chat", side_effect=lambda *a: time.sleep(12)):
+            text = self.submit("vamos seguir", "nova")
+        self.assertNotIn(hook.LATE_PROMPT, text)
+        self.assertNotIn("continua ativa", text)
+        self.assertIn("continua ativa", self.submit("e agora", "nova"))
 
     def test_late_record_postpones_the_card(self):
         self.record(None, ["antiga"])
