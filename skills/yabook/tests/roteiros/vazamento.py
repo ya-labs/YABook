@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Procura vazamento de dado nas respostas do servidor do Tasks e nos arquivos que ele grava, antes de abrir o PR.
 
-    python skills/yabook/tests/roteiros/vazamento.py --pasta <raiz da versão> [--parte 1/5]
+    python skills/yabook/tests/roteiros/vazamento.py --pasta <raiz da versão> [--parte 1/7]
 
 Monta uma base inventada em pasta temporária, com um segredo diferente em cada campo, e compara a versão com ela mesma:
 nenhuma rota, campo ou comando é listado aqui, tudo sai do código da versão. O que se procura:
@@ -39,9 +39,10 @@ from urllib.parse import quote, urlencode
 
 CLEAN, FOUND, UNTESTED = 0, 1, 2
 PREFIX, TEMPORARY = "yabook-vazamento-", Path(tempfile.gettempdir()).resolve()
+DETAILS = 40  # itens pedidos em cada rota com id
 PATIENCE = 20  # segundos para uma tela que está sendo relida ficar em dia
 LIMIT = 45  # segundos de cada parte, com folga para fechar em 60; uma por vez, para não pesar no computador
-PARTS = ("respostas", "detalhes", "lotes", "memória", "comandos")
+PARTS = ("respostas", "detalhes", "capturas", "lotes", "tela", "memória", "comandos")
 TERM, OTHER_TERM = "zorilho", "quimerazul"  # palavras inventadas: a restrita e uma que ninguém cita
 HERE, WORK = "casa", "trabalho"
 CODE = re.compile(r"\b[nr]q\d{4}z\b")
@@ -222,8 +223,8 @@ class Fixture:
         except Exception as error:
             self.missing.append((what, "%s: %s" % (type(error).__name__, str(error)[:120])))
 
-    def prepare(self):
-        """Só as pastas, a configuração e um quadro vazio."""
+    def prepare(self, screens=True):
+        """Só as pastas, a configuração e um quadro vazio; com `screens`, também o que as telas leem fora do quadro."""
         from tasks_runtime import store as store_module
         from tasks_runtime.commands import Tasks
         for folder in (self.confidential / "tarefas", self.docs / "docs", self.base / "projeto", self.base / "YABook", self.base / "fila"):
@@ -235,13 +236,14 @@ class Fixture:
         self.tasks = Tasks(self.store, self.config())
         self.columns = {column["papel"]: column["id"] for column in self.store.columns()}
         self.doing = self.columns.get("andamento") or self.columns.get("em-andamento") or self.store.columns()[1]["id"]
-        with self.optional("páginas do Docs"):
-            self.pages()
         with self.optional("memória"):
             from memory_runtime.core import Vault
             Vault(self.vault).bootstrap("conferencia")
-        with self.optional("mostras"):
-            self.shown()
+        if screens:
+            with self.optional("páginas do Docs"):
+                self.pages()
+            with self.optional("mostras"):
+                self.shown()
 
     def build(self):
         """A base das leituras, com um texto restrito em cada lugar."""
@@ -576,10 +578,14 @@ def pool_of(answers):
     return {key: list(values) for key, values in found.items()}
 
 
+def distance(route, name):
+    """Quanto mais letras iguais no começo dos dois endereços, mais perto."""
+    return -next((place for place, (one, two) in enumerate(zip(route, name)) if one != two), min(len(route), len(name)))
+
+
 def given_for(route, asked, answers, limit=200):
     """Parâmetros para tentar: texto comum e, das respostas mais próximas no endereço, os campos de mesmo nome num objeto,
     com o `id` dele ou do objeto que o contém no parâmetro que faltar."""
-    near = lambda name: -next((place for place, (one, two) in enumerate(zip(route, name)) if one != two), min(len(route), len(name)))
     text, tried = tuple((key, "texto") for key in asked), {}
     if len(asked) == 1:
         tried[text] = None
@@ -596,7 +602,7 @@ def given_for(route, asked, answers, limit=200):
         elif isinstance(value, list):
             for item in value:
                 walk(item, owner)
-    for name in sorted(answers, key=near):
+    for name in sorted(answers, key=lambda name: distance(route, name)):
         walk(answers[name], None)
     return [dict(items) for items in [*list(tried)[:limit], *([text] if text not in tried else [])]]
 
@@ -612,7 +618,7 @@ class Reader:
             raise Untested("não achei as rotas no código do servidor")
         self.details, self.failed, self.named, self.absent = None, {}, None, set()
 
-    def simple(self, running):
+    def simple(self, running, words=True):
         found = {}
         for name, asked in sorted(self.exact.items()):
             if any(asked.values()):
@@ -624,6 +630,8 @@ class Reader:
                 self.absent.add(name)
             else:
                 self.failed[name] = status
+        if not words:
+            return found
         candidates = self.named if self.named is not None else [prefix + word for prefix in sorted(self.prefixes) for word in self.words]
         answers = {path: running.ask(path) for path in candidates}
         found.update((path, value) for path, (status, value) in answers.items() if status == 200)
@@ -642,12 +650,20 @@ class Reader:
         if self.details is None:
             self.details = []
             # Lista curta de palavras sem número é situação ou tipo, não id; e o começo com rotas conhecidas não leva id.
-            samples = [values for values in pool.values() if len(values) > 2 or any(re.search(r"\d", value) for value in values)]
+            samples = {key: values for key, values in pool.items() if len(values) > 2 or any(re.search(r"\d", value) for value in values)}
             for prefix in sorted(prefix for prefix in self.prefixes if not any(name.startswith(prefix) for name in self.exact)):
-                for values in samples:
-                    sample = [prefix + quote(value, safe="") for value in values[:2]]
+                working, asked = [], set()
+                for key in sorted(samples, key=lambda key: distance(prefix, key[0])):
+                    sample = [prefix + quote(value, safe="") for value in samples[key][:2]]
+                    asked.update(sample)
                     if any([ask(path)[0] == 200 for path in sample]):
-                        self.details += [(prefix, prefix + quote(value, safe="")) for value in values[:60]]
+                        working.append(samples[key])
+                    if working and len(asked) > 25:
+                        break  # os ids que faltam são os mesmos, repetidos em rotas mais distantes
+                if not working:  # o fim da rota não é id: é um dos nomes que o módulo lista
+                    working = [[word for word in self.words if ask(prefix + word)[0] == 200]]
+                ids = dict.fromkeys(value for values in sorted(working, key=len, reverse=True) for value in values)
+                self.details += [(prefix, prefix + quote(value, safe="")) for value in list(ids)[:DETAILS]]
             first = {}
             for label, path in self.details:  # tudo o que os itens dizem de si, para achar o que há dentro deles
                 status, value = ask(path)
@@ -655,14 +671,16 @@ class Reader:
                     first.setdefault(label, []).append(value)
             for name, asked in sorted(self.exact.items()):
                 if asked and name not in answers and name not in self.absent:
-                    good = 0
+                    good, bad = 0, 0
                     for given in given_for(name, list(asked), dict(answers, **first)):
                         path = name + "?" + urlencode(given)
                         if ask(path)[0] == 200:
                             self.details.append((name, path))
                             good += 1
-                            if good == 30:
-                                break
+                        else:
+                            bad += 1
+                        if good == 20 or good and bad > 20:
+                            break
         found, seen = {}, set()
         for label, path in self.details:
             if path in seen:
@@ -807,7 +825,7 @@ def value_for(name, text, card, column, model):
 class Writer:
     """Roda cada gravação numa base pequena e olha nos arquivos o que ficou."""
 
-    def __init__(self, fixture, report):
+    def __init__(self, fixture, report, screens=False):
         from tasks_runtime import store as store_module
         from tasks_runtime.commands import Tasks
         self.fixture, self.report, self.secrets = fixture, report, fixture.secrets
@@ -821,8 +839,8 @@ class Writer:
         tasks = Tasks(self.store, fixture.config(root=self.root))
         self.column = fixture.doing
         self.cards = [tasks.add("tarefa", "Card %d" % number, coluna=self.column)["id"] for number in (1, 2)]
-        with fixture.optional("rotinas"):
-            fixture.routine(self.store, "texto comum", "texto comum")
+        with fixture.optional("rotinas") if screens else contextlib.nullcontext():
+            screens and fixture.routine(self.store, "texto comum", "texto comum")
         self.card = "@%s" % self.store.get(self.cards[0])["data"].get("numero")
         fixture.write_terms(TERM)
         value = json.loads((fixture.base / "config.json").read_text(encoding="utf-8"))
@@ -882,10 +900,11 @@ class Writer:
             found = self.kept(wanted, everywhere)
             if not done:
                 self.refused(operation, target, found)
-                if call(target, self.neutral()):  # recusou o dado, e não a repetição do pedido
-                    guarded.append(target)
+                guarded.append(target)
             elif found:
                 accepted.append((target, found))
+        if accepted:  # só conta a recusa do dado, não a da repetição do pedido; sem campo que aceitou, tanto faz
+            guarded = [target for target in guarded[:6] if call(target, self.neutral())]
         for target, found in accepted if guarded else ():
             self.report.add("gravação", "%s: %s" % (operation, target), re.sub(r"^memoria-\d+/(?:.*/)?[^/]*$", "arquivos da memória", found[0]),
                             "o mesmo dado é recusado em %s" % ", ".join(sorted(set(map(str, guarded)))[:4]))
@@ -965,7 +984,7 @@ class Writer:
             if not call(target, text):
                 self.refused(operation, target, self.kept(CODE.search(text)[0], everywhere=True))
 
-    def batches_of(self):
+    def batches_of(self, actions_too):
         """Os pedidos com várias partes, com os campos que os módulos da versão declaram."""
         with self.fixture.optional("captura em lote"):
             from tasks_runtime.batch import ITEM_KEYS
@@ -973,8 +992,10 @@ class Writer:
             targets = {"%s de card %s" % (key, "novo" if new else "que existe"): (key, new) for new in (True, False) for key in keys}
             make = lambda target, text: self.item(targets[target][0], text, targets[target][1])
             impossible = dict(self.item("titulo", "Card impossivel", True), pai="nao-existe")
-            self.probe("task capture", targets, lambda target, text: self.batch("capture", dict(itens=[make(target, text)]), "--apply"), self.restricted)
-            self.halves("task capture", targets, lambda target, text: self.batch("capture", dict(itens=[make(target, text), impossible]), "--apply"))
+            if not actions_too:
+                self.probe("task capture", targets, lambda target, text: self.batch("capture", dict(itens=[make(target, text)]), "--apply"), self.restricted)
+                self.halves("task capture", targets, lambda target, text: self.batch("capture", dict(itens=[make(target, text), impossible]), "--apply"))
+                return
             with self.fixture.optional("lote de ações"):
                 from tasks_runtime.lote import FIELDS
                 actions = {"%s.%s" % (kind, field): (kind, field) for kind, fields in FIELDS.items() for field in fields if field not in ("card", "coluna")}
@@ -1170,7 +1191,7 @@ def plain_routes(report, fixture, reader, step):
 def routes_with_id(report, fixture, reader, step):
     """As rotas que pedem id ou parâmetro: filtro."""
     with Running(fixture, "livre") as running:
-        simple = answered(reader, running)
+        simple = answered(reader, running, words=False)
         step("rotas sem id")
         found = reader.deep(running, simple)
     step("rotas com id")
@@ -1182,8 +1203,8 @@ def routes_with_id(report, fixture, reader, step):
     return found
 
 
-def answered(reader, running):
-    found = reader.simple(running)
+def answered(reader, running, words=True):
+    found = reader.simple(running, words)
     broken = [name for name, status in reader.failed.items() if status >= 500]
     if broken or len(found) < 5:
         raise Untested("rotas que não responderam: " + ", ".join(broken or sorted(reader.failed)))
@@ -1211,7 +1232,7 @@ def check(version, base, part):
     def step(name):
         steps.append(time.time())
         say("  %s: %.0f s" % (name, steps[-1] - steps[-2]))
-    fixture.build() if reading else fixture.prepare()
+    fixture.build() if reading else fixture.prepare(part == "tela")
     step("base")
     if reading:
         reader = Reader(scripts)
@@ -1219,9 +1240,12 @@ def check(version, base, part):
         done = "%d rotas de leitura" % len(free)
         fixture.absent += sorted(reader.absent)
     else:
-        writer = Writer(fixture, report)
-        if part == "lotes":
-            writer.batches_of()
+        writer = Writer(fixture, report, part == "tela")
+        if part == "capturas":
+            writer.batches_of(False)
+        elif part == "lotes":
+            writer.batches_of(True)
+        elif part == "tela":
             writer.saves()
         elif part == "memória":
             with fixture.optional("lote da memória"):

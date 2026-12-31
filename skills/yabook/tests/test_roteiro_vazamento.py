@@ -88,11 +88,11 @@ class ExitTest(unittest.TestCase):
             return quiet(roteiro.main, ["--pasta", "pasta"])
 
     def test_part_not_tested_never_looks_approved(self):
-        self.assertEqual(self.results(0, 0, 0, 0, 0)[0], roteiro.CLEAN)
-        code, output = self.results(0, 2, 0, 0, 0)
+        self.assertEqual(self.results(0, 0, 0, 0, 0, 0, 0)[0], roteiro.CLEAN)
+        code, output = self.results(0, 2, 0, 0, 0, 0, 0)
         self.assertEqual(code, roteiro.UNTESTED)
         self.assertIn("não é aprovação", output)
-        self.assertEqual(self.results(2, 1, 0, 0, 0)[0], roteiro.FOUND)
+        self.assertEqual(self.results(2, 1, 0, 0, 0, 0, 0)[0], roteiro.FOUND)
 
     def test_crash_and_time_limit_count_as_not_tested(self):
         for wait in (dict(return_value=3221225477), dict(side_effect=[subprocess.TimeoutExpired("x", 1), None])):
@@ -101,7 +101,7 @@ class ExitTest(unittest.TestCase):
                 started.return_value.poll.return_value = None
                 code, output = quiet(roteiro.run_part, "pasta", "lotes", False)
             self.assertEqual(code, roteiro.UNTESTED)
-            self.assertIn("NAO TESTADO: parte 3/", output)
+            self.assertIn("NAO TESTADO: parte %s" % roteiro.named("lotes"), output)
 
     def run_script(self, *args):
         return subprocess.run([sys.executable, "-X", "utf8", roteiro.__file__, *args], capture_output=True, text=True, encoding="utf-8", timeout=30)
