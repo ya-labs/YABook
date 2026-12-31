@@ -3,6 +3,8 @@
 
 - Pouco espaço dentro do grupo, mais entre grupos. O olho entende perto como junto.
 - Use a escala do projeto; sem uma, múltiplos de 4 px.
+- Compacto, não grudado: vê-se onde um item acaba e o outro começa. Entre itens de lista, comece com 8 px.
+- Em janela estreita, a informação passa para a linha de baixo em vez de sumir.
 - Na mesma faixa: mesmo topo, mesma base ou mesmo centro, e as mesmas margens. Confira a busca, o título e os ícones do cabeçalho.
 - Espaço separa, não sobra: evite faixa com metade vazia e cartão grande quase vazio.
 - O que a pessoa veio ver aparece sem rolar no tamanho de uso. Se um grupo empurra os outros, compacte.
