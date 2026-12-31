@@ -2255,6 +2255,9 @@ def answer_prompt(event, deadline):
     SESSION["id"] = session_key(path)
 
     def work():
+        if earlier := event.get("conversas_do_chat"):
+            ready["card"] = tasks_capture("continue_card", path.stem, [state_path(dict(event, session_id=item)).stem
+                                                                       for item in earlier], CATCH_UP_WAIT)
         ready["resposta"] = run(dict(event, limpar=clean, direto_guardado=held), ready)
         if pending:
             finish_opening(event, pending, ready)
@@ -2270,6 +2273,8 @@ def answer_prompt(event, deadline):
         role = cfg.get("tasks") and not by_subagent(event) and "registrado" not in found and asks_role(own_prompt(event.get("prompt")))
         output = context("UserPromptSubmit", "\n".join(filter(None, (role and LATE_ROLE, found.get("pedido"), LATE_PROMPT))), result="prazo")
     after = []
+    if found.get("card"):
+        output = with_text(output, found["card"])
     if held:
         output = with_text(output, held)
     if pending:
@@ -2403,7 +2408,7 @@ def respond(event, age):
     held = recados.segurar(event, config())
     if held:  # mensagem de outro chat marcada para guardar: o turno não abre
         return held, []
-    output, after = answer_prompt(event, deadline)
+    output, after = answer_prompt(dict(event, conversas_do_chat=others) if others else event, deadline)
     output = with_size(output, event)
     if by_subagent(event):
         return output, after

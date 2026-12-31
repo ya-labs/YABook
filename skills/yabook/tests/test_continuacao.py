@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import continuacao
 import recados
 import yabook_hook as hook
-from tasks_runtime import agents, reminders
+from tasks_runtime import agents, capture, reminders
+from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 from test_recados import Base, peer
 
@@ -322,6 +323,47 @@ class PassagemTest(ChatBase):
             self.assertEqual(continuacao.main(["passagem", str(self.note) + "x"]), 2)
         self.record("nova", ["antiga"])
         self.assertIn("passagem do chat.md", self.submit("oi", "nova"))
+
+
+class CardDoChatTest(ChatBase):
+    def setUp(self):
+        super().setUp()
+        self.root = Path(self.tmp.name, "dados")
+        scaffold(self.root)
+        self.store, self.cfg = TaskStore(self.root), dict(tasks=dict(root=str(self.root), machine="casa"))
+        self.config.write_text(json.dumps(self.cfg), encoding="utf-8")
+        tasks = Tasks(self.store, self.cfg["tasks"])
+        for number, title in (("1001", "Trocar o relatório"), ("1002", "Ajustar a tela")):
+            tasks.add("demanda", title, demanda=number, coluna="andamento")
+        self.record("antiga")
+        self.submit("oi", "antiga")
+        capture.set_active(self.store, self.key("antiga"), "demanda-1001", self.cfg["tasks"])
+
+    def key(self, session):
+        return hook.state_path(dict(session_id=session)).stem
+
+    def active(self, session):
+        return capture.active(self.store, self.key(session))
+
+    def state(self, session):
+        return json.loads((self.root / "local/sessoes" / (self.key(session) + ".json")).read_text(encoding="utf-8"))
+
+    def test_new_conversation_keeps_the_active_card_and_says_so_once(self):
+        self.record("nova", ["antiga"])
+        self.assertIn("demanda-1001 continua ativa", self.submit("vamos seguir", "nova"))
+        self.assertEqual(self.state("nova")["ativa"], "demanda-1001")
+        self.assertNotIn("continua ativa", self.submit("e agora", "nova"))
+
+    def test_choice_made_in_the_new_conversation_and_closed_card_win(self):
+        self.record("nova", ["antiga"])
+        capture.set_active(self.store, self.key("nova"), "demanda-1002", self.cfg["tasks"])
+        self.submit("oi", "nova")
+        self.assertEqual(self.state("nova")["ativa"], "demanda-1002")
+        with patch.object(capture, "set_active", return_value=""):  # card encerrado: nada é escolhido
+            self.record("terceira", ["antiga", "nova"])
+            self.assertNotIn("continua ativa", self.submit("oi", "terceira"))
+        self.assertNotIn("continua ativa", self.submit("oi", "terceira"))
+        self.assertNotIn("ativa", self.state("terceira"))
 
 
 if __name__ == "__main__":

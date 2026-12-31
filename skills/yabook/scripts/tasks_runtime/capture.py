@@ -251,6 +251,25 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
         return _retroactive_notice(retroactive(store, cfg, session, apply=not manual, when=when), manual=manual)
 
 
+def continue_card(cfg, session, earlier, wait=None):
+    """O card ativo da última conversa do mesmo chat do aplicativo (#1304), uma vez, se esta ainda não escolheu o seu."""
+    store, tasks_cfg = open_store(cfg)
+    path = _session_file(store, session) if store else None
+    if not store or _read(path, {}).get("continuou"):
+        return ""
+    with store.lock(wait):
+        state = _read(path, {})
+        _write_session(path, dict(state, continuou=True))
+        last = next(filter(None, (_read(_session_file(store, item), {}) for item in reversed(earlier))), {})
+        target = None if last.get("sem_tarefa") else last.get("ativa") or last.get("epico")
+        if not target or not store.exists(target) or any(state.get(key) for key in ("ativa", "epico", "sem_tarefa")):
+            return ""
+        notice = set_active(store, session, target, tasks_cfg)
+        if target not in (_read(path, {}).get("ativa"), _read(path, {}).get("epico")):
+            return ""  # encerrado
+    return "\n".join(filter(None, ("YABook Tasks: %s continua ativa, como na conversa anterior deste chat." % target, notice)))
+
+
 def pending_return(store, session):
     """(tarefa ativa concluída, épico para onde voltar). Só leitura, sem a trava: quem muda confere de novo com ela."""
     state = _read(_session_file(store, session), {})
