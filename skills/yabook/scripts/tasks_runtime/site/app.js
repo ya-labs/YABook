@@ -6756,13 +6756,15 @@ function weekLimits(plan, ref) {
 
 // Aba Rotinas (#926): hoje, semana e o que ainda não funciona. Só mostra e registra; nada é agendado aqui.
 const ROUTINE_DAYS = { seg: "segunda", ter: "terça", qua: "quarta", qui: "quinta", sex: "sexta", sab: "sábado", dom: "domingo" };
-const ROUTINE_STATES = { vai: ["→", "Vai rodar"], agora: ["→", "No horário"], rodou: ["✓", "Rodou"], falhou: ["✕", "Falhou"], sem_registro: ["!", "Sem registro"] };
+const ROUTINE_STATES = { vai: ["→", "Vai rodar"], marcada: ["→", "Marcada"], desligada: ["–", "Desligada no computador"], agora: ["→", "No horário"],
+  aguardando: ["→", "Aguardando registro"], rodou: ["✓", "Rodou"], rodou_atrasada: ["✓", "Rodou atrasada"], falhou: ["✕", "Falhou"], sem_registro: ["!", "Sem registro"] };
 
 function routineRule(item) {
   const rule = item.quando;
   if (!rule) return "Horário a definir";
   if (rule === "entregas") return "Por quantidade de entregas";
   if (rule === "sem-dia") return "Sem dia fixo";
+  if (rule.startsWith("a-cada ")) return `A cada ${parseInt(rule.slice(7), 10)} min`;
   const [days, time] = rule.split(" ");
   const names = days === "todo-dia" ? "Todo dia" : days === "seg,ter,qua,qui,sex" ? "Segunda a sexta"
     : days.split(",").map((day) => ROUTINE_DAYS[day]).join(", ").replace(/^./, (letter) => letter.toUpperCase());
@@ -6774,6 +6776,7 @@ function routineRule(item) {
 function routineTag(item) {
   const days = item.quando.split(" ")[0];
   const [kind, name] = !days ? ["definir", "horário a definir"] : days === "entregas" ? ["entregas", "por entregas"] : days === "sem-dia" ? ["so", "só neste dia"]
+    : days === "a-cada" ? ["intervalo", "o dia todo"]
     : days === "todo-dia" || days === "seg,ter,qua,qui,sex" ? ["diaria", "diária"] : ["semanal", "semanal"];
   return h("span", { class: "selo neutro rotina-tipo", "data-tipo": kind }, name);
 }
@@ -6803,6 +6806,7 @@ function routineNext(item) {
   if (item.situacao === "encerrada") return "Encerrada";
   if (item.situacao !== "ativa") return item.situacao === "proposta" ? "Depois de aprovada" : "Depois de ligada";
   if (item.quando === "entregas") return routineCounter(item);
+  if (item.quando.startsWith("a-cada ")) return routineRule(item);
   return item.proxima ? routineMoment(item.proxima) : "Sem data marcada";
 }
 
@@ -6854,11 +6858,11 @@ function openRoutine(item) {
     h("p", { class: "vazio" }, [routineRule(item), item.onde, item.quem_nome].filter(Boolean).join(" · ")),
     item.nota ? h("p", {}, item.nota) : null,
     h("p", {}, h("strong", {}, "Próxima: "), routineNext(item)),
-    item.atrasada ? h("p", { class: "rotina-atraso" }, "Atrasada: sem registro desde " + routineMoment(item.atrasada)) : null,
+    item.atrasada ? h("p", { class: "rotina-atraso" }, "Sem registro desde " + routineMoment(item.atrasada)) : null,
     h("p", {}, `${item.vezes} ${item.vezes === 1 ? "vez registrada" : "vezes registradas"}; ${item.geraram} ${item.geraram === 1 ? "gerou" : "geraram"} tarefa ou decisão.`),
     h("h3", {}, "Histórico"),
     item.historico.length ? h("ul", {}, item.historico.map((run) => h("li", {},
-      h("div", { class: "rotina-vez" }, h("strong", {}, routineMoment(run.data)), routineState(run.situacao)),
+      h("div", { class: "rotina-vez" }, h("strong", {}, routineMoment(run.data)), routineState(run.estado || run.situacao)),
       h("span", {}, run.resultado),
       run.pendente ? h("span", {}, "Ficou pendente: " + run.pendente) : null,
       run.decisao ? h("span", {}, (run.decidida ? "Decidido: " : "Para decidir: ") + run.decisao + (run.resposta ? ` (${run.resposta})` : "")) : null,
@@ -6913,7 +6917,7 @@ function weekRoutines(data, ref) {
     h("section", {}, h("h2", {}, `Hoje, ${longDay(data.hoje)}, ${fmtDate(data.hoje)}`),
       data.itens_hoje.length ? h("ul", { class: "rotinas-hoje" }, data.itens_hoje.map((entry) => routineToday(entry, byId[entry.rotina])))
         : h("p", { class: "rotinas-nada" }, "Nenhuma rotina roda hoje.", next ? h("span", { class: "vazio" }, `Próxima: ${next.nome}, ${routineMoment(next.proxima)}.`) : null),
-      late.length ? h("p", { class: "rotina-atraso" }, "Atrasadas, sem registro: ", late.map((item, index) => [index ? "; " : null, routineName(item), ` desde ${routineMoment(item.atrasada)}`])) : null),
+      late.length ? h("p", { class: "rotina-atraso" }, "Sem registro: ", late.map((item, index) => [index ? "; " : null, routineName(item), ` desde ${routineMoment(item.atrasada)}`])) : null),
     h("section", {}, h("h2", {}, "Semana"), dayNav("rotinas", ref, 7, `${fmtDate(data.dias[0].data)} a ${fmtDate(data.dias[6].data)}`),
       h("div", { class: "plano-linha rotinas-semana", style: "--dias:7" }, data.dias.map((day) =>
         h("article", { class: "dia-card" + (day.data === data.hoje ? " hoje" : ""), "aria-label": `${longDay(day.data)}, ${fmtDate(day.data)}` },

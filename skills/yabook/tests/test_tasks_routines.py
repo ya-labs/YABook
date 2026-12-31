@@ -27,7 +27,9 @@ class RoutinesTest(unittest.TestCase):
         self.store = TaskStore(self.root, terms=["Segredo"])
 
     def schedule(self, rule, now, last=None, since="2026-12-01"):
-        found = routines._schedule(rule, at(since), at(last) if last else None, at(now))
+        runs = [dict(data=last, situacao="rodou")] if last else []
+        routines._bind(rule, at(since), runs)
+        found = routines._schedule(rule, at(since), runs[0]["previsto"] if runs else None, at(now))
         return found["proxima"], found["agora"], found["atrasada"]
 
     # 2026-12-20 é domingo.
@@ -138,16 +140,16 @@ class RoutinesTest(unittest.TestCase):
             routines.register(self.store, "casa", "Resumo", "Parou no meio", when="2026-12-23 07:02", failed=True)
         result = self.week("2026-12-24 06:00")
         self.assertEqual(self.states(result), {"21": ["rodou"], "22": ["sem_registro"], "23": ["falhou"],
-                                               "24": ["vai"], "25": ["vai"], "26": ["vai"], "27": ["vai"]})
-        self.assertEqual((result["hoje"], [item["estado"] for item in result["itens_hoje"]]), ("2026-12-24", ["vai"]))
+                                               "24": ["marcada"], "25": ["marcada"], "26": ["marcada"], "27": ["marcada"]})
+        self.assertEqual((result["hoje"], [item["estado"] for item in result["itens_hoje"]]), ("2026-12-24", ["marcada"]))
         other = self.week("2026-12-24 06:00", "2027-01-02")
         self.assertEqual((other["dias"][0]["data"], other["hoje"], len(other["itens_hoje"])), ("2026-12-28", "2026-12-24", 1))
 
-    def test_late_run_shows_on_its_day_and_clears_the_planned_one(self):
+    def test_late_run_stays_on_the_day_it_was_planned_for(self):
         routines.define(self.store, "casa", "Plano", "seg 16:00")
         with mock.patch.object(routines, "_now", return_value=at("2026-12-24 12:00")):
             routines.register(self.store, "casa", "Plano", "Feito", when="2026-12-22 09:00")
-        self.assertEqual(self.states(self.week("2026-12-24 12:00")), {"22": ["rodou"]})
+        self.assertEqual(self.states(self.week("2026-12-24 12:00")), {"21": ["rodou_atrasada"]})
 
     def test_night_run_belongs_to_the_day_it_started(self):
         routines.define(self.store, "casa", "Estudos", "seg 22:30-06:30")
@@ -160,12 +162,92 @@ class RoutinesTest(unittest.TestCase):
         routines.define(self.store, "casa", "Noite", "todo-dia 22:30-06:30")
         today = lambda now: [(item["estado"], (item["vez"] or {}).get("resultado")) for item in self.week(now)["itens_hoje"]]
         # 2026-12-21 é segunda: a noite começou no domingo, na semana anterior.
-        self.assertEqual(today("2026-12-21 02:00"), [("agora", None), ("vai", None)])
-        self.assertEqual(today("2026-12-21 08:00"), [("vai", None)])
+        self.assertEqual(today("2026-12-21 02:00"), [("agora", None), ("marcada", None)])
+        self.assertEqual(today("2026-12-21 08:00"), [("marcada", None)])
         with mock.patch.object(routines, "_now", return_value=at("2026-12-24 12:00")):
             routines.register(self.store, "casa", "Noite", "Três achados", when="2026-12-21 06:30")
-        self.assertEqual(today("2026-12-21 08:00"), [("rodou", "Três achados"), ("vai", None)])
-        self.assertEqual(today("2026-12-22 08:00"), [("vai", None)])
+        self.assertEqual(today("2026-12-21 08:00"), [("rodou", "Três achados"), ("marcada", None)])
+        self.assertEqual(today("2026-12-22 08:00"), [("marcada", None)])
+
+    def bound(self, rule, *runs, since="2026-12-01"):
+        runs = [dict(data=when, situacao=state) for when, state in runs]
+        routines._bind(rule, at(since), runs)
+        return [(run["estado"], (run["previsto"] or "")[5:]) for run in runs]
+
+    def test_late_failed_and_on_time(self):
+        for rule, when, state, expected in (
+                ("todo-dia 07:00", "2026-12-23 08:00", "rodou", ("rodou", "12-23 07:00")),
+                ("todo-dia 07:00", "2026-12-23 08:01", "rodou", ("rodou_atrasada", "12-23 07:00")),
+                ("todo-dia 07:00", "2026-12-23 12:00", "falhou", ("falhou", "12-23 07:00")),
+                ("todo-dia 07:00", "2026-12-23 06:50", "rodou", ("rodou", "12-23 07:00")),
+                ("todo-dia 07:00", "2026-12-23", "rodou", ("rodou", "12-23 07:00")),  # sem a hora, não há como acusar
+                ("todo-dia 23:00", "2026-12-24 00:10", "rodou", ("rodou_atrasada", "12-23 23:00")),
+                ("todo-dia 23:30", "2026-12-24 00:10", "rodou", ("rodou", "12-23 23:30")),
+                ("todo-dia 22:30-06:30", "2026-12-24 06:30", "rodou", ("rodou", "12-23 22:30")),
+                ("todo-dia 22:30-06:30", "2026-12-24 07:10", "rodou", ("rodou_atrasada", "12-23 22:30")),
+                ("todo-dia 06:00-23:30", "2026-12-24 00:20", "rodou", ("rodou_atrasada", "12-23 06:00")),
+                ("qua 16:00", "2026-12-28 09:00", "rodou", ("rodou_atrasada", "12-23 16:00")),
+                ("sab", "2026-12-27 10:00", "rodou", ("rodou", "12-26 00:00")),
+                ("a-cada 5min", "2026-12-23 12:00", "rodou", ("rodou", "")), ("", "2026-12-23 12:00", "rodou", ("rodou", ""))):
+            with self.subTest(rule=rule, when=when):
+                self.assertEqual(self.bound(rule, (when, state)), [expected])
+
+    def test_repeated_runs_and_changed_schedule_are_not_late(self):
+        rule = "todo-dia 07:00"
+        self.assertEqual(self.bound(rule, ("2026-12-23 07:01", "rodou"), ("2026-12-23 15:00", "rodou")), [("rodou", "12-23 07:00")] * 2)
+        self.assertEqual(self.bound(rule, ("2026-12-23 07:01", "falhou"), ("2026-12-23 09:00", "rodou")),
+                         [("falhou", "12-23 07:00"), ("rodou_atrasada", "12-23 07:00")])
+        self.assertEqual(self.bound("qua 16:00", ("2026-12-23 16:10", "rodou"), ("2026-12-28 09:00", "rodou")), [("rodou", "12-23 16:00"), ("rodou", "")])
+        self.assertEqual(self.bound("todo-dia 22:00", ("2026-12-23 07:01", "rodou"), since="2026-12-28"), [("rodou", "")])
+
+    def test_late_night_run_does_not_cancel_the_next_night(self):
+        self.assertEqual(self.schedule("todo-dia 23:00", "2026-12-24 12:00", "2026-12-24 00:10"), ("2026-12-24 23:00", False, None))
+
+    def test_waits_for_the_record_during_the_tolerance(self):
+        routines.define(self.store, "casa", "Resumo", "qui 07:00")
+        self.assertEqual(self.states(self.week("2026-12-24 07:30")), {"24": ["aguardando"]})
+        self.assertEqual(self.week("2026-12-24 07:30")["rotinas"][0]["estado"], "aguardando")
+        self.assertEqual(self.states(self.week("2026-12-24 08:00")), {"24": ["sem_registro"]})
+        row = self.week("2026-12-24 08:00")["rotinas"][0]
+        self.assertEqual((row["estado"], row["proxima"], bool(row["atrasada"])), ("marcada", "2026-12-31 07:00", True))
+
+    def test_interval_routine_never_misses_a_record(self):
+        row = routines.define(self.store, "casa", "Vigia", "a-cada 5min")
+        self.assertEqual((row["quando"], row["proxima"], row["atrasada"], row["estado"]), ("a-cada 5min", None, None, None))
+        self.assertEqual(self.states(self.week("2026-12-24 12:00")), {})
+        for rule in ("a-cada 0min", "a-cada 5", "a-cada 5h"):
+            with self.assertRaises(ValueError):
+                routines.define(self.store, "casa", "Vigia", rule)
+
+    def test_front_is_optional_and_must_exist(self):
+        self.front()
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+        self.assertNotIn("frente", json.loads(self.lines()[-1]))
+        self.assertEqual(routines.define(self.store, "casa", "Noite", front="+Docs")["frente"], "docs")
+        self.assertEqual(routines.define(self.store, "casa", "Noite", note="x")["frente"], "docs")
+        with self.assertRaises(KeyError):
+            routines.define(self.store, "casa", "Noite", front="+Outra")
+        self.assertEqual(routines.define(self.store, "casa", "Noite", front="")["frente"], "")
+
+    def test_only_a_fresh_check_says_it_will_run(self):
+        routines.define(self.store, "casa", "Resumo", "sab 07:00")
+        state = lambda now: self.states(self.week(now))["26"][0]
+        with mock.patch.object(routines, "_now", return_value=at("2026-12-24 10:00")):
+            routines.dispatch(self.store, "casa", "Resumo", "windows", following="2026-12-26 07:00")
+            self.assertEqual(set(json.loads(self.lines()[-1])), {"tipo", "rotina", "onde", "ligada", "proxima", "conferida_em"})
+            with self.assertRaises(ValueError):
+                routines.dispatch(self.store, "casa", "Resumo", "windows", checked="2026-12-24 11:00")
+            with self.assertRaises(ValueError):
+                routines.dispatch(self.store, "casa", "Resumo", "cron")
+            with self.assertRaises(KeyError):
+                routines.dispatch(self.store, "casa", "Outra", "windows")
+        self.assertEqual((state("2026-12-25 12:00"), state("2026-12-25 12:01")), ("vai", "marcada"))
+        with mock.patch.object(routines, "_now", return_value=at("2026-12-24 11:00")):
+            routines.dispatch(self.store, "casa", "Resumo", "windows", False)
+        self.assertEqual((state("2026-12-24 12:00"), state("2026-12-25 13:01")), ("desligada", "marcada"))
+        with mock.patch.object(routines, "_now", return_value=at("2026-12-24 11:30")):  # passou do Windows para o GitHub
+            routines.dispatch(self.store, "casa", "Resumo", "github")
+        self.assertEqual(state("2026-12-24 12:00"), "vai")
 
     def test_closing_a_routine_keeps_its_pending_decision_on_the_screen(self):
         routines.define(self.store, "casa", "Descobertas", "sab 10:00")
@@ -182,10 +264,10 @@ class RoutinesTest(unittest.TestCase):
     def test_week_skips_what_is_off_and_what_came_before_the_routine(self):
         routines.define(self.store, "casa", "Proposta", "todo-dia 07:00", situation="proposta")
         routines.define(self.store, "casa", "Nova", "todo-dia 07:00", start="2026-12-26")
-        self.assertEqual(self.states(self.week("2026-12-24 12:00")), {"26": ["vai"], "27": ["vai"]})
+        self.assertEqual(self.states(self.week("2026-12-24 12:00")), {"26": ["marcada"], "27": ["marcada"]})
         routines.define(self.store, "casa", "Nova", start="")
         self.assertEqual(self.states(self.week("2026-12-24 12:00", since="2026-12-23 20:00")),
-                         {"24": ["sem_registro"], "25": ["vai"], "26": ["vai"], "27": ["vai"]})
+                         {"24": ["sem_registro"], "25": ["marcada"], "26": ["marcada"], "27": ["marcada"]})
 
     def test_decision_waits_until_the_person_decides_and_stays_in_the_history(self):
         card = Tasks(self.store, {}).add("tarefa", "Testar a busca", descricao="Teste")

@@ -109,7 +109,7 @@ class DecisionsMarkTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             board = server.Board.__new__(server.Board)
             board.store, board.cfg, marks = SimpleNamespace(root=Path(folder)), {}, []
-            board.screens = SimpleNamespace(get=lambda name, mark, build: marks.append(mark()))
+            board.screens = SimpleNamespace(get=lambda name, mark, build, wait=None: marks.append(mark()))
             board.steady = steady.Steady(folder)
             board.fingerprint = lambda: "quadro"
             board.screen("decisoes")

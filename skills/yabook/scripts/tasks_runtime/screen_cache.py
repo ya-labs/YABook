@@ -80,8 +80,8 @@ class ScreenCache:
             self._failed.discard(name)
             self._path(name).unlink(missing_ok=True)
 
-    def get(self, name, mark, build):
-        """O que `build` devolveu, mais `lido_em`, `atualizando` e `falhou`. `mark` diz se a origem mudou."""
+    def get(self, name, mark, build, wait=None):
+        """O que `build` devolveu, mais `lido_em`, `atualizando` e `falhou`. `mark` diz se a origem mudou; `wait` troca a espera por ela."""
         with self._lock:
             entry = self._memory.get(name) or self._load(name)
             if entry:
@@ -90,7 +90,7 @@ class ScreenCache:
             if job is None:
                 job = self._running[name] = _Job()
                 threading.Thread(target=self._run, args=(name, mark, build, job), daemon=True).start()
-        job.done.wait(self.wait if entry else None)
+        job.done.wait((self.wait if wait is None else wait) if entry else None)
         if job.done.is_set() and not job.error:
             entry, updating = job.entry, job.stale
         elif entry:
