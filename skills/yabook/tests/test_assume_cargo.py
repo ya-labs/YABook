@@ -220,8 +220,54 @@ class NameOnAssumeTest(Base):
         self.assertEqual(dev, "$2 Desenvolvedor")
         self.assertIsNone(self.title("siga", dev, "c-dev"))
 
+    def ticket(self):
+        tasks = Tasks(self.store, dict(machine="casa"))
+        parent = tasks.add("demanda", "Comissão", coluna="pronto", demanda="101", nivel="epico")["id"]
+        return tasks, parent, tasks.add("tarefa", "Ajuste do cálculo", coluna="pronto", pai=parent, nivel="historia")["id"]
+
+    def test_the_ticket_name_wins_while_the_chat_is_in_it(self):
+        self.front(emoji="📊")
+        tasks, parent, child = self.ticket()
+        for chat, prompt, role, name in (("c-a", "yabook assume coordenador +Loja", "📊 %3 · +Loja", "%3 101 Comissão"),
+                                         ("c-b", "yabook assume desenvolvedor", "$4 Desenvolvedor", "$4 101 Comissão")):
+            with self.subTest(chat):
+                self.assertEqual(self.title(prompt, conversation=chat), role)
+                self.start(chat, parent)
+                self.assertEqual(self.title("siga", role, chat), name)
+                self.start(chat, child)  # card dentro do chamado
+                self.assertIsNone(self.title("siga", name, chat))
+                self.assertIsNone(self.title("siga", "Meu nome", chat))
+                self.start(chat)  # saiu do chamado
+                self.assertEqual(self.title("siga", name, chat), role)
+        self.start("c-a", parent)
+        self.assertEqual(self.title("siga", "📊 %3 · +Loja", "c-a"), "%3 101 Comissão")
+        tasks.move(parent, "concluido")
+        self.assertEqual(self.title("siga", "%3 101 Comissão", "c-a"), "📊 %3 · +Loja")
+
+    def test_assuming_inside_a_ticket_shows_the_ticket(self):
+        self.front()
+        _, parent, _ = self.ticket()
+        for number, (prompt, name) in enumerate((("yabook assume coordenador +Loja", "%3 101 Comissão"),
+                                                 ("yabook assume desenvolvedor", "$4 101 Comissão"))):
+            chat = "c-%d" % number
+            self.title("oi", conversation=chat)
+            self.start(chat, parent)
+            self.assertEqual(self.title(prompt, "Meu nome", chat), name)
+
+    def test_the_typed_name_with_the_own_number_stays(self):
+        for typed in ("$1 minha análise", "$1", "$1 · minha · +Vendas"):
+            if not agents.OLD_TITLE.match(typed):
+                self.assertIsNone(self.title("oi", typed, "c-dono"), typed)
+        path = capture._session_file(self.store, hook.state_path(dict(session_id="c-dono")).stem)
+        capture._write_session(path, dict(capture._read(path, {}), titulo_pedido="$1 Meu nome"))
+        for _ in range(2):  # o `$1` que o YABook pôs no nome dela vira `%1`, também se o envio se perder
+            self.assertEqual(self.title("oi", "$1 Meu nome", "c-dono"), "%1 Meu nome")
+        self.assertIsNone(self.title("oi", "%1 Meu nome", "c-dono"))
+
     def test_the_owner_never_keeps_the_dollar_sign_nor_two_signs(self):
-        for number, current in enumerate(("$1 Tela de pedidos", "$1 %1 · +Vendas", "$1 · +Vendas", "$1")):
+        path = capture._session_file(self.store, hook.state_path(dict(session_id="c-dono")).stem)
+        capture._write_session(path, dict(titulo_aplicado="$1 Tela de pedidos"))
+        for current in ("$1 Tela de pedidos", "$1 %1 · +Vendas", "$1 · +Vendas"):
             with self.subTest(current):
                 self.assertEqual(self.title("oi", current, "c-dono"), "%1 · +Vendas")
         fronts.define(self.store, "+Vendas", emoji="📊")

@@ -903,9 +903,11 @@ def _role_title(store, path, state, data, name, current):
     Sem nome no evento, ou com o de antes de assumir, o envio se perdeu e sai de novo, sem texto para o agente."""
     applied = [title for title in (state.get("titulo_aplicado"), *state.get("titulos_anteriores", [])) if title]
     waiting = state.get(ROLE_UNNAMED)
-    # O dono de frente nunca fica com o `$n` que o YABook punha antes do nome.
-    own = (not current or current in applied or agents.OLD_TITLE.match(current)
-           or not name.startswith("$") and re.match(r"\$%d(?!\w)" % data["numero"], current))
+    sign, dollar = name.partition("%")[2], "$%d " % data["numero"]
+    # O nome do dono de frente com o sinal trocado, ou com os dois, também é do YABook.
+    own = not current or current in applied or agents.OLD_TITLE.match(current) or sign and current in ("$" + sign, dollar + "%" + sign)
+    if sign and not own and not waiting and current == state.get("titulo_pedido") and current.startswith(dollar):
+        return "%" + current[1:]  # o texto é da pessoa e o `$` foi posto aqui: só o sinal muda
     changed = dict(state, agente_id=data["numero"])
     if current == name or not (own or waiting is True or waiting == current):
         changed.pop(ROLE_UNNAMED, None)
@@ -919,6 +921,21 @@ def _role_title(store, path, state, data, name, current):
     if changed != state:
         _write_session(path, changed)
     return desired
+
+
+def _role_or_ticket(store, data, task, ticket):
+    """Nome do cargo ou, enquanto o chat está num chamado, o do chamado com o número e o sinal do cargo; vazio sem cargo."""
+    from . import role_sheet, tree
+    name = role_sheet.role_name(store, data)
+    if not name or not task:
+        return name
+    index = tree.index_for(store, task)
+    card = index.get(task) or {}
+    closed = {column["id"] for column in store.columns() if column["papel"] in ("concluido", "arquivado")}
+    if card.get("coluna") in closed or not tree.ticket(card, index):
+        return name
+    title = agents.title(store, data, ticket if ticket in index else task)
+    return "%s%d %s" % ("$" if name.startswith("$") else "%", data["numero"], title)
 
 
 def app_number(cfg, session, agent="", conversation="", wait=None):
@@ -970,8 +987,7 @@ def chat_title(cfg, session, agent="", conversation="", current="", app=False, t
         if ticket and state.get("chamado") != ticket:
             state["chamado"] = ticket
             _write_session(path, state)
-        from . import role_sheet
-        if number and not agents.orchestrates(current) and (name := role_sheet.role_name(store, data)):
+        if number and not agents.orchestrates(current) and (name := _role_or_ticket(store, data, task, ticket)):
             return _role_title(store, path, state, data, name, current)
         desired = agents.title(store, data, ticket or task)
         if app or number:

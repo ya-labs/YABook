@@ -630,7 +630,7 @@ class AgentsTest(unittest.TestCase):
         agents.save(self.store, data)
         fronts.define(self.store, "+Loja", agent="$1")
         self.assertEqual(agents.tickets(self.store, agents.all_agents(self.store)), {})
-        self.assertEqual(self.app_prompt("nova", "siga", expected, entry="claude-vscode")[0], "%1 · +Loja")
+        self.assertEqual(self.app_prompt("nova", "siga", expected, entry="claude-vscode")[0], old.replace("$", "%"))
 
     def test_vscode_and_terminal_titles_get_the_number_of_an_agent_that_already_exists(self):
         self.assertEqual(self.app_prompt("claude-s", "Desenvolva o @2", entry="claude-vscode"), (None, "antes"))
