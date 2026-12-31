@@ -25,7 +25,7 @@ from .helper_request import FOLDER, _index, _path, _save, cards_of, declared, no
 KEPT_DAYS = 7
 PENDING_MINUTES = 10  # tempo em que um pedido ainda pode ser o do ajudante que acabou de começar
 LOCK_WAIT = 8  # segundos pela trava dos cards: quem chama roda fora do turno
-RESUMED = 30  # segundos entre o recado que retoma o ajudante e o começo do turno: os dois eventos chegam em qualquer ordem
+RESUMED = 30  # segundos, no máximo, entre o recado que retoma o ajudante e o começo do turno
 STARTED = "Desenvolvimento iniciado por um ajudante."
 STOPPED = "Ajudante interrompido antes de entregar; a etapa não mudou."
 GRACE = 60  # segundos: o Claude ainda grava o encerramento depois dele
@@ -152,13 +152,13 @@ def redeclared(store, cfg, record, text):
 
 
 def _resumed(record):
-    """Passa o último recado para `agora` quando foi ele que retomou o ajudante: chegou depois da parada ou junto do novo começo.
-    Conferido no recado, na parada e no começo, que chegam em qualquer ordem. O recado do meio do turno não muda nada."""
+    """Passa o último recado para `agora` quando foi ele que retomou o ajudante: enviado depois da parada e, se já houve novo
+    começo, junto dele. Conferido no recado, na parada e no começo, que chegam em qualquer ordem. O recado do meio do turno não muda nada."""
     note, now_ = record.get("recado"), record.get("agora")
     if not note or not record["fim"] or now_ and _at(now_["em"]) >= _at(record["fim"]):
         return
     told_, began = _at(note["em"]), record["estado"] == "trabalhando" and _at(record["inicio"])
-    if abs((told_ - began).total_seconds()) < RESUMED if began and began >= _at(record["fim"]) else told_ >= _at(record["fim"]):
+    if told_ >= _at(record["fim"]) and (not began or began < _at(record["fim"]) or abs((told_ - began).total_seconds()) < RESUMED):
         record.update(agora=note, recado=None)
 
 

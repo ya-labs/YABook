@@ -4235,6 +4235,17 @@ function teamStopped(list, others) {
       teamItem(entry, h("b", {}, entry.face.nome), entry.person.turno ? "trabalhando " : "parado ", teamAgo(entry.since)))) : null];
 }
 
+// As frentes que a tela deixou de fora, por motivo; do que não pode aparecer neste PC, só a contagem.
+const SKIPPED = { sem_coordenador: "sem coordenador", arquivo: "arquivo não pôde ser lido" };
+function teamSkipped({ puladas = [], escondidas = 0 }) {
+  const lines = Object.entries(SKIPPED).map(([reason, text]) => {
+    const its = puladas.filter((item) => item.motivo === reason), names = its.filter((item) => item.nome).map((item) => shortFront(item.nome)), rest = its.length - names.length;
+    return its.length ? `Fora da lista, ${text}: ${names.join(", ")}${rest ? (names.length ? ` e mais ${rest}` : `${rest} ${rest > 1 ? "frentes" : "frente"}`) : ""}` : null;
+  });
+  const hidden = escondidas > 1 ? `${escondidas} frentes não aparecem neste PC` : escondidas ? "1 frente não aparece neste PC" : null;
+  return [...lines, hidden].filter(Boolean).map((line) => h("p", {}, line));
+}
+
 // Cada ponta da conversa: o ícone e o nome; o desenvolvedor leva o número, porque o nome é o da frente.
 const teamSide = (face) => [agentIcon(face, 24), h("b", {}, shortFront(face.nome)), face.papel === "desenvolvedor" && face.numero ? h("span", { class: "agt-num" }, personRef(face)) : null];
 const teamPair = ([from, to]) => [teamSide(from), h("span", { class: "seta" }, icon("seta")), h("span", { class: "sr-only" }, "para"), teamSide(to)];
@@ -4248,12 +4259,13 @@ function teamTalks({ text, total, talks }, reading) {
 }
 
 function teamDraw(model, usage, reading, chosen) {
-  const { text, precisa, trabalhando, parado, outro, talks } = model, none = (list) => !!text && !teamSeen(list), stopped = [...parado, ...outro];
+  const { text, precisa, trabalhando, parado, outro, talks } = model, none = (list) => !!text && !teamSeen(list), stopped = [...parado, ...outro], skipped = teamSkipped(reading.dados || {});
   const section = (kind, title, hidden, content) => h("section", { class: kind, "aria-labelledby": title, hidden }, content);
   return [teamNote(reading), h("div", { class: "agt-estado" }, h("div", { class: "agt-orqs" }, model.bosses.map(teamBossItem)), teamUsage(usage)),
     section("agt-solto", "agt-t-tra", none(trabalhando), teamWorking(trabalhando)),
     section("agt-precisam", "agt-t-pre", none(precisa), teamAsks(precisa, chosen)),
     section("agt-parados agt-bandeja", "agt-t-par", none(stopped) || !stopped.length, teamStopped(parado, outro)),
+    skipped.length ? h("div", { class: "agt-fora", "data-chave": "fora" }, skipped) : null,
     section("agt-conversas agt-bandeja", "agt-t-con", !!text && !talks.length, teamTalks(model, reading)),
     text && !talks.length && [precisa, trabalhando, stopped].every(none) ? h("p", { class: "agt-vazio" }, "Nenhum agente ou conversa com esse texto.") : null];
 }

@@ -98,7 +98,7 @@ def _face(board, identities, conversation, owners, crews):
     if data and board.company.card((data.get("tarefas") or [data.get("frente")])[-1]):
         return None
     title = record.get("titulo") or ""
-    if board.company.text(title):
+    if board.company.text(title) or board.silent(ref):  # quem fica sem texto na tela também não tem conversa listada
         return None
     face = decisions.authors.identity(identities, data, record)
     if not face:
