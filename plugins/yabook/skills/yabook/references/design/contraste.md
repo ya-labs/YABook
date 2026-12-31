@@ -7,6 +7,7 @@
 - Cor não é o único sinal: junte palavra, ícone ou forma.
 - Mesmo significado, mesma cor em todas as telas. Pessoas, áreas e categorias têm cor fixa.
 - Destaque só em ação, seleção e estado. Se tudo se destaca, nada se destaca.
+- Sobre base neutra, um tom suave pode identificar cada tipo de informação, sem competir com o destaque.
 - Texto secundário sobre fundo colorido usa um tom do próprio fundo, não cinza.
 - Cores ficam nas variáveis do tema, nunca soltas no componente.
 - Claro ou escuro depende de quem usa e onde; siga a escolha da pessoa quando existir.
