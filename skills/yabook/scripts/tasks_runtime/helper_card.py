@@ -144,8 +144,8 @@ class Turns:
             self.all.pop()
             self.all[-1].update(fim=None, como_terminou=None)
         self._cut = None
-        if message.get("stop_reason") == "end_turn" and self._said.strip():
-            self.all[-1]["entregas"][self._last] = self._said  # do veredito (`verdict.py`); só na memória, como o pedido
+        if self._said.strip():  # do veredito (`verdict.py`); só na memória, como o pedido. A resposta cortada conta vazia
+            self.all[-1]["entregas"][self._last] = False, self._said if message.get("stop_reason") == "end_turn" else ""
         if any(part.get("type") == "tool_use" for part in parts):
             self._calling = self._last
         self._stop(self._ending(item, True))
@@ -162,8 +162,11 @@ class Turns:
             if "handback" in str(part.get("name")).lower():  # a resposta dela diz se o turno acabou mesmo
                 self._running[part["id"]] = None
                 if isinstance(part.get("input"), dict):
-                    self.all[-1]["entregas"][part["id"]] = str(part["input"].get("message") or "")
-            elif part.get("name") in SHELLS:
+                    self.all[-1]["entregas"][part["id"]] = True, str(part["input"].get("message") or "")
+                continue
+            self.all[-1]["entregas"].pop(None, None)
+            self.all[-1]["entregas"][None] = None, ""  # voltou a trabalhar: o que ele disse antes não é mais o fim do turno
+            if part.get("name") in SHELLS:
                 command = part["input"].get("command") if isinstance(part.get("input"), dict) else None
                 if isinstance(command, str) and re.search(r"\bpr\s+(?:create|new)\b|yabook_entregar", command):
                     self._running[part["id"]] = command

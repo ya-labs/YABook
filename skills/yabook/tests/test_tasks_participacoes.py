@@ -785,9 +785,9 @@ class ParticipacoesTest(unittest.TestCase):
     def linha(self, resultado="passou", pr=41, sha=SHA, barram=0):
         return "VEREDITO: %s | PR %s | commit %s | barram %s" % (resultado, pr, sha, barram)
 
-    def disse(self, texto, n=0):
+    def disse(self, texto, n=0, parada="end_turn"):
         return dict(type="assistant", timestamp="2026-12-10T12:30:00.000Z", message=dict(
-            id="d%d" % n, model="claude-sonnet-5", usage=USO, stop_reason="end_turn", content=[dict(type="text", text=texto)]))
+            id="d%d" % n, model="claude-sonnet-5", usage=USO, stop_reason=parada, content=[dict(type="text", text=texto)]))
 
     def entregou(self, texto, n=0, erro=False):
         return [dict(type="assistant", message=dict(id="e%d" % n, model="claude-sonnet-5", usage=USO, stop_reason="tool_use", content=[
@@ -859,6 +859,81 @@ class ParticipacoesTest(unittest.TestCase):
         self.assertEqual(self.veredito(*passos), [self.NADA, self.PASSOU])
         passos = self.disse(self.linha("barrou", barram=1)), self.recado("Veja o conserto"), self.disse(self.linha(), 1)
         self.assertEqual([linha[0] for linha in self.veredito(*passos)], ["barrou", "passou"])
+
+    def test_veredito_e_o_do_fim_do_turno(self):
+        linha, trabalho = self.linha(), ("rtk ls", "ok")
+        entrega = self.entregou("Nada grave.\n\n" + linha)
+        for nome, passos, esperado in (
+                ("mensagem sem a linha", (self.disse(linha), self.disse("Faltou rodar um teste.", 1)), self.NAO_VALEU),
+                ("mensagem cortada", (self.disse(linha), self.disse("Faltou rodar", 1, "max_tokens")), self.NAO_VALEU),
+                ("voltou a trabalhar e não concluiu", (self.disse(linha), trabalho), self.NAO_VALEU),
+                ("entrega sem a linha", (self.disse(linha), *self.entregou("Faltou rodar um teste.")), self.NAO_VALEU),
+                ("segunda entrega sem a linha", (*entrega, *self.entregou("Faltou rodar um teste.", 1)), self.NAO_VALEU),
+                ("entrega, trabalho e mensagem", (*entrega, trabalho, self.disse("O teste falhou.")), self.NAO_VALEU),
+                ("entrega e encerramento", (*entrega, self.disse("Relatório entregue.")), self.PASSOU),
+                ("entrega sem a linha e a linha na mensagem", (*self.entregou("Faltou."), self.disse(linha)), self.NAO_VALEU),
+                ("o mesmo, com trabalho no meio", (*self.entregou("Faltou."), trabalho, self.disse(linha)), self.NAO_VALEU),
+                ("entrega recusada sem a linha", (self.disse(linha), *self.entregou("Faltou.", erro=True)), self.PASSOU),
+                ("a linha repetida no fim", (self.disse(linha), trabalho, self.disse("Rodei.\n\n" + linha, 1)), self.PASSOU)):
+            with self.subTest(nome):
+                self.assertEqual(self.veredito(*passos), [esperado])
+
+    def test_veredito_anulado_depois_troca_o_que_ja_estava_gravado(self):
+        self.assertEqual(self.veredito(self.disse(self.linha())), [self.PASSOU])
+        self.gravacao("a1", tipo="yabook:revisor-as-cegas", pedido="Revise o PR 41", passos=[self.disse(self.linha()), self.disse("Faltou rodar.", 1)])
+        self.terminar("a1", "yabook:revisor-as-cegas")
+        [row] = self.gravadas()
+        self.assertEqual((row["resultado"], row["origem_resultado"]), (None, "hook"))
+
+    def test_veredito_de_relatorio_cortado_nao_vale(self):
+        for parada in ("max_tokens", "stop_sequence", "refusal", None):
+            with self.subTest(parada):
+                self.assertEqual(self.veredito(self.disse("Nada grave.\n\n" + self.linha(), parada=parada)), [self.NADA])
+
+    def test_turno_retomado_usa_o_repositorio_do_anterior(self):
+        def revisados(*pedidos, titulo="Trabalho", linhas=(41, 41, 41)):
+            disse = lambda n: self.disse(self.linha(pr=linhas[n]) if linhas[n] else "Faltou rodar.", n)
+            passos = [disse(0)]
+            for n, pedido in enumerate(pedidos[1:], 1):
+                passos += [self.recado(pedido, hora="1%d:00" % (2 + n)), disse(n)]
+            return [linha[2] for linha in self.veredito(*passos, pedido=pedidos[0], titulo=titulo)]
+        endereco = "Revise https://github.com/x/y/pull/41"
+        for esperado, pedidos, campos in (
+                (["x/y#41", "x/y#41", "x/y#41"], (endereco, "Veja o conserto", "E agora o PR 41"), {}),
+                (["x/y#41", "x/y#50"], (endereco, "Agora o PR 50"), dict(linhas=(41, 50))),
+                (["x/y#41", "x/y#41"], ("Revise", "Veja o conserto"), dict(titulo="Revisar x/y#41")),
+                ([None, "x/y#41"], (endereco, "Veja o conserto"), dict(linhas=(None, 41))),
+                (["x/y#41", "x/z#41", "x/z#41"], (endereco, "Agora x/z#41", "Veja o conserto"), {}),
+                (["o/app#41", "o/app#41"], ("Revise o PR 41, igual a x/z#30", "Veja o conserto"), {}),
+                ([None, "o/app#41"], ("Revise o PR 41, igual a x/z#30", "Veja o conserto"), dict(linhas=(None, 41))),
+                # issue não troca o repositório, no pedido, no título nem com o mesmo número
+                ([None, "o/app#41"], ("Revise a mudança; contexto em https://github.com/x/z/issues/30", "Agora o PR 41"), dict(linhas=(None, 41))),
+                ([None, "o/app#41"], ("Revise", "Agora o PR 41"), dict(linhas=(None, 41), titulo="Revisar a issue x/z#30")),
+                ([None, "o/app#41"], ("Revise", "Agora o PR 41"), dict(linhas=(None, 41), titulo="https://github.com/x/z/issues/41")),
+                (["o/app#41"], ("Revise o PR 41 de https://github.com/x/z/issues/41",), {}),
+                (["o/app#41", None, "o/app#41"], ("Revise o PR 41", "Veja a issue x/z#30", "Repita o veredito do PR 41"), dict(linhas=(41, None, 41))),
+                (["o/app#41", None, "o/app#50"], ("Revise o PR 41", "Veja x/z#30", "Agora o PR 50"), dict(linhas=(41, None, 50))),
+                # PR de comparação: o número já visto mantém o dele; o novo pode ser de qualquer um dos dois
+                (["o/app#41", None, "o/app#41"], ("Revise o PR 41", "Compare com https://github.com/x/z/pull/30", "Repita"), dict(linhas=(41, None, 41))),
+                (["o/app#41", None, "x/z#30"], ("Revise o PR 41", "Agora https://github.com/x/z/pull/30", "Repita"), dict(linhas=(41, None, 30))),
+                (["o/app#41", None, "#50"], ("Revise o PR 41", "Compare com https://github.com/x/z/pull/30", "Agora o PR 50"), dict(linhas=(41, None, 50))),
+                (["o/app#41", "x/z#30"], ("Revise o PR 41, como em https://github.com/x/z/pull/30", "Agora o outro"), dict(linhas=(41, 30))),
+                # o da pasta também é possível no primeiro turno; o número já citado com o PR de fora continua com o dele
+                ([None, "#50"], (endereco, "Agora o PR 50"), dict(linhas=(None, 50))),
+                ([None, "#41"], ("Revise a mudança desta pasta, ainda sem PR; como referência, o PR https://github.com/x/z/pull/30", "Agora o PR 41"),
+                 dict(linhas=(None, 41))),
+                ([None, "#41"], ("Revise", "Agora o PR 41"), dict(linhas=(None, 41), titulo="Compare com o PR x/z#30")),
+                ([None, None, "#50"], (endereco, "Veja o conserto", "Agora o PR 50"), dict(linhas=(None, None, 50))),
+                ([None, "x/y#41", "x/y#50"], (endereco, "Repita o 41", "Agora o PR 50"), dict(linhas=(None, 41, 50))),
+                ([None, "#50", "x/y#41"], (endereco, "Agora o PR 50", "Repita o 41"), dict(linhas=(None, 50, 41))),
+                (["x/y#41", "x/y#41"], (endereco, "Repita o 41"), {}),
+                ([None, "#41"], ("Revise x/z#41", "Veja o conserto"), dict(linhas=(None, 41))),  # PR ou issue? não dá para saber
+                (["o/app#41", "o/app#41"], ("Revise o PR 41", "Veja o conserto"), {})):
+            with self.subTest(pedidos, **campos):
+                self.assertEqual(revisados(*pedidos, **campos), esperado)
+        with patch.object(participations.helper_card, "place_of", return_value=None):  # pasta sem repositório: só há o do PR
+            self.assertEqual(revisados(endereco, "Agora o PR 50", linhas=(None, 50)), [None, "x/y#50"])
+            self.assertEqual(revisados("Revise o PR 41, como em https://github.com/x/z/pull/30", "Agora o PR 50", linhas=(None, 50)), [None, "#50"])
 
     def test_releitura_nao_apaga_o_veredito(self):
         self.veredito(self.disse(self.linha()))
