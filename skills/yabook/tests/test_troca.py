@@ -3,6 +3,8 @@ import datetime
 import io
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -19,7 +21,7 @@ import yabook_hook as hook
 from tasks_runtime import agents, capture, conversations, fronts, reminders
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
-from test_recados import Base
+from test_recados import Base, peer
 
 ROOT = Path(__file__).resolve().parents[3]
 PARTE = "## Decisões\nUsar a trava que já existe.\n\n## Próximo passo\nEscrever o teste."
@@ -35,8 +37,9 @@ class TrocaBase(Base):
         apart = patch.object(hook, "spawn_background")
         apart.start(); self.addCleanup(apart.stop)
         env = patch.dict(os.environ); env.start(); self.addCleanup(env.stop)
-        for name in ("CLAUDE_CODE_HOST_SESSION_ID", "CLAUDE_CODE_SESSION_ID", troca.AMBIENTE):
+        for name in [name for name in os.environ if name.startswith("CLAUDE")] + [troca.AMBIENTE]:
             os.environ.pop(name, None)
+        os.environ["CLAUDECODE"] = "1"  # é por ela que o hook sabe que roda no Claude Code
         self.root = Path(self.tmp.name, "dados")
         scaffold(self.root)
         self.store, self.cfg = TaskStore(self.root), dict(tasks=dict(root=str(self.root), machine="casa"))
@@ -86,7 +89,10 @@ class TrocaBase(Base):
         return troca.pedir("antiga", **dict(dict(por="antiga"), **extra))
 
     def check(self, **change):
-        return troca.proximo(self.facts(**change))
+        """O que o mod faz com o próximo pedido: a conferência e, se ela passar, a última consulta antes de limpar."""
+        facts = self.facts(**change)
+        found = troca.proximo(facts)
+        return troca.liberar(dict(facts, id=found["id"])) if found["acao"] == "limpar" else found
 
     def now(self, session="antiga"):
         return troca.ver(session)["historico"][-1]
@@ -240,6 +246,32 @@ class CaixaTest(TrocaBase):
         self.assertIn("três vezes", self.check()["motivo"])
         self.assertEqual((self.box(), continuacao.registrada("antiga")), ([], None))
 
+    def test_expired_swap_does_not_hold_what_is_behind_it(self):
+        self.on(); self.ask()
+        troca._marcar(troca.pedidos("antiga")[0], ts=time.time() - 7200)
+        number = self.wake()
+        self.assertIn("uma hora", self.check(rodando=None)["motivo"])
+        self.assertEqual(self.check(rodando=None)["id"], number)
+
+    def test_number_with_two_chats_asks_for_the_exact_conversation(self):
+        agent = agents.create(self.store, "claude", "casa", "antiga", "demanda-1001")
+        agent["chats"].append(dict(provedor="claude", maquina="casa", conversa="outro", desde="2026-12-31T10:00:00", ultimo="2099-01-01T00:00:00"))
+        agents.save(self.store, agent)
+        self.on()
+        for ready in (False, True):  # o outro chat é o mais recente; depois, também se apresenta
+            if ready:
+                self.on("outro")
+            with self.assertRaisesRegex(ValueError, "mais de um chat.*(outro.*antiga)"):
+                troca.pedir("$%d" % agent["numero"], por="x")
+        self.assertEqual((self.box("antiga"), self.box("outro")), ([], []))
+        agent = agents.get(self.store, "$%d" % agent["numero"])
+        agent["chats"][-1]["ultimo"] = "2020-01-01T00:00:00"
+        agents.save(self.store, agent)
+        shutil.rmtree(troca.pasta() / "chats")
+        troca.situacao(dict(conversa="antiga"))
+        number = troca.pedir("$%d" % agent["numero"], por="x")
+        self.assertEqual(self.box("antiga"), [number])
+
     def test_unknown_type_stays_and_does_not_block_the_others(self):
         self.on()
         path = troca._caixa("antiga") / "00000000000000000001-futuro.json"
@@ -285,7 +317,7 @@ class ConferenciaTest(TrocaBase):
     def test_each_failed_check_leaves_the_conversation_and_says_why(self):
         self.on()
         self.refused("segundo plano", rodando=[dict(id="b1")])
-        self.refused("conversa reaberta", espera=True, rodando=None)
+        self.refused("depois de uma resposta", espera=True, rodando=None)
         self.refused("agendada", agendadas=[dict(id="c1")])
         self.refused("ajudante", ajudantes=1)
         self.refused("ajudante", ajudantes=None)
@@ -364,6 +396,19 @@ class ConferenciaTest(TrocaBase):
         with self.assertRaises(ValueError):
             troca.guardar_pendencias([dict(card="@1")], "antiga")
 
+    def test_part_of_the_agent_older_than_the_last_request_never_passes(self):
+        self.on(); troca.guardar_parte(PARTE, "antiga")
+        late = self.person("Mudou tudo", timestamp=stamp(60))
+        queued = dict(type="attachment", timestamp=stamp(60), attachment=dict(
+            type="queued_command", commandMode="prompt", origin=dict(kind="human"), prompt="Mudou tudo"))
+        without = {key: value for key, value in late.items() if key != "timestamp"}
+        with patch.object(troca, "_card", return_value=dict(id="demanda-1001", papel="coordenador")):
+            for name, rows in dict(longo=[late, *[self.answer("x" * 1_000_000) for _ in range(5)]], meio=[self.person("Primeiro"), queued],
+                                   sem_hora=[without]).items():
+                with self.subTest(name):
+                    self.write([*rows, self.answer("Feito.")])
+                    self.refused("falta a parte do agente")
+
     def test_thirty_minutes_between_two_and_stop_when_born_big(self):
         self.on()
         self.old(minutes=5)
@@ -411,11 +456,11 @@ class RetomadaTest(TrocaBase):
         for piece in ("o PR 12 entrou", "Conferir o log", "demanda-1001 continua ativa"):
             self.assertEqual(got.count(piece), 1, piece)
         self.assertNotIn("deixou uma passagem", got)  # a mensagem já traz o caminho
+        troca.comecou(dict(id=self.task, conversa="nova"))
         again = self.submit("e agora", "nova")
         for piece in ("o PR 12 entrou", "Conferir o log", "continua ativa", "deixou uma passagem"):
             self.assertNotIn(piece, again)
         self.assertEqual(agents.find_chat(self.store, "claude", "nova")["numero"], agent["numero"])
-        troca.comecou(dict(id=self.task, conversa="nova"))
         self.assertEqual((self.now("nova")["etapa"], troca.ver("nova")["conversa"]), ("trocou", "nova"))
 
     def test_the_message_of_the_swap_is_never_taken_as_the_person(self):
@@ -446,7 +491,7 @@ class RetomadaTest(TrocaBase):
         self.on(); note = self.clear()
         with patch.dict(os.environ, {troca.AMBIENTE: self.task}):
             self.assertIn(note.name, self.submit("cheguei durante", "nova"))
-        self.assertEqual(troca.retomar(dict(id=self.task, conversa="nova", chegou=True)), dict(acao="nada"))
+        self.assertEqual(troca.retomar(dict(id=self.task, conversa="nova")), dict(acao="nada"))
         self.assertEqual((self.box("nova"), self.now("nova")["etapa"]), ([], "trocou"))
 
     def test_message_during_the_swap_takes_the_note_and_the_request_goes_after(self):
@@ -457,6 +502,63 @@ class RetomadaTest(TrocaBase):
         text = self.check(conversa="nova")["texto"]
         self.assertIn("Pegue o próximo card", text)
         self.assertNotIn(note.name, text)
+
+    def test_message_of_the_swap_whose_turn_never_starts_goes_again_with_the_note(self):
+        for texto in ("", "Pegue o próximo card"):
+            with self.subTest(texto=texto):
+                session = "nova" if texto else "antiga"
+                if not texto:
+                    self.on()
+                number = troca.pedir(session, texto, por=session)
+                self.assertEqual(self.check(conversa=session)["acao"], "limpar")
+                note = Path(troca._ler(troca._andamento(number))["bilhete"])
+                new = "nova" if not texto else "terceira"
+                self.submit(troca.retomar(dict(id=number, conversa=new, transcript=str(self.transcript)))["texto"], new)
+                self.assertTrue(continuacao.pendente(note, session))  # o hook viu a mensagem; o turno ainda não começou
+                if texto:
+                    self.later(troca.chat_de(new))  # queda
+                else:
+                    troca.cancelar(dict(id=number, conversa=new, motivo="o Claude Code recusou a mensagem"))
+                self.assertIn(str(note), self.check(conversa=new)["texto"])
+                troca.comecou(dict(id=number, conversa=new))
+                self.assertFalse(continuacao.pendente(note, session))
+                self.old()
+
+    def test_message_kept_for_later_during_the_swap_does_not_take_the_note(self):
+        self.on(); note = self.clear()
+        with patch.dict(os.environ, {troca.AMBIENTE: self.task}):
+            held = hook.respond(dict(hook_event_name="UserPromptSubmit", session_id="nova", prompt=peer("[recado] PR 12 entrou"),
+                                     cwd=self.tmp.name, prompt_id="p"), None)[0]
+        self.assertEqual(held["decision"], "block")  # não abriu turno
+        sent = troca.retomar(dict(id=self.task, conversa="nova", chegou=True))
+        self.assertIn(note.name, sent["texto"])
+        troca.cancelar(dict(id=self.task, conversa="nova", motivo="chegou mensagem durante a troca"))
+        sent = self.check(conversa="nova")
+        self.assertIn(note.name, sent["texto"])
+        self.assertIn("PR 12 entrou", self.submit(sent["texto"], "nova"))
+
+    def test_turning_off_before_the_clearing_stops_it(self):
+        self.on()
+        number = self.ask(texto="Pegue o card")
+        self.assertEqual(troca.proximo(self.facts())["acao"], "limpar")
+        troca.mudar_chave(False, chat="antiga")
+        self.assertEqual(troca.liberar(dict(id=number, conversa="antiga"))["acao"], "avisar")
+        self.assertEqual((self.box(), continuacao.registrada("antiga"), self.now()["etapa"]), ([], None, "recusou"))
+
+    def test_turning_off_after_the_clearing_still_finishes_the_resume(self):
+        self.on(); note = self.clear(texto="Pegue o card")
+        other = troca.pedir("antiga", "acorde", por="x", tipo="acordar")
+        troca.mudar_chave(False, chat="antiga")
+        self.assertEqual(self.box(), [self.task])  # o que ainda esperava saiu
+        self.assertNotIn(other, self.box())
+        text = troca.retomar(dict(id=self.task, conversa="nova"))["texto"]
+        self.assertIn(note.name, text)
+        self.assertIn("Pegue o card", text)
+        self.submit(text, "nova")
+        troca.cancelar(dict(id=self.task, conversa="nova", motivo="recusou"))
+        self.assertIn(note.name, self.check(conversa="nova")["texto"])
+        troca.comecou(dict(id=self.task, conversa="nova"))
+        self.assertEqual(self.box("nova"), [])
 
     def test_message_at_the_instant_cancels_and_the_request_tries_again(self):
         self.on(); note = self.clear()
@@ -552,10 +654,31 @@ class AplicativoTest(TrocaBase):
         text = troca.retomar(dict(id=found["id"], conversa="nova", endereco=self.CHAT))["texto"]
         self.assertFalse((continuacao._pasta() / "vinculos").exists())
         self.assertNotIn("guardado", self.submit(text, "nova"))  # o registro ainda diz `antiga`
+        troca.comecou(dict(id=found["id"], conversa="nova", endereco=self.CHAT))
         self.record("nova", ["antiga"])
         got = self.submit("segue", "nova")
         self.assertIn("guardado", got)
         self.assertNotIn("deixou uma passagem", got)
+
+    def test_turning_on_from_another_chat_reaches_the_app(self):
+        troca.mudar_chave(False, chat=self.CHAT)
+        shutil.rmtree(troca.pasta())
+        del os.environ["CLAUDE_CODE_HOST_SESSION_ID"]
+        self.record("nova", ["antiga"])
+        self.assertEqual(troca.conversa_de("antiga"), "nova")  # quem pede só sabe a conversa de antes
+        with patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(troca.main(["ligar", "--para", "antiga"]), 0)
+        self.assertTrue(troca.situacao(dict(conversa="nova", endereco=self.CHAT))["ligado"])
+        self.assertEqual(list(troca._ler(troca._marca_geral())["chats"]), [self.CHAT])
+        self.assertTrue(troca.situacao(dict(conversa="outra", endereco=self.CHAT))["ligado"])  # vale para o chat, não só a conversa
+
+    def test_link_of_the_swap_is_ignored_when_the_app_has_the_conversation(self):
+        del os.environ["CLAUDE_CODE_HOST_SESSION_ID"]
+        self.record("nova")
+        continuacao.ligar("antiga", "nova")
+        self.assertEqual((agents.current_conversations(["antiga"]), agents._earlier_conversations("nova")), ({}, []))
+        self.record("alheia")
+        self.assertEqual((agents.current_conversations(["antiga"]), agents._earlier_conversations("nova")), (dict(antiga="nova"), ["antiga"]))
 
     def test_without_the_confirmation_of_the_app_nothing_is_cleared(self):
         self.record("outra")
@@ -566,12 +689,30 @@ class AplicativoTest(TrocaBase):
 class ModTest(TrocaBase):
     def test_steps_and_paths_the_mod_uses_exist(self):
         source = (ROOT / "hooks/troca.ts").read_text(encoding="utf-8")
-        called = {name for name in __import__("re").findall(r"passo\(\$, '(\w+)'", source)}
+        called = {name for name in re.findall(r"passo\(\$, '(\w+)'", source)}
         self.assertEqual(called, set(troca.PASSOS))
         self.assertIn("'%s'" % troca.AMBIENTE, source)
-        self.assertEqual(json.loads((ROOT / "hooks/claude.json").read_text(encoding="utf-8"))["modules"], ["./troca.ts"])
-        for name in ("hooks.json", "codex.json"):  # o Codex e o Claude Code antigo não conhecem mods
+        self.assertEqual(json.loads((ROOT / "hooks/mod.json").read_text(encoding="utf-8")), dict(modules=["./troca.ts"], hooks={}))
+        self.assertEqual(json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["hooks"],
+                         ["./hooks/claude.json", "./hooks/mod.json"])
+        for name in ("hooks.json", "codex.json", "claude.json"):  # o Codex e o Claude Code antigo não conhecem mods
             self.assertNotIn("modules", json.loads((ROOT / "hooks" / name).read_text(encoding="utf-8")))
+
+    def test_mod_decides_the_hour(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("sem node")
+        source = (ROOT / "hooks/troca.ts").read_text(encoding="utf-8")
+        for pattern, plain in ((r"^import type .*$", ""), (r"^type .*$", ""), (r"^(let \w+): .+? = ", r"\1 = "), (r"^(let \w+): (?:[^=]|=>)+?( //.*)?$", r"\1"),
+                               (r"\): Promise<\w+>", ")"), (r"export const register: Register", "export const register"),
+                               (r"([\w$]): (EngineInterface|string|number|Resposta)(?=[,)])", r"\1")):
+            source = re.sub(pattern, plain, source, flags=re.M)  # o Node do CI ainda não lê TypeScript
+        folder = Path(self.tmp.name, "mod")
+        folder.mkdir()
+        (folder / "troca.mjs").write_text(source, encoding="utf-8")
+        shutil.copy(Path(__file__).with_name("troca_mod.mjs"), folder)
+        done = subprocess.run([node, "troca_mod.mjs"], cwd=folder, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_step_takes_the_chat_from_the_mod_and_answers_json(self):
         os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = "local_de_quem_abriu"

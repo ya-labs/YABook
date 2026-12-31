@@ -1,0 +1,4 @@
+{
+  "modules": ["./troca.ts"],
+  "hooks": {}
+}

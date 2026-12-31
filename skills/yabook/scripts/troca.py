@@ -38,6 +38,9 @@ conversa, ao lado do config do YABook: fora do repositório e da sincronização
 
 Queda entre limpar e retomar: antes de limpar, o mod põe o número do andamento em `YABOOK_TROCA`, no próprio processo. O
 hook da próxima mensagem o herda, reconhece a conversa nova e entrega o bilhete (`adotar_do_ambiente`).
+
+O rascunho só é visto onde o próprio Claude Code desenha a caixa de texto. Na extensão do VS Code e no aplicativo quem a
+desenha é o host, e o mod lê vazio: ali a conferência não protege o rascunho, só a mensagem já enviada.
 """
 import contextlib
 import hashlib
@@ -65,8 +68,10 @@ GUARDA = 14 * 86_400  # bilhetes, cópias e andamentos mais velhos que isto saem
 COPIAS = 3  # por chat
 MENSAGENS = 5
 TIPOS = ("trocar", "acordar")
+VENCIDO = "o pedido passou de uma hora sem o chat ficar livre"
 HISTORICO = 30
 TAREFA = re.compile(r"[0-9a-f]{16}")
+DESLIGADA = "a troca foi desligada neste chat"
 MARCA = "yabook-pedido"
 PARTES = ("Decisões", "Próximo passo")
 PR = re.compile(r"https?://[^/\s]+/[\w.-]+/[\w.-]+/pulls?/\d+")
@@ -189,10 +194,11 @@ def _juntar(chat, conversa, **campos):
 
 
 def conversa_de(quem):
-    """A conversa por onde achar o chat de `quem`: um número do Tasks ou a própria conversa."""
+    """A conversa por onde achar o chat de `quem`: um número do Tasks ou a própria conversa. Número com mais de um chat
+    só vale se um único se apresentou e ele for o último usado: na dúvida, quem pede diz a conversa."""
     from tasks_runtime import agents
     if not agents.is_ref(quem):
-        return quem
+        return quem if _indice(quem).exists() else agents.current_conversations([quem]).get(quem, quem)
     store, cfg = _tasks()
     if store is None:
         raise ValueError("Achar o chat pelo número precisa do YABook Tasks neste computador")
@@ -201,7 +207,15 @@ def conversa_de(quem):
     chats = [item["conversa"] for item in sorted(chats, key=lambda item: str(item.get("ultimo") or ""), reverse=True)]
     if not chats:
         raise ValueError("%s não tem chat do Claude neste computador" % quem)
-    return next((item for item in chats if _estado(chat_de(item)).get("conversa")), chats[0])
+    today = agents.current_conversations(chats)
+    found = {}  # chat: conversa, do usado por último ao mais antigo
+    for item in chats:
+        item = today.get(item, item)
+        found.setdefault(chat_de(item), item)
+    known = [chat for chat in found if _estado(chat).get("conversa")]
+    if len(found) > 1 and known != [next(iter(found))]:
+        raise ValueError("%s tem mais de um chat neste computador. Informe a conversa exata: %s" % (quem, ", ".join(found.values())))
+    return next(iter(found.values()))
 
 
 def chat_de(conversa, endereco=None):
@@ -236,7 +250,10 @@ def _agente(store, conversa):
 
 def ligado(chat, conversa):
     data = _ler(_marca_geral())
-    own = (data.get("chats") or {}).get(chat)
+    chats = data.get("chats") or {}
+    own = chats.get(chat)
+    if own is None and not _indice(conversa).exists():  # ligado pela conversa, antes de o chat dizer o endereço
+        own = chats.get(conversa)
     if own is not None or not data.get("frentes"):
         return bool(own)
     try:
@@ -269,7 +286,10 @@ def mudar_chave(valor, chat=None, frente=None):
                 _mudar(chat, parado="")
             else:
                 for pedido in pedidos(chat):  # tipo desconhecido inclusive: desligado, nada fica para depois
-                    _tirar(chat, pedido, "recusou", "a função foi desligada neste chat")
+                    if pedido.get("fase") in (None, "na_caixa") and not _ler(_andamento(pedido["id"])).get("nova"):
+                        _tirar(chat, pedido, "recusou", DESLIGADA)
+                    else:  # no meio: `liberar` para antes da limpeza; se já limpou, a retomada termina
+                        _marcar(pedido, cancelado=True)
 
 
 # Pedido ----------------------------------------------------------------------
@@ -409,9 +429,16 @@ def _falas(transcripts):
 
 
 def _fim(transcript):
-    """(última resposta, pergunta em aberto, hora do último pedido, seja de quem for) da conversa."""
+    """(última resposta, pergunta em aberto, hora do último pedido, seja de quem for) da conversa. Hora vazia: não achou."""
     from tasks_runtime import conversations, rounds
-    rows = rounds._lines(transcript, conversations.TAILS[1])
+    for tail in (*conversations.TAILS, None):  # o último pedido de um turno longo fica muito atrás
+        found = _fim_do_trecho(rounds._lines(transcript, tail))
+        if found[2] or tail is None or Path(transcript).stat().st_size <= tail:
+            return found
+
+
+def _fim_do_trecho(rows):
+    from tasks_runtime import conversations
     answer, last = "", ""
     for row in rows:
         with contextlib.suppress(ValueError, TypeError, AttributeError):
@@ -422,7 +449,9 @@ def _fim(transcript):
             if item.get("type") == "assistant":
                 answer = "\n\n".join(block["text"] for block in content if block.get("type") == "text") or answer
             elif item.get("type") == "user" and (isinstance(content, str) or any(block.get("type") == "text" for block in content)):
-                answer, last = "", item.get("timestamp") or last
+                answer, last = "", item.get("timestamp") or ""
+            elif (item.get("attachment") or {}).get("type") == "queued_command":  # mensagem que entrou no meio do turno
+                last = item.get("timestamp") or ""
     return answer, conversations._claude(rows)[3], last
 
 
@@ -505,10 +534,8 @@ def _faxina(chat):
 # Conferência -----------------------------------------------------------------
 def _conferir_chat(chat, conversa, dados, pedido, estado):
     """O que dá para recusar sem ler a conversa nem o Git."""
-    if time.time() - pedido.get("ts", 0) > VALIDADE:
-        raise Recusa("o pedido passou de uma hora sem o chat ficar livre")
     if not ligado(chat, conversa):
-        raise Recusa("a troca foi desligada neste chat")
+        raise Recusa(DESLIGADA)
     if estado.get("conversa") != conversa:
         raise Recusa("esta não é mais a conversa atual do chat")
     if estado.get("parado"):
@@ -516,7 +543,7 @@ def _conferir_chat(chat, conversa, dados, pedido, estado):
     if (left := INTERVALO - (time.time() - (estado.get("ultima") or 0))) > 0:
         raise Recusa("houve uma troca há pouco; a próxima pode sair em %d min" % (left // 60 + 1))
     if not isinstance(dados.get("rodando"), list):
-        raise Recusa("não sei se há algo em segundo plano; peça de novo depois da próxima resposta")
+        raise Recusa("não dá para saber se há algo em segundo plano")
     if dados["rodando"]:
         raise Recusa("há %d tarefa(s) em segundo plano" % len(dados["rodando"]))
     if dados.get("agendadas"):
@@ -595,12 +622,12 @@ def _mesma(first, second):
 
 
 def _depois(ts, stamp):
-    """A parte do agente foi escrita durante o último pedido ou depois dele."""
+    """A parte do agente foi escrita durante o último pedido ou depois dele. Sem saber a hora de um deles, não vale."""
     import datetime
     try:
         return ts >= datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
     except (ValueError, AttributeError, TypeError):
-        return bool(ts)
+        return False
 
 
 def _devolver(chat, pedido, motivo, de_novo):
@@ -641,6 +668,12 @@ def situacao(dados):
             _gravar(_indice(conversa), dict(chat=chat))
     if not ligado(chat, conversa):
         return dict(ligado=False)
+    if chat != conversa and not _indice(conversa).exists() and conversa in (_ler(_marca_geral()).get("chats") or {}):
+        with _trava("geral"):
+            data = _ler(_marca_geral())
+            own = data["chats"].pop(conversa, None)
+            data["chats"].setdefault(chat, own)
+            _gravar(_marca_geral(), data)
     with _trava(_nome(chat)):
         if _estado(chat).get("conversa") != conversa:
             _juntar(chat, conversa)
@@ -675,22 +708,31 @@ def proximo(dados):
             return nada
         if dados.get("estado") != "idle" or time.time() - pedido["em"] < PRESO:
             return nada  # ocupado, ou outro processo cuida deste pedido
+        andamento = _ler(_andamento(pedido["id"]))
+        limpou = bool(andamento.get("nova"))
+        if not limpou and pedido["fase"] == "enviado" and pedido.get("cancelado") and not _comecou(pedido):
+            _tirar(chat, pedido, "recusou", DESLIGADA)
+            return dict(acao="avisar", motivo=DESLIGADA)
+        if not limpou and pedido["tipo"] == "trocar" and (motivo := DESLIGADA if pedido.get("cancelado") else VENCIDO if (
+                time.time() - pedido["ts"] > VALIDADE) else ""):  # antes de esperar: o que não vale mais não segura a fila
+            _desfazer(andamento)
+            _tirar(chat, pedido, "recusou", motivo)
+            return dict(acao="avisar", motivo=motivo)
         falta = ""
         if dados.get("parou"):  # o Claude Code recusa tudo até chegar mensagem
             falta = "depois do Stop, só com uma mensagem nova"
-        elif pedido["tipo"] == "trocar" and dados.get("rodando") is None and not _ler(_andamento(pedido["id"])).get("nova"):
-            falta = "conversa reaberta: só depois de uma resposta dá para saber se há algo em segundo plano"
+        elif pedido["tipo"] == "trocar" and dados.get("rodando") is None and not limpou:
+            falta = "só depois de uma resposta completa dá para saber se há algo em segundo plano"
         if falta:
             _anotar(chat, pedido, "espera", falta)
             return dict(acao="avisar", espera=True, ate_mensagem=True, motivo=falta)
         if pedido["fase"] == "enviado" and _comecou(pedido):
-            _tirar(chat, pedido, "trocou" if pedido["tipo"] == "trocar" else "acordou")
+            _concluir(chat, pedido)
             return nada
         if pedido["tipo"] == "acordar":
             return _enviar(chat, pedido, "Mensagem automática do YABook, registrada por %s. Não é da pessoa e não vale como ok "
                            "dela.\n\n%s" % (pedido["por"], pedido["texto"]), dados.get("transcript"))
-        andamento = _ler(_andamento(pedido["id"]))
-        if andamento.get("nova"):  # já limpou; faltou a mensagem
+        if limpou:  # faltou a mensagem
             return _retomar(chat, pedido, andamento, dados)
         if pedido["fase"] != "na_caixa":  # caiu antes de limpar
             _desfazer(andamento)
@@ -706,11 +748,23 @@ def proximo(dados):
         with _trava(_nome(chat)):
             return _devolver(chat, pedido, str(error) if known else "erro na conferência: %s: %s" % (
                 type(error).__name__, str(error)[:160]), known and error.de_novo)
-    with _trava(_nome(chat)):
-        _marcar(pedido, fase="limpando", em=time.time())
     with contextlib.suppress(OSError):
         _faxina(chat)
     return dict(acao="limpar", id=pedido["id"])
+
+
+def liberar(dados):
+    """A última consulta antes da limpeza: a pessoa pode ter desligado a função durante a conferência."""
+    chat = chat_de(dados["conversa"], dados.get("endereco"))
+    with _trava(_nome(chat)):
+        pedido = _achar(chat, dados["id"])
+        if pedido and pedido["fase"] == "conferindo" and not pedido.get("cancelado") and ligado(chat, dados["conversa"]):
+            _marcar(pedido, fase="limpando", em=time.time())
+            return dict(acao="limpar", id=pedido["id"])
+        _desfazer(_ler(_andamento(dados["id"])))
+        if pedido:
+            _tirar(chat, pedido, "recusou", DESLIGADA)
+    return dict(acao="avisar", motivo=DESLIGADA)
 
 
 def _achar(chat, numero):
@@ -724,13 +778,20 @@ def cancelar(dados):
         pedido, andamento = _achar(chat, dados["id"]), _ler(_andamento(dados["id"]))
         if not pedido:
             return dict(acao="nada")
-        if pedido["fase"] == "enviado":  # recusado, ou passou à frente uma mensagem: não se perde, e tenta de novo sem limite
+        if andamento.get("nova") or pedido["fase"] == "enviado" and not pedido.get("cancelado"):  # recusado, ou passou à frente uma mensagem: não se perde, e tenta de novo sem limite
             _marcar(pedido, fase="na_caixa", em=0)
             _anotar(chat, pedido, "espera", dados["motivo"])
             return dict(acao="avisar", espera=True, motivo=dados["motivo"])
-        if not andamento.get("nova"):
-            _desfazer(andamento)
-        return _devolver(chat, pedido, dados["motivo"], bool(dados.get("de_novo")))
+        _desfazer(andamento)
+        return _devolver(chat, pedido, dados["motivo"], bool(dados.get("de_novo")) and not pedido.get("cancelado"))
+
+
+def _concluir(chat, pedido):
+    """O turno do pedido começou: ele sai da caixa e o bilhete que foi nele está entregue. Com a trava do chat."""
+    andamento = _ler(_andamento(pedido["id"]))
+    if andamento.get("nova") and continuacao.pendente(andamento["bilhete"], andamento["antiga"]):
+        continuacao.guardar(None, andamento["antiga"])
+    _tirar(chat, pedido, "trocou" if pedido["tipo"] == "trocar" else "acordou")
 
 
 def comecou(dados):
@@ -738,7 +799,7 @@ def comecou(dados):
     chat = chat_de(dados["conversa"], dados.get("endereco"))
     with _trava(_nome(chat)):
         if pedido := _achar(chat, dados["id"]):
-            _tirar(chat, pedido, "trocou" if pedido["tipo"] == "trocar" else "acordou")
+            _concluir(chat, pedido)
     return {}
 
 
@@ -791,7 +852,7 @@ def retomar(dados):
 
 
 def _retomar(chat, pedido, andamento, dados):
-    falta = continuacao.pendente(andamento["bilhete"], andamento["antiga"]) and not dados.get("chegou")
+    falta = continuacao.pendente(andamento["bilhete"], andamento["antiga"])  # só isto diz se alguém já o levou
     if not falta and not pedido["texto"]:
         _tirar(chat, pedido, "trocou")
         return dict(acao="nada")
@@ -833,7 +894,7 @@ def nasceu(dados):
     return dict(aviso=aviso)
 
 
-PASSOS = dict(situacao=situacao, proximo=proximo, cancelar=cancelar, retomar=retomar, comecou=comecou, seguir=seguir, nasceu=nasceu)
+PASSOS = dict(situacao=situacao, proximo=proximo, liberar=liberar, cancelar=cancelar, retomar=retomar, comecou=comecou, seguir=seguir, nasceu=nasceu)
 
 
 def passo(nome, stream=None):

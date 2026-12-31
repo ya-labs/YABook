@@ -32,6 +32,7 @@ let avisado = '' // último motivo mostrado; mensagem nova zera
 let enviado = '' // pedido cuja mensagem foi enviada e cujo turno ainda não começou
 let enviadoEm = 0
 let relogio: { cancel: () => void } | undefined // o do pedido, só com a função ligada neste chat
+let retomando = '' // já limpou, e a mensagem deste pedido ainda não abriu turno: desligar agora não a perde
 let medir = false // a próxima resposta é a primeira da conversa nova
 
 async function passo($: EngineInterface, nome: string, dados: Resposta): Promise<Resposta> {
@@ -58,7 +59,7 @@ function escutar($: EngineInterface, caminho: string) {
 }
 
 async function vigiar($: EngineInterface) {
-  if (!marca || trocando || vigiando) return
+  if (!marca || trocando || retomando || vigiando) return
   vigiando = true
   try {
     const agora = (await $.fs.exists(marca)) ? (await $.fs.stat(marca)).mtimeMs : undefined
@@ -111,6 +112,7 @@ async function atender($: EngineInterface) {
     conversa, estado, parou, rodando, agendadas, ajudantes, resposta,
     transcript: (await $.session.info()).transcriptPath, cwd: await $.session.cwd(), caixa: (await $.prompt.read()).text,
   })
+  if (dito.acao !== 'enviar' && !dito.espera && retomando) retomando = '' // alguém já levou o bilhete, ou acabou
   if (dito.acao === 'nada') naoAntes = (await $.clock.now()) + 10_000 // outro processo cuida, ou acabou de sair
   if (dito.acao === 'limpar') await limpar($, dito.id, conversa, antes)
   else await responder($, dito, conversa)
@@ -143,7 +145,18 @@ async function limpar($: EngineInterface, id: string, antiga: string, antes: num
   chegou = false
   marcaDeMensagens = antes
   await $.env.set('YABOOK_TROCA', id)
-  if (mensagens !== antes || parou || estado !== 'idle') {
+  // A conferência leva segundos: a chave e o rascunho são lidos de novo, por último.
+  const livre = await passo($, 'liberar', { id, conversa: antiga })
+  if (livre.acao !== 'limpar') {
+    marcaDeMensagens = -1
+    await $.env.set('YABOOK_TROCA', undefined)
+    await responder($, livre, antiga)
+    return
+  }
+  const rascunho = (await $.prompt.read()).text.trim() !== ''
+  if (rascunho) {
+    motivo = 'há texto na caixa de mensagem'
+  } else if (mensagens !== antes || parou || estado !== 'idle') {
     chegou = true
   } else {
     $.ui.status('YABook: trocando de conversa')
@@ -159,21 +172,24 @@ async function limpar($: EngineInterface, id: string, antiga: string, antes: num
   if (nova === antiga) {
     await $.env.set('YABOOK_TROCA', undefined)
     if (chegou) motivo = 'chegou mensagem no instante da troca'
-    await responder($, await passo($, 'cancelar', { id, conversa: antiga, motivo, de_novo: chegou || parou }), antiga)
+    await responder($, await passo($, 'cancelar', { id, conversa: antiga, motivo, de_novo: chegou || parou || rascunho }), antiga)
     return
   }
+  retomando = id
   medir = true
   rodando = agendadas = []
   resposta = ''
   // Se isto falhar, a variável fica: é por ela que o hook da próxima mensagem liga as conversas e entrega o bilhete.
   const dito = await passo($, 'retomar', {
-    id, conversa: nova, chegou: mensagens !== antes, transcript: (await $.session.info()).transcriptPath,
+    id, conversa: nova, transcript: (await $.session.info()).transcriptPath,
   })
   await $.env.set('YABOOK_TROCA', undefined)
   vista = nova
+  if (dito.acao !== 'enviar') retomando = ''
   if (dito.acao === 'enviar' && mensagens !== antes) {
-    // A pessoa escreveu durante a troca e o bilhete já foi com a mensagem dela. O pedido sai depois da resposta, sem ele.
-    await passo($, 'cancelar', { id, conversa: nova, motivo: 'chegou mensagem durante a troca; o bilhete foi com ela' })
+    // Chegou mensagem durante a troca. Se abriu turno, levou o bilhete; se era recado guardado, não abriu. O pedido volta
+    // à caixa e sai quando o chat parar, com o bilhete só se ele ainda não foi.
+    await passo($, 'cancelar', { id, conversa: nova, motivo: 'chegou mensagem durante a troca' })
     return
   }
   await responder($, dito, nova)
@@ -186,7 +202,7 @@ export const register: Register = on => {
       const entrada = (await $.env.get('CLAUDE_CODE_ENTRYPOINT')) ?? ''
       if (entrada.startsWith('sdk')) return saida // `claude -p` e programas: a conversa acaba com a resposta
       const config = await $.env.get('YABOOK_CONFIG')
-      const casa = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE'))
+      const casa = (await $.env.get('USERPROFILE')) || (await $.env.get('HOME')) // no Windows, o Python usa a primeira
       const pasta = config ? config.replace(/[\\/][^\\/]*$/, '') : `${casa}/.config/yabook`
       marca = `${pasta.replace(/^~(?=[\\/])/, casa ?? '~')}/troca/ligado.json`
       rodando = agendadas = (await $.session.turns()) === 0 ? [] : undefined
@@ -219,9 +235,14 @@ export const register: Register = on => {
 
   // O turno do pedido começou de verdade: só agora ele sai da caixa. Se isto falhar, a gravação da conversa diz.
   on('turn.start', async ($, e, next) => {
+    // Só o Stop da resposta diz o que ficou rodando; turno que acaba por erro ou limite não chega lá.
+    if (e.agentId === undefined) {
+      rodando = agendadas = undefined
+      resposta = ''
+    }
     const id = enviado
     if (id && e.agentId === undefined && e.text.includes(id)) {
-      enviado = ''
+      enviado = retomando = ''
       void $.session.id().then(conversa => passo($, 'comecou', { id, conversa }))
         .catch(erro => $.ui.log(`YABook: pedido ${id} sem baixa: ${erro}`, { to: 'debug' }))
     }

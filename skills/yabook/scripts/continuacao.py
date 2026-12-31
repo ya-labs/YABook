@@ -300,8 +300,8 @@ def pendente(caminho, session):
 
 def passagem(session, agora=None, pedido=""):
     """(linha com o caminho da passagem deixada por uma conversa anterior do chat, confirmar), ou ("", None).
-    Só `confirmar()` a gasta: cancelado antes, o hook seguinte entrega de novo. `pedido` que já traz o caminho a gasta
-    sem linha: é a mensagem da própria troca."""
+    Só `confirmar()` a gasta: cancelado antes, o hook seguinte entrega de novo. `pedido` que já traz o caminho dispensa a
+    linha e não a gasta: é a mensagem da própria troca, e o turno dela ainda pode não começar (`troca.comecou`)."""
     last = None if _arquivo() else ultima(session)
     note = _guardada(agora, last)
 
@@ -309,7 +309,7 @@ def passagem(session, agora=None, pedido=""):
         if _guardada(agora, last) == note:  # uma mais nova continua valendo
             _nota(last).write_text("{}", encoding="utf-8")
     if note and note["conversa"] != session and note["arquivo"] in pedido:
-        return "", confirmar
+        return "", None
     if not note or not conversas(session, lambda item: item == note["conversa"]):
         return "", None
     return LINHA % (time.strftime("%H:%M de %d/%m", time.localtime(note["ts"])), note["arquivo"]), confirmar
