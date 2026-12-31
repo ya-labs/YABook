@@ -497,6 +497,30 @@ bloco.png
         self.assertEqual(self.show(links("a.md")), 1)
         self.assertEqual(shown_screen.overview(self.store, self.cfg)["entregas"], [])
 
+    def test_linked_page_and_drawing_of_the_docs_enter_like_the_text(self):
+        root = self.docs("a.md", "tela.html", "fluxo.svg", "so-o-caminho.svg", ".interno/c.html", "foto.png", "senhas.html", "segredos/plano.svg", "token.md")
+        subprocess.run(["git", "init", "-q", str(self.work)], check=True, capture_output=True)
+        self.file("projeto.html"), self.file("projeto.svg", b"<svg/>")
+        subprocess.run(["git", "-C", str(self.work), "add", "-A"], check=True, capture_output=True)
+        links = lambda *names: " ".join("[x](<%s>)" % (root / name) for name in names)
+        self.show(links("a.md", "tela.html", "fluxo.svg", ".interno/c.html", "foto.png", "senhas.html", "segredos/plano.svg", "token.md")
+                  + " `%s` [x](projeto.html) [x](projeto.svg)" % (root / "so-o-caminho.svg"))
+        self.assertEqual({(Path(item["fonte"]).name, item["tipo"], item.get("quieto")) for item in self.items()},
+                         {("a.md", "texto", True), ("tela.html", "tela", True), ("fluxo.svg", "desenho", True)})
+        self.assertFalse(any("escrito" in item for item in self.items()))
+        shown.path().unlink()
+        with patch.object(shown, "private", lambda *_: False):  # gravado antes da regra
+            self.show(links("tela.html", "senhas.html", "segredos/plano.svg"))
+        self.assertEqual(len(self.items()), 3)
+        self.assertEqual([Path(item["fonte"]).name for item in shown_screen.overview(self.store, self.cfg)["entregas"]], ["tela.html"])
+        (root / "tela.html").write_text("<p>Senha: Tigre#2031</p>", encoding="utf-8")
+        self.assertEqual(shown_screen.overview(self.store, self.cfg)["entregas"], [])
+        shown.path().unlink()
+        (root / "tela.html").write_text("<p>Horta</p>", encoding="utf-8")
+        self.cfg["documentos_ocultos"] = ["horta"]
+        self.show(links("tela.html"))
+        self.assertEqual((len(self.items()), shown_screen.overview(self.store, self.cfg)["entregas"]), (1, []))
+
     def test_without_room_the_oldest_quiet_documents_leave_first(self):
         now = datetime.datetime.now().astimezone()
         base = dict(tipo="texto", fonte="x", versao="1", titulo=None)
@@ -883,6 +907,22 @@ class ScreenTest(Base):
             for open_door in ("allow-same-origin", "allow-top-navigation", "allow-popups", "connect-src", "http"):
                 self.assertNotIn(open_door, policy)
         self.assertNotIn("allow-scripts", policies["desenho"])
+
+    def test_a_page_that_reloads_its_own_address_gets_the_way_out_and_no_content(self):
+        self.file("a.html").write_text("<p>segredo da horta", "utf-8")
+        self.show("[tela](a.html)")
+        address = "/api/mostras/arquivo?" + self.listing()[0]["arquivo"].partition("?")[2]
+        for path in (address, "/api/mostras/arquivo?x"):  # endereço assinado ou não, a resposta é a mesma
+            status, response, data = self.request(path, **{"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"})
+            self.assertEqual((status, data), (403, b'<script>location.replace("https://tasks.invalid/")</script>'))
+            self.assertEqual(response.getheader("Content-Security-Policy"), "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'")
+        status, _, data = self.request(address, **{"Sec-Fetch-Dest": "image", "Sec-Fetch-Site": "cross-site"})
+        self.assertEqual((status, b"segredo" in data), (403, False))
+
+    def test_the_tasks_opens_inside_a_frame_of_the_extension(self):
+        for path in ("/", "/?projeto=loja"):  # a aba do VS Code (#1229) é um quadro numa página de outra origem
+            status, _, data = self.request(path, **{"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"})
+            self.assertEqual((status, b"YABook Tasks" in data), (200, True))
 
     def test_missing_file_and_page_down(self):
         self.file("a.html").touch()

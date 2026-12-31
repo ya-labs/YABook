@@ -598,6 +598,12 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, status, message):
         self._send(status, dict(error=message))
 
+    def _strange_frame(self):
+        """A recusa a uma página de agente que troca o próprio endereço (`?x`): em vez do erro, sai para um endereço que a política
+        do Mapa barra, e ele põe a página de volta."""
+        self._send(HTTPStatus.FORBIDDEN, '<script>location.replace("https://tasks.invalid/")</script>', "text/html; charset=utf-8",
+                   {"Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'"})
+
     def _reject(self, status, message):
         # Lê o corpo antes de recusar: fechar o socket com dados não lidos envia RST,
         # e o navegador recebe erro de rede no lugar da mensagem.
@@ -736,7 +742,7 @@ class Handler(BaseHTTPRequestHandler):
                     "mostras", lambda: shown_screen.overview(self.board.store, self.board.cfg, self.port, self.signing_key)))
             if url.path == "/api/mostras/arquivo":  # `<img>` e `<iframe>` não mandam o token: vale o endereço assinado da lista
                 if self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none"):
-                    return self._error(HTTPStatus.FORBIDDEN, "Origem não permitida")
+                    return self._strange_frame() if self.headers.get("Sec-Fetch-Dest") == "iframe" else self._error(HTTPStatus.FORBIDDEN, "Origem não permitida")
                 from . import shown_screen
                 if not self._valid_token() and not shown_screen.signed(self.signing_key, query):
                     return self._error(HTTPStatus.FORBIDDEN, "Endereço vencido ou inválido; atualize a lista")
