@@ -75,6 +75,7 @@ MEDIR = """(() => {
 class Equipe(Exemplo):
     """O quadro de exemplo com doze coordenadores, a equipe deles e um Orquestrador."""
     cheia = True
+    duas = False  # parte da equipe com chats em outra máquina
 
     def cards(self):
         super().cards()
@@ -93,6 +94,27 @@ class Equipe(Exemplo):
         novo()  # agente antigo, sem cargo e sem trabalhar: não é da equipe
         for n, nome in enumerate(["Revisor"] * 12 + ["Pesquisador"]):
             participations._put(self.base.root, "casa", [dict(tool_use_id="uso-%d" % n, cargo=nome, comeco="2026-01-05T10:00:00-03:00", fim="2026-01-05T10:10:00-03:00")])
+
+        if self.duas:
+            self.outra_maquina()
+
+    def outra_maquina(self):
+        """Memória tem um desenvolvedor lá; Métricas e Design ficam lá; o coordenador do Tasks tem chat nas duas; o solto não tem máquina."""
+        numero = {frente["nome"]: int(frente["agente"][1:].split("@")[0]) for frente in fronts.listing(self.base) if frente["agente"]}
+        la = {numero["+Memória"] + 1, numero["+Métricas"], numero["+Design"]}
+        for data in agents.all_agents(self.base):
+            papel = data.get("equipe") or {}
+            if data["numero"] in la:
+                data["chats"][0]["maquina"] = "trabalho"
+            elif data["numero"] == numero["+Tasks"]:
+                data["chats"].append(dict(data["chats"][0], maquina="trabalho", conversa="conversa-do-outro-lado"))
+            elif papel.get("cargo") and not papel.get("frente"):
+                data["chats"][0]["maquina"] = data["maquina"] = ""
+            else:
+                continue
+            agents.save(self.base, data)
+        for n in range(3):
+            participations._put(self.base.root, "trabalho", [dict(tool_use_id="la-%d" % n, cargo="Revisor", comeco="2026-01-05T10:00:00-03:00", fim="2026-01-05T10:10:00-03:00")])
 
     def conversas(self):
         super().conversas()
@@ -128,10 +150,10 @@ class TelaEquipeTest(unittest.TestCase):
         item.start()
         self.addCleanup(item.stop)
 
-    def abrir(self, tamanho=(1650, 945), tema="dark", esperar=".eq-co", cheia=True, paleta="indigo", erros=False):
+    def abrir(self, tamanho=(1650, 945), tema="dark", esperar=".eq-co", cheia=True, paleta="indigo", erros=False, duas=False):
         if not self.base:
             base = Equipe()
-            base.cheia = cheia
+            base.cheia, base.duas = cheia, duas
             self.trocar(decisions, "_app_folders", lambda *_: [base.casa / "app"])
             self.base = base.__enter__()
             self.addCleanup(base.__exit__, None, None, None)
@@ -214,6 +236,71 @@ class TelaEquipeTest(unittest.TestCase):
             self.assertNotIn(proibido, self.web.texto(".eq").lower())
         self.assertNotIn("parado", self.web.texto(".eq").lower())
         self.assertIn("equipe", inteiro)
+
+    # Filtro por máquina
+    MAQUINAS = "[...document.querySelectorAll('.eq .contexto-opcao')].map((no) => [no.textContent, no.getAttribute('aria-pressed')])"
+    CARTOES = "[...document.querySelectorAll('.eq-nome')].map((no) => no.textContent)"
+    NOTAS = "Object.fromEntries([...document.querySelectorAll('.eq-ca')].map((no) => [no.dataset.cargo, no.querySelector('.eq-num')?.textContent]))"
+
+    def test_com_uma_maquina_so_nao_ha_seletor(self):
+        self.abrir()
+        self.assertEqual(self.web.js(self.MAQUINAS), [])
+
+    def test_filtro_por_maquina_vale_para_a_tela_inteira(self):
+        self.abrir(duas=True)
+        self.assertEqual(self.web.js(self.MAQUINAS), [["Todos", "true"], ["Casa", "false"], ["Trabalho", "false"]])
+        self.assertEqual(self.web.texto(".eq-conta"), "12 coordenadores 13 na equipe deles 1 cargo falta")
+        self.assertEqual((self.web.js(self.NOTAS)["Revisor"], self.web.js("document.querySelectorAll('.eq-fora').length")), ("15 usos", 0))
+        self.web.clicar(".eq .contexto-opcao", "Trabalho")
+        self.assertEqual(self.web.js(self.MAQUINAS), [["Todos", "false"], ["Casa", "false"], ["Trabalho", "true"]])
+        self.assertEqual(self.web.js(self.CARTOES), ["Memória", "Tasks", "Métricas", "Design"])
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.eq-co')].map((no) => [/· Casa/.test(no.querySelector('.eq-num').textContent), no.querySelector('.eq-equipe').children.length, no.querySelector('.eq-so')?.textContent || ''])"),
+                         [[True, 1, ""], [False, 1, "Sem equipe nesta máquina"], [False, 1, "Trabalha sozinho"], [False, 1, "Sem equipe nesta máquina"]])
+        self.assertEqual(self.web.texto(".eq-conta"), "3 coordenadores 1 na equipe deles 3 cargos faltam")  # Memória é de Casa e só dá nome ao grupo
+        self.assertEqual(self.web.texto(".eq-fora"), "1 agente sem máquina registrada ficou de fora.")
+        self.assertEqual(self.web.js(TOPOS)[0], "Faltam na máquina Trabalho")
+        notas = self.web.js(self.NOTAS)
+        self.assertEqual((notas["Orquestrador"], notas["Coordenador"], notas["Desenvolvedor"], notas["Desenhista de telas"], notas["Revisor"], notas["Pesquisador"]),
+                         ("ninguém ocupa", "3 na equipe", "1 na equipe", "ninguém ocupa", "3 usos", "sem uso gravado"))
+        self.web.clicar(".eq-ca", "Coordenador")
+        self.assertIn("Tasks, Métricas, Design", self.web.texto(".eq-fatos"))
+        self.web.clicar(".eq .contexto-opcao", "Casa")  # também com um cargo aberto
+        self.assertNotIn("Métricas", self.web.texto(".eq-fatos"))
+        self.web.clicar(".eq-volta")
+        self.assertEqual(self.web.texto(".eq-conta"), "10 coordenadores 12 na equipe deles 1 cargo falta")
+        self.assertEqual((self.web.js(self.NOTAS)["Revisor"], self.web.js(self.NOTAS)["Orquestrador"]), ("12 usos", "1 na equipe"))
+        self.assertIn("Tasks", self.web.js(self.CARTOES))  # com chats nas duas, aparece nas duas
+
+    def test_filtro_pelo_teclado_fica_lembrado(self):
+        self.abrir(duas=True)
+        self.assertEqual(self.web.js("[document.querySelector('.eq .contexto').getAttribute('role'), document.querySelector('.eq .contexto').getAttribute('aria-label')]"), ["group", "Máquina"])
+        self.web.js("document.getElementById('conteudo').focus()")
+        for _ in range(3):
+            self.web.tecla("Tab")
+        self.web.tecla("Enter")
+        self.assertEqual(self.web.js("[document.activeElement.textContent, document.activeElement.getAttribute('aria-pressed')]"), ["Trabalho", "true"])
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url + "#equipe")
+        self.web.esperar("document.querySelector('.eq-co')", "a tela voltar")
+        self.assertEqual(self.web.js(self.CARTOES), ["Memória", "Tasks", "Métricas", "Design"])
+        self.web.js("localStorage['yabook.equipe.maquina'] = 'outra-que-saiu'; Equipe.render(); 0")  # escolha que a equipe não tem mais
+        self.assertEqual(self.web.js(self.MAQUINAS)[0], ["Todos", "true"])
+
+    def filtro_cabe(self, tema):
+        for largura, altura in ((1920, 1080), (1366, 630), (900, 800)):
+            nome = "%d-%s" % (largura, "escuro" if tema == "dark" else "claro")
+            with self.subTest(nome):
+                self.abrir((largura, altura), tema, duas=True)
+                for opcao in ("Todos", "Casa", "Trabalho"):
+                    self.web.clicar(".eq .contexto-opcao", opcao)
+                    self.conferir(nome + " " + opcao)
+                    self.foto(nome + "-filtro-" + opcao.lower())
+
+    def test_filtro_cabe_no_escuro(self):
+        self.filtro_cabe("dark")
+
+    def test_filtro_cabe_no_claro(self):
+        self.filtro_cabe("light")
 
     def test_menu_fica_em_mais_telas(self):
         self.abrir()

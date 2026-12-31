@@ -3,7 +3,7 @@
 .conteudo[data-view="equipe"] { container: equipe / size; }
 .eq { --eq-faixa: var(--tema-faixa); display: grid; grid-template-columns: minmax(0, 1fr) clamp(344px, 24vw, 420px); gap: 28px; align-items: start; }
 .eq :where(h2, h3, p, ul, dl, dd) { margin: 0; padding: 0; }
-.eq :where(button) { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.eq :where(button:not(.contexto-opcao)) { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .eq :focus-visible { outline: 2px solid var(--tema-marca); outline-offset: 2px; }
 .eq svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .eq svg .cheio { fill: currentColor; stroke: none; }
@@ -21,7 +21,11 @@
   background: light-dark(color-mix(in oklab, var(--c) 12%, var(--tema-card)), color-mix(in oklab, var(--c) 20%, var(--tema-pagina))); }
 
 /* Coordenadores e equipe */
-.eq-conta { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-bottom: 14px !important; color: var(--tema-texto-2); font-size: 14px; }
+.eq-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 22px; margin-bottom: 14px; }
+.eq .contexto-opcao { min-height: 34px; }
+.eq .contexto-opcao[aria-pressed="true"] { background: light-dark(var(--tema-card), var(--tema-plano)); }
+.eq-fora { margin: -4px 0 12px !important; color: var(--tema-texto-2); font-size: 13px; }
+.eq-conta { display: flex; flex-wrap: wrap; gap: 4px 22px; color: var(--tema-texto-2); font-size: 14px; }
 .eq-conta b { color: var(--texto); font-size: 16px; }
 .eq-velha { margin-bottom: 10px !important; color: var(--tema-texto-2); font-size: 13px; }
 .eq .eq-link { color: var(--texto); text-decoration: underline; text-underline-offset: 3px; }
@@ -69,7 +73,7 @@
 
 /* Documento do cargo */
 .eq-doc { max-width: 700px; }
-.eq-doc-barra { position: sticky; top: 0; z-index: 2; padding: 0 0 12px; background: var(--bg-pagina); }
+.eq-doc-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; position: sticky; top: 0; z-index: 2; padding: 0 0 12px; background: var(--bg-pagina); }
 .eq .eq-volta { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px 0 8px; border-radius: 9px; background: var(--tema-sutil); font-size: 14px; }
 .eq .eq-volta:hover { background: var(--tema-hover); }
 .eq-seta { display: inline-grid; flex: none; }
