@@ -929,7 +929,7 @@
       return total ? h("small", { class: "ap-soma" }, `${total} ${total === 1 ? "tarefa" : "tarefas"}`) : null;
     }
     const tarefa = (card, dono, etapa) => h("button", { type: "button", class: "ap-tarefa", "data-a": "card", "data-k": card.id, "data-foco": "card" + card.id },
-      h("span", { class: "ref" }, [card.numero ? "@" + card.numero : "", etapa, card.interrompido ? "interrompido" : ""].filter(Boolean).join(" · ")), h("span", {}, card.titulo), dono ? h("span", { class: "sr-only" }, ", de " + dono) : null);
+      h("span", { class: "ref" }, [card.numero ? "@" + card.numero : "", etapa].filter(Boolean).join(" · ")), h("span", {}, card.titulo), dono ? h("span", { class: "sr-only" }, ", de " + dono) : null);
     const itens = (cards, dono) => cards.map((card) => h("li", { "data-chave": card.id }, tarefa(card, dono)));
     const filaDe = (cards) => h("div", { class: "ap-fila" }, queueGroups(cards).map(([nome, lista]) => h("section", { class: "ap-etapa", "data-chave": "e" + nome, "data-etapa": situacao(nome) },
       h("h4", {}, ponto(situacao(nome)), nome, h("small", {}, lista.length)), h("ol", {}, itens(lista)))));
@@ -972,7 +972,7 @@
       const cabs = h("div", { class: "ap-cabs", "data-chave": "cabs" }, colunas.map((gente) => h("div", { class: "ap-pessoa", "data-chave": gente.chave },
         identidade(entrada, gente, "ap-eu"), tamanho(gente), chatDe(gente.link, gente.quem, recente(gente.parada)))));
       const faixas = etapas.map(([etapa, todos]) => {
-        const k = entrada.key + ":" + etapa, aberta = so || tudo || ui.faixas.has(k), daEtapa = (gente) => gente.cards.filter((card) => (card.fazendo ? "Fazendo" : card.etapa || "Sem etapa") === etapa);
+        const k = entrada.key + ":" + etapa, aberta = so || tudo || ui.faixas.has(k), daEtapa = (gente) => gente.cards.filter((card) => queueStage(card) === etapa);
         return h("section", { class: "ap-faixa", "data-chave": "f" + etapa, "data-etapa": situacao(etapa) },
           h("h4", {}, ponto(situacao(etapa)), etapa, h("small", {}, new Set(todos.map((card) => card.id)).size),
             !so && !tudo && ui.faixas.has(k) && colunas.some((gente) => daEtapa(gente).length > 3) ? h("button", { type: "button", class: "ap-menos", "data-a": "menos", "data-k": k, "data-foco": "f" + k }, "Mostrar menos") : null),
@@ -1022,7 +1022,7 @@
         const k = entrada.key + ":dono:" + plano.titulo, todos = ui.faixas.has(k), vistos = todos ? plano.fila : plano.fila.slice(0, 6);
         return h("section", { "data-chave": i + plano.titulo },
           h("h4", {}, plano.titulo, h("small", {}, plano.fila.length), todos && plano.fila.length > 6 ? h("button", { type: "button", class: "ap-menos", "data-a": "menos", "data-k": k, "data-foco": "f" + k }, "Mostrar menos") : null),
-          h("ol", {}, vistos.map((card) => h("li", { "data-chave": card.id }, tarefa(card, "", card.fazendo ? "Fazendo" : card.etapa)))),
+          h("ol", {}, vistos.map((card) => h("li", { "data-chave": card.id }, tarefa(card, "", queueStage(card))))),
           plano.fila.length > vistos.length ? h("button", { type: "button", class: "ap-alem", "data-a": "mais", "data-k": k, "data-foco": "g" + k }, "Mais " + (plano.fila.length - vistos.length)) : null);
       })) : null;
       const linhas = colunas.length > 1 && (desenhada - 40) / colunas.length < 220;

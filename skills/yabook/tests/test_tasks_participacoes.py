@@ -54,7 +54,9 @@ class ParticipacoesTest(unittest.TestCase):
         saida = io.StringIO()
         with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps(dados).encode()))), redirect_stdout(saida):
             self.assertEqual(sombra.main([modo]), 0)
-        self.assertEqual(saida.getvalue(), "")  # nunca escreve na conversa
+        if saida.getvalue():  # só fala na abertura, e só do card que falta no pedido (@1369)
+            self.assertEqual(modo, "--hook")
+            self.assertIn("ajudante de desenvolvimento sem card", json.loads(saida.getvalue())["hookSpecificOutput"]["additionalContext"])
 
     def abrir(self, chamada, tipo="yabook:critico", pai=None):
         self.evento("--hook", {"session_id": "s1", "tool_name": "Agent", "tool_use_id": chamada, "agent_id": pai,

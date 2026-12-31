@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "skills/yabook/scripts"))
 import modelo_sombra
 import yabook_hook as hook
-from tasks_runtime import agents_screen, helper_card, helper_queue, issueflow, sync_worker
+from tasks_runtime import agents_screen, helper_card, helper_queue, helper_request, issueflow, sync_worker
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -138,6 +138,20 @@ class FilaTest(unittest.TestCase):
         number = self.data(self.a)["numero"]
         decided = helper_card.decide(self.store, dict(titulo="Card @%d" % self.data(self.b)["numero"], pedido="x " * 400 + "\nCard: @%d" % number))
         self.assertEqual((decided["tarefa"], decided["origem_card"]), (self.a, "pedido"))  # o gasto vai para o mesmo card
+
+    def test_the_number_is_found_without_reading_every_card_again(self):
+        numbers = {card: self.data(card)["numero"] for card in (self.a, self.b, self.c)}
+        self.assertEqual(helper_request._numbers(self.store, [numbers[self.a]]), {numbers[self.a]: self.a})
+        novo = self.tasks.add("tarefa", "Regar a horta")["id"]
+        real, read = helper_request._number, []
+        with patch.object(helper_request, "_number", side_effect=lambda store, card: read.append(card) or real(store, card)):
+            self.assertEqual(helper_request._numbers(self.store, [self.data(novo)["numero"]]), {self.data(novo)["numero"]: novo})
+        self.assertEqual(set(read), {novo})
+        path = self.store.root / "tarefas" / (self.a + ".md")  # a sincronização trocou o número do card
+        path.write_text(path.read_text(encoding="utf-8").replace("numero: %d\n" % numbers[self.a], "numero: 77\n"), encoding="utf-8")
+        self.assertEqual(helper_request._numbers(self.store, [77]), {77: self.a})
+        self.assertEqual(helper_request._numbers(self.store, [numbers[self.a]]), {})
+        self.assertEqual(helper_request._numbers(self.store, [999]), {})
 
     # Início ----------------------------------------------------------
     def test_start_moves_every_card_of_the_request_and_repeating_changes_nothing(self):
@@ -391,6 +405,9 @@ class FilaTest(unittest.TestCase):
         first = board.helper(turn, dict(id="um"))
         self.assertEqual([(card["id"], card["etapa"], card["fazendo"]) for card in first["cards"]], [(self.a, "Em andamento", True)])
         self.assertEqual((first["sem_card"], first["falha"]), (False, False))
+        board.index[self.a]["interrompido"] = "2026-12-30T10:00:00"
+        [card] = board.helper(turn, dict(id="um"))["cards"]
+        self.assertEqual((card["fazendo"], card["interrompido"]), (False, True))  # quem parou não está fazendo
         self.assertEqual(board.helper(turn, dict(id="dois")), dict(cards=[], sem_card=True, falha=False))
         self.assertEqual(board.helper(turn, dict(id="antigo")), {})
 

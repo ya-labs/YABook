@@ -16,6 +16,8 @@ from pathlib import Path
 
 from repo_identity import identity
 
+from .helper_request import _card, _field, declared
+
 REQUEST = 300  # caracteres do pedido que contam
 STEPS = ("pr_criado", "titulo", "pedido")
 INHERITED = "turno_anterior"
@@ -208,16 +210,6 @@ def _whole(text, limit):
     return re.sub(r"\w+$", "", text[:limit]) if re.match(r"\w", text[limit:]) else text[:limit]
 
 
-_DECLARED = re.compile(r"^[ \t]*Cards?:[ \t]*(@[1-9]\d*(?:[ \t]*,[ \t]*@[1-9]\d*)*)[ \t]*\r?$", re.M | re.I)
-_ALMOST = re.compile(r"^[ \t]*Cards?:", re.M | re.I)
-
-
-def declared(text):
-    """(números da linha `Card: @123` ou `Cards: @123, @124`, se há uma linha dessas fora do formato). Vale a primeira certa."""
-    found = _DECLARED.search(text or "")
-    return (list(dict.fromkeys(map(int, re.findall(r"\d+", found[1])))) if found else []), not found and bool(_ALMOST.search(text or ""))
-
-
 def _place(host, repo):
     return identity(repo) if host.lower() in ("github.com", "www.github.com") else (host + "/" + repo).lower()
 
@@ -259,20 +251,7 @@ def place_of(folder):
     return None
 
 
-_VALUE = re.compile(r"\w+:[ \t]*(.*(?:\n[ \t]*- .*)*)")
 _NOTE = re.compile(r"^- \d{4}-\d\d-\d\d \d\d:\d\d — (?:PR aberto: |Integrado no PR )(?:(https?://\S+?)|#?(\d+))\.?[ \t]*$", re.M)
-
-
-def _field(head, name):
-    """Um campo do cabeçalho do card. Procurar o texto antes da regra é o que deixa a leitura de todos barata."""
-    at = head.find("\n%s:" % name)
-    return _VALUE.match(head, at + 1)[1].strip("\"' ") if at >= 0 else ""
-
-
-def _card(path):
-    with open(path, "rb", buffering=0) as stream:
-        head, _, body = stream.read().decode("utf-8", "replace").replace("\r\n", "\n").partition("\n---")
-    return head, body
 
 
 def links(store):

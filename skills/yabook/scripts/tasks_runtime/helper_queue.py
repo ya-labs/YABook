@@ -1,6 +1,6 @@
 """Fila dos ajudantes (card @1369): o card acompanha o ajudante sem depender de quem o abriu.
 
-O card vem de uma linha própria do pedido, `Card: @123` ou `Cards: @123, @124` (`helper_card.declared`); nada é adivinhado
+O card vem de uma linha própria do pedido, `Card: @123` ou `Cards: @123, @124` (`helper_request.declared`); nada é adivinhado
 do texto. Cada ajudante tem um registro em `local/ajudantes/<tool_use_id>.json`, só deste PC e sem o texto do pedido:
 
 - PreToolUse do Agent grava o pedido e avisa quem pediu desenvolvimento sem card;
@@ -14,49 +14,25 @@ pessoa mudou depois. A que falha fica em `falha`, aparece na tela Agentes e é t
 import contextlib
 import datetime
 import json
-import re
 import time
 from pathlib import Path
 
 from memory_runtime.file_lock import file_lock
-from . import helper_card
-from .store import atomic_write
+from .helper_request import FOLDER, _declare, _index, _path, _pending, _save, now
 
-FOLDER = Path("local", "ajudantes")
 KEPT_DAYS = 7
 PENDING_MINUTES = 10  # tempo em que um pedido ainda pode ser o do ajudante que acabou de começar
 LOCK_WAIT = 8  # segundos pela trava dos cards: quem chama roda fora do turno
 STARTED = "Desenvolvimento iniciado por um ajudante."
 STOPPED = "Ajudante parou sem entregar; a etapa não mudou."
 CLOSED = ("concluido", "arquivado")
-GENERIC = ("general-purpose", "claude", "fork")
-DEVELOPERS = ("yabook:desenvolvedor", "yabook:desenhista")
-# `tipo_tarefa:` do pedido (`modelo_sombra.TOKEN`) vence o papel.
-KINDS = {"codigo-delimitado": True, "codigo-aberto": True, "edicao": True, "mecanico": True,
-         "leitura": False, "revisao": False, "decisao": False}
-FIELD = "uma linha só com `Card: @123` (ou `Cards: @123, @124`)"
-NO_CARD = ("YABook: ajudante de desenvolvimento %s; a fila não acompanha este trabalho. Mande a ele " + FIELD + " e use essa linha "
-           "nos próximos pedidos. Se não é desenvolvimento, ponha no pedido `tipo_tarefa: leitura`, `revisao` ou `decisao`.")
-
-
-def now():
-    return datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")
 
 
 def _at(value):
     return datetime.datetime.fromisoformat(value)
 
 
-def develops(kind, token=None):
-    """O pedido é de desenvolvimento? Papel desconhecido só com o `tipo_tarefa:` escrito."""
-    return KINDS[token] if token in KINDS else kind in GENERIC + DEVELOPERS
-
-
 # Registros -----------------------------------------------------------
-def _path(store, key):
-    return store.root / FOLDER / (key + ".json") if re.fullmatch(r"[\w-]+", str(key or "")) else None
-
-
 def load(store, key):
     try:
         found = json.loads(_path(store, key).read_text(encoding="utf-8"))
@@ -75,11 +51,6 @@ def _locked(store):
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / "trava", "a+b") as stream, file_lock(stream, timeout=3):
         yield
-
-
-def _save(store, record):
-    atomic_write(_path(store, record["chamada"]), json.dumps(record, ensure_ascii=False))
-    return record
 
 
 def _meta(event, agent):
@@ -111,40 +82,6 @@ def of_event(store, event, starting=False):
 
 
 # Eventos -------------------------------------------------------------
-def _numbers(store, wanted):
-    """{número: id} dos cards pedidos; número repetido ou desconhecido fica de fora."""
-    known = helper_card.links(store)[1] if wanted else {}
-    return {number: next(iter(known[number])) for number in wanted if len(known.get(number, ())) == 1}
-
-
-def _declare(store, text):
-    """({cards}, o que há de errado com o campo ou None)."""
-    wanted, wrong = helper_card.declared(text)
-    if not wanted:
-        return [], "com a linha do card fora do formato" if wrong else "sem card"
-    found = _numbers(store, wanted)
-    lost = [number for number in wanted if number not in found]
-    if lost:  # com um número errado, nenhum vale: o certo volta na linha corrigida
-        return [], "com card que não existe (%s)" % ", ".join("@%d" % number for number in lost)
-    return list(found.values()), None
-
-
-def asked(store, event, token=None):
-    """PreToolUse do Agent: guarda o pedido e devolve o aviso a quem pediu, ou ''."""
-    args = event.get("tool_input") or {}
-    kind = args.get("subagent_type") or "general-purpose"
-    cards, wrong = _declare(store, args.get("prompt"))
-    dev = develops(kind, token)
-    _save(store, dict(chamada=event["tool_use_id"], sessao=event.get("session_id"), papel=kind, dev=dev, cards=cards, agente=None,
-                      estado="pedido", pedido=now(), inicio=None, fim=None, prs=[], novos=[], issues=[], gravacao=None, aplicado=True, falha=None))
-    return NO_CARD % wrong if dev and wrong else ""
-
-
-def _pending(record):
-    """Há card a acertar depois da mudança?"""
-    return not (record["dev"] and record["cards"])
-
-
 def working(store, cfg, key, agent, moment, recording=None):
     """O ajudante começou ou voltou. Repetido, ou atrasado em relação à parada, não muda nada."""
     with _locked(store):
@@ -285,6 +222,7 @@ def sweep(store, cfg):
     """Conferência periódica: repete o que falhou, acha quem parou sem o evento do fim e apaga registro antigo."""
     from . import rounds
     moved = False
+    _index(store)  # pronto para a próxima abertura
     for record in records(store):
         if not record["aplicado"]:
             moved = apply(store, cfg, record["chamada"]) or moved

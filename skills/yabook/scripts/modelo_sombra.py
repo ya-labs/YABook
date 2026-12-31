@@ -689,8 +689,8 @@ def config_path():
     return Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).expanduser()
 
 
-def quadro():
-    """(base do Tasks, configuração dela); (None, {}) sem o Tasks neste PC."""
+def pasta_do_quadro():
+    """(pasta da base do Tasks, configuração dela); (None, {}) sem o Tasks neste PC."""
     config = config_path()
     if not config.is_file():
         return None, {}
@@ -699,8 +699,16 @@ def quadro():
         return None, tasks
     if (pasta := str(Path(__file__).resolve().parent)) not in sys.path:
         sys.path.insert(0, pasta)
+    return Path(tasks["root"]).expanduser().resolve(), tasks
+
+
+def quadro():
+    """(base do Tasks aberta, configuração dela)."""
+    root, tasks = pasta_do_quadro()
+    if not root:
+        return None, tasks
     from tasks_runtime.store import TaskStore
-    return TaskStore(tasks["root"], tasks.get("terms")), tasks
+    return TaskStore(root, tasks.get("terms")), tasks
 
 
 def agendar(tasks):
@@ -713,12 +721,14 @@ def pedido_do_card(event):
     """Aviso a quem pediu desenvolvimento sem card, ou ''. Guarda o pedido para a fila."""
     if event.get("tool_name") not in ("Agent", "Task") or not event.get("tool_use_id"):
         return ""
-    store, _ = quadro()
-    if not store:
+    # A conversa espera este hook: só a pasta, sem importar o Tasks inteiro. Na suíte, a trava da base real vem com ele.
+    root = quadro()[0] and pasta_do_quadro()[0] if os.environ.get("YABOOK_TESTE_BASE_REAL") else pasta_do_quadro()[0]
+    if not root:
         return ""
-    from tasks_runtime import helper_queue
+    from types import SimpleNamespace
+    from tasks_runtime import helper_request
     achado = TOKEN.search(sem_acento(str((event.get("tool_input") or {}).get("prompt") or "")))
-    return helper_queue.asked(store, event, achado and achado.group(1))
+    return helper_request.asked(SimpleNamespace(root=root), event, achado and achado.group(1))
 
 
 def hook_andamento(stream):

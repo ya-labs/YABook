@@ -1072,7 +1072,8 @@ class PaineisTest(unittest.TestCase):
                 self.assertLessEqual(self.web.js("(() => { const no = document.querySelector('.ap-rola'); return no.scrollWidth - no.clientWidth; })()"), 0)
         cards = self.web.js("[...document.querySelectorAll('.ap-quadro .ap-tarefa')].map((no) => no.dataset.k)")
         self.assertEqual(sorted(cards), ["j71", "j72", "j73", "j74", "j75"])  # o que está com o ajudante sai da fila do coordenador
-        self.assertIn("interrompido", self.web.js("document.querySelector('.ap-tarefa[data-k=j74] .ref').textContent"))
+        self.assertEqual(self.web.js("""[...document.querySelectorAll('.ap-quadro .ap-faixa')].map((no) => [no.querySelector('h4').firstChild.nextSibling.textContent, [...no.querySelectorAll('.ap-tarefa')].map((card) => card.dataset.k)])"""),
+                         [["Fazendo", ["j71", "j72"]], ["Interrompido", ["j74"]], ["Testes", ["j73"]], ["Backlog", ["j75"]]])
         self.assertEqual(self.web.erros, [])
 
     def test_detalhes_da_pessoa_com_o_teclado(self):

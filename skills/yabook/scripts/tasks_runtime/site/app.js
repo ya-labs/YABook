@@ -4165,11 +4165,13 @@ const teamHelpers = (person) => (person?.ajudantes || []).map((helper, index) =>
 // O que falta ao ajudante: o card no pedido ou o registro, que o programa tenta de novo.
 const helperNote = (helper) => (helper.sem_card ? "Sem card" : helper.falha ? "Registro pendente" : "");
 
-// A fila por etapa: o que está sendo feito primeiro, depois "Pronto para dev" e as outras; em cada uma, a ordem do plano.
+// A fila por etapa: o que está sendo feito primeiro, depois o interrompido, "Pronto para dev" e as outras; em cada uma, a ordem do plano.
+const queueStage = (card) => (card.interrompido ? "Interrompido" : card.fazendo ? "Fazendo" : card.etapa || "Sem etapa");
+
 function queueGroups(cards) {
-  const groups = new Map(), rank = (name) => (name === "Fazendo" ? 0 : name === "Pronto para dev" ? 1 : 2);
+  const groups = new Map(), rank = (name) => (["Fazendo", "Interrompido", "Pronto para dev"].indexOf(name) + 4) % 4;
   for (const card of cards) {
-    const name = card.fazendo ? "Fazendo" : card.etapa || "Sem etapa";
+    const name = queueStage(card);
     groups.set(name, [...(groups.get(name) || []), card]);
   }
   return [...groups].sort(([a], [b]) => rank(a) - rank(b));

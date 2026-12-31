@@ -317,7 +317,7 @@ def _queue(board, front):
                 or board.company.card(data["id"]) or board.company.text(data.get("titulo"))):
             continue
         found.append(dict(id=data["id"], numero=data.get("numero"), titulo=data.get("titulo"),
-                          etapa=names.get(data.get("coluna"), data.get("coluna")), fazendo=board.roles.get(data.get("coluna")) == "ativo",
+                          etapa=names.get(data.get("coluna"), data.get("coluna")), fazendo=board.roles.get(data.get("coluna")) == "ativo" and not data.get("interrompido"),
                           **(dict(interrompido=True) if data.get("interrompido") else {})))
     return found
 
