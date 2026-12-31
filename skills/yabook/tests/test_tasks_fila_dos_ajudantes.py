@@ -241,6 +241,18 @@ class FilaTest(unittest.TestCase):
                 self.assertEqual((self.data(self.a)["coluna"], self.data(self.a).get("interrompido")), ("backlog", None))
                 self.assertEqual(helper_queue.load(self.store, "toolu_" + key)["cards"], [self.a])
 
+    def test_the_kind_of_work_counts_before_or_after_the_card_line(self):
+        first, second = (self.data(card)["numero"] for card in (self.a, self.b))
+        for n, line in enumerate(("Card: @%d" % first, "Cards: @%d, @%d" % (first, second))):
+            for m, text in enumerate((line + "\ntipo_tarefa: ler\nLeia.", "tipo_tarefa: ler\n%s\nLeia." % line, line + "\n\nTipo_tarefa: Ler.\nLeia.")):
+                with self.subTest(text):
+                    self.assertEqual(self.ask("l%d%d" % (n, m), text), "")
+                    self.start("l%d%d" % (n, m))
+                    self.assertEqual(self.stages(self.a, self.b), ["backlog"] * 2)
+        self.ask("meio", "Card: @%d\nTroque o exemplo.\ntipo_tarefa: ler" % first)  # no meio do texto não conta
+        self.start("meio")
+        self.assertEqual(self.stages(self.a, self.b), ["andamento", "backlog"])
+
     # Sem card --------------------------------------------------------
     def test_development_without_a_card_warns_at_once_and_the_message_fixes_it(self):
         self.assertIn("sem card", self.ask("um", "Faça a tela do card 1."))

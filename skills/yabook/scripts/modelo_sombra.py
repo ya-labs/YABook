@@ -44,7 +44,7 @@ from pathlib import Path
 # Ação: (modelo, esforço) mais barato que já passou em prova. Vazia: nenhum passou, e vale o de hoje.
 PROVADAS = {}
 NUNCA_DESCE = ("revisar", "decidir", "planejar", "criticar")
-REGRA = 2  # versão gravada em cada linha; muda junto com CARGOS, com o campo do pedido ou com a escolha
+REGRA = 3  # versão gravada em cada linha; muda junto com CARGOS, com o campo do pedido ou com a escolha
 # Cargo que já diz a ação. Fora desta tabela, e nos genéricos (general-purpose, claude, fork), só o campo do pedido diz.
 CARGOS = {"yabook:revisor-as-cegas": "revisar", "yabook:critico": "criticar", "yabook:provador-real": "provar",
           "yabook:pesquisador": "ler", "yabook:analista-de-gravacoes": "ler", "yabook:conferente-de-docs": "ler",
@@ -57,7 +57,8 @@ ACOES = {"ler": "leitura", "programar": "edicao", "escrever": "edicao", "revisar
 HERDADO = "herdado"  # campo ausente ou ignorado: vale o modelo ou o esforço de quem abriu
 MODELOS = ("haiku", "sonnet", "opus", "fable")
 ESFORCOS = ("low", "medium", "high", "xhigh", "max")
-CAMPO = re.compile(r"\s*tipo_tarefa:[ \t]*([a-z]+)[ \t]*(?:\r?\n|$)")  # só a primeira linha escrita, sem mais nada nela
+# Só no começo do pedido, sozinho na linha; antes dele, no máximo a linha do card (`Card: @123`).
+CAMPO = re.compile(r"(?:\s*|(?:(?: {0,3}Cards?:[^\n]*|[^\S\n]*)\n)+ {0,3})tipo_tarefa:[ \t]*([a-z]+)\.?[ \t]*(?:\r?\n|$)", re.I)
 PEDIDOS = ("prompt", "background", "brief")
 LIMITE = 2_000_000
 CARIMBO = re.compile(r'"timestamp":\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)')
@@ -88,8 +89,8 @@ def acao_da_chamada(tool_input):
     if (cargo := tool_input.get("subagent_type") or "") in CARGOS:
         return CARGOS[cargo], "cargo"
     for campo in PEDIDOS:
-        if (achado := CAMPO.match(str(tool_input.get(campo) or ""))) and achado[1] in ACOES:
-            return achado[1], "campo"
+        if (achado := CAMPO.match(str(tool_input.get(campo) or ""))) and achado[1].lower() in ACOES:
+            return achado[1].lower(), "campo"
     return NAO_SEI, None
 
 

@@ -17,7 +17,8 @@ DEVELOPERS = ("general-purpose", "claude", "fork", "yabook:desenvolvedor", "yabo
 OTHER_WORK = ("ler", "revisar", "provar", "decidir", "planejar", "criticar")
 FIELD = "uma linha só com `Card: @123` (ou `Cards: @123, @124`)"
 NO_CARD = ("YABook: ajudante de desenvolvimento %s; a fila não acompanha este trabalho. Mande a ele " + FIELD + " e use essa linha "
-           "nos próximos pedidos. Se não é desenvolvimento, comece o pedido com a linha `tipo_tarefa: ler`, `revisar` ou `decidir`.")
+           "nos próximos pedidos. Se não é desenvolvimento, comece o pedido com a linha `tipo_tarefa: ler`, `revisar` ou `decidir`, "
+           "antes ou depois da linha do card.")
 _HIDDEN = re.compile(r"<!--.*?(?:-->|\Z)|<(pre|code)\b.*?(?:</\1>|\Z)", re.S | re.I)
 _FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?=[^`]*$)|~{3,})")
 _BLOCK = re.compile(r"\s{0,3}#{1,6}\s|\s*(?:[-*+]|\d+[.)])\s")  # título ou item de lista

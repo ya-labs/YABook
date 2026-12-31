@@ -98,7 +98,8 @@ O card vai para o papel ativo quando o ajudante começa, para validação com o 
 e para concluído com o PR juntado. Parar sem entregar não muda o card: ele pode estar
 esperando um teste. `interrompido` aparece só quando o ajudante foi encerrado, pelo
 `TaskStop` ou com a conversa que o abriu. Revisor, pesquisador e crítico nunca movem o
-card; a primeira linha `tipo_tarefa: ler`, `revisar` ou `decidir` faz o mesmo com o ajudante genérico.
+card; a linha `tipo_tarefa: ler`, `revisar` ou `decidir` no começo do pedido, antes ou depois
+da linha do card, faz o mesmo com o ajudante genérico.
 
 A issue criada pelo ajudante vai para o card do pedido quando o texto dela cita o card
 (`@123`). Sem a citação, ela fica sem card e sai um aviso.

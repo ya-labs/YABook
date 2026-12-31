@@ -60,7 +60,7 @@ class ModeloSombraTest(unittest.TestCase):
         for path in (ROOT / "skills/yabook/agents").glob("*.md"):
             self.assertIn("yabook:" + path.stem, sombra.CARGOS)
 
-    def test_generico_so_tem_acao_pelo_campo_na_primeira_linha(self):
+    def test_generico_so_tem_acao_pelo_campo_no_comeco(self):
         for papel in ("general-purpose", "claude", "fork", "", "outro:revisor-as-cegas"):
             campo = lambda pedido: sombra.acao_da_chamada({"subagent_type": papel, "prompt": pedido, "description": "Revisar o PR"})
             for pedido in ("tipo_tarefa: revisar", "\ntipo_tarefa: revisar\r\nVeja o PR"):
@@ -69,6 +69,12 @@ class ModeloSombraTest(unittest.TestCase):
             for pedido in ("", "revise o código", "Só leitura: ache o defeito", "read-only", "Corrija `tipo_tarefa: ler`",
                            "Contexto\ntipo_tarefa: ler", "tipo_tarefa: ler ou programar", "tipo_tarefa: mecanico"):
                 self.assertEqual(campo(pedido), ("não sei", None), (papel, pedido))
+        for card in ("Card: @12", "Cards: @12, @13"):
+            for pedido in (card + "\ntipo_tarefa: ler\nLeia.", "tipo_tarefa: ler\n%s\nLeia." % card, "\r\n%s\r\n\r\nTipo_tarefa: Ler.\r\nLeia." % card):
+                item = sombra.linha("Agent", {"prompt": pedido})
+                self.assertEqual((item["acao"], item["origem_acao"]), ("ler", "campo"), pedido)
+            for meio in ("Leia.\ntipo_tarefa: ler", "> tipo_tarefa: ler", "```\ntipo_tarefa: ler\n```", "\n    tipo_tarefa: ler", "tipo_tarefa: leitura"):
+                self.assertEqual(sombra.linha("Agent", {"prompt": card + "\n" + meio})["acao"], "não sei", meio)
         # esperar o ajudante terminar não diz o que ele faz
         self.assertEqual(sombra.acao_da_chamada({"run_in_background": False}), ("não sei", None))
         self.assertEqual(sombra.acao_da_chamada({"background": "tipo_tarefa: decidir"}), ("decidir", "campo"))
