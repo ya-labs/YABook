@@ -11,7 +11,7 @@
 - **Contraste:** texto 4,5:1 sobre o botão; o contorno ou o fundo que o identifica, 3:1 contra a tela.
 - **Estados:** normal, mouse, foco visível, pressionado, desativado e carregando. Carregando mantém a largura e impede o segundo clique.
 - **Desativado:** diga perto dele o que falta. Se der, deixe clicar e mostre o erro.
-- **Lugar:** perto do que ele altera. A ação mais usada fica sempre à vista; a secundária pode aparecer ao passar o mouse, se também aparecer com o foco do teclado.
+- **Lugar:** perto do que ele altera. A ação mais usada fica sempre à vista; a secundária pode aparecer ao passar o mouse e no foco do teclado; em toque, fica à vista.
 - **Uma vez só:** a mesma ação não se repete na mesma área.
 
 **Certo:** "Salvar endereço" preenchido e "Cancelar" discreto.
