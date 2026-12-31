@@ -2,6 +2,7 @@
 """Eventos YABook com protocolo nativo ou ponte neutra para qualquer agente."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import mmap
@@ -17,6 +18,7 @@ from pathlib import Path
 
 import aviso_entrega
 import contexto_aviso
+import continuacao
 import friction
 from diff_runtime import capture as diff_capture
 from background import launch, run_apart
@@ -1953,6 +1955,7 @@ def session_of(event, path, root):
 OPENING_LIMIT = 9.0  # segundos desde o início do processo; o plugin já instalado é cancelado em 15 s
 PROMPT_TIME = 11.0  # o mesmo para o pedido, também cancelado em 15 s
 TASKS_WAIT = 3.0  # espera pela trava dos cards
+CHAT_WAIT = 2.0  # espera pelo registro do aplicativo na primeira mensagem de uma conversa
 CATCH_UP_WAIT = 1.0  # a mesma espera depois de cada ferramenta, só quando há pedido adiado
 PROMPT_LIMIT = 9_800  # o Claude entrega até 10.000 caracteres por hook
 LATE_PROMPT = "YABook: computador ocupado; parte das pistas deste pedido não ficou pronta a tempo. Se precisar, use retrieve."
@@ -2369,6 +2372,16 @@ def tasks_record(event, prompt):
             friction.own_text(own_prompt(prompt))]
 
 
+def chat_conversations(event):
+    """As outras conversas deste chat do aplicativo (#1304). O prazo só pesa na primeira mensagem de uma conversa, que
+    procura no registro; falha ou demora deixam o pedido como sem vínculo."""
+    found = {}
+    if not by_subagent(event):
+        with contextlib.suppress(Exception):
+            within(time.monotonic() + CHAT_WAIT, lambda: found.update(outras=continuacao.conversas(event.get("session_id"))), {})
+    return found.get("outras", [])
+
+
 def respond(event, age):
     """Saída do evento e o que fazer depois de entregá-la."""
     name = event.get("hook_event_name")
@@ -2385,16 +2398,18 @@ def respond(event, age):
         if event.get("source") == "clear" and not by_subagent(event):
             contexto_aviso.nasceu_limpa(event, config(), config_path().parent / "contexto")
         return open_conversation(event, time.monotonic() + OPENING_LIMIT + left)
+    deadline = time.monotonic() + PROMPT_TIME + left
+    others = chat_conversations(event)
     held = recados.segurar(event, config())
     if held:  # mensagem de outro chat marcada para guardar: o turno não abre
         return held, []
-    output, after = answer_prompt(event, time.monotonic() + PROMPT_TIME + left)
+    output, after = answer_prompt(event, deadline)
     output = with_size(output, event)
     if by_subagent(event):
         return output, after
     built = (output.get("hookSpecificOutput") or {}).get("additionalContext") or ""
     try:  # o host corta o hook inteiro em 10.000: a fila só usa o que o turno deixou livre
-        kept, confirm = recados.tomar(event.get("session_id"), PROMPT_LIMIT - len(built) - 1)
+        kept, confirm = recados.tomar(event.get("session_id"), PROMPT_LIMIT - len(built) - 1, outras=others)
     except (OSError, ValueError):  # sem sessão, pasta inacessível ou trava ocupada: fica para o próximo turno
         kept, confirm = "", None
     if kept:  # o que ficou guardado entra junto deste turno, seja de quem for

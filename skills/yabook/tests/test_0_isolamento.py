@@ -33,7 +33,7 @@ os.environ["YABOOK_TESTE_GUARDA"] = str(GUARD)
 os.environ["YABOOK_CONFIG"] = str(GUARD / "config.json")
 atexit.register(shutil.rmtree, GUARD, True)
 # Rodando de dentro de um chat, o id dele viraria o autor de tudo que os testes gravam.
-for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):
+for name in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID", "CODEX_THREAD_ID"):
     os.environ.pop(name, None)
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"

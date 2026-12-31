@@ -14,6 +14,10 @@ um token da lista fechada. Sem token, a mensagem passa na hora; a da pessoa nunc
 A fila de cada conversa só muda com a trava dela. O que sai num turno fica reservado até o fim do hook; se o host
 cancelar o hook antes disso, a reserva volta depois de `ORFAO` segundos: melhor entregar duas vezes que perder.
 
+A fila segue o chat (#1304): a conversa que toma a fila antes recolhe para a sua o que ficou nas outras do mesmo chat
+(`continuacao`), nos dois sentidos. Quem espera por uma conversa que o chat já deixou não entrega nada. Se a primeira
+mensagem da conversa nova for só um `[recado]`, é ela que passa a esperar pela `[junta]` que ficou na antiga.
+
 `"juntar_recados": false` na configuração do YABook desliga. Os logs só têm contagens e atrasos, nunca o texto.
 """
 import contextlib
@@ -26,6 +30,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import continuacao  # noqa: E402
 from memory_runtime.file_lock import file_lock  # noqa: E402
 
 TOKENS = {"[recado]": "recado", "[junta]": "junta"}
@@ -191,13 +196,50 @@ def _cabecalho(levadas, ficaram=0, sobra=None, no_arquivo=0):
 NADA = ("", lambda via="turno": None)
 
 
-def tomar(session_id, limite=LIMITE, tudo=False, agora=None):
+def _vencidas(stem, agora):
+    """Reservas de hook cancelado antes de confirmar."""
+    found = []
+    for old in pasta().glob(stem + ".*.reserva"):
+        try:
+            if agora - old.stat().st_mtime > ORFAO:
+                found.append(old)
+        except OSError:
+            pass
+    return found
+
+
+def _partes(session_id):
+    """Fila e reservas gravadas da conversa."""
+    path = pasta() / (raiz(session_id) + ".jsonl")
+    return [part for part in (path, *pasta().glob(raiz(session_id) + ".*.reserva")) if part.exists()]
+
+
+def _recolher(path, outras, agora):
+    """Passa para `path`, já com a trava, o que ficou nas filas das outras conversas do chat. Grava aqui antes de apagar
+    lá: interrompido no meio, repete a cópia, e a mensagem já copiada é reconhecida."""
+    for outra in outras:
+        if not _partes(outra):
+            continue
+        try:
+            with fila(outra, espera=1) as origem:
+                partes = [origem, *_vencidas(raiz(outra), agora)]
+                novos = [item for parte in partes for item in _ler(parte)]
+                if novos:  # nada legível: fica como está
+                    todos = {(item.get("id"), item.get("ts")): item for item in [*_ler(path), *novos]}
+                    _escrever(path, sorted(todos.values(), key=lambda item: item.get("ts", 0)))
+                    _apagar(partes)
+        except OSError:  # trava ocupada: fica para o próximo turno
+            continue
+
+
+def tomar(session_id, limite=LIMITE, tudo=False, agora=None, outras=()):
     """Reserva o que cabe em `limite` caracteres e devolve (texto, confirmar). `confirmar()` apaga a reserva e mede;
     sem ela, a reserva volta à fila depois de ORFAO segundos. `tudo` (a espera): só toma se houver `[junta]`, nada
-    fica na fila e o que não couber vai inteiro para um arquivo citado no cabeçalho."""
+    fica na fila e o que não couber vai inteiro para um arquivo citado no cabeçalho. `outras`: conversas do mesmo chat."""
     if limite < MINIMO:
         return NADA
     with fila(session_id) as path:
+        _recolher(path, outras, agora or time.time())
         return _tomar(session_id, path, limite, tudo, agora or time.time())
 
 
@@ -205,13 +247,7 @@ def _tomar(session_id, path, limite, tudo, agora):
     """`tomar` com a trava da fila já em mãos."""
     nada = NADA
     stem = raiz(session_id)
-    partes = [path]
-    for old in pasta().glob(stem + ".*.reserva"):  # hook cancelado antes de confirmar
-        try:
-            if agora - old.stat().st_mtime > ORFAO:
-                partes.append(old)
-        except OSError:
-            pass
+    partes = [path, *_vencidas(stem, agora)]
     items = sorted((item for parte in partes for item in _ler(parte)), key=lambda item: item.get("ts", 0))
     vivos = [item for item in items if agora - item.get("ts", agora) <= PRAZO]
     if len(vivos) < len(items):
@@ -296,9 +332,13 @@ def acordar(event, espera=None, dormir=None, agora=time.time, pausa=None, procur
     `dormir` faz a espera longa; `pausa`, os intervalos curtos em que procura a própria mensagem."""
     espera, dormir, pausa = ESPERA if espera is None else espera, dormir or time.sleep, pausa or time.sleep
     nada = (0, "", lambda via="acordar": None)
-    if event.get("hook_event_name") != "UserPromptSubmit" or tipo(event.get("prompt")) != "junta" or not ligado():
+    kind = tipo(event.get("prompt"))
+    if event.get("hook_event_name") != "UserPromptSubmit" or not kind or not ligado():
         return nada
     session, own = event.get("session_id"), ident(event)
+    if kind == "recado" and not any(item.get("tipo") == "junta" for outra in continuacao.conversas(session)
+                                    for parte in _partes(outra) for item in _ler(parte)):
+        return nada
     limite = time.monotonic() + procurar
     while not _procurar(session, own):  # o hook que grava roda junto com este
         if time.monotonic() >= limite:
@@ -315,8 +355,13 @@ def acordar(event, espera=None, dormir=None, agora=time.time, pausa=None, procur
         dormir(espera)
         while True:
             with fila(session) as path:
+                if continuacao.deixada(session):  # fica na fila, para a conversa que continuar esta
+                    dona.close()
+                    return nada
+                outras = continuacao.conversas(session)
+                _recolher(path, outras, agora())
                 texto, confirmar = _tomar(session, path, LIMITE, True, agora())
-                if texto or not _reserva_recente(session, agora()):
+                if texto or not any(_reserva_recente(item, agora()) for item in (session, *outras)):
                     dona.close()  # solta a `.espera` dentro da trava da fila
                     break
             dormir(ORFAO + 5)
