@@ -1047,6 +1047,7 @@
         h("div", { class: "ap-equipe" }, equipeAberta(entrada)));
     }
 
+    const setaDeAbrir = (entrada, nome) => h("button", { type: "button", class: "ap-recolher", "data-a": "abrir", "data-k": entrada.key, "data-foco": "a" + entrada.key, "aria-expanded": "false", title: "Abrir" }, seta(), h("span", { class: "sr-only" }, "Abrir " + nome));
     function linha(entrada) {
       const nome = shortFront(entrada.face.nome), faz = estava(entrada), parada = entrada.interrompido;
       // Na linha recolhida, quem trabalha, quem pergunta e quem foi interrompido, cada um com a sua marca.
@@ -1059,7 +1060,7 @@
           icone(entrada, 40), h("span", { class: "ap-txt" }, h("span", { class: "ap-nome" }, nome, soma(entrada.item)), parada ? textoParou(parada) : h("span", { class: "ap-oque" }, [tempo(entrada.workingSince), faz].filter(Boolean).join(" · ")))),
         h("span", { class: "ap-ativos" }, equipe.slice(0, 4).map((um) => marcaDele(entrada, { ...um, desenho: um.papel })), equipe.length > 4 ? h("small", {}, "+" + (equipe.length - 4)) : null, h("span", { class: "sr-only" }, falado)),
         parada ? chatDe(entrada.person?.link, nome, true) : null,
-        h("button", { type: "button", class: "ap-recolher", "data-a": "abrir", "data-k": entrada.key, "data-foco": "a" + entrada.key, "aria-expanded": "false", title: "Abrir" }, seta(), h("span", { class: "sr-only" }, "Abrir " + nome)));
+        setaDeAbrir(entrada, nome));
     }
 
     // A linha leva à pergunta em Decisões. A que não está lá abre o chat: nenhum clique fica sem efeito.
@@ -1076,7 +1077,9 @@
         h("span", { class: "ap-curta" }, teamAsked(pergunta)))];
       const quem = entrada.item?.desenvolvedores.find((pessoa) => pessoa.referencia === pergunta.agente) || entrada.person, parada = inter(quem);
       if (parada) dentro[1].append(textoParou(parada));
-      return pergunteiro(entrada, dentro, parada ? chatDe(quem.link, nome) : null);
+      // Quem também trabalha já tem a seta em "Trabalhando"; quem não tem equipe nem tarefa não tem o que abrir.
+      const { item } = entrada, abre = !entrada.working && item && (equipeDe(entrada).length || item.agente?.ajudantes?.length || item.decidir?.length || teamTotal(item).total);
+      return pergunteiro(entrada, dentro, [parada ? chatDe(quem.link, nome) : null, abre ? setaDeAbrir(entrada, nome) : null]);
     }
 
     // O título é a alça da seção: arrasta-se por ele; os seis pontos levam o teclado e o dedo.
