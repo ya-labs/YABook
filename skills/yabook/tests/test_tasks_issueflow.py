@@ -34,7 +34,8 @@ def model():
     env = dict({key: value for key, value in os.environ.items() if not key.startswith("GIT_")}, **GIT_ENV)
     for args in (["init", "-q", "-b", "main"], ["remote", "add", "origin", "git@github.com:org/app.git"],
                  ["commit", "-q", "--allow-empty", "-m", "inicio"]):
-        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=env)
+        # Sem a manutenção automática, que no Linux segue em segundo plano e mexeria no modelo durante a cópia.
+        subprocess.run(["git", "-c", "maintenance.auto=false", "-C", str(repo), *args], check=True, capture_output=True, env=env)
     for sample in (repo / ".git/hooks").glob("*.sample"):  # inertes: menos arquivos em cada cópia
         sample.unlink()
     return repo
