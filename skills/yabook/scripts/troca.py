@@ -574,7 +574,8 @@ def _preparar(chat, conversa, dados, pedido, estado):
         raise Recusa("a gravação da conversa não foi encontrada")
     from tasks_runtime import decisions
     answer, asking, last = _fim(transcript)
-    if asking or decisions.decision(answer or dados.get("resposta") or ""):
+    # Com card, a tarefa anterior foi entregue por comando, e dúvida também tem comando: a frase do fim não conta.
+    if asking or not pedido.get("card") and decisions.decision(answer or dados.get("resposta") or ""):
         raise Recusa("há pergunta aberta à pessoa")
     cwd = dados.get("cwd") or os.getcwd()
     card = _card(conversa, cwd, transcript)

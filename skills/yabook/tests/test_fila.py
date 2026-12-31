@@ -120,6 +120,12 @@ class ProximaTest(FilaBase):
         self.assertIn("A próxima é " + self.n(self.cards[2]), self.cli("dev1-b", "entregar", self.n(self.cards[1]), "--texto", "Pronto."))
         self.assertEqual(self.mod("dev1-b", "dev1-c")[0], "enviar")  # o intervalo de 30 minutos não vale para tarefa nova
 
+    def test_the_closing_words_do_not_hold_a_delivered_task(self):
+        self.turn_on()
+        self.first()
+        self.write([self.person("Vai"), dict(type="assistant", message=dict(content=[dict(type="text", text="Entregue.\n\n**Você decide:** nada pendente.")]))])
+        self.assertEqual(self.mod("dev1", "dev1-b")[0], "enviar")
+
     def test_repeating_the_command_after_a_fall_reserves_nothing_else(self):
         self.turn_on()
         self.cli("dev1", "proxima")
