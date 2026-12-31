@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from . import agents, authors, conversations, decisions, events, helper_queue, interruptions, participations, rounds, tree, waiting
-from .company import WORK_MACHINE, Company as _Company
+from .company import WORK_MACHINE, Company as _Company, clean
 
 try:
     from . import front_choice, front_owner, fronts, team
@@ -26,22 +26,6 @@ FIELDS = ("Resultado", "Mudou", "Prevenção", "Você decide", "Desde a sua últ
 _messages = {}  # {caminho: (marca do arquivo, última resposta)}
 _lists = {}  # {(quadro, o quê): (quando, lista)}: varrer as pastas do aplicativo é a maior parte do tempo
 LISTS_AGE = 30  # segundos até um chat novo aparecer
-
-
-STAMP = re.compile(r"^\d{4}-\d\d-\d\dT")  # hora não é texto: um código de quatro dígitos casaria com o ano
-
-
-def clean(company, value):
-    """(o valor sem o que é da empresa, se um texto dele próprio a citava). Item de lista que cita sai inteiro."""
-    if isinstance(value, str):
-        hit = not STAMP.match(value) and company.text(value)
-        return "" if hit else value, hit
-    if isinstance(value, list):
-        return [kept for kept, hit in (clean(company, item) for item in value) if not hit], False
-    if isinstance(value, dict):
-        found = {key: clean(company, item) for key, item in value.items()}
-        return {key: kept for key, (kept, _) in found.items()}, any(hit for _, hit in found.values())
-    return value, False
 
 
 def company_of(store, cfg):

@@ -99,12 +99,13 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
                           confidencial: true, disponivel: false, nesta_maquina: false, maquina: "trabalho", documento: "" };
             const rotinas = [{ ...base, id: "a", nome: "Descobertas", quando: "todo-dia 07:00", situacao: "ativa" },
               { ...base, id: "b", nome: "Revisão", quando: "entregas", situacao: "ativa", contador: { entregas: 38, dias: 10, minimo_entregas: 50, minimo_dias: 3, pronta: false } },
+              { ...base, id: "e", nome: "Vigia", quando: "a-cada 5min", situacao: "ativa", ultima: { data: "2026-12-20 02:00", estado: "falhou" } },
               { ...base, id: "c", nome: "Estudos", quando: "seg 22:30-06:30", situacao: "desligada" }, { ...base, id: "d", nome: "Resumo", quando: "", situacao: "proposta" }];
-            const dias = [21, 22, 23, 24, 25, 26, 27].map((dia) => ({ data: `2026-12-${dia}`, itens: dia === 23 ? [{ rotina: "a", estado: "falhou", hora: "07:00", vez }] : dia === 25 ? [{ rotina: "a", estado: "vai", hora: "07:00", vez: null }] : [] }));
+            const dias = [21, 22, 23, 24, 25, 26, 27].map((dia) => ({ data: `2026-12-${dia}`, itens: dia === 23 ? [{ rotina: "a", estado: "falhou", hora: "07:00", vez }] : dia === 22 ? [{ rotina: "a", estado: "rodou_atrasada", hora: "07:00", rodou_em: "2026-12-22 09:00", vez }] : dia === 25 ? [{ rotina: "a", estado: "vai", hora: "07:00", vez: null }] : [] }));
             words(weekRoutines({ hoje: "2026-12-24", itens_hoje: [{ rotina: "a", estado: "rodou", hora: "07:00", vez }], dias, rotinas, decisoes: [{ rotina: "a", vez }] }, "2026-12-24"));
         """, [])
         for expected in ("Precisa de você (1)", "Testar a busca?", "Hoje, quinta, 24/12", "Duas ideias", "Ficou pendente: Ler o resto", "@7", "Original confidencial em outra máquina: trabalho",
-                         "Falhou", "Vai rodar", "Nada roda", "38 de 50 entregas. Falta: 12 entrega(s)", "Falta ligar (1)", "Segunda, das 22h30 às 6h30", "Só proposta (1)", "horário a definir"):
+                         "Falhou", "Vai rodar", "Nada roda", "38 de 50 entregas. Falta: 12 entrega(s)", "Falta ligar (1)", "Segunda, das 22h30 às 6h30", "Só proposta (1)", "horário a definir", "rodou ter 09:00", "A cada 5 min. Último registro: domingo, 20/12, às 2h: falhou"):
             self.assertIn(expected, text)
 
     def test_postponed_routine_decision_stays_on_the_screen_with_its_buttons(self):
