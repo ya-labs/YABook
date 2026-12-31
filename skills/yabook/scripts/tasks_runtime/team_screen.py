@@ -94,15 +94,17 @@ def _hidden(cfg):
 
 
 def _role(item, uses, clean, hidden):
+    """`uses`: {máquina: {cargo: quantos}}; vazio enquanto nada foi gravado."""
     text = lambda field: clean(str(item.get(field) or ""))
     reading = text("texto")
     if summary := labels(reading):
         reading = ""  # o que este cargo lê já são os rótulos: não aparece duas vezes
     name, fixed, state = str(item["cargo"]), slug(item.get("categoria")) == "fixo", item.get("estado")
+    uses_of = {machine: found[slug(name)] for machine, found in uses.items() if slug(name) in found}
     return dict(nome=name, frase=text("frase"), fixo=fixed, previsto=state == "previsto",
                 pausado=state == "pausado", ganho=text("ganho"), resumo=summary, texto=paragraphs(reading),
                 porque=[part for part in sections(str(item.get("porque") or "")) if clean(part["titulo"]) and clean(part["texto"]) and not hidden(part["titulo"], part["texto"])],
-                usos=None if fixed or uses is None else uses.get(slug(name), 0))
+                usos=None if fixed or not uses else sum(uses_of.values()), usos_maquinas=None if fixed or not uses else uses_of)
 
 
 def _name(role, names):
@@ -110,15 +112,23 @@ def _name(role, names):
     return names.get(role) or next((name for key, name in names.items() if key == slug(team.NAMES[role])), None) or team.NAMES.get(role) or role.capitalize()
 
 
+def machines(data):
+    """{máquina: nome no cadastro} em que o agente tem chat; sem chat com máquina, a do próprio cadastro. Vazio: não registrada."""
+    names = [chat.get("maquina") for chat in data.get("chats", [])]
+    names = [name for name in names if name] or [data.get("maquina")]
+    return {agents._machine(name): name for name in names if name}
+
+
 def reading(store, cfg):
-    """{catalogo: "lido", "ausente" ou "falhou", cargos, pessoas: {agente: {cargo, frente}}}."""
+    """{catalogo: "lido", "ausente" ou "falhou", cargos, pessoas: {agente: {cargo, frente}}, maquinas: {agente: [máquina]},
+    aqui: [máquina deste PC], nomes_maquinas: {máquina: nome para a tela}, donos: {frente: agente do coordenador}}."""
     from . import agents_screen  # pesada: o servidor só a carrega quando alguém pede uma tela dela
     company = agents_screen.company_of(store, cfg)
     clean = lambda value: agents_screen.clean(company, value)[0]
     try:
         found, state = catalog(), "lido"
-        uses = participations.uses(store, cfg.get("machine"))
-        uses = uses and {slug(name): number for name, number in uses.items()}
+        uses = {machine: {slug(name): number for name, number in numbers.items()}
+                for machine, numbers in participations.uses_by_machine(store, cfg.get("machine")).items()}
         hidden = _hidden(cfg)
         roles = [_role(item, uses, clean, hidden) for item in found or ()]
         state = "ausente" if found is None else state
@@ -126,9 +136,16 @@ def reading(store, cfg):
         print("tela Equipe, cargos: %s" % type(error).__name__, flush=True)
         roles, state = [], "falhou"
     names = {slug(role["nome"]): role["nome"] for role in roles}
-    front_names, people = {item["id"]: clean(item["nome"]) or None for item in fronts.listing(store)}, {}
+    listing, known = fronts.listing(store), machines(dict(maquina=cfg.get("machine")))
+    front_names, people, places, here = {item["id"]: clean(item["nome"]) or None for item in listing}, {}, {}, list(known)
     for data in agents.all_agents(store):
+        if data.get("estado") != "mesclado":
+            its = machines(data)
+            places[agents.reference(data)] = sorted(its)
+            known.update(its)
         role = data.get("equipe") or {}
         if role.get("cargo") in team.ROLES and data.get("estado") != "mesclado":
             people[agents.reference(data)] = dict(cargo=_name(role["cargo"], names), frente=front_names.get(role.get("frente")))
-    return dict(catalogo=state, cargos=roles, pessoas=people)
+    return dict(catalogo=state, cargos=roles, pessoas=people, maquinas=places, aqui=here,
+                nomes_maquinas={machine: agents_screen.capital(re.sub(r"[-_\s]+", " ", name).strip()) for machine, name in known.items()},
+                donos={front_names[item["id"]]: item["agente"] for item in listing if item["agente"] and front_names[item["id"]]})
