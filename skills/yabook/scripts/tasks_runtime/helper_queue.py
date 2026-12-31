@@ -25,6 +25,7 @@ from .helper_request import FOLDER, _index, _path, _save, cards_of, declared, no
 KEPT_DAYS = 7
 PENDING_MINUTES = 10  # tempo em que um pedido ainda pode ser o do ajudante que acabou de começar
 LOCK_WAIT = 8  # segundos pela trava dos cards: quem chama roda fora do turno
+RESUMED = 30  # segundos entre o recado que retoma o ajudante e o começo do turno: os dois eventos chegam em qualquer ordem
 STARTED = "Desenvolvimento iniciado por um ajudante."
 STOPPED = "Ajudante interrompido antes de entregar; a etapa não mudou."
 GRACE = 60  # segundos: o Claude ainda grava o encerramento depois dele
@@ -113,6 +114,7 @@ def working(store, cfg, key, agent, moment, recording=None):
         record.update(agente=agent, gravacao=str(recording or record["gravacao"] or ""))
         if record["estado"] != "trabalhando" and not (record["fim"] and _at(moment) < _at(record["fim"])):
             record.update(estado="trabalhando", inicio=moment, prova=False, fazer="comecar", falha=None)
+            _resumed(record)
     return _change(store, key, change) and apply(store, cfg, key)
 
 
@@ -123,13 +125,17 @@ def stopped(store, cfg, key, moment, prs=(), proof=False, agent=None, recording=
         new = [url for url in prs if url not in record["prs"]]
         record.update(prs=record["prs"] + new, novos=record["novos"] + new, agente=agent or record["agente"],
                       gravacao=str(recording or record["gravacao"] or ""))
-        if record["inicio"] and _at(moment) < _at(record["inicio"]):
+        if record["inicio"] and _at(moment) < _at(record["inicio"]):  # ele já recomeçou: a hora da parada só serve ao recado
+            if record.get("recado"):
+                record["fim"] = max(record["fim"] or moment, moment, key=_at)
+                _resumed(record)
             return
         if record["estado"] == "pedido":  # o começo se perdeu
             record["fazer"] = "comecar"
         record.update(estado="parou", fim=max(record["fim"] or moment, moment, key=_at))
         if proof and not record["prova"]:
             record.update(prova=True, fazer="marcar")
+        _resumed(record)
     return _change(store, key, change) and apply(store, cfg, key)
 
 
@@ -143,6 +149,46 @@ def redeclared(store, cfg, record, text):
     def change(current):
         current.update(cards=cards, numeros=[], fazer="comecar" if current["estado"] == "trabalhando" else current["fazer"])
     return _change(store, record["chamada"], change) and apply(store, cfg, record["chamada"])
+
+
+def _resumed(record):
+    """Passa o último recado para `agora` quando foi ele que retomou o ajudante: chegou depois da parada ou junto do novo começo.
+    Conferido no recado, na parada e no começo, que chegam em qualquer ordem. O recado do meio do turno não muda nada."""
+    note, now_ = record.get("recado"), record.get("agora")
+    if not note or not record["fim"] or now_ and _at(now_["em"]) >= _at(record["fim"]):
+        return
+    told_, began = _at(note["em"]), record["estado"] == "trabalhando" and _at(record["inicio"])
+    if abs((told_ - began).total_seconds()) < RESUMED if began and began >= _at(record["fim"]) else told_ >= _at(record["fim"]):
+        record.update(agora=note, recado=None)
+
+
+def told(store, record, args, moment):
+    """O trabalho de agora do ajudante que recebeu recado, só para a tela: a fila continua com `cards`. O recado que o retoma
+    (`_resumed`), ou que troca o card, vale no lugar do pedido inteiro. O que ele não diz fica vazio: o do primeiro pedido não serve."""
+    from modelo_sombra import acao_da_chamada
+    from . import helper_card
+    if not record:
+        return
+    text, title = args["message"], str(args.get("summary") or "").strip()[:200]
+    cards = cards_of(store, declared(text)[0])[0]
+    said = cards
+    if not said and len(cited := helper_card.cited(title + "\n" + text[:helper_card.REQUEST], None)[1]) == 1:
+        said = cards_of(store, list(cited))[0]
+    action, origin = acao_da_chamada(dict(prompt=text))
+
+    def change(current):
+        before = current.get("agora")
+        shown_ = before["cards"] if before else current["cards"]
+        kept = (before or current).get("acao") if said and said == shown_ else None
+        current["recado"] = dict(em=moment, descricao=title, cards=said, acao=action if origin else kept)
+        _resumed(current)
+        if not current["recado"]:
+            return
+        if cards and shown_ and cards != shown_:
+            current.update(agora=current["recado"], recado=None)
+        elif cards and before:
+            current["agora"] = dict(before, cards=cards)
+    _change(store, record["chamada"], change)
 
 
 def measured(path):
@@ -170,7 +216,9 @@ def changed(store, cfg, event, moment):
         record = _named(store, event, str(args.get("task_id") or ""))
         return bool(record) and stopped(store, cfg, record["chamada"], moment, measured(transcript(event, record["agente"])), proof=True)
     if tool == "SendMessage" and isinstance(args.get("message"), str):
-        return redeclared(store, cfg, _named(store, event, str(args.get("to") or "")), args["message"])
+        record = _named(store, event, str(args.get("to") or ""))
+        told(store, record, args, moment)
+        return redeclared(store, cfg, record, args["message"])
     return False
 
 

@@ -308,7 +308,7 @@
     const um = (entrada) => {
       const aberto = medio.foco === entrada.key, faz = entrada.work?.texto || "", card = entrada.work?.card;
       const ativos = [...(entrada.item?.desenvolvedores || []).filter((pessoa) => pessoa.turno).map((pessoa) => [teamRole(pessoa), personWork(pessoa).texto]),
-        ...(entrada.item?.agente?.ajudantes || []).map((ajuda) => [helperRole(ajuda.tipo || ""), ajuda.descricao || ""])];
+        ...(entrada.item?.agente?.ajudantes || []).map((ajuda) => [helperRole(ajuda), ajuda.descricao || ""])];
       return h("div", { class: "mm-um" + (aberto ? " aberto" : ""), "data-chave": entrada.key },
         botao({ class: "mm-linha", "data-a": "agente", "data-k": entrada.key, "aria-expanded": String(aberto) }, icone(entrada, 40),
           h("span", { class: "mm-txt" }, h("b", {}, h("span", {}, nomeAgente(entrada)), h("small", {}, tempo(entrada.workingSince))), h("span", {}, faz)),
