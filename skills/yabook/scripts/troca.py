@@ -64,6 +64,7 @@ TENTATIVAS = 3
 GUARDA = 14 * 86_400  # bilhetes, cópias e andamentos mais velhos que isto saem
 COPIAS = 3  # por chat
 MENSAGENS = 5
+NOVOS = 20  # arquivos não rastreados citados no bilhete
 TIPOS = ("trocar", "acordar")
 HISTORICO = 30
 TAREFA = re.compile(r"[0-9a-f]{16}")
@@ -273,9 +274,11 @@ def mudar_chave(valor, chat=None, frente=None):
 
 
 # Pedido ----------------------------------------------------------------------
-def pedir(quem, texto="", por=None, tipo="trocar", trocar=False, endereco=None):
+def pedir(quem, texto="", por=None, tipo="trocar", trocar=False, endereco=None, numero=None, card=None):
     """Põe um pedido na caixa do chat de `quem` (número ou conversa); devolve o identificador. `por`: a conversa que
-    pediu. `trocar`: no lugar do pedido de troca que ainda esperava. `endereco`: o do aplicativo, só para o próprio chat."""
+    pediu. `trocar`: no lugar do pedido de troca que ainda esperava. `endereco`: o do aplicativo, só para o próprio chat.
+    `numero`: o identificador que quem pede já guardou; repetir com o mesmo não põe outro. `card`: a tarefa em que o turno
+    começa; como cada uma só sai da fila uma vez, não espera o intervalo entre trocas."""
     conversa, texto = conversa_de(quem), texto.strip()
     if tipo == "acordar" and not texto:
         raise ValueError("Acordar um chat precisa de um texto")
@@ -285,22 +288,38 @@ def pedir(quem, texto="", por=None, tipo="trocar", trocar=False, endereco=None):
     if por != conversa and not _estado(chat).get("conversa"):
         raise ValueError("O chat ainda não se apresentou: ele aparece no fim da próxima resposta dele ou em até um minuto")
     with _trava(_nome(chat)):
+        if numero and (_achar(chat, numero) or any(item["pedido"] == numero for item in _estado(chat).get("historico") or [])):
+            return numero
         for antigo in pedidos(chat) if tipo == "trocar" else ():
             if antigo["tipo"] != "trocar" or time.time() - antigo["ts"] > VALIDADE:
                 continue
             if not trocar or antigo["fase"] != "na_caixa":
                 raise ValueError("Já há um pedido de troca neste chat. Para pôr este no lugar, repita com --trocar")
             _tirar(chat, antigo, "recusou", "outro pedido entrou no lugar")
-        pedido = dict(id=uuid.uuid4().hex[:16], tipo=tipo, texto=texto, ts=time.time(), fase="na_caixa", em=0, tentativas=0,
+        pedido = dict(id=numero or uuid.uuid4().hex[:16], tipo=tipo, texto=texto, card=card, ts=time.time(), fase="na_caixa", em=0, tentativas=0,
                       por="este chat" if chat_de(por or "", endereco if por == conversa else None) == chat else "outro chat")
         _gravar(_caixa(chat) / ("%020d-%s.json" % (time.time_ns(), pedido["id"])), pedido)
         _sinalizar(chat)
     return pedido["id"]
 
 
+def retirar(chat, numero, motivo):
+    """Tira da caixa o pedido cujo turno ainda não começou. Devolve a etapa em que ele ficou: `recusou` ou, se já tinha
+    começado, `acordou` ou `trocou`; None quando não está mais lá."""
+    with _trava(_nome(chat)):
+        if not (pedido := _achar(chat, numero)):
+            return None
+        etapa = "recusou" if pedido["fase"] != "enviado" or not _comecou(pedido) else "trocou" if pedido["tipo"] == "trocar" else "acordou"
+        _tirar(chat, pedido, etapa, motivo if etapa == "recusou" else "")
+    return etapa
+
+
 def _pendencias(chat):
-    """As que ainda esperam resposta da pessoa."""
-    found = _ler(pasta() / "pendencias" / (_nome(chat) + ".json")).get("itens") or []
+    """As que ainda esperam resposta da pessoa, com as telas que a fila mandou para este chat."""
+    found = list(_ler(pasta() / "pendencias" / (_nome(chat) + ".json")).get("itens") or [])
+    if (pasta() / "fila").is_dir():
+        import fila
+        found += fila.pendencias(chat)
     return [item for item in found if not item.get("respondida")]
 
 
@@ -352,13 +371,14 @@ def _repositorio(cwd):
 def _pasta_de_trabalho(cwd):
     """Fatos de uma pasta: {pasta, tipo, branch, sem_commit, sem_envio}. Recusa quando não dá para ler."""
     kind = _repositorio(cwd)
-    fato = dict(pasta=str(cwd), tipo=kind, branch="", sem_commit=[], sem_envio=[])
+    fato = dict(pasta=str(cwd), tipo=kind, branch="", sem_commit=[], novos=[], sem_envio=[])
     if not kind:
         return fato
     status = _rodar(cwd, "git", "status", "--porcelain") if kind == "git" else _rodar(cwd, "svn", "status")
     if status is None:
         raise Recusa("não deu para ler o %s em %s" % (kind, cwd))
-    fato["sem_commit"] = status.splitlines()
+    for row in status.splitlines():  # arquivo não rastreado continua no lugar depois da limpeza: só é contado no bilhete
+        fato["novos" if row.startswith("?") else "sem_commit"].append(row)
     if kind == "git":
         fato["branch"] = _rodar(cwd, "git", "rev-parse", "--abbrev-ref", "HEAD") or ""
         fato["sem_envio"] = (_rodar(cwd, "git", "log", "--oneline", "-n", "30", "HEAD", "--not", "--remotes") or "").splitlines()
@@ -448,6 +468,8 @@ def _bilhete(card, lugares, falas, parte, passado, pedido, copia, fila, pendenci
     for lugar in lugares:
         text += [line("Pasta", "`%s`" % lugar["pasta"]), line("Branch", lugar["branch"] or "sem Git"),
                  line("Arquivos sem commit", len(lugar["sem_commit"]) or "nenhum"),
+                 *([line("Arquivos não rastreados", len(lugar["novos"])), bullets([row[1:].strip(" ?") for row in lugar["novos"][:NOVOS]])]
+                   if lugar["novos"] else []),
                  line("Commits não enviados", len(lugar["sem_envio"]) or "nenhum")]
         text += [bullets(lugar["sem_envio"])] if lugar["sem_envio"] else []
     text += [line("Tarefas em segundo plano", "nenhuma"),
@@ -513,7 +535,7 @@ def _conferir_chat(chat, conversa, dados, pedido, estado):
         raise Recusa("esta não é mais a conversa atual do chat")
     if estado.get("parado"):
         raise Recusa(estado["parado"])
-    if (left := INTERVALO - (time.time() - (estado.get("ultima") or 0))) > 0:
+    if not pedido.get("card") and (left := INTERVALO - (time.time() - (estado.get("ultima") or 0))) > 0:
         raise Recusa("houve uma troca há pouco; a próxima pode sair em %d min" % (left // 60 + 1))
     if not isinstance(dados.get("rodando"), list):
         raise Recusa("não sei se há algo em segundo plano; peça de novo depois da próxima resposta")
@@ -687,6 +709,7 @@ def proximo(dados):
             _tirar(chat, pedido, "trocou" if pedido["tipo"] == "trocar" else "acordou")
             return nada
         if pedido["tipo"] == "acordar":
+            _no_card(pedido, conversa)
             return _enviar(chat, pedido, "Mensagem automática do YABook, registrada por %s. Não é da pessoa e não vale como ok "
                            "dela.\n\n%s" % (pedido["por"], pedido["texto"]), dados.get("transcript"))
         andamento = _ler(_andamento(pedido["id"]))
@@ -753,11 +776,20 @@ def adotar(tarefa, nova):
         if andamento.get("nova") not in (None, nova):
             return None  # já é de outra: um `claude -p` aberto de dentro herda o ambiente
         if not andamento.get("nova"):
-            _seguir(chat, andamento["antiga"], nova, ultima=time.time())
+            _seguir(chat, andamento["antiga"], nova, ultima=time.time(), bilhete=andamento["bilhete"])
+            _no_card(_achar(chat, tarefa), nova)
             andamento["nova"] = nova
             _gravar(_andamento(tarefa), andamento)
             _parte(chat).unlink(missing_ok=True)
     return andamento
+
+
+def _no_card(pedido, conversa):
+    """A conversa começa na tarefa que a fila reservou. Falhando, o texto do pedido ainda diz qual é."""
+    if pedido and pedido.get("card"):
+        with contextlib.suppress(Exception):
+            import fila
+            fila.comecar(conversa, pedido["card"])
 
 
 def _seguir(chat, antiga, nova, **campos):
@@ -833,7 +865,15 @@ def nasceu(dados):
     return dict(aviso=aviso)
 
 
-PASSOS = dict(situacao=situacao, proximo=proximo, cancelar=cancelar, retomar=retomar, comecou=comecou, seguir=seguir, nasceu=nasceu)
+def _da_fila(nome):
+    def passo_da_fila(dados):
+        import fila
+        return getattr(fila, nome)(dados)
+    return passo_da_fila
+
+
+PASSOS = dict(situacao=situacao, proximo=proximo, cancelar=cancelar, retomar=retomar, comecou=comecou, seguir=seguir, nasceu=nasceu,
+              rotina=_da_fila("rotina"), gatilho=_da_fila("gatilho"))
 
 
 def passo(nome, stream=None):

@@ -296,8 +296,9 @@ class ConferenciaTest(TrocaBase):
         self.refused("texto na caixa", espera=True, caixa="estou escrev")
         self.refused("não foi encontrada", transcript=str(self.transcript) + "x")
         (self.repo / "novo.txt").write_text("x")
+        self.git("add", "novo.txt")
         self.refused("1 arquivo.s. sem commit")
-        (self.repo / "novo.txt").unlink()
+        self.git("rm", "-qf", "novo.txt")
         with patch.object(troca, "_rodar", return_value=None):
             self.refused("não deu para ler o git")
         self.write([self.person("Pode?"), self.answer("Terminei.\n\nPosso abrir o PR?")])
