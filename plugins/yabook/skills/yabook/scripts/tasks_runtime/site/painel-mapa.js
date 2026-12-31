@@ -72,8 +72,8 @@
   const chaveDaCopia = (item) => item.id + " " + item.hora;
   // A imagem inteira, no dobro do tamanho em que a miniatura aparece. O navegador não deixa copiar o SVG com HTML dentro, como o
   // do Mermaid: nele, a miniatura é o próprio arquivo.
-  function reduzir(imagem, item) {
-    const w = imagem.naturalWidth || item.largura || 800, h = imagem.naturalHeight || item.altura || 600, escala = Math.min(1, Math.max(116 / w, 80 / h), 1200 / Math.max(w, h));
+  function reduzir(imagem, item, vezes = 1) {
+    const w = imagem.naturalWidth || item.largura || 800, h = imagem.naturalHeight || item.altura || 600, escala = Math.min(1, Math.max(116 * vezes / w, 80 * vezes / h), 1200 / Math.max(w, h));
     const tela = document.createElement("canvas");
     [tela.width, tela.height] = [w, h].map((lado) => Math.max(1, Math.round(lado * escala)));
     try {
@@ -84,7 +84,7 @@
     } catch (falha) { return falha.name === "SecurityError" ? ORIGINAL : ""; }
   }
   // A miniatura da entrega. "" quando pesa demais ou não abre: fica o ícone. `null` quando vale tentar depois.
-  async function baixarCopia(item, cortes) {
+  async function baixarCopia(item, cortes, vezes = 1) {
     if (item.largura * item.altura > PONTOS) return "";
     const corte = new AbortController(), prazo = setTimeout(() => corte.abort(), PRAZO);
     cortes.add(corte);
@@ -97,7 +97,7 @@
     } catch (falha) { return null; } finally { clearTimeout(prazo); cortes.delete(corte); if (!endereco) corte.abort(); }
     const imagem = new Image();
     imagem.src = endereco;
-    try { await imagem.decode(); return reduzir(imagem, item); } catch (falha) { return ""; } finally { URL.revokeObjectURL(endereco); }
+    try { await imagem.decode(); return reduzir(imagem, item, vezes); } catch (falha) { return ""; } finally { URL.revokeObjectURL(endereco); }
   }
 
   // PR, prévia e outros links: o número faz o papel da figura.
@@ -206,6 +206,10 @@
     })();
     return cena;
   }
+
+  // A última lista lida, pelo painel ou pela faixa mini: quem lê publica aqui, e o outro não pede de novo.
+  let ultima = null;
+  const publicar = (cruas) => { ultima = { em: Date.now(), itens: cruas.filter(serve).map(lerEntrega) }; return ultima.itens; };
 
   // Página --------------------------------------------------------------------------------------------------------------
   // O quadro não diz que falhou, então o endereço é conferido antes.
@@ -455,7 +459,7 @@
         const antes = parcial;
         parcial = falta === true;
         desde ||= comecou;
-        receber(lidas.filter(serve).map(lerEntrega), antes || parcial);
+        receber(publicar(lidas), antes || parcial);
         if (!parcial) desde = comecou;
       }
       desenhar();
@@ -516,6 +520,7 @@
       if (pref("mapa.ultima", "") !== atual.id) setPref("mapa.ultima", atual.id);
       if (visto(atual)) return;
       vistas.add(atual.id);
+      atual.visto = true;
       gravarVisto(atual.id);
     }
 
@@ -800,6 +805,7 @@
         botao.disabled = true;
         try { await chatRequest("/api/mostras", { acao: "tirar", id }); } catch (falha) { botao.disabled = false; return dizer("Não saiu do Mapa: " + falha.message, true); }
         tirados.add(id);
+        ultima.itens = ultima.itens.filter((item) => item.id !== id);
         receber(entregas);
         desenhar(true);
         focarObra();
@@ -884,5 +890,6 @@
   }
 
   window.Paineis.painelMapa = painelMapa;
+  window.Paineis.mapa = { ultima: () => ultima, publicar, baixarCopia, ORIGINAL };  // para a faixa mini
   window.Paineis.conteudos.push({ id: "mapa", nome: "Mapa", montar: painelMapa, desenho: ICONES.mapa });
 })();
