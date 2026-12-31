@@ -90,8 +90,10 @@
 .mt-liga[aria-pressed="true"] { border-color: var(--tema-linha-forte); background: var(--tema-hover); }
 :root:not([data-visao="quadro"]) .mt-liga { display: none; }
 /* Abaixo de 1600 px, só o ícone: o nome empurraria o "Mostrar painéis" do centro da barra para outra linha. */
-@media (max-width: 1599px) { .mt-liga { width: 34px; padding: 0; justify-content: center; } .mt-liga > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
-@media (max-width: 699px) { .mt-liga { display: none; } }
+.projeto.apertado .mt-liga { width: 34px; padding: 0; justify-content: center; }
+.projeto.apertado .mt-liga > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 1599px) { .mt-liga { margin-inline: -6px; width: 34px; padding: 0; justify-content: center; } .mt-liga > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@media (max-width: 1359px) { .mt-liga { display: none; } }  /* sem lugar na barra: a opção fica no menu dos painéis */
 
 /* Médio */
 .mm.saindo { pointer-events: none; }
