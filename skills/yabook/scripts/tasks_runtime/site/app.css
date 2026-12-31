@@ -1895,7 +1895,7 @@ tbody tr:hover td { background: var(--tema-sutil); }
 .painel-borda:is(:hover, :focus-visible, .ativa)::after { opacity: 1; }
 .painel-borda:focus-visible { outline: none; }
 /* O que está aberto na folha, marcado na lista de Agentes. */
-#pn-agentes :is(.ap-tarefa, .ap-outro, .ap-parado, .ap-orq)[aria-current="true"] { border-radius: 9px; background: color-mix(in oklab, var(--tema-acento) 16%, var(--tema-card)); }
+#pn-agentes :is(.ap-tarefa:not(.ap-abre), .ap-outro, .ap-parado, .ap-orq)[aria-current="true"] { border-radius: 9px; background: color-mix(in oklab, var(--tema-acento) 16%, var(--tema-card)); }
 #pn-agentes :is(.ap-tarefa, .ap-outro, .ap-parado, .ap-orq)[aria-current="true"], #pn-agentes :is(.ap-aberto, .ap-co, .ap-espera):has([aria-current="true"]:not(.ap-tarefa)) { box-shadow: 0 0 0 2px var(--tema-acento); }
 #pn-agentes .ap-co { border-radius: 12px; }
 .painel-topo h2 { font-size: 22px; font-weight: 750; letter-spacing: -.5px; }

@@ -78,10 +78,8 @@ class LugarDoCardTest(unittest.TestCase):
             self.web.clicar("#pn-agentes .ap-co button[data-a=abrir]", nome)
 
     def da_lista(self):
-        """Pela lista de Agentes, como a pessoa: a frente, quem trabalha nela e um card da fila."""
+        """Pela lista de Agentes, como a pessoa: a frente e um card dela."""
         self.expandir("Obra")
-        if not self.web.js("Boolean(document.querySelector('#pn-agentes .ap-tarefa'))"):
-            self.web.clicar("#pn-agentes .ap-mcab")
         self.web.clicar("#pn-agentes .ap-tarefa")
         return self.medir()
 
@@ -345,7 +343,7 @@ class LugarDoCardTest(unittest.TestCase):
         self.web.esperar(traco % 1, "o traço aparecer no foco")
 
     def test_a_lista_marca_o_que_esta_aberto_na_folha(self):
-        marcados = "[...document.querySelectorAll('#pn-agentes [aria-current]')].map((no) => no.dataset.a + ':' + no.textContent.replace(/\\d+ min/, '').trim())"
+        marcados = "[...document.querySelectorAll('#pn-agentes [aria-current]')].map((no) => no.dataset.a + ':' + no.textContent.replace(/\\d+ (min|cards abertos)/g, '').trim())"
         self.carregar()
         self.assertEqual(self.web.js(marcados), [])
         self.detalhes()

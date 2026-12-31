@@ -106,6 +106,7 @@ class AgentsScreenTest(unittest.TestCase):
         (folder / "agent-a.meta.json").write_text(json.dumps(dict(agentType="yabook:pesquisador", description="Achar o preço")), encoding="utf-8")
         (folder / "agent-a.jsonl").write_text("{}\n", encoding="utf-8")
         person = agents_screen.cards(self.store, self.cfg)["coordenadores"][0]["agente"]
+        self.assertTrue(person["ajudantes"][0].pop("desde"))
         self.assertEqual((person["turno"], person["proprio"], person["ajudantes"]), (True, False, [dict(tipo="yabook:pesquisador", descricao="Achar o preço", cargo="Pesquisador")]))
 
     def test_the_role_of_a_helper_comes_from_its_kind_or_from_the_action_and_is_never_guessed(self):
@@ -146,6 +147,26 @@ class AgentsScreenTest(unittest.TestCase):
         opened = {"$%d@casa" % number: "$2@casa" for number in (7, 8, 13)} | {"$12@casa": "$3@casa", "$11@casa": "$3@casa"}
         with patch.object(agents_screen, "_opened", return_value=opened):
             self.assertEqual(self.crews(), {"+Guia": [12, 13, 15], "+Obra": [7, 8, 9, 10, 11], "outros": [14]})
+
+    def test_the_team_says_the_plan_of_each_card_and_who_worked_on_the_current_ones(self):
+        self.chat(2, "Coordeno."), self.chat(7, "Faço.")
+        shop, sign, wait, held, other, loose = (self.card(title) for title in ("Trocar a vitrine", "Pintar a placa", "Esperar a tinta", "Lixar", "Varrer", "Solto"))
+        fronts.define(self.store, "+Loja", agent="$2")
+        for card in (shop, sign, wait, held):
+            fronts.include(self.store, "+Loja", card)
+        fronts.create_plan(self.store, "+Loja", "Depois")
+        fronts.link(self.store, "+Loja", 2, other)
+        self.tasks.move(shop, "ativo")
+        self.tasks.edit(wait, dict(aguardando="Fornecedor")), self.tasks.edit(held, dict(dependencias=[sign]))
+        agents.save(self.store, dict(agents.get(self.store, 7), frente=shop, tarefas=[shop, loose]))
+        front, = agents_screen.cards(self.store, self.cfg)["coordenadores"]
+        self.assertEqual(front["planos"][1]["titulo"], "Depois")
+        first, second = (plan["chave"] for plan in front["planos"])
+        self.assertEqual({card["titulo"]: (card["plano"], card.get("espera", False), card.get("quem")) for card in front["fila"] + front["avulsos"]},
+                         {"Trocar a vitrine": (first, False, ["$7@casa"]), "Pintar a placa": (first, False, None), "Esperar a tinta": (first, True, None), "Lixar": (first, True, None), "Varrer": (second, False, None)})
+        self.store.terms = ["pintar"]  # a dependência que a tela não mostra não é dita
+        front, = agents_screen.cards(self.store, self.cfg)["coordenadores"]
+        self.assertNotIn("espera", next(card for card in front["fila"] if card["titulo"] == "Lixar"))
 
     # Concluídas ------------------------------------------------------
     def finish(self, title, *numbers, hour=0, planned=True, **extra):
@@ -219,6 +240,14 @@ class AgentsScreenTest(unittest.TestCase):
         self.assertEqual(self.groups(), (1, [("desenvolvedor", 7, ["Livre"])]))
         self.assertNotRegex(json.dumps(agents_screen.done(self.store, self.cfg, "$2@casa"), ensure_ascii=False), "9988|beta|Alfa|oculto")
         self.assertEqual(self.groups(machine="trabalho")[0], 4)
+
+    def test_each_plan_counts_the_finished_and_the_open_the_screen_shows(self):
+        self.team()
+        self.finish("Livre", 7), self.finish("Citar a loja-beta", 7), self.finish("Relatório da Loja Alfa", 7, demanda="998877")
+        for title in ("Aberto", "Aberto da loja-beta"):
+            fronts.include(self.store, "+Guia", self.card(title))
+        self.store.terms = ["loja-beta"]
+        self.assertEqual(agents_screen.done(self.store, self.cfg, "$2@casa")["planos"], [dict(chave="1", prontas=1, total=2)])
 
     def test_the_same_barrier_applies_to_the_role_in_the_queue_and_in_the_finished(self):
         self.team()
