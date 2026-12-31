@@ -7,7 +7,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from tasks_runtime import capture, issue_cost, metrics, model_usage, tokens
@@ -158,6 +158,122 @@ class GastoAutomaticoTest(unittest.TestCase):
             self.stop("Um.")
         self.stop("Um.")
         self.assertEqual(self.spent(), [1])
+
+    def crash(self, message="Um."):
+        with patch.object(capture, "_write_session", side_effect=OSError), self.assertRaises(OSError):
+            self.stop(message)
+
+    def stuck(self, automatic=True):
+        """O arquivo de gasto não aceita escrita: a medição falha sem parar o fim da resposta."""
+        real = Path.open
+
+        def held(path, mode="r", *args, **options):
+            if mode == "a" and path.parent.name == "tokens" and path.stem.endswith("-automatico") == automatic:
+                raise PermissionError("preso")
+            return real(path, mode, *args, **options)
+        return patch.object(Path, "open", held)
+
+    def half(self):
+        """Disco cheio: parte da linha de gasto entra e a escrita falha."""
+        real = Path.open
+
+        def cut(path, mode="r", *args, **options):
+            if mode != "a" or path.parent.name != "tokens":
+                return real(path, mode, *args, **options)
+            real(path, mode, *args, **options).close()  # abrir cria o arquivo
+            stream = MagicMock()
+
+            def partial(text):
+                with real(path, mode, *args, **options) as target:
+                    target.write(text[:self.keep])
+                raise OSError("disco cheio")
+            stream.__enter__.return_value.write = partial
+            stream.__exit__.return_value = False
+            return stream
+        return patch.object(Path, "open", cut)
+
+    def point(self):
+        return json.loads(capture._session_file(self.store, "s").read_text(encoding="utf-8"))["gasto_lido"]
+
+    def assertWhole(self):
+        """Pessoa e automático somam a gravação, sem falta nem repetição."""
+        found = self.rows() + self.rows(False)
+        total = tokens.turn(self.path)
+        self.assertEqual([sum(row[key] for row in found) for key in ("requisicoes", "entrada", "saida")],
+                         [total[key] for key in ("requisicoes", "entrada", "saida")])
+
+    def test_stretch_that_grew_after_an_interrupted_write_is_counted_once(self):
+        self.person("p1"); self.say("a1"); self.crash()
+        self.say("a1", "a2"); self.crash("Dois.")  # o resto da resposta já gravada não conta de novo
+        self.say("a3", "a4"); self.stop("Três.")
+        self.assertEqual(self.spent(), [1, 1, 2])
+        self.stop("Três.")
+        self.assertEqual(self.spent(), [1, 1, 2])
+        self.assertWhole()
+
+    def test_interrupted_write_before_the_turn_of_the_person(self):
+        self.person("p1"); self.say("a1")
+        self.ask(); self.say("p2"); self.crash()  # caiu depois da linha do aviso e antes da do turno
+        self.say("a2"); self.stop("Dois.")
+        self.assertEqual((self.spent(), self.spent(False)), ([1, 2], [1]))
+        self.assertWhole()
+
+    def test_failed_row_keeps_the_point_and_enters_later(self):
+        self.person("p1"); self.say("a1")
+        before = self.point()
+        with self.stuck():
+            self.stop("Um."); self.stop("Um.")
+        self.assertEqual((self.spent(), self.point()), ([], before))
+        self.say("a2"); self.stop("Dois.")
+        self.assertEqual(self.spent(), [2])
+        self.assertWhole()
+
+    def test_row_written_in_part_does_not_swallow_the_next(self):
+        for self.keep in (40, -2):  # -2: falta só o fecho, com o identificador já escrito
+            with self.subTest(self.keep):
+                self.setUp()
+                self.person("p1"); self.say("a1")
+                before = self.point()
+                with self.half():
+                    self.stop("Um.")
+                self.assertEqual(self.point(), before)
+                self.stop("Um.")
+                [path] = (self.root / "tokens").glob("*-automatico.jsonl")
+                cut, row = path.read_text(encoding="utf-8").splitlines()
+                self.assertEqual((json.loads(row)["requisicoes"], self.point()[0]), (1, self.path.stat().st_size))
+
+    def test_split_answer_of_the_person_survives_an_interrupted_write(self):
+        self.person("p1"); self.say("a1", "p2")
+        self.ask(); self.say("p2", "p3"); self.crash()
+        self.say("a2"); self.stop("Dois.")
+        self.assertEqual((self.spent(), self.spent(False)), ([1, 3], [1]))
+        self.assertWhole()
+
+    def test_stretch_without_spending_does_not_open_the_recorded_rows(self):
+        self.person("p1"); self.say("a1"); self.stop("Um.")
+        read, real = [], Path.read_bytes
+        with patch.object(Path, "read_bytes", lambda path: read.append(path.name) or real(path)):
+            self.say("n1", type="user"); self.stop("Dois.")
+        self.assertEqual([name for name in read if "automatico" in name], [])
+
+    def test_failed_row_before_turns_of_the_person_does_not_count_them_twice(self):
+        self.person("p1"); self.say("a1")
+        with self.stuck():
+            self.person("p2"); self.say("a2"); self.person("p3"); self.stop("Feito.")
+        self.assertEqual((self.spent(), self.spent(False)), ([], [1, 1, 1]))
+        self.say("a3"); self.stop("Três.")
+        self.assertEqual((self.spent(), self.spent(False)), ([1, 1, 1], [1, 1, 1]))
+        self.assertWhole()
+        self.say("a4"); self.stop("Quatro."); self.person("p4")
+        self.assertWhole()
+
+    def test_stretch_without_spending_is_not_read_again(self):
+        self.person("p1")
+        for extra in (dict(type="user", message=dict(content="aviso")), dict(isSidechain=True), dict(entrypoint="sdk-cli")):
+            with self.subTest(extra), self.stuck():
+                self.say("n1", **extra); self.stop("Aviso.")
+                self.assertEqual(self.point()[0], self.path.stat().st_size)
+        self.assertEqual(self.spent(), [])
 
     def test_readers_of_the_person_do_not_change(self):
         card = Tasks(self.store, self.cfg["tasks"]).add("tarefa", "Entrega", coluna="pronto")["id"]

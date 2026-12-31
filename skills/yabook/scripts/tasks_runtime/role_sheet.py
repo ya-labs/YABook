@@ -112,6 +112,23 @@ def chat_role(store, data, title):
     return dict(face or dict(cor=None, numero=data["numero"]), nome=name, papel=team["cargo"])
 
 
+def chat_name(store, data, title=""):
+    """O nome certo do chat, montado do zero (#1294): nada de `title` é aproveitado, e por isso o sinal nunca sobra.
+
+    Dono de frente: `<emoji> %n · +Frente`. Os demais: `$n Cargo`, ou `$n Agente` sem cargo. O Orquestrador e o chat de
+    um chamado ficam com `title`, o nome que já têm."""
+    from . import fronts, team
+    if agents.orchestrates(title):
+        return title
+    ref = agents.reference(data)
+    if owned := next((item for item in fronts.listing(store) if item["agente"] == ref), None):
+        return " ".join(filter(None, (owned["emoji"], "%%%d · %s" % (data["numero"], owned["nome"]))))
+    if agents.tickets(store, [data]):
+        return title or agents.title(store, data)
+    role = (chat_role(store, data, title) or {}).get("papel")
+    return "$%d %s" % (data["numero"], team.NAMES.get(role, "Agente"))
+
+
 def guide_line(path=None):
     path = Path(path or GUIDE)
     if not path.is_file():
