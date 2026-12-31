@@ -160,7 +160,7 @@
   const caixaDe = (seletor) => document.querySelector(seletor)?.getBoundingClientRect();
   const trilho = () => document.querySelector(".conteudo > .borda-aviso:not([hidden])")?.getBoundingClientRect() || null;
   // O botão de ocultar ou mostrar os painéis que está à vista: a faixa não fica por baixo dele.
-  const olho = () => [...document.querySelectorAll(".pn-olho:not([hidden])")].find((no) => no.offsetWidth && !no.closest(".navegacao"))?.getBoundingClientRect() || null;
+  const olho = () => [...document.querySelectorAll(".pn-olho:not([hidden])")].find((no) => no.offsetWidth)?.getBoundingClientRect() || null;
   // O vão da linha do título, entre o nome da tela e a primeira coisa à direita; com o botão dos painéis no meio, o lado maior.
   function vao() {
     const esq = (caixaDe("#visao-titulo")?.right || 0) + 16, botao = olho();
