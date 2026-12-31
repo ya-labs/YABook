@@ -268,6 +268,7 @@ class CalendarioTest(unittest.TestCase):
         self.abrir(".cl-osso")
         self.assertEqual(self.web.js("document.querySelectorAll('.cl-dia').length"), 7)
         self.web.ver("O Tasks não respondeu. Tente de novo.")
+        self.web.js("window.retryLater = () => {}; clearTimeout(retries.calendario?.timer); 0")  # o clique é da pessoa: a tela não pode voltar antes
         self.demora, self.falhar = 0, False
         self.web.clicar(".cl-falha button", "Tentar de novo")
         self.web.esperar("document.querySelector('.cl-card')", "a leitura nova")
@@ -318,6 +319,7 @@ class CalendarioTest(unittest.TestCase):
         self.mudar = nenhuma
         self.abrir(".cl-falha")
         self.web.ver("O Tasks não respondeu. Tente de novo.")
+        self.web.js("window.retryLater = () => {}; clearTimeout(retries.calendario?.timer); 0")  # o clique é da pessoa: a tela não pode voltar antes
         self.mudar = lambda dados: None
         self.web.clicar(".cl-falha button", "Tentar de novo")
         self.web.esperar("document.querySelector('.cl-card')", "a leitura")
@@ -568,6 +570,91 @@ class CalendarioTest(unittest.TestCase):
         self.web.clicar(".cl-barra .botao", "Limpar filtro")
         self.assertEqual(self.web.js("document.getElementById('filtro').value"), "")
         self.assertNotIn("fora do filtro", self.texto(".cl"))
+
+    # Segunda revisão do PR 1321
+    PARTIDAS = """(() => { const ruins = [], passeio = document.createTreeWalker(document.querySelector('.cl'), NodeFilter.SHOW_TEXT), faixa = document.createRange();
+      while (passeio.nextNode()) { const no = passeio.currentNode; if (!no.parentElement.checkVisibility({ visibilityProperty: true }) || no.parentElement.closest('.sr-only, option')) continue;
+        for (const achada of no.data.matchAll(/[\\p{L}\\d]+/gu)) { faixa.setStart(no, achada.index); faixa.setEnd(no, achada.index + achada[0].length); if (new Set([...faixa.getClientRects()].map((r) => Math.round(r.top))).size > 1) ruins.push(achada[0]); } }
+      return ruins; })()"""
+    SAEM = """(() => { const tela = document.getElementById('conteudo'), fim = tela.getBoundingClientRect().left + tela.clientWidth, ruins = tela.scrollWidth > tela.clientWidth ? ['a tela'] : [];
+      for (const no of document.querySelectorAll('.cl-barra *, .cl-topo *, .cl-faixa *, .cl-todo, .cl-sem, .cl-mes')) if (no.checkVisibility() && no.getBoundingClientRect().right > fim + 1) ruins.push(no.className || no.tagName);
+      for (const no of document.querySelectorAll('.cl-dia, .cl-t, .cl-bloco > header, .cl-cel, .cl-card, .cl-md')) if (no.scrollWidth > no.clientWidth + 1) ruins.push('passa de ' + no.className);
+      return ruins; })()"""
+
+    def test_com_painel_fixo_ao_lado_nenhuma_palavra_parte_e_nada_sai_da_borda(self):
+        self.addCleanup(self.web.js, "localStorage.removeItem('yabook.mesa'); 0")
+        for largura, modos in ((1366, dict(agentes="dir")), (1920, dict(agentes="esq", decisoes="dir")), (1366, dict(agentes="esq", decisoes="dir")), (1200, {}), (1920, {})):
+            self.tamanho_e_tema(largura, 700, "dark")
+            self.abrir()
+            self.web.js("Paineis.mesa.padrao(); 0")
+            for painel, modo in modos.items():
+                self.web.js("Paineis.mesa.abrir('%s', { modo: '%s' }); 0" % (painel, modo))
+            for tecla in ("s", "m"):
+                with self.subTest(largura=largura, modos=modos, visao=tecla):
+                    self.web.js("document.getElementById('conteudo').focus(); 0")
+                    self.ir(tecla)
+                    self.web.js("new Promise((fim) => setTimeout(fim, 400))")
+                    self.assertEqual((self.web.js(self.PARTIDAS), self.web.js(self.SAEM)), ([], []))
+                    hoje = self.web.js("(() => { const r = document.querySelector('.cl [aria-current=date]').getBoundingClientRect(), t = document.querySelector('.cl-sem, .cl-mes').getBoundingClientRect(); return r.left >= t.left - 1 && r.right <= t.right + 1; })()")
+                    self.assertTrue(hoje, "o dia de hoje está à vista")
+            self.web.js("Paineis.mesa.padrao(); document.getElementById('conteudo').focus(); 0")
+            self.web.tecla("s")
+
+    def test_a_falha_do_periodo_aberto_volta_sozinha(self):
+        with self.subTest("já lida"):
+            self.abrir()
+            self.falhar = True
+            self.visivel(True)
+            self.web.ver("O Tasks não respondeu. Tente de novo.", ".cl-aviso")
+            self.falhar = False
+            self.web.esperar("!document.querySelector('.cl-aviso')", "o aviso sair sozinho")
+        with self.subTest("ao abrir"):
+            self.falhar = True
+            self.abrir(".cl-falha")
+            self.falhar = False
+            self.web.esperar("document.querySelector('.cl-card')", "a leitura voltar sozinha")
+        self.web.erros.clear()
+
+    def test_falha_do_periodo_aberto_para_em_tres_e_a_mudanca_no_quadro_tenta_de_novo(self):
+        self.abrir()
+        self.apressar()
+        self.falhar = True
+        self.pedidos.clear()
+        self.visivel(True)
+        time.sleep(5)
+        self.assertEqual(len(self.pedidos), 4)  # a da volta e três sozinhas
+        self.falhar = False
+        time.sleep(1)
+        self.assertEqual(len(self.pedidos), 4)
+        self.base.tarefas().edit(self.base.id["pessoal"], dict(proximo_passo="Medir a parede"))
+        self.web.esperar("!document.querySelector('.cl-aviso')", "o aviso sair com a mudança no quadro")
+        self.web.erros.clear()
+
+    def test_muitas_rotinas_de_todo_dia_ficam_numa_linha_e_os_cartoes_inteiros(self):
+        def mudar(dados):
+            dados["rotinas"] += [rotina("td%d" % n, "Rotina diária número %d" % n, "todo-dia 1%d:00" % n) for n in range(7)] + [rotina("r%d" % n, "Rotina de exemplo número %d" % n, "qui 10:00") for n in range(5)]
+            dados["vezes"] += [dict(rotina="r%d" % n, data="2026-12-31", hora="10:00", ate="", estado="marcada", vez=None, rodou_em=None, resultado="") for n in range(5)]
+            dados["prazos"] += [prazo("z%d" % n, 40 + n, LONGO, "2026-12-31") for n in range(5)]
+            dados["lembretes"] = []
+        self.mudar = mudar
+        self.tamanho_e_tema(1366, 630, "dark")
+        self.abrir()
+        self.web.js("new Promise((fim) => setTimeout(fim, 200))")
+        self.assertLessEqual(self.web.js("document.querySelector('.cl-todo').offsetHeight"), 34)
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.cl-fazer .cl-card, .cl-fazer .cl-mais')].map((no) => [no.innerText.slice(0, 20), no.getBoundingClientRect().bottom]).filter(([, fim]) => fim > 630)"), [])
+        vistas = self.web.js("[...document.querySelectorAll('.cl-chip')].filter((no) => no.checkVisibility({ visibilityProperty: true })).length")
+        self.assertEqual(self.texto(".cl-todo .cl-mais"), "ver mais %d" % (12 - vistas))
+        self.web.clicar(".cl-todo .cl-mais")
+        self.web.esperar("document.querySelectorAll('#painel .cl-lin').length === 12", "as doze na folha")
+        self.web.clicar("#painel .cl-lin", "Rotina diária número 6")
+        self.web.ver("Todo dia, às 16h", "#painel")
+
+    def test_a_contagem_de_hoje_aparece_inteira(self):
+        for largura, altura in ((1366, 630), (1366, 900), (1920, 1080)):
+            self.tamanho_e_tema(largura, altura, "dark")
+            self.abrir()
+            self.assertIn("1 falhou, 2 marcadas, 1 registrada", self.texto(".cl-hoje header"))
+            self.assertEqual(self.web.js("(() => { const no = document.querySelector('.cl-hoje header > span'); return [no.scrollWidth > no.clientWidth, no.scrollHeight > no.clientHeight + 1]; })()"), [False, False], (largura, altura))
 
     def test_dia_cheio_titulo_longo_e_nada_de_rolagem_lateral(self):
         def mudar(dados):

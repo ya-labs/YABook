@@ -1,11 +1,7 @@
 /* Tela Calendário (#1319). Só as cores do tema e, nas frentes, as de `.agt-icone`; as duas estão no app.css. */
 :root[data-visao="prazos"] .barra-filtro:not(.editando) #edicao { display: none; }  /* nada a editar aqui */
-/* A busca sobe para a linha do título, antes dos botões dos painéis; sem largura, fica na linha dela. */
-@media (min-width: 1101px) {
-  :root[data-visao="prazos"] .barra-filtro:not(.editando) { min-height: 36px; margin: -68px 28px 30px; padding-right: 128px; pointer-events: none; }
-  :root[data-visao="prazos"] .projeto:has(.pn-atalho) + .barra-filtro:not(.editando) { margin-top: clamp(-68px, (950px - 100%) * 999, 0px); margin-bottom: clamp(14px, (100% - 950px) * 999, 30px); padding-right: clamp(0px, (100% - 950px) * 999, 456px); }
-  :root[data-visao="prazos"] .barra-filtro:not(.editando) .filtro { flex: none; width: 236px; margin-left: auto; pointer-events: auto; }
-}
+/* As colunas seguem a largura desta tela, não a da janela: um painel fixo ao lado a estreita. */
+.conteudo[data-view="prazos"] { container: calendario / inline-size; }
 .cl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 :is(.cl, .cl-folha) :where(h2, h3, p, dl, dd) { margin: 0; padding: 0; }
 :is(.cl, .cl-folha) :where(button:not(.botao, .contexto-opcao)) { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -42,7 +38,7 @@
 .cl-bloco { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 11px 12px; border-radius: 14px; background: var(--tema-coluna); box-shadow: inset 0 0 0 1px var(--tema-linha); }
 .cl-bloco > header { display: flex; align-items: center; gap: 9px; min-height: 26px; }
 .cl-bloco h3 { flex: none; font-size: 15px; letter-spacing: -.01em; }
-.cl-bloco header > span { min-width: 0; overflow: hidden; color: var(--tema-texto-2); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.cl-bloco header > span { min-width: 0; color: var(--tema-texto-2); font-size: 13px; line-height: 1.25; }
 .cl-bloco header > button { flex: none; margin-left: auto; }
 .cl-tres { display: grid; flex: 1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .cl .cl-t { display: grid; align-content: center; gap: 2px; min-width: 0; padding: 6px 10px; border-radius: 10px; background: var(--tema-card); box-shadow: inset 0 0 0 1px var(--tema-linha); }
@@ -74,8 +70,15 @@
 .cl-faixa .cl-mais { margin-left: auto; align-self: center; font-weight: 400; }
 .cl :is(.cl-faixa, .cl-nota) small { color: var(--tema-texto-2); font-size: 12.5px; font-weight: 400; }
 .cl-leg { width: 14px; height: 14px; margin-left: 8px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px rgb(var(--c-orange)); }
-.cl-todo { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-height: 34px; padding: 3px 10px; border-radius: 11px; background: var(--tema-coluna); font-size: 13px; }
-.cl-todo > b { margin-right: 6px; }
+.cl-todo { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 3px 10px; border-radius: 11px; background: var(--tema-coluna); font-size: 13px; }
+.cl-todo > b { flex: none; margin-right: 6px; }
+/* Uma linha só: o que desce é cortado aqui, some do teclado e entra no "ver mais". */
+.cl-fila { display: flex; flex: 1; flex-wrap: wrap; gap: 0 6px; min-width: 0; height: 28px; overflow: hidden; }
+.cl-fila > .cl-chip { max-width: 100%; }
+.cl-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-chip time { flex: none; }
+.cl-todo > .cl-mais { flex: none; align-self: center; }
+.cl-todo > .cl-mais[hidden] { display: none; }
 .cl .cl-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; border-radius: 8px; }
 .cl-chip time, .cl-c1 time { font-variant-numeric: tabular-nums; }
 .cl-chip time { color: var(--tema-texto-2); }
@@ -132,7 +135,7 @@
 .cl-fatos dt { color: var(--tema-texto-2); }
 .cl-fatos dd { overflow-wrap: anywhere; }
 
-@media (max-width: 1500px) {
+@container calendario (max-width: 1200px) {
   .cl { gap: 10px; }
   .cl-topo { grid-template-columns: minmax(0, 1fr) minmax(230px, 27%) minmax(270px, 29%); gap: 8px; }
   .cl-atraso .cl-v { grid-template-columns: minmax(0, 1fr); gap: 0; }
@@ -140,9 +143,16 @@
   .cl-md { min-height: 104px; }
   .cl-mi span:last-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 }
-@media (max-width: 1000px) {
-  .cl-topo { grid-template-columns: minmax(0, 1fr); }
-  .cl :is(.cl-sem, .cl-mes) { grid-template-columns: repeat(7, minmax(118px, 1fr)); overflow-x: auto; }
+/* Sem largura para sete dias: o alto se empilha e os dias rolam de lado, com os títulos das faixas parados. */
+@container calendario (max-width: 960px) {
+  .cl-topo { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cl-topo > :first-child { grid-column: 1 / -1; }
+  .cl-sem, .cl-mes { grid-template-columns: repeat(7, minmax(132px, 1fr)); overflow-x: auto; scrollbar-width: thin; }
+  .cl .cl-sem > :is(.cl-faixa, .cl-todo) { position: sticky; left: 0; justify-self: start; box-sizing: border-box; width: 100cqw; }
+}
+@container calendario (max-width: 560px) {
+  .cl-topo, .cl-tres { grid-template-columns: minmax(0, 1fr); }
+  .cl .cl-faixa { flex-wrap: wrap; }
 }
 /* Notebook: o alto e as linhas encolhem para o primeiro cartão de cada dia caber inteiro. */
 @media (min-width: 1001px) and (max-height: 700px) {
@@ -156,6 +166,7 @@
   .cl .cl-dia { min-height: 26px; }
   .cl .cl-faixa { min-height: 20px; margin-top: 0; }
   .cl-todo { min-height: 28px; padding: 1px 10px; }
+  .cl-fila { height: 24px; }
   .cl .cl-chip { min-height: 24px; }
   .cl-cel { gap: 3px; padding: 4px; }
   .cl .cl-auto { gap: 0; }
@@ -166,4 +177,7 @@
   .cl-md { min-height: 100px; }
   .cl .cl-mi { min-height: 22px; padding-block: 1px; }
   .cl .cl-mi span:last-child { display: block; white-space: nowrap; }
+  /* Dia cheio: só quando os cartões sairiam cortados. */
+  .cl.apertado :is(.cl-lin b, .cl-auto .cl-est span:last-child) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cl.apertado .cl-card > b { -webkit-line-clamp: 2; }
 }

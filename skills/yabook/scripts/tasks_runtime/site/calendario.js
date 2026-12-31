@@ -12,8 +12,8 @@
   const FALHA = "O Tasks não respondeu. Tente de novo.";
   const NO_MES = 3, NO_TOPO = 2, HOJE = 3, TENTATIVAS = 3;
   const BAIXA = matchMedia("(min-width: 1001px) and (max-height: 700px)");  // notebook: mostra menos por dia para nada sair cortado na dobra
-  const ui = { no: null, ref: null, lidas: new Map(), falhas: new Set(), lendo: new Set(), atual: null, ultima: null, itens: new Map(), decisoes: new Set(), frente: null,
-    dia: "", prazos: null, tentativas: 0, limitar: false };
+  const ui = { no: null, ref: null, lidas: new Map(), falhas: new Set(), lendo: new Map(), atual: null, ultima: null, itens: new Map(), decisoes: new Set(), frente: null,
+    dia: "", prazos: null, estado: null, rolado: "", tentativas: 0, limitar: false };
 
   // Datas -------------------------------------------------------------------
   const soma = (dia, n) => new Date(Date.parse(dia + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
@@ -64,16 +64,17 @@
   const nadaLido = (dados) => Object.values(dados.fontes).every((fonte) => !fonte.lido && !lendo(fonte));
   // Os prazos do quadro: quando um muda, a leitura daqui ficou velha. Quem decide o que aparece é o servidor.
   const prazosDoQuadro = () => (app.estado ? deadlineTasks(work(app.estado)).map((card) => card.id + card.prazo).sort().join() : null);
-  function ler(periodos = daTela()) {
+  // `porTras`: a tela tenta sozinha, e o aviso da falha fica até a leitura voltar.
+  function ler(periodos = daTela(), porTras = false) {
     if (SNAPSHOT || document.hidden) return;
-    Object.assign(ui, { tentativas: 0, limitar: false });
+    Object.assign(ui, { tentativas: 0, limitar: false, estado: app.estado });
     if (periodos.length === daTela().length) Object.assign(ui, { dia: hoje(), prazos: prazosDoQuadro() });
-    periodos.forEach(pedir);
+    for (const periodo of periodos) pedir(periodo, porTras);
   }
-  function pedir([inicio, fim]) {
+  function pedir([inicio, fim], porTras) {
     const chave = inicio + " " + fim;
-    if (ui.lendo.has(chave)) return;
-    ui.lendo.add(chave);
+    if (ui.lendo.has(chave)) return void (porTras || ui.lendo.set(chave, false));
+    ui.lendo.set(chave, porTras);
     chatRequest(`/api/calendario?inicio=${inicio}&fim=${fim}`).then((dados) => {
       if (nadaLido(dados)) return ui.falhas.add(chave);  // a leitura anterior, se houver, continua na tela
       ui.lidas.set(chave, acertar(dados));
@@ -91,22 +92,22 @@
   function repetir() {
     const [aberto, ...alto] = daTela(), chave = (periodo) => periodo.join(" "), faltam = [aberto, ...alto].filter((periodo) => {
       const dados = ui.lidas.get(chave(periodo)), falhou = ui.falhas.has(chave(periodo)), ontem = dados && dados.hoje < hoje();
-      const doAlto = falhou && alto.includes(periodo) && !ui.falhas.has(chave(aberto));
       if (falhou || ontem || dados?.fontes.decisoes.falhou) ui.limitar = true;
-      return doAlto || ontem || dados && Object.values(dados.fontes).some((fonte) => fonte.atualizando || lendo(fonte));
+      return falhou || ontem || dados && Object.values(dados.fontes).some((fonte) => fonte.atualizando || lendo(fonte));
     });
     retryLater("calendario", faltam.length && !(ui.limitar && ui.tentativas >= TENTATIVAS), () => {
       if (!naTela() || document.hidden) return;
       ui.tentativas += 1;
-      faltam.forEach(pedir);
+      for (const periodo of faltam) pedir(periodo, true);
     });
   }
-  // A tela aberta percebe sozinha a virada do dia e o prazo que mudou no quadro.
+  // A tela aberta percebe sozinha a virada do dia e o prazo que mudou no quadro. Se a leitura tinha falhado, qualquer mudança no quadro tenta de novo.
   function conferir() {
     if (SNAPSHOT || document.hidden || ui.lendo.size) return;
     const prazos = prazosDoQuadro();
     ui.prazos ??= prazos;
     if (ui.dia !== hoje() || prazos !== null && prazos !== ui.prazos) ler();
+    else if (app.estado !== ui.estado && daTela().some((periodo) => ui.falhas.has(periodo.join(" ")))) ler(undefined, true);
   }
 
   // A cópia estática não leva a leitura do servidor: mostra os prazos, que estão no estado dela.
@@ -274,7 +275,7 @@
     const minhas = daEquipe.filter((decisao) => filtros.acha({ titulo: decisao.titulo, decisao }));  // a frente e o lugar não valem aqui: a conta é a da tela Decisões
     const semLer = (...nomes) => nomes.some((nome) => !lido[nome].lido), espera = lendo(lido.decisoes);
     return h("div", { class: "cl-topo" },
-      bloco("cl-hoje", "Hoje", porExtenso(dados.hoje) + (conta ? " · " + conta : ""), faltam.length > HOJE ? mais(faltam.length - HOJE, dados.hoje, "h+") : null,
+      bloco("cl-hoje", "Hoje", porExtenso(dados.hoje) + (conta ? " · " + conta.replace(/(\d) /g, "$1\u00a0") : ""), faltam.length > HOJE ? mais(faltam.length - HOJE, dados.hoje, "h+") : null,
         faltam.length ? h("div", { class: "cl-tres" }, faltam.slice(0, HOJE).map((item) => h("button", { ...abre(item, "h-"), class: "cl-t" }, h("b", {}, item.titulo), situacao(item))))
           : nada(semLer("rotinas", "prazos", "lembretes") ? "Falta ler uma parte de hoje." : foraHoje ? deFora(foraHoje) : "Nada mais marcado para hoje.")),
       bloco("cl-atraso", "Atrasado", atraso.length || "", atraso.length > noAtraso ? h("button", { type: "button", class: "cl-mais", "data-acao": "atrasados", "data-focus": "cl-atrasados" }, "ver mais " + (atraso.length - noAtraso)) : null,
@@ -292,13 +293,14 @@
   const celula = (nome, dia, titulo, ...filhos) => h("div", { class: "cl-cel " + nome, role: "group", "aria-label": `${titulo}, ${porExtenso(dia)}` }, filhos);
 
   const todoDiaMostra = (rotina) => rotina.situacao === "ativa" && rotina.quem === "agente" && diaria(rotina);
-  function todoDia(dados, filtros) {
-    const rotinas = dados.rotinas.filter(todoDiaMostra).map((rotina) => {
+  const deTodoDia = (dados, filtros) => dados.rotinas.filter(todoDiaMostra).map((rotina) => {
       const [dias, horas = ""] = rotina.quando.split(" "), [hora, ate] = dias === "a-cada" ? [] : horas.split("-");
       return { ...daRotina(rotina), hora: hora || "", quando: dias === "a-cada" ? "a cada " + horas.replace("min", " min") : [hora ? faixa({ hora, ate }) : "", dias === "todo-dia" ? "" : "seg a sex"].filter(Boolean).join(", ") };
     }).filter(filtros.passa).sort((a, b) => (a.hora || "99").localeCompare(b.hora || "99"));
-    return rotinas.length ? h("div", { class: "cl-todo" }, h("b", {}, "Todo dia"), rotinas.map((item) => h("button", { ...abre(item, "t-"), class: "cl-chip" }, item.quando ? h("time", {}, item.quando) : null, h("span", {}, item.titulo),
-      item.rotina.estado === "desligada" ? h("span", { class: "cl-est", "data-e": "desligada" }, icon("pausa"), NOMES.desligada) : null))) : null;
+  function todoDia(dados, filtros) {
+    const rotinas = deTodoDia(dados, filtros);
+    return rotinas.length ? h("div", { class: "cl-todo" }, h("b", {}, "Todo dia"), h("div", { class: "cl-fila" }, rotinas.map((item) => h("button", { ...abre(item, "t-"), class: "cl-chip" }, item.quando ? h("time", {}, item.quando) : null, h("span", {}, item.titulo),
+      item.rotina.estado === "desligada" ? h("span", { class: "cl-est", "data-e": "desligada" }, icon("pausa"), NOMES.desligada) : null))), h("button", { type: "button", class: "cl-mais", "data-acao": "todoDia", "data-focus": "cl-todo-dia", hidden: true })) : null;
   }
 
   function semana(dados, todos, itens, filtros) {
@@ -357,7 +359,7 @@
 
   // Tela --------------------------------------------------------------------
   function tela() {
-    const chave = periodo().join(" "), dados = SNAPSHOT ? daCopia() : ui.lidas.get(chave), semLeitura = (nome) => ui.falhas.has(nome) && !ui.lendo.has(nome), falhou = semLeitura(chave);
+    const chave = periodo().join(" "), dados = SNAPSHOT ? daCopia() : ui.lidas.get(chave), semLeitura = (nome) => ui.falhas.has(nome) && ui.lendo.get(nome) !== false, falhou = semLeitura(chave);
     const base = dados || ui.ultima, filtros = ui.filtros = filtro(base), alto = SNAPSHOT ? dados : ui.atual, altoFalhou = daTela().slice(1).some((outro) => semLeitura(outro.join(" ")));
     if (falhou && !dados) return [barra(base, filtros), h("section", { class: "cl-falha", role: "alert" }, h("h3", {}, "Não consegui ler o calendário"), h("p", {}, FALHA), botao("tentar", "Tentar de novo"))];
     const todos = dados ? itensDe(dados) : [], itens = todos.filter(filtros.passa), fora = dados && filtros.ativo ? escondidos(dados, todos, alto, filtros) : "";
@@ -378,7 +380,30 @@
     const nova = h("div", {}, tela());
     patchChildren(ui.no, nova);
     const escolha = ui.no.querySelector("select");
-    if (escolha) escolha.value = ui.filtros.frente;  // `selected` não vale mais depois que a pessoa mexe na lista
+    if (escolha) escolha.value = ui.filtros.frente;
+    medir();  // `selected` não vale mais depois que a pessoa mexe na lista
+  }
+
+  // O que só se sabe com a tela medida: quantas rotinas cabem na linha "Todo dia", se os cartões passam da dobra e onde os dias rolam.
+  function medir() {
+    if (!ui.no.clientWidth) return;
+    const fila = ui.no.querySelector(".cl-fila"), grade = ui.no.querySelector(".cl-sem, .cl-mes");
+    if (fila) {
+      const chips = [...fila.children], outras = fila.nextElementSibling, descem = () => chips.filter((no) => no.offsetTop > chips[0].offsetTop);
+      outras.hidden = true;
+      if (descem().length) { outras.hidden = false; outras.textContent = "ver mais " + chips.length; }
+      const fora = descem();
+      if (fora.length) outras.textContent = "ver mais " + fora.length;
+      for (const no of chips) no.style.visibility = fora.includes(no) ? "hidden" : "";
+    }
+    ui.no.classList.remove("apertado");
+    const ultimo = Math.max(0, ...[...ui.no.querySelectorAll(".cl-fazer > button")].map((no) => no.getBoundingClientRect().bottom + ui.no.parentElement.scrollTop));
+    ui.no.classList.toggle("apertado", BAIXA.matches && ultimo > innerHeight && grade.scrollWidth <= grade.clientWidth);
+    const chave = periodo().join() + (grade?.scrollWidth > grade?.clientWidth), dia = grade?.querySelector("[aria-current=date]");
+    if (grade && ui.rolado !== chave) {  // hoje à vista ao abrir o período; depois, a rolagem é da pessoa
+      ui.rolado = chave;
+      grade.scrollLeft = dia ? dia.getBoundingClientRect().left - grade.getBoundingClientRect().left + grade.scrollLeft : 0;
+    }
   }
 
   // Detalhe: a folha à direita que as outras telas usam ------------------------
@@ -440,6 +465,7 @@
     location.hash = "semana";
   }
   const ACOES = { antes: () => andar(-1), depois: () => andar(1), hoje: () => irPara(null), tentar: () => { ler(); desenhar(); }, limpar: limparFiltro, rotinas: () => irUso("rotinas"), limites: () => irUso("limites"), decisoes: () => { location.hash = "perguntas"; },
+    todoDia: () => { const itens = deTodoDia(ui.lidas.get(periodo().join(" ")), ui.filtros); folha("todo-dia", null, "Todo dia", null, teamPart("", "", h("div", { class: "cl-lista" }, itens.map((item) => h("button", { ...abre(item, "y-"), class: "cl-lin" }, h("b", {}, item.titulo), h("span", { class: "cl-est" }, item.quando)))))); },
     atrasados: () => { const dados = SNAPSHOT ? daCopia() : ui.atual; folha("atrasados", null, "Atrasado", null, teamPart("", "", h("div", { class: "cl-lista" }, atrasados(dados, itensDe(dados)).filter(ui.filtros.passa).map(linha)))); } };
 
   function clicar(event) {
@@ -478,6 +504,7 @@
     document.addEventListener("keydown", teclar);
     window.addEventListener("decisoes:marcadas", () => { if (naTela()) desenhar(); });
     document.addEventListener("visibilitychange", () => { if (!document.hidden && naTela()) { ler(); desenhar(); } });
+    new ResizeObserver(medir).observe(ui.no);
     BAIXA.addEventListener("change", () => { if (naTela()) desenhar(); });
     setInterval(() => { if (naTela() && ui.dia && ui.dia !== hoje()) { conferir(); desenhar(); } }, 2000);
   }
