@@ -1087,7 +1087,7 @@ _OPENED = re.compile(r"— PR aberto: (https://github\.com/\S+/pull/(\d+))\.[ \t
 
 def _reconcile_opened(store, cfg):
     """Registra o merge do PR anotado no card em validação, quando ninguém o juntou por um comando que o hook viu. Pela issue
-    não dá: o PR para a `dev` não fecha nenhuma no GitHub, e o card pode nem ter issue."""
+    não basta: o card pode não ter nenhuma, e o PR fora da branch padrão não fecha a dele."""
     roles, updated = {column["id"]: column["papel"] for column in store.columns()}, False
     waiting = {}
     for task in store.list():
