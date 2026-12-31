@@ -256,7 +256,7 @@
     return [h("p", { class: "cl-nota" }, aviso()), h("section", { class: "cl-mes", "aria-label": "Mês" }, dias.slice(0, 7).map((dia) => h("span", { class: "cl-nome", "aria-hidden": "true" }, weekday(dia))), dias.map((dia, n) => {
       const doDia = itens.filter((item) => item.dia === dia), rotinas = doDia.filter((item) => item.tipo === "rotina" && item.sozinho), mostra = doDia.filter((item) => !rotinas.includes(item)).sort((a, b) => Boolean(a.sozinho) - Boolean(b.sozinho));
       const ruins = ["falhou", "sem_registro"].map((e) => [e, rotinas.filter((item) => item.e === e).length]).filter(([, quantas]) => quantas);
-      const texto = [contagem(rotinas), ...ruins.map(([e, quantas]) => `${quantas} ${e === "falhou" ? quantas > 1 ? "falharam" : "falhou" : "sem registro"}`)].filter(Boolean).join(", ");
+      const texto = [...ruins.map(([e, quantas]) => `${quantas} ${e === "falhou" ? quantas > 1 ? "falharam" : "falhou" : "sem registro"}`), contagem(rotinas)].filter(Boolean).join(", ");
       return h("div", { class: "cl-md" + (dia === agora ? " hoje" : dia < agora ? " passou" : "") + (dia.slice(0, 7) === visto ? "" : " fora") },
         h("button", { type: "button", class: "cl-num", "data-dia": dia, "data-focus": "n-" + dia, "aria-current": dia === agora ? "date" : null, "aria-label": `Abrir ${porExtenso(dia)}` }, Number(dia.slice(8)), n === 0 || dia.endsWith("-01") ? " " + mesNome(dia, "short") : "", dia === agora ? " Hoje" : ""),
         !dados ? osso(44) : [mostra.slice(0, NO_MES).map((item) => h("button", { ...abre(item, "i-"), class: "cl-mi" + (item.dele ? " dele" : ""), "data-e": item.e, "aria-label": `${item.titulo}. ${item.diz}`, title: `${item.titulo}. ${item.diz}` },

@@ -208,7 +208,7 @@ class CalendarioTest(unittest.TestCase):
         self.web.esperar("document.querySelectorAll('.cl-mi').length > 20", "o mês")
         self.assertEqual((self.texto(".cl-periodo"), self.pedidos[-1]), ("Janeiro de 2027", ("2026-12-28", "2027-01-31")))
         celula = lambda dia: self.web.js("document.querySelector('.cl-num[data-dia=\"%s\"]').parentElement.innerText.replace(/\\s+/g, ' ').trim()" % dia)
-        self.assertEqual(celula("2026-12-29"), "29 3 registradas, 1 sem registro")
+        self.assertEqual(celula("2026-12-29"), "29 1 sem registro, 3 registradas")
         self.assertEqual(celula("2027-01-04"), "4 5 marcadas")
         self.assertIn("…escolher o lugar", celula("2027-01-02"))
         self.assertIn("ver mais", celula("2027-01-02"))

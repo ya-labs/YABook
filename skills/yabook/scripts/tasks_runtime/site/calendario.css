@@ -98,6 +98,7 @@
 .cl-mi:not(.rot, [data-e="limite"]):hover { background: var(--tema-hover) !important; }
 .cl-mi .icone { color: var(--e); }
 .cl-mi span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-mi:is(.rot, [data-e="limite"]) span:last-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; }
 .cl .cl-mi.rot { margin-top: auto; color: var(--tema-texto-2); }
 
 /* Estados */
