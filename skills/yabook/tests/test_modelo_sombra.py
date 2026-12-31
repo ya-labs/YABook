@@ -142,6 +142,44 @@ class ModeloSombraTest(unittest.TestCase):
             self.assertEqual(sombra.linha("mcp__ccd_session__start_session", {"initiation": "user_asked"})["escolha"],
                              "padrao")
 
+    def test_valor_que_a_documentacao_nao_lista_fica_desconhecido(self):
+        def aberta(entrada, agente=None, **ambiente):
+            with patch.dict(os.environ, ambiente):
+                item = sombra.linha("Agent", entrada, transcript_path=conversa, agente=agente)
+            return item["modelo_real"], item["escolha"], item["sem_modelo_real"]
+
+        conversa, critico, generico = self.transcricao(), {"subagent_type": "yabook:critico"}, {"subagent_type": "general-purpose"}
+        modelo, force = "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE"
+        for valor, esperado in (("1", ("haiku", "pessoa", None)), ("TRUE", ("haiku", "pessoa", None)), ("on", ("haiku", "pessoa", None)),
+                                ("0", ("opus", "cargo", None)), ("False", ("opus", "cargo", None)),
+                                ("2", (None, None, "force_nao_listado")), ("", (None, None, "force_nao_listado"))):
+            self.assertEqual(aberta(critico, **{modelo: "haiku", force: valor}), esperado, valor)
+        # só o FORCE: todos com o modelo da conversa principal, menos o Explore; o web-fetch não é citado; o fork segue o pai
+        self.assertEqual(aberta(dict(generico, model="haiku"), **{force: "1"}), ("opus", "pessoa", None))
+        self.assertEqual(aberta(generico, agente="outro", **{force: "1"}), ("opus", "pessoa", None))
+        for papel in ("Explore", "web-fetch"):
+            self.assertEqual(aberta({"subagent_type": papel}, **{force: "1"}), (None, "pessoa", "papel_sem_modelo_conhecido"))
+        self.assertEqual(aberta({"subagent_type": "fork"}, **{modelo: "haiku", force: "1"}), ("opus", "padrao", None))
+        self.assertEqual(aberta(generico, **{modelo: "inherit"}), ("opus", "padrao", None))
+        self.assertEqual(aberta(generico, **{modelo: "outro"}), (None, "pessoa", "modelo_nao_reconhecido"))
+        self.assertEqual(aberta({"subagent_type": "Explore"}), (None, "padrao", "papel_sem_modelo_conhecido"))
+        with patch.object(sombra, "do_cargo", return_value={"model": "inherit"}):  # o `inherit` do cargo vence a variável
+            self.assertEqual(aberta(critico, **{modelo: "haiku"}), ("opus", "cargo", None))
+
+    def test_esforco_desconhecido_leva_o_motivo(self):
+        for entrada, nivel, esperado in (
+                ({"subagent_type": "yabook:critico"}, None, ("medium", None)),
+                ({"subagent_type": "yabook:critico", "effort": "low"}, None, ("low", None)),
+                ({"subagent_type": "yabook:critico", "effort": "low"}, "max", ("max", None)),
+                ({"subagent_type": "yabook:critico"}, "auto", (None, "nao_enviado")),
+                ({"subagent_type": "yabook:critico"}, "unset", (None, "nao_enviado")),
+                ({"subagent_type": "yabook:critico"}, "altissimo", (None, "esforco_nao_reconhecido")),
+                ({"subagent_type": "fork"}, "max", (None, "nao_documentado")),
+                ({}, None, (None, "herdado"))):
+            with patch.dict(os.environ, {"CLAUDE_CODE_EFFORT_LEVEL": nivel} if nivel else {}):
+                item = sombra.linha("Agent", entrada)
+            self.assertEqual((item["esforco_real"], item["sem_esforco_real"]), esperado, (entrada, nivel))
+
     def sessao_gravada(self, raiz, chamadas):
         (raiz / "repo").mkdir(parents=True, exist_ok=True)
         linhas = [{"type": "assistant", "timestamp": utc, "message": {"content": [
@@ -366,6 +404,11 @@ class ModeloSombraTest(unittest.TestCase):
         with patch.object(sombra, "_ler", side_effect=PermissionError):  # leitura que falhou não apaga os números
             sombra.fim(evento)
         self.assertEqual([json.loads(t)["entrada"] for t in fins.read_text(encoding="utf-8").splitlines() if '"t1"' in t], [3])
+        with patch.object(sombra, "TRANSCRICAO_MAX", 10):  # passou do limite: total velho, com o fim novo e a marca
+            sombra.fim(evento)
+        ultimo = json.loads(fins.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((ultimo["entrada"], ultimo["transcricao_grande"]), (3, True))
+        self.assertGreater(ultimo["fim"], item["fim"])
         fins.replace(fins.with_suffix(".jsonl.1"))  # rodou para o arquivo antigo: sai de lá
         sombra.fim(self.ajudante("a1", "t1", 4))
         self.assertEqual([item["entrada"] for item in self.fins()], [4])

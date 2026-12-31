@@ -8,7 +8,8 @@ nunca devolve texto, nunca bloqueia e não grava o texto do pedido.
 A ação (`acao`: ler, programar, revisar, provar, decidir, planejar, criticar, escrever ou "não sei") sai do cargo, por
 tabela fechada, ou da linha `tipo_tarefa: revisar` sozinha no começo do pedido (#1309). O texto livre nunca decide.
 
-Cada linha leva também o modelo e o esforço reais (`modelo_real`, `esforco_real`; null sem fonte, sem palpite),
+Cada linha leva também o modelo e o esforço reais previstos (`modelo_real`, `esforco_real`; null sem fonte, com o motivo
+em `sem_modelo_real` e `sem_esforco_real`),
 quem escolheu (`escolha`: agente, pessoa, cargo ou padrao), o que a regra escolheria e por quê (`teria_modelo`,
 `teria_esforco` e `motivo_escolha`: pessoa, nunca_desce, sem_prova ou provado), o `tool_use_id`, a `descricao` curta da chamada e `regra`, a
 versão desta regra. Linha sem `regra` é da antiga, que chamava de leitura a revisão, e é contada à parte.
@@ -199,32 +200,71 @@ def do_cargo(papel):
     return dict(re.findall(r"^(model|effort):[ \t]*(\S+)[ \t]*$", texto.partition("\n---")[0], re.M))
 
 
-def reais(forma, tool_input, modelo, esforco, conversa=None):
-    """(modelo, esforço, quem escolheu) com que o agente roda; sem fonte, None em vez de palpite.
+def _forcado():
+    """CLAUDE_CODE_SUBAGENT_MODEL_FORCE: True, False ou None quando o valor não está entre os que a página env-vars lista."""
+    valor = os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL_FORCE")
+    if valor is None or valor.lower() in ("0", "false", "no", "off"):
+        return False
+    return True if valor.lower() in ("1", "true", "yes", "on") else None
 
-    A ordem é a do Claude: a chamada (agente), o arquivo do cargo (cargo), CLAUDE_CODE_SUBAGENT_MODEL (pessoa) e a
-    conversa que abriu (padrao). Com CLAUDE_CODE_SUBAGENT_MODEL_FORCE, a escolha da pessoa vence todas. O fork roda com o da
-    conversa. ANTHROPIC_MODEL e o `model` do settings.json valem para a conversa principal, não para o subagente. O esforço
-    herdado fica None: não há prova de herança."""
-    papel = tool_input.get("subagent_type") or ""
-    esforco = esforco if esforco in ESFORCOS else None
-    if forma != "subagente" or papel == "fork":
-        return (conversa if papel == "fork" else modelo if modelo in MODELOS else None), esforco, (
-            "agente" if papel != "fork" and (tool_input.get("model") or tool_input.get("effort")) else "padrao")
-    if (nivel := os.environ.get("CLAUDE_CODE_EFFORT_LEVEL")) in ESFORCOS:  # vence a chamada e o cargo
-        esforco = nivel
-    cargo, fixado = do_cargo(papel), familia(os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL"))
-    esforco = esforco or (cargo.get("effort") if cargo.get("effort") in ESFORCOS else None)
-    if fixado in MODELOS and os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL_FORCE") == "1":
-        return fixado, esforco, "pessoa"
-    if tool_input.get("model") or tool_input.get("effort"):
-        quem = "agente"
-    elif cargo.get("model"):
-        quem = "cargo"
+
+def modelo_na_abertura(papel, modelo, cargo, conversa, principal):
+    """(modelo, quem escolheu, por que o modelo é None). A ordem é a de code.claude.com/docs/en/sub-agents ("Choose a model"):
+    chamada, campo `model` do cargo, CLAUDE_CODE_SUBAGENT_MODEL e a conversa ou o ajudante que abriu. Antes do Claude Code
+    2.1.251 a variável vinha primeiro (env-vars). É o previsto: `availableModels` e mods ainda trocam; o fim traz o real.
+
+    `conversa` e `principal` leem o modelo de quem abriu e o da conversa principal, só quando precisa."""
+    def valor(texto, quem, motivo):
+        return (familia(texto), quem, None) if familia(texto) in MODELOS else (None, quem, motivo)
+
+    if papel == "fork":  # "Model: Same as the parent conversation"
+        return valor(conversa(), "padrao", "conversa_sem_modelo")
+    fixado = os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL")
+    fixado = None if fixado == "inherit" else fixado  # "the same as leaving it unset"
+    if (forcado := _forcado()) is None:
+        return None, None, "force_nao_listado"
+    if forcado:  # ignora a chamada e o cargo
+        if papel == "web-fetch" or papel == "Explore" and fixado is None:
+            return None, "pessoa", "papel_sem_modelo_conhecido"
+        return valor(principal(), "pessoa", "conversa_sem_modelo") if fixado is None else valor(fixado, "pessoa", "modelo_nao_reconhecido")
+    if modelo != HERDADO:
+        return valor(modelo, "agente", "modelo_nao_reconhecido")
+    if cargo.get("model") == "inherit":
+        return valor(conversa(), "cargo", "conversa_sem_modelo")
+    if cargo.get("model"):
+        return valor(cargo["model"], "cargo", "modelo_nao_reconhecido")
+    if papel not in GENERICOS and not cargo:  # a definição dele não está ao alcance do hook
+        return None, "padrao", "papel_sem_modelo_conhecido"
+    return valor(conversa(), "padrao", "conversa_sem_modelo") if fixado is None else valor(fixado, "pessoa", "modelo_nao_reconhecido")
+
+
+def esforco_na_abertura(papel, esforco, cargo):
+    """(esforço, por que é None). CLAUDE_CODE_EFFORT_LEVEL vence a chamada, que vence o campo `effort` do cargo (sub-agents,
+    "Choose an effort level"). É o pedido: um teto ou um modelo sem esse nível ainda o baixam (model-config)."""
+    if papel == "fork":
+        return None, "nao_documentado"
+    nivel = os.environ.get("CLAUDE_CODE_EFFORT_LEVEL")
+    if nivel in ("auto", "unset"):
+        return None, "nao_enviado"
+    if nivel is None:
+        nivel = esforco if esforco != HERDADO else cargo.get("effort")
+    return (nivel, None) if nivel in ESFORCOS else (None, "esforco_nao_reconhecido" if nivel is not None else "herdado")
+
+
+def reais(forma, tool_input, modelo, esforco, conversa=lambda: None, principal=lambda: None):
+    """Modelo e esforço previstos na abertura, quem escolheu e, no que for None, o motivo."""
+    if forma != "subagente":
+        modelo, esforco = (modelo if modelo in MODELOS else None), (esforco if esforco in ESFORCOS else None)
+        quem = "agente" if tool_input.get("model") or tool_input.get("effort") else "padrao"
+        sem_modelo, sem_esforco = (None if modelo else "herdado"), (None if esforco else "herdado")
     else:
-        quem = "pessoa" if fixado in MODELOS and papel in GENERICOS else "padrao"
-    herdado = (fixado if fixado in MODELOS else conversa) if papel in GENERICOS else None
-    return next((nome for nome in (modelo, familia(cargo.get("model")), herdado) if nome in MODELOS), None), esforco, quem
+        papel = tool_input.get("subagent_type") or ""
+        cargo = do_cargo(papel)
+        esforco, sem_esforco = esforco_na_abertura(papel, esforco, cargo)
+        modelo, quem, sem_modelo = modelo_na_abertura(papel, modelo, cargo, conversa, principal)
+        if papel != "fork" and tool_input.get("effort") and quem in ("cargo", "padrao"):
+            quem = "agente"
+    return dict(modelo_real=modelo, esforco_real=esforco, sem_modelo_real=sem_modelo, sem_esforco_real=sem_esforco, escolha=quem)
 
 
 def escolher(acao, hoje, quem):
@@ -245,16 +285,14 @@ def linha(tool_name, tool_input, sessao="", tool_use_id=None, transcript_path=No
     acao, origem = acao_da_chamada(tool_input)
     modelo, esforco = usados(forma, tool_input)
     gravacao = gravacao_de_quem_abriu(transcript_path, agente)
-    precisa = forma == "subagente" and modelo not in MODELOS and gravacao  # sessão não lê a transcrição
-    modelo_real, esforco_real, quem = reais(forma, tool_input, modelo, esforco,
-                                            da_conversa(gravacao) if precisa else None)
-    teria_modelo, teria_esforco, motivo = escolher(acao, (modelo_real, esforco_real), quem)
+    real = reais(forma, tool_input, modelo, esforco, lambda: da_conversa(gravacao), lambda: da_conversa(transcript_path))
+    teria_modelo, teria_esforco, motivo = escolher(acao, (real["modelo_real"], real["esforco_real"]), real["escolha"])
     rotulo = str(tool_input.get("description") or tool_input.get("title") or "")[:DESCRICAO]
     return dict(ts=time.strftime("%Y-%m-%dT%H:%M:%S"), forma=forma, papel=tool_input.get("subagent_type") or "",
                 acao=acao, origem_acao=origem, tipo_tarefa=ACOES[acao], regra=REGRA, modelo=modelo, esforco=esforco,
-                modelo_real=modelo_real, esforco_real=esforco_real, escolha=quem,
+                **real,
                 teria_modelo=teria_modelo, teria_esforco=teria_esforco, motivo_escolha=motivo,
-                comparacao=comparar(modelo_real, esforco_real, teria_modelo, teria_esforco), sessao=sessao, tool_use_id=tool_use_id,
+                comparacao=comparar(real["modelo_real"], real["esforco_real"], teria_modelo, teria_esforco), sessao=sessao, tool_use_id=tool_use_id,
                 descricao=rotulo, **conta(forma, tool_input, sessao, agente, gravacao))
 
 
@@ -335,15 +373,18 @@ def _trocar(path, item):
                     ficam.append(texto)
             if len(ficam) < len(linhas):
                 mudou[arquivo] = ficam
-        item = max([item, *reversed(antigas)], key=lambda linha_: linha_.get("respostas") or 0)
+        nova = item
+        item = max([nova, *reversed(antigas)], key=lambda linha_: linha_.get("respostas") or 0)
+        if item is not nova and nova.get("transcricao_grande"):  # total velho, de antes de a gravação passar do limite
+            item = dict(item, fim=nova.get("fim"), transcricao_grande=True)
         if not mudou:
             _acrescentar(path, item)
             return item
         from tasks_runtime.store import atomic_write
         # primeiro o arquivo que recebe a linha: parar no meio deixa uma repetida, que o próximo fim junta, e não a perde
         ficam = mudou.pop(path) if path in mudou else path.read_bytes().split(b"\n") if path.exists() else []
-        nova = json.dumps(item, ensure_ascii=False).encode()
-        atomic_write(path, b"\n".join([texto for texto in ficam if texto] + [nova, b""]))
+        pronta = json.dumps(item, ensure_ascii=False).encode()
+        atomic_write(path, b"\n".join([texto for texto in ficam if texto] + [pronta, b""]))
         for arquivo, ficam in mudou.items():
             atomic_write(arquivo, b"\n".join(ficam))
     return item

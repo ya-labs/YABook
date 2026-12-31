@@ -96,7 +96,7 @@ revisa dois PRs também. Vale o fim do turno: mensagem, entrega ou trabalho depo
 sem repeti-la, a anula; o encerramento que segue a entrega ao chat pai, não, nem traz a linha que faltou nela. Turno retomado
 sem repositório no pedido usa o do turno anterior, e issue citada não o troca; sem saber qual, `pr_revisado` fica só com o número. `"pedir_veredito": true` no `config.json` (desligado por padrão)
 pede a linha ao `yabook:revisor-as-cegas` na abertura; revisão feita por papel genérico
-não recebe o pedido, e a linha dela só é lida quando a ação é `revisar` ou o rótulo começa por "Revisar".
+não recebe o pedido, e a linha dela só é lida quando a ação é `revisar` ou o rótulo começa por revis, review, audit, confer, critic ou valid.
 
 O log bruto (`hook-stats.jsonl`) continua só na máquina.
 
