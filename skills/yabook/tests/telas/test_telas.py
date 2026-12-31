@@ -202,7 +202,7 @@ class TelasTest(unittest.TestCase):
         self.web.erros.clear()
 
     def test_voltar_do_navegador_nao_deixa_o_card_sobre_outra_tela(self):
-        self.ir("Semana")
+        self.ir("Uso e atividade")
         self.web.clicar(".pegar-agora button", "Corrigir o caixa")
         self.web.ver("Relacionamentos", "#painel")
         self.web.js("history.back()")
@@ -564,7 +564,7 @@ class TelasTest(unittest.TestCase):
         self.web.tecla("Enter")
         self.web.esperar("document.querySelector('.borda-seg:last-child').getAttribute('aria-current') === 'true'", "a última coluna à vista")
         self.web.esperar("document.querySelector('.quadro').style.getPropertyValue('--esm-d') === '0px'", "o fim sem esmaecer")
-        self.ir("Semana")
+        self.ir("Uso e atividade")
         self.web.esperar("!document.querySelector('.borda-aviso') && !document.getElementById('conteudo').classList.contains('borda')", "a borda sair")
 
     # Abas: o que não é outra aba não some enquanto lê
@@ -607,7 +607,7 @@ class TelasTest(unittest.TestCase):
         routines.register(self.base.base, "casa", "Ideias do dia", "Mais uma ideia", decision=self.NOVA)
 
     def test_decisao_gravada_por_fora_aparece_sozinha_na_aba_ja_lida(self):
-        self.ir("Semana")
+        self.ir("Uso e atividade")
         self.web.clicar(*self.ROTINAS)
         self.web.ver("Testar a vitrine azul?")
         self.web.clicar(".semana-abas button", "Limites")
@@ -622,7 +622,7 @@ class TelasTest(unittest.TestCase):
         self.web.ver(self.NOVA)
 
     def test_dois_cliques_na_aba_durante_a_releitura_mostram_o_dado_novo(self):
-        self.ir("Semana")
+        self.ir("Uso e atividade")
         self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
         self.esperar_leitura_por_tras()
         self.atrasar("/api/rotinas", 1.5)
@@ -634,7 +634,7 @@ class TelasTest(unittest.TestCase):
         self.web.ver(self.NOVA)
 
     def test_releitura_que_falha_avisa_e_se_recupera(self):
-        self.ir("Semana")
+        self.ir("Uso e atividade")
         self.web.clicar(*self.ROTINAS)
         self.web.ver("Testar a vitrine azul?")
         self.web.js("""(() => { const original = window.fetch; window.__falhar = true;
@@ -647,7 +647,7 @@ class TelasTest(unittest.TestCase):
         self.web.esperar("!document.getElementById('leitura-falhou')", "o aviso sair")
 
     def test_a_leitura_por_tras_respeita_o_limite_guardado(self):
-        self.ir("Semana")
+        self.ir("Uso e atividade")
         self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
         self.esperar_leitura_por_tras()
         self.web.js("screens.delete([...screens.keys()].find((k) => k.includes('rotinas'))); for (let i = 0; screens.size < 40; i++) screens.set('/api/historico?' + i, {}); render()")
@@ -657,7 +657,7 @@ class TelasTest(unittest.TestCase):
 
     # Semana e ficha
     def test_semana_mostra_limites_atividade_e_rotinas(self):
-        self.ir("Semana")
+        self.ir("Uso e atividade")
         self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
         self.web.ver("@3 Corrigir o caixa", ".pegar-agora")
         self.web.ver("Prazo: @2 Trocar a vitrine", ".plano-card.hoje")
@@ -685,7 +685,7 @@ class TelasTest(unittest.TestCase):
 
     def test_o_clique_na_aba_responde_antes_do_servidor_e_vale_o_ultimo(self):
         self.atrasar("/api/semana?", 3)
-        self.ir("Semana")
+        self.ir("Uso e atividade")
         self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
         self.web.clicar(".semana-abas button", "Atividade")
         self.web.esperar(self.marcada("Atividade") + " && !!document.querySelector('#conteudo .carregando')",
@@ -699,7 +699,7 @@ class TelasTest(unittest.TestCase):
 
     def test_as_outras_abas_da_semana_sao_lidas_antes_do_clique(self):
         self.atrasar("nada", 0)
-        self.ir("Semana")
+        self.ir("Uso e atividade")
         pedidos = "['/api/semana?', '/api/ficha?semana=1', '/api/rotinas?'].every((t) => window.__pedidos.some((p) => p.includes(t)))"
         self.web.esperar(pedidos, "as outras abas lidas por trás")
         time.sleep(1)

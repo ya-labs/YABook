@@ -1,6 +1,6 @@
 # Rotinas
 
-A aba **Rotinas** da tela Semana mostra as de hoje, as da semana e as que ainda não
+A aba **Rotinas** da tela Uso e atividade mostra as de hoje, as da semana e as que ainda não
 funcionam. Ela não agenda nem dispara nada: a agenda da pessoa, o aplicativo do agente ou um pedido
 continuam iniciando cada rotina. Rotina não vira card.
 
