@@ -871,6 +871,8 @@ class ParticipacoesTest(unittest.TestCase):
                 ("segunda entrega sem a linha", (*entrega, *self.entregou("Faltou rodar um teste.", 1)), self.NAO_VALEU),
                 ("entrega, trabalho e mensagem", (*entrega, trabalho, self.disse("O teste falhou.")), self.NAO_VALEU),
                 ("entrega e encerramento", (*entrega, self.disse("Relatório entregue.")), self.PASSOU),
+                ("entrega sem a linha e a linha na mensagem", (*self.entregou("Faltou."), self.disse(linha)), self.NAO_VALEU),
+                ("o mesmo, com trabalho no meio", (*self.entregou("Faltou."), trabalho, self.disse(linha)), self.NAO_VALEU),
                 ("entrega recusada sem a linha", (self.disse(linha), *self.entregou("Faltou.", erro=True)), self.PASSOU),
                 ("a linha repetida no fim", (self.disse(linha), trabalho, self.disse("Rodei.\n\n" + linha, 1)), self.PASSOU)):
             with self.subTest(nome):
@@ -890,9 +892,10 @@ class ParticipacoesTest(unittest.TestCase):
 
     def test_turno_retomado_usa_o_repositorio_do_anterior(self):
         def revisados(*pedidos, titulo="Trabalho", linhas=(41, 41, 41)):
-            passos = [self.disse(self.linha(pr=linhas[0]) if linhas[0] else "Faltou rodar.")]
+            disse = lambda n: self.disse(self.linha(pr=linhas[n]) if linhas[n] else "Faltou rodar.", n)
+            passos = [disse(0)]
             for n, pedido in enumerate(pedidos[1:], 1):
-                passos += [self.recado(pedido, hora="1%d:00" % (2 + n)), self.disse(self.linha(pr=linhas[n]), n)]
+                passos += [self.recado(pedido, hora="1%d:00" % (2 + n)), disse(n)]
             return [linha[2] for linha in self.veredito(*passos, pedido=pedidos[0], titulo=titulo)]
         endereco = "Revise https://github.com/x/y/pull/41"
         for esperado, pedidos, campos in (
@@ -902,7 +905,21 @@ class ParticipacoesTest(unittest.TestCase):
                 ([None, "x/y#41"], (endereco, "Veja o conserto"), dict(linhas=(None, 41))),
                 (["x/y#41", "x/z#41", "x/z#41"], (endereco, "Agora x/z#41", "Veja o conserto"), {}),
                 (["o/app#41", "o/app#41"], ("Revise o PR 41, igual a x/z#30", "Veja o conserto"), {}),
-                ([None, "#41"], ("Revise o PR 41, igual a x/z#30", "Veja o conserto"), dict(linhas=(None, 41))),  # não dá para saber qual
+                ([None, "o/app#41"], ("Revise o PR 41, igual a x/z#30", "Veja o conserto"), dict(linhas=(None, 41))),
+                # issue não troca o repositório, no pedido, no título nem com o mesmo número
+                ([None, "o/app#41"], ("Revise a mudança; contexto em https://github.com/x/z/issues/30", "Agora o PR 41"), dict(linhas=(None, 41))),
+                ([None, "o/app#41"], ("Revise", "Agora o PR 41"), dict(linhas=(None, 41), titulo="Revisar a issue x/z#30")),
+                ([None, "o/app#41"], ("Revise", "Agora o PR 41"), dict(linhas=(None, 41), titulo="https://github.com/x/z/issues/41")),
+                (["o/app#41"], ("Revise o PR 41 de https://github.com/x/z/issues/41",), {}),
+                (["o/app#41", None, "o/app#41"], ("Revise o PR 41", "Veja a issue x/z#30", "Repita o veredito do PR 41"), dict(linhas=(41, None, 41))),
+                (["o/app#41", None, "o/app#50"], ("Revise o PR 41", "Veja x/z#30", "Agora o PR 50"), dict(linhas=(41, None, 50))),
+                # PR de comparação: o número já visto mantém o dele; o novo pode ser de qualquer um dos dois
+                (["o/app#41", None, "o/app#41"], ("Revise o PR 41", "Compare com https://github.com/x/z/pull/30", "Repita"), dict(linhas=(41, None, 41))),
+                (["o/app#41", None, "x/z#30"], ("Revise o PR 41", "Agora https://github.com/x/z/pull/30", "Repita"), dict(linhas=(41, None, 30))),
+                (["o/app#41", None, "#50"], ("Revise o PR 41", "Compare com https://github.com/x/z/pull/30", "Agora o PR 50"), dict(linhas=(41, None, 50))),
+                (["o/app#41", "x/z#30"], ("Revise o PR 41, como em https://github.com/x/z/pull/30", "Agora o outro"), dict(linhas=(41, 30))),
+                ([None, "x/y#50"], (endereco, "Agora o PR 50"), dict(linhas=(None, 50))),
+                ([None, "#41"], ("Revise x/z#41", "Veja o conserto"), dict(linhas=(None, 41))),  # PR ou issue? não dá para saber
                 (["o/app#41", "o/app#41"], ("Revise o PR 41", "Veja o conserto"), {})):
             with self.subTest(pedidos, **campos):
                 self.assertEqual(revisados(*pedidos, **campos), esperado)

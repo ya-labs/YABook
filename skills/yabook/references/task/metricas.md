@@ -91,8 +91,8 @@ No turno de revisor, o fim lê a última linha do relatório,
 e `origem_resultado: hook`. Linha citada, em bloco de código, com marcação, incoerente,
 de outro PR ou commit, ou duas diferentes no turno: `resultado` fica vazio. Turno que
 revisa dois PRs também. Vale o fim do turno: mensagem, entrega ou trabalho depois da linha,
-sem repeti-la, a anula; o encerramento que segue a entrega ao chat pai, não. Turno retomado
-sem repositório no pedido usa o do turno anterior; sem saber qual, `pr_revisado` fica só com o número. `"pedir_veredito": true` no `config.json` (desligado por padrão)
+sem repeti-la, a anula; o encerramento que segue a entrega ao chat pai, não, nem traz a linha que faltou nela. Turno retomado
+sem repositório no pedido usa o do turno anterior, e issue citada não o troca; sem saber qual, `pr_revisado` fica só com o número. `"pedir_veredito": true` no `config.json` (desligado por padrão)
 pede a linha ao `yabook:revisor-as-cegas` na abertura; revisão feita por papel genérico
 não recebe o pedido, e a linha dela só é lida quando `tipo_tarefa` é `revisao`.
 

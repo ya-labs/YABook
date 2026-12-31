@@ -113,13 +113,17 @@ def build_turns(store, tool_use_id, session, agent_type, parent, opening, measur
         recorded = _recorded(store, None, tool_use_id).get(tool_use_id, {}) if len(turns) > 1 else {}
     rows, before = [], None
     place = helper_card.place_of(measured.get("pasta")) if _reviews(agent_type or opening.get("papel"), opening) else None
+    seen = {}  # {PR: repositórios já citados com ele}
     for turn in turns:
         decided = _decide(store, title, measured.get("pasta"), turn, before, known)
         rows.append(build(store, tool_use_id, session, agent_type, parent, opening, dict(measured, **turn, titulo=title if turn.get("turno") == 1 else "",
-                          repositorio=place), end if turn is turns[-1] else turn["fim"], decided))
+                          repositorio=place, repositorios=seen), end if turn is turns[-1] else turn["fim"], decided))
         # o turno retomado fica no repositório do anterior: o da pasta é o da conversa e só vale no primeiro
-        place = (rows[-1]["pr_revisado"] or "").rpartition("#")[0] or verdict.place(
-            title if turn.get("turno") == 1 else "", turn.get("pedido") or "", place)
+        first = turn.get("turno") == 1
+        place = verdict.place(title if first else "", turn.get("pedido") or "", place, seen, first)
+        owner, _, number = (rows[-1]["pr_revisado"] or "").rpartition("#")
+        if owner:  # o do veredito é certo
+            place, seen[int(number)] = owner, {owner}
         before = joined(recorded.get(turn["turno"], rows[-1]), rows[-1])["tarefa"]
     return rows
 
@@ -143,7 +147,7 @@ def build(store, tool_use_id, session, agent_type, parent, opening, measured, en
     reviews = _reviews(agent_type, opening)
     reviewed = dict(dict.fromkeys(VERDICT), commit_revisado=helper_card.commit(measured.get("pedido")) if reviews else None)
     if reviews and (found := verdict.read((measured.get("entregas") or {}).values(), measured.get("titulo") or "",
-                                          measured.get("pedido") or "", measured.get("repositorio"))):
+                                          measured.get("pedido") or "", measured.get("repositorio"), measured.get("repositorios") or {})):
         reviewed = dict(found, origem_resultado="hook", resultado_lido=measured.get("lido"))
         if store.terms and find_terms(reviewed["pr_revisado"] or "", store.terms):  # sem o nome do repositório, fica o número
             reviewed["pr_revisado"] = "#" + reviewed["pr_revisado"].rpartition("#")[2]
