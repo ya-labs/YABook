@@ -112,12 +112,24 @@ def build_turns(store, tool_use_id, session, agent_type, parent, opening, measur
     if recorded is None:
         recorded = _recorded(store, None, tool_use_id).get(tool_use_id, {}) if len(turns) > 1 else {}
     rows, before = [], None
+    place = helper_card.place_of(measured.get("pasta")) if _reviews(agent_type or opening.get("papel"), opening) else None
+    seen = {}  # {PR: repositórios já citados com ele}
     for turn in turns:
         decided = _decide(store, title, measured.get("pasta"), turn, before, known)
-        rows.append(build(store, tool_use_id, session, agent_type, parent, opening, dict(measured, **turn, titulo=title if turn.get("turno") == 1 else ""), end if turn is turns[-1]
-                          else turn["fim"], decided))
+        rows.append(build(store, tool_use_id, session, agent_type, parent, opening, dict(measured, **turn, titulo=title if turn.get("turno") == 1 else "",
+                          repositorio=place, repositorios=seen), end if turn is turns[-1] else turn["fim"], decided))
+        # o turno retomado fica no repositório do anterior: o da pasta é o da conversa e só vale no primeiro
+        first = turn.get("turno") == 1
+        place = verdict.place(title if first else "", turn.get("pedido") or "", place, seen, first)
+        owner, _, number = (rows[-1]["pr_revisado"] or "").rpartition("#")
+        if owner:  # o do veredito é certo
+            place, seen[int(number)] = owner, {owner}
         before = joined(recorded.get(turn["turno"], rows[-1]), rows[-1])["tarefa"]
     return rows
+
+
+def _reviews(agent_type, opening):
+    return agent_type == "yabook:revisor-as-cegas" or opening.get("tipo_tarefa") == "revisao"
 
 
 def build(store, tool_use_id, session, agent_type, parent, opening, measured, end=None, decided=None):
@@ -132,10 +144,10 @@ def build(store, tool_use_id, session, agent_type, parent, opening, measured, en
         end = datetime.datetime.fromisoformat(end).astimezone().isoformat(timespec="milliseconds")
     # nome de agente próprio de um projeto pode ter termo restrito, que pararia a sincronização inteira
     shown, role = None if store.terms and find_terms(agent_type or "", store.terms) else agent_type, ROLES.get(agent_type, NO_ROLE)
-    reviews = role == ROLES["yabook:revisor-as-cegas"] or opening.get("tipo_tarefa") == "revisao"
+    reviews = _reviews(agent_type, opening)
     reviewed = dict(dict.fromkeys(VERDICT), commit_revisado=helper_card.commit(measured.get("pedido")) if reviews else None)
     if reviews and (found := verdict.read((measured.get("entregas") or {}).values(), measured.get("titulo") or "",
-                                          measured.get("pedido") or "", measured.get("pasta"))):
+                                          measured.get("pedido") or "", measured.get("repositorio"), measured.get("repositorios") or {})):
         reviewed = dict(found, origem_resultado="hook", resultado_lido=measured.get("lido"))
         if store.terms and find_terms(reviewed["pr_revisado"] or "", store.terms):  # sem o nome do repositório, fica o número
             reviewed["pr_revisado"] = "#" + reviewed["pr_revisado"].rpartition("#")[2]

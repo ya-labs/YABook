@@ -763,7 +763,10 @@ def _automatic(store, tasks_cfg, session, state, line):
 
     `gasto_lido` guarda, na sessão, até onde a gravação já foi contada. Vai para `tokens/AAAA-MM-<maquina>-automatico.jsonl`:
     as métricas do dia e as versões antigas abrem só o arquivo sem o sufixo, e as fichas procuram card e `$n`, que aqui não há.
-    A primeira leitura só marca o ponto: o passado da conversa não entra. Devolve se `state` mudou. Pede a trava de quem chama."""
+    A primeira leitura só marca o ponto: o passado da conversa não entra. Devolve se `state` mudou. Pede a trava de quem chama.
+
+    Se a linha de um trecho não foi gravada, o ponto fica antes dele, e `gasto_pulado` guarda os turnos da pessoa que vieram
+    depois, já contados no arquivo dela: [começo, fim, primeira e última resposta] de cada um."""
     reading = line.get("leitura") or {}
     path, end, size = reading.get("gravacao"), reading.get("ate"), tokens.offset(reading.get("gravacao"))
     if not end or not size:
@@ -774,20 +777,67 @@ def _automatic(store, tasks_cfg, session, state, line):
         start, last = known
         if start <= size and end <= start:
             return False  # outro fim de resposta já contou este trecho
-        stop = end if reading["de"] is None else reading["de"]
-        if start < min(stop, size):
-            counts, trail = tokens.read(path, start, stop, [key for key in (last, *ids[:1]) if key], own=True)
-            if reading["de"] is None:
-                end = trail["ate"]
-            ids = ids or trail["ids"]
-            if counts["requisicoes"] and not str(trail["entrada"] or "").startswith("sdk"):
-                first, final = (rounds._moment(trail[key]) or datetime.datetime.fromisoformat(line["quando"]) for key in ("comeco", "fim"))
-                turn = dict(desde=first.astimezone().isoformat(timespec="seconds"), agente=line["agente"], tarefa=None)
-                _record_tokens(store, tasks_cfg, session, turn, final.astimezone(), counts=counts,
-                               automatic=dict(automatico=True, card_do_chat=reading["card"]),
-                               ident=hashlib.sha256(("%s|%s|%s" % (session, start, trail["ids"][0])).encode("utf-8")).hexdigest()[:16])
+        if start <= size:  # a gravação trocada por uma menor só marca o ponto
+            turns = list(state.get("gasto_pulado") or [])
+            if reading["de"] is not None and [reading["de"], end, ids] not in turns:
+                turns.append([reading["de"], end, ids])
+            stretches = turns + ([[end, 0, []]] if reading["de"] is None else [])
+            for index, (stop, after, inside) in enumerate(stretches):
+                reached = _stretch(store, tasks_cfg, session, line, start, min(stop, size), last, inside[:1])
+                if not reached:
+                    state.update(gasto_lido=[start, last], gasto_pulado=turns[index:])
+                    return True
+                start, last = max(after, reached[0]), inside[-1] if inside else reached[1]
+            end, ids = start, []
     state["gasto_lido"] = [end, ids[-1] if ids else last]
+    state.pop("gasto_pulado", None)
     return True
+
+
+def _stretch(store, tasks_cfg, session, line, start, stop, last, first):
+    """Grava o gasto automático de `start` a `stop` e devolve [até onde leu, última resposta]; None se a linha não foi gravada.
+
+    `last` e `first`: as respostas vizinhas, já contadas. A linha guarda o próprio `trecho`. A que entrou antes de uma queda, com
+    o ponto ainda atrás dela, é achada por ele, e só o que veio depois é contado."""
+    reading = line["leitura"]
+
+    def read(end):
+        counts, trail = tokens.read(reading["gravacao"], start, end, [key for key in (last, *first) if key], own=True)
+        ident = "%s|%s|%s|%s" % (session, start, trail["ate"], (trail["ids"] or [None])[0])
+        return counts, trail, hashlib.sha256(ident.encode("utf-8")).hexdigest()[:16]
+    while start < stop:
+        counts, trail, ident = read(stop)
+        if not counts["requisicoes"] or str(trail["entrada"] or "").startswith("sdk"):
+            return [trail["ate"], trail["ids"][-1] if trail["ids"] else last]
+        try:
+            for row in _stretches_from(store, tasks_cfg, start):
+                again, old, same = read(row["trecho"][1])
+                if row["rodada"] == same:
+                    break
+            else:
+                row = None
+        except OSError:
+            return None  # sem saber o que já entrou, espera o próximo fim de resposta
+        if row:  # com contagem diferente, a última resposta ficou fora da linha: era de um turno da pessoa
+            start, last = old["ate"], old["ids"][-1] if again["requisicoes"] == row["requisicoes"] else None
+            continue
+        begun, final = (rounds._moment(trail[key]) or datetime.datetime.fromisoformat(line["quando"]) for key in ("comeco", "fim"))
+        turn = dict(desde=begun.astimezone().isoformat(timespec="seconds"), agente=line["agente"], tarefa=None)
+        extra = dict(automatico=True, card_do_chat=reading["card"], trecho=[start, trail["ate"]])
+        if not _record_tokens(store, tasks_cfg, session, turn, final.astimezone(), counts=counts, automatic=extra, ident=ident):
+            return None
+        return [trail["ate"], trail["ids"][-1]]
+    return [start, last]
+
+
+def _stretches_from(store, tasks_cfg, start):
+    """Linhas do gasto automático desta máquina cujo trecho começa no byte `start`."""
+    mark = b'"trecho":[%d,' % start
+    for path in (store.root / "tokens").glob("????-??-%s-automatico.jsonl" % events._machine(tasks_cfg.get("machine"))):
+        for raw in path.read_bytes().split(b"\n"):
+            if mark in raw:
+                with contextlib.suppress(ValueError):
+                    yield json.loads(raw)
 
 
 def front_checkpoint(cfg, session, cwd, wait=None):
@@ -958,13 +1008,22 @@ def _record_tokens(store, tasks_cfg, session, turn, when=None, reply="", agent_i
         path.parent.mkdir(parents=True, exist_ok=True)
         if ident:
             entry["rodada"] = ident
-            if path.exists() and ('"rodada":"%s"' % ident).encode() in path.read_bytes():
+            if path.exists() and ('"rodada":"%s"}' % ident).encode() in path.read_bytes():  # com o fecho: a cortada não conta
                 return counts
         with path.open("a", encoding="utf-8", newline="\n") as stream:
-            stream.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+            stream.write(_unfinished(path) + json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
         return counts
     except (OSError, ValueError):
         pass  # medição nunca atrapalha o fim do turno
+
+
+def _unfinished(path):
+    """A quebra que falta quando a última linha do arquivo foi cortada, para ela não levar a seguinte."""
+    with path.open("rb") as stream:
+        if not stream.seek(0, os.SEEK_END):
+            return ""
+        stream.seek(-1, os.SEEK_END)
+        return "" if stream.read(1) == b"\n" else "\n"
 
 
 def _round_key(item):
