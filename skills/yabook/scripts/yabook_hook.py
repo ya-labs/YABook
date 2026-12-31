@@ -2419,13 +2419,34 @@ def left_by_chat(event):
     return dict(dict(deixada=False, passagem=("", None), outras=[]), **found)
 
 
+def refused_question(event):
+    """No chat do desenvolvedor da fila ninguém vê a pergunta (#1328). Só recusa: nunca responde nem permite. Falha deixa abrir."""
+    reason = ""
+    if (troca.pasta() / "fila" / "ligada.json").exists():
+        with contextlib.suppress(Exception):
+            import fila
+            reason = fila.recusar(event)
+    return dict(hookSpecificOutput=dict(hookEventName="PreToolUse", permissionDecision="deny",
+                                        permissionDecisionReason="YABook: " + reason)) if reason else {}
+
+
+def written_question(event):
+    """A mesma pergunta, escrita no fim da resposta. O que falhar aqui, a fila ainda avisa em 10 minutos."""
+    if (troca.pasta() / "fila" / "ligada.json").exists():
+        import fila
+        fila.terminou(event)
+
+
 def respond(event, age):
     """Saída do evento e o que fazer depois de entregá-la."""
     name = event.get("hook_event_name")
     if name == "Stop" and not by_subagent(event):  # o que a resposta mostrou: ler o Git não atrasa nem perde a saída
         return run(event), [lambda: tasks_capture("shown", state_path(event).stem, host(event), event.get("session_id", ""),
                                                   event.get("transcript_path", ""), event.get("last_assistant_message", ""),
-                                                  event.get("cwd", ""), event.get("session_title") or "", lock_wait())]
+                                                  event.get("cwd", ""), event.get("session_title") or "", lock_wait()),
+                            lambda: written_question(event)]
+    if name == "PreToolUse" and event.get("tool_name") == "AskUserQuestion":
+        return refused_question(event), []
     if name == "PostToolUse":
         return with_size(run(event), event), []
     if name not in ("SessionStart", "UserPromptSubmit"):

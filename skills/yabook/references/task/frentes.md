@@ -131,6 +131,15 @@ um comando, a conversa se limpa e a próxima tarefa do plano chega; o coordenado
 acordado por dúvida, conflito, tela para aprovar e resumo. Vale o campo gravado,
 nunca uma palavra do texto. Os comandos chegam na ficha de cada cargo.
 
+Ninguém lê o chat do desenvolvedor: com card da fila, a ferramenta de pergunta é
+recusada ali, com o comando da dúvida pronto, e a resposta que termina em pergunta
+escrita vai ao coordenador na hora. Nada disso vale quando a pessoa escreveu naquele
+chat. Um chat abre no máximo 6 turnos automáticos por hora sem mensagem dela nem
+tarefa nova.
+
+A troca de conversa também anda sozinha, sem fila nem frente: `troca.py ligar` no
+chat liga só a dele, e `fila.py desligar` desliga tudo.
+
 `YABook assume coordenador do +Vendas` num chat novo tira a frente do coordenador
 anterior e traz o estado dela, sem acordar o chat antigo. Com a fila desligada, a
 frente que já tem coordenador é recusada como sempre.

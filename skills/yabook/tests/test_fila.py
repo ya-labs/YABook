@@ -15,7 +15,7 @@ import troca
 import yabook_hook as hook
 from tasks_runtime import agents, capture, conversations, fronts, role_sheet
 from tasks_runtime.commands import Tasks
-from test_troca import PARTE, TrocaBase
+from test_troca import PARTE, TrocaBase, stamp
 
 
 class FilaBase(TrocaBase):
@@ -92,6 +92,16 @@ class FilaBase(TrocaBase):
             item["tentar"] -= seconds
             item["ts"] -= seconds
         troca._gravar(path, dados)
+
+    def event(self, chat, kind, card, *args, code=0):
+        return self.cli(chat, "evento", kind, "--card", self.n(card), *args, code=code)
+
+    def doubt(self, chat, card, *args, text="Falta a regra", **options):
+        return self.event(chat, "duvida", card, "--travou", text, "--opcao", "Usar A", "--opcao", "Usar B", "--recomendada", "2", *args, **options)
+
+    def automatic(self, text="Faça."):
+        """Uma mensagem deste programa, como o Claude Code a grava."""
+        return self.person("The yabook plugin sent a message:\n<yabook-pedido id=\"x\">\n%s\n</yabook-pedido>" % text, origin=dict(kind="plugin", name="yabook"))
 
     def first(self, chat="dev1"):
         """O desenvolvedor pega a primeira tarefa e a entrega."""
@@ -337,7 +347,7 @@ class EventosTest(FilaBase):
         self.image.write_bytes(b"png")
 
     def event(self, kind, *args, chat="dev1", card=None, code=0):
-        return self.cli(chat, "evento", kind, "--card", self.n(card or self.cards[0]), *args, code=code)
+        return super().event(chat, kind, card or self.cards[0], *args, code=code)
 
     def test_silent_events_move_the_card_and_wake_nobody(self):
         self.turn_on()
@@ -566,6 +576,49 @@ class GatilhoTest(FilaBase):
         self.assertFalse(self.trigger("dev1", "frio"))
         self.assertEqual([item["tipo"] for item in troca.pedidos("dev1")], ["trocar"])
 
+    def test_open_question_to_the_person_spends_no_turn_and_is_not_hidden_by_an_automatic_one(self):
+        self.turn_on(); self.size(260_000)
+        asked = [self.person("oi"), self.answer("Resumo.\n\n**Você decide:** apago a tabela antiga ou guardo?")]
+        big = json.loads(self.transcript.read_text(encoding="utf-8").splitlines()[-1])
+        asked[1]["message"]["usage"] = big["message"]["usage"]
+        self.write(asked)
+        for reason in ("frio", "etapa"):
+            self.assertFalse(self.trigger("coord", reason))
+        self.assertEqual(troca.pedidos("coord"), [])
+        self.write([*asked, self.automatic(), self.answer("Bilhete gravado.")])
+        troca.guardar_parte(PARTE, "coord"); self.ask_swap()
+        self.assertIn("pergunta aberta", self.mod("coord")[1])
+        self.write([*asked, dict(self.person("Guarde"), timestamp=stamp(-5)), self.answer("Guardada.")])
+        troca.guardar_parte(PARTE, "coord"); self.ask_swap()
+        self.assertEqual(self.mod("coord", "coord-b")[0], "enviar")
+
+    def ask_swap(self):
+        return troca.pedir("coord", por="coord")
+
+    def test_delivered_question_without_answer_holds_the_coordinator_and_goes_in_the_note(self):
+        self.turn_on(); self.cli("dev1", "proxima"); self.doubt("dev1", self.cards[0])
+        self.mod("coord"); self.size(260_000)
+        self.assertFalse(self.trigger("coord", "frio"))
+        troca.guardar_parte(PARTE, "coord"); self.ask_swap()
+        self.assertIn("pendência aberta", self.mod("coord")[1])
+
+    def test_question_the_developer_went_on_with_is_one_line_of_the_note(self):
+        self.turn_on(); self.cli("dev1", "proxima"); self.doubt("dev1", self.cards[0], "--segue")
+        self.mod("coord")
+        self.assertEqual([(item["aberta"], "seguiu com a opção 2" in item["texto"]) for item in troca._pendencias("coord")], [(False, True)])
+        troca.guardar_parte(PARTE, "coord"); self.ask_swap()
+        self.assertEqual(self.mod("coord", "coord-b")[0], "enviar")
+        note = next((troca.pasta() / "bilhetes").glob("*.md")).read_text(encoding="utf-8")
+        self.assertIn("- Falta a regra; ele seguiu com a opção 2", note)
+
+    def test_what_would_refuse_the_swap_spends_no_turn(self):
+        self.turn_on(); self.size(260_000)
+        for change in (dict(rodando=["x"]), dict(rodando=None), dict(agendadas=["x"]), dict(ajudantes=1), dict(caixa="rascunho")):
+            self.assertFalse(troca.gatilho(self.facts(conversa="coord", motivo="frio", **change))["pediu"], change)
+        (self.repo / "a.txt").write_text("x"); self.git("add", "a.txt")
+        self.assertFalse(self.trigger("coord", "frio"))
+        self.assertEqual(troca.pedidos("coord"), [])
+
     def test_coordinator_writes_the_part_first(self):
         self.turn_on()
         self.size(260_000)
@@ -590,6 +643,379 @@ class GatilhoTest(FilaBase):
         self.assertTrue(mark.exists())
         self.trigger("dev1", "etapa")
         self.assertFalse(mark.exists())
+
+
+class UmaVezTest(FilaBase):
+    """O card chega uma vez, a quem é dono dele, e nada fica para trás quando ele muda de mão."""
+
+    def orders(self, chat="dev1"):
+        return [item["texto"].splitlines()[0] for item in troca.pedidos(chat)]
+
+    def test_adjustment_asked_while_busy_is_one_turn_and_no_other_card_comes_with_it(self):
+        self.turn_on(); self.first(); self.mod("dev1", "dev1-b")
+        self.event("coord", "revisao_pediu", self.cards[0], "--texto", "Falta o teste")
+        said = self.cli("dev1-b", "entregar", self.n(self.cards[1]), "--texto", "ok")
+        self.assertIn("há um ajuste em " + self.n(self.cards[0]), said)
+        self.assertEqual(self.orders(), ["A revisão pediu ajuste em %s Um." % self.n(self.cards[0])])
+        self.assertIn("Falta o teste", self.mod("dev1-b")[1])
+        self.assertIn("A próxima é " + self.n(self.cards[2]), self.cli("dev1-b", "entregar", self.n(self.cards[0]), "--texto", "Ajustado"))
+        for _ in range(2):
+            self.rotina("dev1-b"); self.later(400)
+        self.assertEqual(len(self.orders()), 1)
+        self.assertIn(self.n(self.cards[2]) + " Três", self.mod("dev1-b", "dev1-c")[1])
+        for _ in range(2):
+            self.rotina("dev1-c"); self.later(400)
+        self.assertEqual(self.orders(), [])
+        self.assertEqual([item["card"] for item in self.notes("proxima")], [self.n(card) for card in self.cards[:3]])
+
+    def test_adjustment_taken_by_command_brings_what_to_fix_and_is_not_sent_again(self):
+        self.turn_on(); self.first()
+        troca._tirar("dev1", troca.pedidos("dev1")[0], "trocou")
+        self.cli("dev1", "entregar", self.n(self.cards[1]), "--texto", "ok")
+        self.event("coord", "revisao_pediu", self.cards[1], "--texto", "Falta o teste")
+        self.assertIn("Falta o teste", self.cli("dev1", "proxima"))
+        self.rotina("dev1"); self.later(400); self.rotina("dev1")
+        self.assertEqual(self.notes("revisao_pediu")[0]["estado"], "feito")
+
+    def test_task_taken_by_command_leaves_the_box_for_good(self):
+        self.turn_on(); self.first()
+        self.assertEqual(len(self.orders()), 1)
+        self.assertIn(self.n(self.cards[1]), self.cli("dev1", "proxima"))
+        for _ in range(2):
+            self.rotina("dev1"); self.later(400)
+        self.assertEqual((self.orders(), self.notes("proxima")[-1]["estado"]), ([], "feito"))
+
+    def test_own_failure_does_not_make_the_card_come_again(self):
+        self.turn_on(); self.first(); self.mod("dev1", "dev1-b")
+        with patch("tasks_runtime.store.now", return_value=stamp(5)):
+            self.event("dev1-b", "teste_falhou", self.cards[1], "--texto", "quebrou")
+        self.event("coord", "revisao_pediu", self.cards[0], "--texto", "Falta o teste")
+        self.mod("dev1-b")
+        self.assertIn("Volte a " + self.n(self.cards[1]), self.cli("dev1-b", "entregar", self.n(self.cards[0]), "--texto", "Ajustado"))
+        self.assertEqual(self.orders(), [])
+
+    def test_second_adjustment_before_the_first_arrives_goes_with_it(self):
+        self.turn_on(); self.first()
+        for text in ("Falta o teste", "Nome errado"):
+            self.event("coord", "revisao_pediu", self.cards[0], "--texto", text)
+        self.assertEqual(sum("ajuste" in line for line in self.orders()), 1)
+        texts = [item["texto"] for item in troca.pedidos("dev1") if "ajuste" in item["texto"]]
+        self.assertIn("Falta o teste", texts[0]); self.assertIn("Nome errado", texts[0])
+
+    def test_order_of_a_card_that_changed_is_closed_before_and_inside_the_box(self):
+        self.turn_on(); self.first()
+        self.event("coord", "revisao_pediu", self.cards[0], "--texto", "Falta o teste")
+        self.tasks.edit(self.cards[0], unset=("fila",))
+        self.rotina("dev1")
+        self.assertEqual((self.notes("revisao_pediu")[0]["estado"], [line for line in self.orders() if "ajuste" in line]), ("fechado", []))
+
+    def test_released_card_takes_the_adjustment_and_the_answer_with_it(self):
+        self.turn_on("coord", "dev1", "dev2"); self.first()
+        self.event("coord", "revisao_pediu", self.cards[0], "--texto", "Falta o teste")
+        self.cli("coord", "soltar", self.n(self.cards[0]))
+        self.assertIn(self.n(self.cards[0]) + " Um", self.cli("dev2", "proxima"))
+        self.rotina("dev1"); self.mod("dev1", "dev1-b")
+        self.assertEqual(self.mod("dev1-b"), ("nada", ""))
+        self.assertEqual((self.owner(self.cards[0]), capture.chosen(self.store, self.key("dev1-b"))), (self.devs["dev2"], self.cards[1]))
+        with self.assertRaisesRegex(ValueError, "reservado para"):
+            fila.comecar("dev1-b", self.cards[0])
+
+    def test_answer_of_a_released_card_goes_to_who_has_it_now(self):
+        self.turn_on("coord", "dev1", "dev2")
+        self.cli("dev1", "proxima")
+        self.doubt("dev1", self.cards[0], "--segue")
+        self.cli("coord", "soltar", self.n(self.cards[0]))
+        self.cli("dev2", "proxima")
+        self.assertIn("$3 vai ser acordado", self.cli("coord", "responder", self.n(self.cards[0]), "--texto", "Use A"))
+        self.assertEqual([[line.partition(" ")[0] for line in self.orders(chat)] for chat in ("dev1", "dev2")], [["Sua"], ["Resposta"]])
+
+    def test_released_card_does_not_go_back_alone_to_who_lost_it(self):
+        self.turn_on(); self.cli("dev1", "proxima")
+        self.assertIn("não volta sozinho para $2", self.cli("coord", "soltar", self.n(self.cards[0])))
+        self.rotina("coord")
+        self.assertEqual((self.owner(self.cards[0]), self.owner(self.cards[1])), (None, self.devs["dev1"]))
+
+    def test_released_or_off_in_the_middle_of_the_cleaning_keeps_the_link(self):
+        for number, stop in enumerate((("soltar", self.n(self.cards[1])), ("desligar",))):
+            with self.subTest(stop[0]):
+                chat = "dev%d" % (number + 1)
+                self.turn_on("coord", chat)
+                if number:
+                    self.cli(chat, "proxima"); self.cli(chat, "entregar", self.n(self.cards[1]), "--texto", "ok")
+                else:
+                    self.first()
+                done = troca.proximo(self.facts(conversa=chat))
+                self.assertEqual(troca.liberar(dict(self.facts(conversa=chat), id=done["id"]))["acao"], "limpar")
+                self.cli("coord", *stop)
+                self.assertEqual(troca.retomar(dict(self.facts(conversa=chat + "-b"), id=done["id"])), dict(acao="nada"))
+                self.assertEqual((troca._estado(chat)["conversa"], troca.chat_de(chat + "-b"), troca.pedidos(chat)), (chat + "-b", chat, []))
+
+    def test_released_during_the_check_stops_before_cleaning(self):
+        self.turn_on(); self.first()
+        done = troca.proximo(self.facts(conversa="dev1"))
+        self.cli("coord", "soltar", self.n(self.cards[1]))
+        said = troca.liberar(dict(self.facts(conversa="dev1"), id=done["id"]))
+        self.assertEqual((said["acao"], said["motivo"], troca.pedidos("dev1")), ("avisar", "o card foi solto", []))
+
+
+class NinguemEsperaEmSilencioTest(FilaBase):
+    def setUp(self):
+        super().setUp()
+        self.image = Path(self.tmp.name, "tela.png")
+        self.image.write_bytes(b"png")
+
+    def test_card_freed_later_reaches_the_idle_developer_and_the_summary_tells_the_truth(self):
+        self.turn_on()
+        for card in self.cards[1:]:
+            self.tasks.edit(card, dict(dependencias=[self.cards[0]]))
+        self.first()
+        text = self.notes("resumo")[0]["texto"]
+        self.assertNotIn("vazia", text); self.assertIn("Esperando: ", text)
+        self.tasks.merge_confirmed = True
+        self.tasks.edit(self.cards[0], dict(coluna="concluido"))
+        self.rotina("coord")
+        self.assertEqual(self.owner(self.cards[1]), self.devs["dev1"])
+        self.assertIn(self.n(self.cards[1]) + " Dois", self.mod("dev1", "dev1-b")[1])
+
+    def test_merged_and_answered_give_the_card_at_once(self):
+        self.turn_on("coord", "dev1", "dev2")
+        for card in self.cards[1:]:
+            self.tasks.edit(card, dict(dependencias=[self.cards[0]]))
+        self.first()
+        self.git("branch", "dev")
+        self.event("coord", "juntado", self.cards[0], "--commit", "HEAD", "--base", "dev")
+        self.assertEqual(self.owner(self.cards[1]), self.devs["dev1"])
+
+    def test_silent_chat_is_not_given_a_card(self):
+        self.turn_on()
+        self.rotina("dev1")
+        path = fila.pasta() / "vistos" / (troca._nome("dev1") + ".json")
+        troca._gravar(path, dict(troca._ler(path), ts=time.time() - fila.SUMIU - 60))
+        self.rotina("coord")
+        self.assertIsNone(self.owner(self.cards[0]))
+        self.assertIn("não dá sinal", self.cli("coord", "distribuir"))
+
+    def test_off_works_without_the_board_and_without_the_front(self):
+        for name, broken in dict(quadro=patch.object(troca, "_tasks", return_value=(None, {})),
+                                 frente=patch.object(fronts, "find", side_effect=KeyError("Frente não encontrada: vendas")),
+                                 aviso=patch.object(fila, "_desligar_avisos", side_effect=ValueError("arquivo ruim")),
+                                 trava=patch.object(fila, "_trava", side_effect=BlockingIOError("ocupada"))).items():
+            for args in ((), ("+Vendas",)):
+                with self.subTest(name, args=args):
+                    self.turn_on(); self.cli("dev1", "proxima") if not self.owner(self.cards[0]) else None
+                    with broken:
+                        self.cli("coord", "desligar", *args)
+                    self.assertEqual((fila.ligadas(), troca._marca_geral().exists()), ({}, False))
+                    self.assertFalse(troca.situacao(dict(conversa="dev1"))["ligado"])
+
+    def test_off_after_the_front_was_deleted(self):
+        self.turn_on(); self.first()
+        fronts.delete(self.store, "+Vendas")
+        self.cli("coord", "desligar")
+        self.assertEqual((fila.ligadas(), troca._marca_geral().exists(), troca.pedidos("dev1")), ({}, False, []))
+
+    def test_off_and_on_again_does_not_lose_the_question(self):
+        self.turn_on(); self.cli("dev1", "proxima"); self.doubt("dev1", self.cards[0])
+        self.cli("coord", "desligar"); self.turn_on()
+        self.rotina("coord")
+        self.assertIn("Falta a regra", self.mod("coord")[1])
+
+    def test_answer_by_card_with_two_open_questions_is_refused_with_both(self):
+        self.turn_on(); self.cli("dev1", "proxima")
+        self.event("dev1", "conflito", self.cards[0], "--travou", "Apago a tabela antiga?", "--opcao", "Apagar", "--opcao", "Guardar", "--recomendada", "2")
+        self.event("dev1", "tela", self.cards[0], "--imagem", str(self.image), "--pergunta", "Ficou bom?")
+        said = self.cli("coord", "responder", self.n(self.cards[0]), "--texto", "Sim, pode", code=2)
+        for item in self.notes()[-2:]:
+            self.assertIn(item["id"], said)
+        self.assertIn("Apago a tabela antiga?", said); self.assertIn("Ficou bom?", said)
+        self.assertFalse(any(item.get("respondida") for item in self.notes()))
+
+    def test_same_failure_after_another_delivery_is_told_again(self):
+        self.turn_on(); self.cli("dev1", "proxima")
+        fail = lambda: self.event("coord", "teste_falhou", self.cards[0], "--texto", "test_login falhou")
+        self.cli("dev1", "entregar", self.n(self.cards[0]), "--texto", "v1")
+        fail(); self.assertIn("há pouco", fail())
+        self.mod("dev1", "dev1-b"); self.mod("dev1-b")
+        with patch("tasks_runtime.store.now", return_value=stamp(5)):  # outra entrega, outro segundo
+            self.cli("dev1-b", "entregar", self.n(self.cards[0]), "--texto", "v2")
+            self.assertIn("vai ser acordado", fail())
+        self.assertEqual(self.data(self.cards[0])["fila"]["estado"], "reservado")
+
+    def test_fall_in_the_middle_of_a_question_leaves_only_one(self):
+        self.turn_on(); self.cli("dev1", "proxima")
+        with patch.object(fila.Fila, "gravar", side_effect=OSError("caiu")):
+            self.doubt("dev1", self.cards[0], code=2)
+        self.doubt("dev1", self.cards[0])
+        self.cli("coord", "responder", self.n(self.cards[0]), "--texto", "Use A")
+        self.assertIsNone(fila.Fila("+Vendas").leitura().reason(self.data(self.cards[0])))
+
+    def test_reopened_chat_is_unlocked_by_the_short_turn(self):
+        self.turn_on(); self.first()
+        self.assertEqual(self.mod("dev1", rodando=None)[0], "avisar")
+        self.rotina("dev1", cortado=True)  # é o que o mod manda do chat reaberto: `troca_mod.mjs`
+        self.assertIn("responda só ok", self.mod("dev1", rodando=None)[1])
+        self.assertEqual(self.mod("dev1", "dev1-b")[0], "enviar")
+
+    def test_failed_assumption_says_so_and_the_state_command_finishes_it(self):
+        self.turn_on()
+        with patch.object(fila, "_trava", side_effect=BlockingIOError("ocupada")):
+            said = self.submit("yabook assume coordenador do +Vendas", "novo")
+        self.assertIn("assumiu o cargo de coordenador", said); self.assertIn("estado`", said); self.assertIn("ocupada", said)
+        self.assertTrue((fila.pasta() / "vendas.assumindo").exists())
+        self.assertIn("## Bilhete do coordenador anterior", self.cli("novo", "estado"))
+        self.assertFalse((fila.pasta() / "vendas.assumindo").exists())
+        self.assertFalse(troca.situacao(dict(conversa="coord"))["ligado"])
+
+    def test_failed_assumption_is_finished_by_the_routine(self):
+        self.turn_on(); self.cli("dev1", "proxima"); self.doubt("dev1", self.cards[0])
+        with patch.object(fila, "_trava", side_effect=BlockingIOError("ocupada")):
+            self.submit("yabook assume coordenador do +Vendas", "novo")
+        self.assertTrue(troca.situacao(dict(conversa="novo"))["ligado"])
+        self.rotina("novo")
+        self.assertEqual((troca.pedidos("coord"), len(troca.pedidos("novo"))), ([], 1))
+
+    def test_screen_adjustment_stays_with_who_made_the_screen(self):
+        self.turn_on("coord", "dev1", "dev2")
+        self.cli("dev1", "proxima")
+        self.event("dev1", "tela", self.cards[0], "--imagem", str(self.image), "--pergunta", "Bom?")
+        self.mod("coord")
+        said = self.cli("coord", "responder", self.n(self.cards[0]), "--texto", "Aumente o botão")
+        self.assertIn("a próxima de $2", said)
+        self.rotina("coord"); self.rotina("dev1")
+        new = fronts.find(self.store, "+Vendas")["cards"][0]["tarefa"]
+        self.assertEqual((self.owner(new), troca.pedidos("dev1")), (self.devs["dev1"], []))  # chega depois da entrega em andamento
+        self.assertNotIn(self.n(new) + " ", self.cli("dev2", "proxima"))
+        self.assertIn("A próxima é " + self.n(new), self.cli("dev1", "entregar", self.n(self.cards[0]), "--texto", "Pronto."))
+
+    def test_delivery_lists_what_git_does_not_have(self):
+        self.turn_on(); self.cli("dev1", "proxima")
+        (self.repo / "novo.py").write_text("x")
+        self.assertIn("sem Git: novo.py", self.cli("dev1", "entregar", self.n(self.cards[0]), "--texto", "ok"))
+
+    def test_permission_prompt_in_the_developer_chat_reaches_the_coordinator_once(self):
+        self.turn_on(); self.cli("dev1", "proxima")
+        since = (time.time() - 300) * 1000
+        for _ in range(2):
+            self.rotina("dev1", esperando=since); self.rotina("coord")
+        self.assertEqual(len(self.notes("espera_pessoa")), 1)
+        self.assertIn("Só a pessoa pode responder", self.mod("coord")[1])
+
+    def test_answer_that_does_not_arrive_is_told(self):
+        self.turn_on(); self.cli("dev1", "proxima"); self.doubt("dev1", self.cards[0])
+        self.cli("coord", "responder", self.n(self.cards[0]), "--texto", "Use A")
+        self.later(fila.PRAZO + 1); self.rotina("coord")
+        self.assertIn("a resposta sobre", self.notes("nao_trocou")[0]["texto"])
+
+
+class PerguntaNoChatTest(FilaBase):
+    ASK = [dict(question='Pego a @3? O card diz "branch atual"', options=[dict(label="Criar branch nova"), dict(label="Branch atual (Recomendado)")])]
+
+    def ask(self, chat="dev1"):
+        output, _ = hook.respond(dict(hook_event_name="PreToolUse", tool_name="AskUserQuestion", tool_input=dict(questions=self.ASK), session_id=chat,
+                                      transcript_path=str(self.transcript), cwd=str(self.repo)), None)
+        return output.get("hookSpecificOutput") or {}
+
+    def stop(self, text, chat="dev1"):
+        _, after = hook.respond(dict(hook_event_name="Stop", last_assistant_message=text, session_id=chat, transcript_path=str(self.transcript),
+                                     cwd=str(self.repo)), None)
+        for action in after:
+            action()
+
+    def start(self):
+        self.turn_on(); self.cli("dev1", "proxima")
+        self.write([self.person("yabook assume desenvolvedor"), self.answer("ok"), self.automatic()])
+
+    def test_question_tool_is_refused_with_the_command_ready(self):
+        self.start()
+        found = self.ask()
+        self.assertEqual(found["permissionDecision"], "deny")
+        said = found["permissionDecisionReason"]
+        self.assertIn('evento duvida --card %s --travou "Pego a @3? O card diz branch atual" --opcao "Criar branch nova" --opcao "Branch atual" --recomendada 2`'
+                      % self.n(self.cards[0]), said)
+        self.cli("dev1", "entregar", self.n(self.cards[0]), "--texto", "ok")
+        self.write([self.automatic()])
+        self.assertIn("encerre a resposta", self.ask()["permissionDecisionReason"])
+
+    def test_question_tool_opens_for_the_person_and_for_everyone_else(self):
+        self.assertEqual(self.ask(), {})  # desligada
+        self.turn_on()
+        self.write([self.automatic()])
+        self.assertEqual(self.ask(), {})  # sem card
+        self.start()
+        self.assertEqual(self.ask("coord"), {})
+        self.write([self.automatic(), self.person("Estou aqui, pode perguntar")])
+        self.assertEqual(self.ask(), {})
+
+    def test_written_question_goes_to_the_coordinator_at_once_and_once(self):
+        self.start()
+        text = "Não comecei.\n\n**Você decide:** em qual branch faço o commit?"
+        self.stop(text); self.stop(text)
+        self.assertEqual(len(self.notes("duvida")), 1)
+        said = self.mod("coord")[1]
+        self.assertIn("Texto do desenvolvedor, como ele escreveu: Em qual branch faço o commit?", said)
+        self.assertIn("não vale como ok", said)
+        self.assertIn("falta a resposta", fila.Fila("+Vendas").leitura().reason(self.data(self.cards[0])))
+        self.cli("coord", "responder", self.n(self.cards[0]), "--texto", "Na atual")
+        self.assertIn("Na atual", self.mod("dev1")[1])
+
+    def test_written_question_is_left_alone_when_it_has_an_owner(self):
+        self.start()
+        asked = "Qual cor?"
+        self.stop("Entregue.\n\n**Você decide:** nada pendente.")
+        self.write([self.automatic(), self.person("Oi, como vai o card?")])
+        self.stop(asked)  # a pessoa está no chat
+        self.write([self.automatic()])
+        self.stop(asked, chat="coord")
+        self.assertEqual(self.notes("duvida"), [])
+        self.doubt("dev1", self.cards[0])
+        self.stop(asked)
+        self.assertEqual(len(self.notes("duvida")), 1)
+        self.cli("coord", "responder", self.n(self.cards[0]), "--texto", "A")
+        self.cli("dev1", "entregar", self.n(self.cards[0]), "--texto", "ok")
+        self.stop(asked)
+        self.assertEqual(len(self.notes("duvida")), 1)
+
+    def test_the_order_says_it_can_start_and_the_branch_rule_is_one(self):
+        self.turn_on()
+        said = self.cli("dev1", "proxima")
+        self.assertIn("Comece agora, sem pedir confirmação", said)
+        self.assertIn("Branch: a que o card disser; se ele não disser nenhuma, crie uma", said)
+
+
+class TravaGeralTest(FilaBase):
+    def wake(self, chat, times, **change):
+        found = []
+        for number in range(times):
+            troca.pedir(chat, "aviso %d" % number, tipo="acordar")
+            found.append(self.mod(chat, **change)[0])
+        return found
+
+    def test_automatic_turns_stop_at_the_limit_until_the_person_speaks(self):
+        self.turn_on()
+        self.assertEqual(self.wake("coord", troca.TURNOS + 2), ["enviar"] * troca.TURNOS + ["avisar"] * 2)
+        did, why = self.mod("coord")
+        self.assertIn("turnos automáticos", why)
+        self.rotina("coord")
+        self.assertEqual(self.notes("limite"), [])  # o do próprio coordenador aparece no chat dele
+        self.write([self.person("oi", timestamp=stamp(1))])
+        self.assertEqual(self.mod("coord")[0], "enviar")
+
+    def test_limit_of_the_developer_is_told_once_and_a_new_task_passes(self):
+        self.turn_on()
+        self.wake("dev1", troca.TURNOS + 1)
+        self.rotina("dev1"); self.rotina("dev1")
+        self.assertEqual(len(self.notes("limite")), 1)
+        self.assertIn("parou de acordá-lo", self.mod("coord")[1])
+        self.first()
+        self.assertIn(self.n(self.cards[1]) + " Dois", self.mod("dev1", "dev1-b")[1])
+        self.assertEqual(self.mod("dev1-b")[0], "enviar")  # a conta recomeçou, e o aviso que esperava sai
+
+    def test_the_hour_passes(self):
+        self.turn_on()
+        self.wake("coord", troca.TURNOS + 1)
+        clock = time.time()
+        with patch.object(troca.time, "time", return_value=clock + troca.HORA + 1):
+            self.assertEqual(self.mod("coord")[0], "enviar")
 
 
 del TrocaBase
