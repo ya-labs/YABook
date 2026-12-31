@@ -10,6 +10,8 @@ import os
 import re
 import unicodedata
 
+from notices import VOICE
+
 # bloqueio_repetido só existe no histórico anterior à retirada das travas (#840).
 TYPES = ("correcao", "confusao", "pergunta_repetida", "comando_refeito", "bloqueio_repetido", "retrabalho_pos_troca",
          "autocorrecao", "reincidencia", "reflexao_feita", "reflexao_ausente")
@@ -23,14 +25,15 @@ NOT_FRICTION = {"autocorrecao", "reincidencia", "reflexao_feita", "reflexao_ause
 # Frases da pessoa que apontam erro do agente; nomes técnicos ("erro 500") não contam.
 CORRECTION = re.compile(
     r"(?:^|[\s,.;:!?(])(?:nao (?:era|e|foi) (?:isso|assim|o que)|ta errad|esta errad|voce errou\b|"
-    r"na verdade|ja (?:falei|disse|pedi)|nao pedi|nao funcionou|continua (?:errad|quebrad|falhando|igual)|"
+    r"ja pedi|nao pedi|nao funcionou|continua (?:errad|quebrad|falhando|igual)|"
     r"ainda (?:nao funciona|esta errad|ta errad)|de novo isso|isso esta incorret|nao e bem isso|"
     r"(?:pq|por que|porque) (?:(?:voce|vc) )?nao \w+|era (?:pra|para) (?:(?:voce|vc) )?ter\b|"
     r"(?:ja )?deveria ter\b|faltou\b|nao era (?:pra|para)\b|(?:esta|ta) errando|(?:foi|e) (?:mais )?um erro\b|isso (?:foi|e) (?:mais )?(?:um )?erro\b)")
 # Resposta do agente que reconhece erro próprio; conta como autocorreção só se a pessoa não corrigiu no turno.
 OWN_ERROR = re.compile(r"(?:^|[\s,.;:!?(])(?:(?:eu )?errei\b|erro meu|foi meu erro|reconheco o erro|me enganei)")
 # Sinal mais fraco: só vira correção da pessoa se a resposta admitir o erro.
-CHALLENGE = re.compile(r"^\s*(?:cade\b|e (?:o|a|os|as) .{1,120}\?|(?:voce|vc) esqueceu\b)")
+RESTATED = re.compile(r"(?:^|[\s,.;:!?(])(?:na verdade|ja (?:falei|disse))\b")
+CHALLENGE = re.compile(r"^\s*(?:cade\b|e (?:o|a|os|as) .{1,120}\?|(?:voce|vc) esqueceu\b)|" + RESTATED.pattern)
 CAUSE = re.compile(r"^(?:causa(?: provavel)?\s*[:.-]|(?:o problema|a causa|o erro) (?:foi|e)\b)", re.M)
 ADJUSTMENT = re.compile(r"^(?:ajuste(?: sugerido)?\s*[:.-]|prevencao\s*[:.-]|(?:corrigi|ajustei|alterei|vou (?:corrigir|ajustar|alterar))\b)", re.M)
 LOCATION = re.compile(r"\b(?:hook|skill|plugin|contrato|instrucoes|documentacao|teste|arquivo|funcao|regra|fluxo|painel)\b|\w+\.(?:py|js|md|json|ya?ml)\b")
@@ -48,11 +51,11 @@ def fold(text):
 
 
 def own_text(prompt):
-    """Só o que a pessoa escreveu: sem colagens, avisos do host e corpo de skill."""
+    """Só o que a pessoa escreveu: sem colagens, avisos do host, abertura da chamada de voz e corpo de skill."""
     if "<command-name>" in (prompt or ""):
         found = ARGS.search(prompt)
         return found[1] if found else ""
-    return TAG.sub(" ", prompt or "")
+    return VOICE.sub("", TAG.sub(" ", prompt or "").lstrip())
 
 
 def short_hash(value):
@@ -138,6 +141,11 @@ def self_correction(message, state):
     if state.get("turno_correcao") or not OWN_ERROR.search(fold(message)):
         return []
     return ["correcao" if state.get("turno_cobranca") else "autocorrecao"]
+
+
+def restated(prompt, message):
+    """A pessoa reafirmou o que já tinha dito e a resposta do agente admitiu o erro."""
+    return bool(RESTATED.search(fold(own_text(prompt))) and OWN_ERROR.search(fold(message)))
 
 
 def reflection(message):

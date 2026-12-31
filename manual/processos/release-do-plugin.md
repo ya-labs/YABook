@@ -28,7 +28,7 @@ repositório; a extensão do VS Code tem versão própria e também sai da `dev`
    desde ela. Termina sem publicar quando o commit já foi publicado, quando uma release já cobre um
    commit mais novo ou quando nada do pacote mudou. Documentação e testes não contam; contam
    `plugins/yabook-memoria/` e o código comum da memória (`memory_runtime/`, `yabook_memory.py`,
-   `background.py`, `stdio_utf8.py`), que o `yabook-memoria` copia.
+   `background.py`, `notices.py`, `stdio_utf8.py`), que o `yabook-memoria` copia.
 4. Próximo número: sobe o minor se algum desses commits veio de PR com a etiqueta `feature`, nela
    ou na issue que ele fecha; sem ela, sobe o patch. Como conta todos os commits desde a última
    versão, dois merges próximos que geram uma só publicação continuam certos.

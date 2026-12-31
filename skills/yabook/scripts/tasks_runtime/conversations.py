@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from notices import CLOSED, SYSTEM
+from notices import CLOSED, SYSTEM, VOICE
 
 from . import agents, events, rounds, tree
 
@@ -87,7 +87,7 @@ def _person(item):
     blocks = content if isinstance(content, list) else [dict(type="text", text=content or "")]
     blocks = [block for block in blocks if isinstance(block, dict)]
     texts = [str(block.get("text") or "").strip() for block in blocks if block.get("type") == "text"]
-    cleaned = [_clean(MESSAGE, text) for text in texts]  # um por um: aviso de um bloco não alcança o seguinte
+    cleaned = [VOICE.sub("", _clean(MESSAGE, text)) for text in texts]  # um por um: aviso de um bloco não alcança o seguinte
     text = "\n".join(cleaned)
     command = COMMAND.search(re.sub(PASTE, "", text, flags=re.S))
     if command:

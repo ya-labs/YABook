@@ -12,6 +12,8 @@ AUTOMATIC = re.compile(OPENING + r".*?(?:</(?P=tag)>|\Z)" + AFTER + "|" + SYSTEM
 # Para a leitura de conversas, só com fechamento e sem outra abertura igual no meio: na dúvida, a fala da pessoa fica.
 CLOSED = OPENING + r"(?:(?!^<(?P=tag)\b).)*?</(?P=tag)>" + AFTER
 
+# Texto fixo que o aplicativo põe antes da fala na chamada de voz.
+VOICE = re.compile(r"\ASpoken on a voice call, by a caller who may not know of the latest messages above:\s*")
 
 # Texto que o editor (arquivo aberto, seleção) e o navegador (instruções) põem na mensagem: em 27% das pistas do estudo
 # de 18/12/2026 a busca partiu dele, e não do pedido (#750). Só bloco fechado no começo da linha; citação no meio

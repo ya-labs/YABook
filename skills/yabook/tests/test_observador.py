@@ -4,6 +4,7 @@ import datetime
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import yabook_observador as cli
 from tasks_runtime import conversations, observer, observer_read, remote
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
+from test_memory_focus import VOICE
 from test_tasks_store import GIT_ENV
 
 NOW = datetime.datetime.now(datetime.timezone.utc)
@@ -52,6 +54,11 @@ class ClaimsTest(unittest.TestCase):
     def test_same_error_with_other_paths_and_numbers_has_one_signature(self):
         first = observer.error_signature("Exit code 1\nArquivo C:\\a\\b.py falhou na linha 10")
         self.assertEqual(first, observer.error_signature("Exit code 2\nArquivo /tmp/c.py falhou na linha 99"))
+
+    def test_batch_signature_shows_the_action_that_failed(self):
+        batch = "[abrir] página fictícia aberta\n\nContexto da aba:\n- medida 10x20\n\nactions[%d] (clicar) failed: botão fictício ausente\n    em <anonymous>:1:4"
+        self.assertEqual(observer.error_signature(batch % 2), "actions[<n>] (clicar) failed: botão fictício ausente")
+        self.assertEqual(observer.error_signature(batch % 2), observer.error_signature("[rolar] ok\n" + batch % 5))
 
 
 class RoundTest(unittest.TestCase):
@@ -148,6 +155,43 @@ class RoundTest(unittest.TestCase):
         piece, = self.separate()["trechos"]
         self.assertIn("estava em entrada", piece["real"])
 
+    def committed_card(self, minutes):
+        """Card que o Git só viu concluído há `minutes`, ainda sem nenhum evento."""
+        card = Tasks(self.store, dict(machine="casa")).add("tarefa", "Card fictício", coluna="backlog", pessoal=True)
+        root = str(self.store.root)
+        subprocess.run(["git", "init", "-q", root], check=True)
+        path = self.store.root / "tarefas" / (card["id"] + ".md")
+        for column, when in (("backlog", 300), ("concluido", minutes)):
+            path.write_text(re.sub(r"(?m)^coluna: .*$", "coluna: " + column, path.read_text(encoding="utf-8")), encoding="utf-8")
+            subprocess.run(["git", "-C", root, "add", "tarefas"], check=True)
+            subprocess.run(["git", "-C", root, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "dados"], check=True,
+                           env=dict(os.environ, GIT_COMMITTER_DATE=stamp(when), GIT_AUTHOR_DATE=stamp(when)))
+        self.events()
+        self.write(CHAT, self.person("e o card"), self.reply("O card @%d foi concluído." % self.store.get(card["id"])["data"]["numero"]))
+        return card["id"]
+
+    def events(self, *rows):
+        """Troca o histórico de ações do Tasks por estas linhas (minutos atrás, campos)."""
+        for path in (self.store.root / "eventos").glob("*.jsonl"):
+            path.unlink()
+        lines = [json.dumps(dict(fields, id="ev-%d" % number, ts=stamp(when))) + "\n" for number, (when, fields) in enumerate(rows)]
+        (self.store.root / "eventos" / "2026-01-casa.jsonl").write_text("".join(lines), encoding="utf-8")
+
+    def test_card_state_uses_the_event_time_and_not_the_late_commit(self):
+        # A fala é de 59 minutos atrás.
+        for name, minutes, commit, pieces in (("antes da fala", 61, 20, 0), ("26 minutos depois da fala", 33, 31, 1)):
+            with self.subTest(name):
+                card = self.committed_card(commit)
+                self.events((300, dict(acao="criar", tarefa=card, coluna="backlog")),
+                            (minutes, dict(acao="mover", tarefa=card, de="backlog", para="concluido")))
+                self.assertEqual(len(self.separate()["trechos"]), pieces)
+
+    def test_change_without_event_keeps_the_commit_time_and_tolerance(self):
+        for minutes, pieces in ((40, 0), (20, 1)):
+            with self.subTest(minutes=minutes):
+                self.committed_card(minutes)
+                self.assertEqual(len(self.separate()["trechos"]), pieces)
+
     def test_other_projects_and_work_cards_never_reach_the_pieces(self):
         self.issues = {12: issue(closed=90)}
         work = Tasks(self.store, dict(machine="casa")).add("demanda", "Chamado", demanda="900101", coluna="andamento")
@@ -209,6 +253,55 @@ class RoundTest(unittest.TestCase):
         self.assertEqual(set(pieces), {"erro_ferramenta", "correcao"})
         self.assertIn("3 ocorrência(s) em 1 conversa(s), 3 com comando do YABook", pieces["erro_ferramenta"]["real"])
         self.assertIn("Feito.", pieces["correcao"]["real"])
+
+    def failures(self, *calls):
+        """Uma chamada com erro por item (comando, texto do erro)."""
+        rows = [self.person("faz o ajuste")]
+        for number, (command, text) in enumerate(calls):
+            call = self.reply("Vou rodar.", 59, stop="tool_use", tools=[("Bash", dict(command=command))])
+            call["message"]["content"][1]["id"] = "f%d" % number
+            rows += [call, dict(type="user", timestamp=stamp(58), cwd=str(self.repo), message=dict(role="user", content=[
+                dict(type="tool_result", tool_use_id="f%d" % number, is_error=True, content=text)]))]
+        self.write(CHAT, *rows, self.reply("Feito.", 57))
+        return self.separate()
+
+    def test_yabook_error_is_not_cut_by_more_frequent_ones(self):
+        others = [("programa-ficticio", "Falha alheia " + letter) for letter in "abcdef" for _ in range(4)]
+        result = self.failures(*others, *[("python yabook_tasks.py show", "Falha do quadro fictício")] * 3)
+        self.assertEqual(result["trechos"][0]["dito"], "Falha do quadro fictício")
+        self.assertEqual(result["contagem"]["cortados"], {"erro_ferramenta": 1})
+
+    def test_piece_of_a_mixed_group_shows_the_yabook_command(self):
+        calls = [("python yabook_tasks.py show", "Falha comum"), ("programa-ficticio", "Falha comum"), ("programa-ficticio", "Falha comum")]
+        self.assertIn("yabook_tasks.py", self.failures(*calls)["trechos"][0]["prova"])
+
+    def test_batch_piece_starts_at_the_action_that_failed(self):
+        text = "[abrir] página fictícia aberta\n" + "contexto fictício\n" * 60 + "actions[1] (clicar) failed: botão fictício ausente"
+        self.assertEqual(self.failures(*[("lote", text)] * 3)["trechos"][0]["dito"], "actions[1] (clicar) failed: botão fictício ausente")
+
+    def test_action_refused_by_the_person_is_not_a_tool_error(self):
+        for text in ("The user doesn't want to proceed with this tool use. The tool use was rejected (motivo fictício).",
+                     "The user doesn't want to take this action right now. STOP what you are doing.",
+                     "[Request interrupted by user for tool use]"):
+            with self.subTest(text=text):
+                self.assertEqual(self.failures(*[("python yabook_tasks.py show", text)] * 3)["trechos"], [])
+        quoted = "Falha fictícia: The user doesn't want to proceed with this tool use."
+        self.assertEqual(len(self.failures(*[("python yabook_tasks.py show", quoted)] * 3)["trechos"]), 1)
+
+    def test_short_voice_messages_are_not_a_repeated_request(self):
+        self.write(CHAT, self.person(VOICE + "Pode abrir.", 60), self.reply("Certo.", 59), self.person(VOICE + "Agora feche.", 50), self.reply("Certo.", 49))
+        self.assertEqual(self.separate()["trechos"], [])
+        request = "conferir relatório inventado antes da entrega fictícia"
+        self.write(CHAT, self.person(VOICE + request, 60), self.reply("Certo.", 59), self.person(VOICE + request, 50), self.reply("Certo.", 49))
+        piece, = self.separate()["trechos"]
+        self.assertEqual((piece["tipo"], piece["dito"]), ("pedido_repetido", request))
+
+    def test_restated_request_is_a_correction_only_when_the_agent_admits_it(self):
+        for answer, kinds in (("Certo, troquei.", []), ("Errei, era azul mesmo.", ["correcao"])):
+            with self.subTest(answer=answer):
+                self.write(CHAT, self.person("pinte o botão"), self.reply("Ficou verde."),
+                           self.person("eu já falei que era azul", 50), self.reply(answer, 49))
+                self.assertEqual([piece["tipo"] for piece in self.separate()["trechos"]], kinds)
 
     def test_automatic_notice_is_not_a_repeated_request(self):
         # #982: avisos iguais do aplicativo ocupavam as vagas dos pedidos que a pessoa repetiu.
