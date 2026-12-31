@@ -4154,15 +4154,15 @@ function teamRole(person) {
   if (otherRole(person)) return [person.cargo, ` ${person.cargo}`.toLowerCase().endsWith(" " + area.toLowerCase()) ? "" : area].filter(Boolean).join(" · ");
   return /^especialista\b/i.test(area) ? area.replace(/^./, (letter) => letter.toUpperCase()) : [TEAM_ROLE, area].filter(Boolean).join(" · ");
 }
-const PLAIN_HELPERS = ["", "general-purpose", "claude", "fork", "explore", "plan", "web-fetch"];  // sem especialidade própria
-const helperRole = (type) => (PLAIN_HELPERS.includes(type.toLowerCase()) ? "Ajudante" : "Especialista · " + type.split(":").pop().replace(/-/g, " "));
+// O cargo vem do servidor, pelo tipo ou pela ação do pedido; sem nenhum dos dois, só "Subagente".
+const helperRole = (helper) => (helper.cargo ? helper.cargo + " · subagente" : "Subagente");
 const itself = (person) => Boolean(person?.turno && person.proprio !== false);  // o chat dele trabalha, e não só os ajudantes
 
 const teamHelpers = (person) => (person?.ajudantes || []).map((helper, index) => h("div", { class: "agt-membro", "data-chave": "aj" + index },
-  h("b", {}, helperRole(helper.tipo)), h("span", { class: "agt-oque" }, helper.descricao || "Sem descrição do trabalho"), h("span", { class: "agt-selo azul" }, "trabalhando"),
+  h("b", {}, helperRole(helper)), h("span", { class: "agt-oque" }, helper.descricao || "Sem descrição do trabalho"), h("span", { class: "agt-selo azul" }, "trabalhando"),
   helper.cards?.length ? h("div", { class: "agt-dentro" }, teamQueue(helper.cards)) : null, helperNote(helper) ? h("span", { class: "agt-tempo" }, helperNote(helper)) : null));
-// O que falta ao ajudante: o card no pedido ou o registro, que o programa tenta de novo.
-const helperNote = (helper) => (helper.sem_card ? "Sem card" : helper.falha ? "Registro pendente" : "");
+// O que falta ao subagente: o card do recado que o retomou, o do pedido ou o registro, que o programa tenta de novo.
+const helperNote = (helper) => (helper.retomado ? "Retomado sem dizer o card" : helper.sem_card ? "Sem card" : helper.falha ? "Registro pendente" : "");
 
 // A fila por etapa: o que está sendo feito primeiro, depois o interrompido, "Pronto para dev" e as outras; em cada uma, a ordem do plano.
 const queueStage = (card) => (card.interrompido ? "Interrompido" : card.fazendo ? "Fazendo" : card.etapa || "Sem etapa");
@@ -4451,7 +4451,7 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
   const doing = work ? teamPart("Fazendo agora", "", h("p", { class: "agt-fala" }, work.texto || "Sem descrição do trabalho"),
     work.card?.numero || hands ? h("p", { class: "agt-nota" }, work.card?.numero ? teamTask(work.card, "@" + work.card.numero) : null, work.card?.numero && hands ? " · " : null,
       hands ? `${hands} ${mixed ? "da equipe" : hands > 1 ? "desenvolvedores" : "desenvolvedor"}` : null) : null,
-    helpers.length ? h("p", { class: "agt-nota" }, "Ajudantes: " + helpers.join(", ")) : null, chat) : waits.length ? null : teamPart("", "", h("p", { class: "agt-nota" }, "Sem trabalho em andamento."), chat);
+    helpers.length ? h("p", { class: "agt-nota" }, "Subagentes: " + helpers.join(", ")) : null, chat) : waits.length ? null : teamPart("", "", h("p", { class: "agt-nota" }, "Sem trabalho em andamento."), chat);
   const places = (app.equipe?.dados?.orquestradores || []).map((item) => h("section", { class: "agt-parte agt-lugar" + (item.fora ? "" : " aqui") },
     h("h3", {}, teamBoss(item.nome).replace("Orquestrador ", ""), item.fora ? null : h("span", { class: "agt-selo acento" }, "neste PC")), h("p", {}, personState(item)), item.fora ? null : teamChat(item.link, name)));
   const lined = [...queue].sort((a, b) => Boolean(b.fazendo) - Boolean(a.fazendo));
@@ -4469,7 +4469,7 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
     } }, `Ver todas (${lined.length})`) : null) : null,
     talks.length ? teamPart("Conversas recentes", "", teamList(talks.map((talk) => h("button", { type: "button", class: "agt-card", onclick: () => openTalk(talk) },
       h("span", { class: "agt-par" }, teamPair(talk.entre), h("span", { class: "agt-tempo" }, agentAgo(talk.em))), h("span", { class: "agt-sobre" }, talk.assunto))))) : null,
-    face.papel === "desenvolvedor" && person?.ajudantes?.length ? teamPart("Ajudantes", "", teamHelpers(person)) : null,
+    face.papel === "desenvolvedor" && person?.ajudantes?.length ? teamPart("Subagentes", "", teamHelpers(person)) : null,
     developers.length ? teamPart(mixed ? "Equipe" : "Desenvolvedores", "", teamDevelopers(face, developers)) : null,
     arrived.length ? teamPart("Pronto, chega na próxima sincronização", "", teamList(arrived.map((item) => (item.card ? teamTask(item.card, item.titulo) : item.titulo)))) : null, said);
   if (person?.mensagem) show({ mensagem: person.mensagem, campos: person.campos });

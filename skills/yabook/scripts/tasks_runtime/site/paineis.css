@@ -281,6 +281,13 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap .ap-semdono:hover { background: var(--tema-hover); }
 .ap-soltos { display: grid; gap: 4px; padding: 0 6px 8px; }
 .ap .ap-soltos h4 { display: flex; gap: 9px; padding: 0 0 6px; color: var(--tema-texto-2); font-size: 13px; font-weight: 500 !important; }
+/* Concluídas: um grupo por pessoa, lado a lado quando couber. */
+.ap-feitas { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px 16px; align-items: start; }
+.ap-feitas > :is(.ap-falha, .ap-nota, .ap-carrega) { grid-column: 1 / -1; }
+.ap .ap-feitas h4 { align-items: center; min-height: 34px; color: var(--texto); }
+.ap .ap-feitas h4 small { color: var(--tema-texto-2); font-size: 13px; }
+.ap-feitas h4 .ap-cargo { width: 22px; height: 22px; } .ap-feitas h4 svg { width: 14px; height: 14px; stroke-width: 2; }
+.ap-feitas ol { grid-template-columns: minmax(0, 1fr); }
 /* Sem largura para as colunas: cada pessoa é uma linha que abre no lugar. */
 .ap-linhas { display: grid; gap: 4px; }
 .ap-membro { min-width: 0; --fundo: light-dark(var(--tema-sutil), var(--tema-hover)); }
@@ -312,7 +319,8 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 /* Recolhido, são dois alvos como no aberto: o nome abre os detalhes, a seta abre. */
 .ap-co { display: flex; align-items: center; gap: 6px; }
 .ap .ap-co > button:first-child { flex: 1; width: auto; min-width: 0; }
-.ap .ap-co > .ap-recolher { flex: none; width: 36px; min-height: 36px; padding: 0; justify-content: center; }
+.ap :is(.ap-co, .ap-espera) > .ap-recolher { flex: none; width: 36px; min-height: 36px; padding: 0; justify-content: center; }
+.ap .ap-espera > .ap-recolher:not(:hover) { background: light-dark(var(--tema-hover), var(--tema-linha-forte)); }
 .ap-curta { display: -webkit-box; overflow: hidden; color: var(--tema-texto-2); line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* Parados: a última seção da lista. */
 .ap-linha-parados { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 44px; }
