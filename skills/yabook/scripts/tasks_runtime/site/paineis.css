@@ -106,10 +106,10 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 :is(.projeto, .chats-topo):has(> .pn-faixa[data-modo="linha"]) { flex-wrap: wrap; row-gap: 8px; }
 .projeto:has(> .pn-faixa[data-modo="linha"]) > .projeto-titulo { flex: 1 1 0; min-width: 0; }
 
-/* Na tela Agentes a busca sobe para a linha do título: aqui ela para antes dos botões dos painéis ou, sem largura, fica na linha dela. */
+/* Nas telas Agentes e Calendário a busca sobe para a linha do título: aqui ela para antes dos botões dos painéis ou, sem largura, fica na linha dela. */
 @media (min-width: 1101px) {
-  :root[data-visao="agentes"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (950px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 950px) * 999, 450px); }
-  :root[data-visao="agentes"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (1010px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 1010px) * 999, min(640px, 50% - 28px) + 98px); }
+  :root[data-visao="agentes"] .projeto:has(.pn-atalho) + .barra-filtro, :root[data-visao="prazos"] .projeto:has(.pn-atalho) + .barra-filtro:not(.editando) { margin-top: clamp(-52px, (950px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 950px) * 999, 450px); }
+  :root[data-visao="agentes"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro, :root[data-visao="prazos"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro:not(.editando) { margin-top: clamp(-52px, (1010px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 1010px) * 999, min(var(--busca-meio, 640px), 50% - 28px) + 98px); }
 }
 /* Sem largura para o nome, como entre dois painéis fixos: fica o ícone, e o nome continua para o leitor de tela. */
 .projeto.apertado .pn-atalho { width: 34px; padding: 0; justify-content: center; }
@@ -153,7 +153,7 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap-cab { position: relative; margin: 0 0 6px; border-radius: 9px; background: var(--tema-sutil); cursor: grab; user-select: none; }
 .ap-bloco ~ .ap-bloco { margin-top: 22px; }
 .ap-cab:hover { background: var(--tema-hover); }
-.ap-paradas .ap-sec { flex: 0 0 100%; margin-bottom: 2px; border-radius: 9px; background: var(--tema-sutil); }
+.ap-bloco ~ .ap-paradas { margin-top: 40px; }
 .ap .ap-cab button { cursor: inherit; }
 .ap .ap-sec { display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 0 8px; color: var(--tema-texto-2); font-size: 13px; font-weight: 500 !important; line-height: 1.4; }
 .ap .ap-sec > button { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; min-height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: 9px; }
@@ -195,10 +195,6 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap .ap-chat.forte { box-shadow: inset 0 0 0 1.5px var(--texto); }
 .ap-espera, .ap-um { display: flex; align-items: center; gap: 6px; }
 .ap .ap-espera > button { flex: 1; min-width: 0; }
-.ap-um[hidden] { display: none; }
-.ap-linha-parados.todos .ap-um { flex: 1 0 240px; min-width: 0; }
-.ap .ap-linha-parados.todos .ap-um > .ap-parado { flex: 1; justify-content: flex-start; gap: 10px; width: auto; height: auto; min-height: 40px; padding: 4px; text-align: left; }
-.ap .ap-linha-parados .ap-sec > button { display: flex; flex: 1; align-items: center; gap: 9px; width: auto; height: auto; min-height: 30px; justify-content: flex-start; padding: 0 8px; }
 .ap-quantos { color: var(--texto); }
 .ap .agt-icone:not(.neutro, [data-cor="preto"], .gira) { background: color-mix(in oklab, var(--tinta) 24%, var(--tema-card)); }
 .ap-cargo { --cor: var(--tema-texto-2); --base: light-dark(oklch(from var(--cor) min(l, .52) c h), var(--cor)); --tom: color-mix(in oklab, var(--base) 84%, var(--tema-texto)); position: relative; display: inline-grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in oklab, var(--cor) 17%, var(--tema-superficie)); color: var(--tom); }
@@ -231,12 +227,13 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap-faz { display: -webkit-box; padding: 0 6px 0 58px; overflow: hidden; color: var(--tema-texto-2); font-size: 13px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 
 /* As tarefas do aberto por momento. Só o painel rola: nada aqui tem altura fixa. */
-.ap-equipe { --t2: light-dark(color-mix(in oklab, var(--tema-texto) 82%, var(--tema-pagina)), color-mix(in oklab, var(--tema-texto) 76%, var(--tema-pagina)));
+.ap-equipe, .ap-paradas { --t2: light-dark(color-mix(in oklab, var(--tema-texto) 82%, var(--tema-pagina)), color-mix(in oklab, var(--tema-texto) 76%, var(--tema-pagina)));
   --fio-f: color-mix(in oklab, var(--tema-texto) 26%, transparent);
   --peca: light-dark(var(--tema-card), color-mix(in oklab, var(--tema-texto) 10%, var(--tema-pagina)));
   --peca-h: light-dark(color-mix(in oklab, var(--tema-acento) 7%, var(--tema-card)), color-mix(in oklab, var(--tema-texto) 17%, var(--tema-pagina)));
-  --peca-fio: inset 0 0 0 1px color-mix(in oklab, var(--tema-texto) 11%, transparent); font-size: 13.5px; }
-.ap .ap-equipe small { color: var(--t2); font-size: 12px; }
+  --peca-fio: inset 0 0 0 1px color-mix(in oklab, var(--tema-texto) 11%, transparent); }
+.ap-equipe { font-size: 13.5px; }
+.ap :is(.ap-equipe, .ap-paradas) small { color: var(--t2); font-size: 12px; }
 .ap .ap-equipe ul { margin: 0; padding: 0; list-style: none; }
 .ap-equipe .ap-cargo { background: light-dark(color-mix(in oklab, var(--cor) 17%, var(--tema-card)), color-mix(in oklab, var(--cor) 34%, var(--tema-pagina))); }
 .ap-momento { margin-top: 22px; } .ap-equipe > .ap-momento:first-child { margin-top: 10px; } .ap-nada + .ap-momento { margin-top: 14px; }
@@ -366,12 +363,18 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap .ap-espera > .ap-recolher:not(:hover) { background: light-dark(var(--tema-hover), var(--tema-linha-forte)); }
 .ap-curta { display: -webkit-box; overflow: hidden; color: var(--tema-texto-2); line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* Parados: a última seção da lista. */
-.ap-linha-parados { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 44px; }
-.ap-linha-parados.todos { padding-block: 4px; }
-.ap .ap-linha-parados button { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 9px; }
-.ap .ap-linha-parados .ap-mais { width: auto; min-width: 34px; padding: 0 6px; color: var(--tema-texto-2); font-size: 12px; font-variant-numeric: tabular-nums; }
-.ap .ap-linha-parados button[hidden] { display: none; }
-.ap :is(.ap-parado, .ap-outro, .ap-conversa):hover, .ap button.ap-orq:hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
+.ap-linha-parados { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 176px), 1fr)); gap: 6px; }
+.ap-linha-parados.todos { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
+.ap .ap-paradas .ap-sec { grid-column: 1 / -1; margin-bottom: 2px; padding: 0; color: var(--texto); }
+.ap .ap-paradas .ap-sec > button { gap: 8px; margin: 0; padding: 0; font-size: 16px; font-weight: 700 !important; }
+.ap .ap-paradas .ap-sec :is(small, .ap-quantos) { font-size: 13px; }
+.ap-um { min-width: 0; }
+.ap .ap-um > .ap-parado { --fundo: var(--peca); display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 46px; height: 100%; padding: 6px 10px; border-radius: 12px; background: var(--fundo); box-shadow: var(--peca-fio); text-align: left; }
+.ap .ap-um > .ap-parado:hover { --fundo: var(--peca-h); }
+.ap-parado .ap-nome { min-width: 0; font-size: 14px; font-weight: 600 !important; line-height: 1.3; overflow-wrap: anywhere; }
+.ap-fora { padding: 6px 8px; color: var(--tema-texto-2); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.ap-fora p { margin: 0; }
+.ap :is(.ap-outro, .ap-conversa):hover, .ap button.ap-orq:hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
 .ap .ap-conversa { display: grid; width: 100%; padding: 6px 8px; border-radius: 9px; }
 .ap-par { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; } .ap-par b { font-weight: 500 !important; } .ap-par .seta svg { width: 12px; height: 12px; }
 .ap-orqs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 6px; }

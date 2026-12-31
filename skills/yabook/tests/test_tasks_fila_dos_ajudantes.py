@@ -334,8 +334,10 @@ class FilaTest(unittest.TestCase):
                 self.assertEqual(self.on_screen("um"), ("Porta %d" % moment, "", [], True))
         stop(600), start(601), note("Janela", 602), note("Mais tinta", 700)
         self.assertEqual(self.on_screen("um")[0], "Janela")
-        note("Telhado", 800), stop(801), start(802)  # a parada saiu depois, mas ele recomeçou logo: o recado o retomou
-        self.assertEqual(self.on_screen("um")[0], "Telhado")
+        note("Telhado", 800), stop(801), start(802)  # do meio do turno, mesmo com o recomeço logo depois
+        self.assertEqual(self.on_screen("um")[0], "Janela")
+        note("Calha", 900), stop(900), start(901)  # na mesma hora da parada, ele retoma
+        self.assertEqual(self.on_screen("um")[0], "Calha")
 
     def test_a_record_from_the_previous_version_still_shows(self):
         self.run_helper("um", self.a)

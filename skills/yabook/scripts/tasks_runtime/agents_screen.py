@@ -14,7 +14,8 @@ import time
 from pathlib import Path
 
 from . import agents, authors, conversations, decisions, events, helper_queue, interruptions, participations, rounds, tree, waiting
-from .company import WORK_MACHINE, Company as _Company, clean
+from .company import WORK_MACHINE, Company as _Company, Fixed, clean
+from .store import slug
 
 try:
     from . import front_choice, front_owner, fronts, team
@@ -97,9 +98,9 @@ def _read(path):
                 if not isinstance(content, list) or item.get("isSidechain") or item.get("type") != "assistant":
                     continue
                 text = "\n\n".join(block["text"].strip() for block in content if isinstance(block, dict)
-                                   and block.get("type") == "text" and block.get("text"))
+                                   and block.get("type") == "text" and isinstance(block.get("text"), str) and block["text"])
                 if text:
-                    message = dict(texto=text, em=item.get("timestamp") or "")
+                    message = dict(texto=text, em=item["timestamp"] if isinstance(item.get("timestamp"), str) else "")
                     break
             if message:
                 break
@@ -159,10 +160,22 @@ class _Board:
         self.index = tree.index_of(store.view())
         self.roles = {column["id"]: column["papel"] for column in store.columns()}
         self.company = _Company(self.index, store.terms, self.machine)
+        self.unread = bool(cfg.get("terms") and store.terms is None)  # a lista de termos existe e não pôde ser lida
         self.fronts = fronts.listing(store) if fronts else []
         self.files, self.app = _listed(store.root, conversations._files), _listed(store.root, decisions.app_chats)
         self.agents = {agents.reference(data): data for data in agents.all_agents(store) if data.get("estado") != "mesclado"}
-        self.tickets = agents.tickets(store, self.agents.values(), self.index)
+        self.tickets = {ref: code for ref, code in agents.tickets(store, self.agents.values(), self.index).items()
+                        if not self.began_away(ref) and not self.company.text(code)}  # sai o código, a pessoa fica
+
+    def began_away(self, ref):
+        """O primeiro card dele é da empresa? O texto do chat pode ser daquele trabalho, mesmo com outro card agora."""
+        data = self.agents.get(ref) or {}
+        return self.company.card(data.get("frente") or next(iter(data.get("tarefas") or []), None))
+
+    def silent(self, ref):
+        """O texto do chat dele não sai: começou num card da empresa ou o título de um chat dele a cita."""
+        records = [self.app.get(str(chat.get("conversa", "")).lower()) or {} for chat in (self.agents.get(ref) or {}).get("chats", [])]
+        return self.began_away(ref) or self.company.text(*(record.get("titulo") for record in records if not record.get("fora")))
 
     @functools.cached_property
     def running(self):  # abre muitas gravações: só quem mostra o que cada um faz agora lê
@@ -182,29 +195,28 @@ class _Board:
             return None
         chats = [(str(chat.get("conversa", "")).lower(), chat.get("ultimo") or chat.get("desde") or "") for chat in data.get("chats", [])]
         card = self.card(data)
-        person = self.speaking(chats, data.get("atualizado") or "", bool(card), card and card["titulo"])
-        return person and dict(person, chave=data.get("_arquivo"), numero=data["numero"], referencia=ref, card=card,
+        person = self.speaking(chats, data.get("atualizado") or "", bool(card), self.silent(ref))
+        return dict(person, chave=data.get("_arquivo"), numero=data["numero"], referencia=ref, card=card,
                                chamado=self.tickets.get(ref), coordena=data.get("coordenador"))
 
     def hidden(self, ref):
         """`person` esconderia este agente? A mesma regra, sem abrir a gravação dele."""
         data = self.agents[ref]
-        last = (data.get("tarefas") or [data.get("frente")])[-1]
-        titles = [record.get("titulo") for chat in data.get("chats", []) if (record := self.app.get(str(chat.get("conversa", "")).lower())) and not record.get("fora")]
-        return self.company.card(last) or self.company.text(*titles)
+        return self.company.card((data.get("tarefas") or [data.get("frente")])[-1])
 
-    def speaking(self, chats, last, known, *about):
+    def speaking(self, chats, last, known, silent=False):
         """O que os chats dizem: em turno e desde quando, o passo de agora, a última resposta e o link.
 
-        None se o título é da empresa. Chat sem card, aberto fora da pasta do YABook, não dá para classificar:
-        fora do PC do trabalho, saem só a situação e o tempo."""
-        turn, message, title, link, ours = None, None, "", None, True
-        latest = None  # o fim da conversa usada por último: parar um chat antigo não interrompe o agente
+        Saem só a situação e o tempo com `silent`, com um título da empresa e, fora do PC do trabalho, no chat sem card
+        aberto fora da pasta do YABook, que não dá para classificar."""
+        turn, message, title, link, ours = None, None, "", None, not silent
+        latest, unseen = None, []  # o fim da conversa usada por último: parar um chat antigo não interrompe o agente
         for conversation, stamp in chats:
             record = self.app.get(conversation) or {}
             path = self.files.get(conversation)
             last = max(last, stamp)
             if record.get("fora"):
+                unseen.append((conversation, stamp))
                 continue
             if path and not last:
                 try:
@@ -213,17 +225,20 @@ class _Board:
                     pass
             title = record.get("titulo") or title
             link = decisions._link(record) or link
-            if not known and self.company.hide and not _yabook(record.get("pasta")):
+            if self.company.text(record.get("titulo")) or not known and self.company.hide and not _yabook(record.get("pasta")):
                 ours = False
             said = _read(path) if path else None
             turn = self.running.get(conversation) or turn
             end = interruptions.ending(path) if path else self.codex_end(conversation)
-            if end and (not latest or (rounds._moment(end["em"]) or self.now) > (rounds._moment(latest["em"]) or self.now)):
+            if not end:
+                unseen.append((conversation, stamp))
+            elif not latest or (rounds._moment(end["em"]) or self.now) > (rounds._moment(latest["em"]) or self.now):
                 latest = end
             if said and (not message or said["em"] > message["em"]):
                 message = said
-        if self.company.text(title, *about):
-            return None
+        stopped = None if turn else interruptions.public(latest, self.now)
+        if stopped and any((used := self.used(*chat)) and used > rounds._moment(latest["em"]) for chat in unseen):
+            stopped = None
         if message and (moment := rounds._moment(message["em"])):  # a hora vale mesmo quando o texto não sai
             last = max(last, moment.astimezone().isoformat(timespec="seconds"))
         step = turn["passo"] if turn else ""
@@ -234,7 +249,7 @@ class _Board:
             step = ""
         hidden = [not ours or item["cargo"] is None or self.company.text(item["descricao"]) for item in helpers]
         return dict(turno=bool(turn), proprio=bool(turn and turn.get("proprio", True)), desde=turn["desde"] if turn else None, passo=_sentence(step) if step else "",
-                    interrompido=None if turn else interruptions.public(latest, self.now), ultimo=last or None, frase=_sentence(message["texto"]) if message else "", titulo=title if ours else "",
+                    interrompido=stopped, ultimo=last or None, frase=_sentence(message["texto"]) if message else "", titulo=title if ours else "",
                     link=link, mensagem=message,
                     abertos=["" if hide else item["descricao"] for item, hide in zip(helpers, hidden)],
                     ajudantes=[dict(tipo="", descricao="", cargo="") if hide else item for item, hide in zip(helpers, hidden)])
@@ -252,6 +267,13 @@ class _Board:
                     cards=_queue(self, dict(cards=[dict(tarefa=card) for card in known])), **since, falha=bool(record["falha"]),
                     sem_card=record["dev"] and not (known if now else helper_queue.has_card(record)), **(dict(retomado=True) if now and not known else {}))
 
+    def used(self, conversation, stamp):
+        """Quando foi usado o chat arquivado ou sem fim conhecido: pela gravação ou, sem ela, pelo cadastro do agente."""
+        if path := self.files.get(conversation):
+            _read(path)
+        end = interruptions.ending(path) if path else self.codex_end(conversation)
+        return rounds._moment(end["em"] if end else stamp)
+
     def codex_end(self, conversation):
         path = _listed(self.store.root, interruptions.codex_files).get(conversation)
         return interruptions.codex_ending(path) if path else None
@@ -264,11 +286,12 @@ class _Board:
             if record.get("fora") or not (face := authors.identity({}, None, record)):
                 continue
             name = re.sub(r"^[^\w$%]*(?:[$%]\d+\s*·\s*)?", "", record.get("titulo") or "")
-            if name in found or conversation not in self.files:
+            ref, silent = owners.get(conversation), self.silent(owners.get(conversation)) or self.company.text(name)
+            name = "Orquestrador" if silent else name
+            key = name, ref if silent else None  # com o nome neutro, só o mesmo agente se repete
+            if key in found or conversation not in self.files:
                 continue
-            person = self.speaking([(conversation, "")], "", False)
-            if person:
-                found[name] = dict(person, numero=face["numero"], nome=name, referencia=owners.get(conversation))
+            found[key] = dict(self.speaking([(conversation, "")], "", False, silent), numero=face["numero"], nome=name, referencia=ref)
         return list(found.values())
 
 
@@ -364,6 +387,28 @@ def _queue(board, front):
     return found
 
 
+def _skipped(store, board):
+    """(frentes sem coordenador ou com arquivo inválido, quantas daqui não podem aparecer). Vale a regra
+    da frente com coordenador: some a que tem o nome da empresa e, aqui, também a que só tem cards dela. O nome fica de fora
+    quando o arquivo da frente ou a lista de termos não pôde ser lido."""
+    if not fronts:
+        return [], 0
+    company, found, hidden = board.company, [], 0
+    items = [(item, "sem_coordenador") for item in board.fronts if not item["agente"]]
+    items += [(dict(id=name, nome=name, nomes_antigos=[], cards=[]), "arquivo") for name in fronts.unread(store)]
+    plans, terms = fronts._plan_groups(store) if items else {}, ["-%s-" % slug(term) for term in company.terms]
+    for item, reason in items:
+        names = fronts.names(item)
+        cards_ = {card["tarefa"] for group in (item, *plans.get(item["id"], ())) for card in group["cards"]}
+        cards_ |= {card for card, data in board.index.items() if data.get(front_owner.FIELD) in names}
+        known = [company.card(card) for card in cards_ if card in board.index]
+        if company.text(item["nome"]) or any(term in "-%s-" % slug(item["nome"]) for term in terms) or known and all(known):
+            hidden += 1
+        else:
+            found.append(dict(nome=None if company.hide and (board.unread or reason == "arquivo") else item["nome"], motivo=Fixed(reason)))
+    return found, hidden
+
+
 def _away_bosses(store, board, here):
     """O Orquestrador do outro PC: o agente com o mesmo número do daqui. Só o nome e quando foi visto: o texto
     dele não sai, e o resto só existe lá."""
@@ -434,6 +479,9 @@ def cards(store, cfg, now=None):
                                  agente=agent, desenvolvedores=developers, fila=queue, filas_livres=free, decidir=choose, avulsos=more,
                                  planos=[dict(chave=plan["chave"], titulo="" if board.company.text(plan["titulo"]) else plan["titulo"], dono=plan["agente"] == owner)
                                          for plan in plans]))
+    skipped, hidden = _skipped(store, board)
+    shown = clean(board.company, coordinators)[0]  # quem cita a empresa sai inteiro aqui, e entra na conta
+    hidden, coordinators = hidden + len(coordinators) - len(shown), shown
     others = [_public(person) for ref in board.agents if ref not in used
               for person in [board.person(ref)] if person and person["ultimo"]]
     others.sort(key=lambda person: (person["turno"], person["ultimo"]), reverse=True)
@@ -443,7 +491,8 @@ def cards(store, cfg, now=None):
         for card in item["fila"]:
             card["fazendo"] = card["fazendo"] or card["id"] in working
     return dict(aqui=board.machine, versao=_version(), orquestradores=bosses,
-                coordenadores=sorted(coordinators, key=lambda item: item["numero"] or 0), outros=others)
+                coordenadores=sorted(coordinators, key=lambda item: item["numero"] or 0), outros=others,
+                puladas=skipped, escondidas=hidden)
 
 
 def _ended(store, board):

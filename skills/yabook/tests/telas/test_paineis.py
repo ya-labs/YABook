@@ -694,25 +694,83 @@ class PaineisTest(unittest.TestCase):
                 self.assertEqual((contas, linhas > 1, barras), (True, True, True))
                 self.web.clicar("[data-a=uso]")
 
-    def test_parados_no_fim_com_o_excedente_em_mais(self):
-        self.web.js("""(() => { const c = app.equipe.dados.coordenadores, um = c.at(-1);
-          for (let n = 0; n < 30; n++) c.push({ ...um, numero: 200 + n, frente: '+Parada' + n, agente: { ...um.agente, numero: 200 + n, referencia: '$' + (200 + n) + '@casa' } });
-          document.dispatchEvent(new Event('visibilitychange')); })()""")
-        linha = "(() => { const no = document.querySelector('.ap-linha-parados'), r = no.getBoundingClientRect(), p = document.querySelector('.ap').getBoundingClientRect(); return [no.querySelectorAll('.ap-um:not([hidden]) .ap-parado').length, no.querySelector('.ap-mais').textContent, Math.round(r.height), r.right <= p.right && no.scrollWidth <= no.clientWidth]; })()"
-        vistos, mais, altura, cabe = self.web.js(linha)
-        self.assertEqual((vistos + int(mais[1:]), altura < 90, cabe), (32, True, True))  # o título em faixa e uma linha de ícones
+    def test_parados_mostram_o_nome_de_todos_em_quantas_linhas_precisar(self):
+        mais = """(() => { const c = app.equipe.dados.coordenadores, um = c.at(-1);
+          for (const [n, nome] of ['Reforma do Telhado e da Varanda Azul', 'Impermeabilizaçãodavarandaedoterraço', 'Horta', 'Piscina', 'Muro', 'Portas'].entries())
+            c.push({ ...um, numero: 200 + n, frente: '+' + nome, agente: { ...um.agente, numero: 200 + n, referencia: '$' + (200 + n) + '@casa' } });
+          document.dispatchEvent(new Event('visibilitychange')); })()"""
+        lido = """(() => { const p = document.querySelector('.ap-rola').getBoundingClientRect(), nomes = [...document.querySelectorAll('.ap-parado .ap-nome')], caixa = (no) => no.getBoundingClientRect();
+          return [nomes.map((no) => no.textContent), new Set(nomes.map((no) => Math.round(caixa(no.closest('.ap-um')).top))).size > 1,
+            nomes.every((no) => caixa(no).width > 20 && caixa(no).left >= p.left && caixa(no).right <= p.right && no.scrollWidth <= no.clientWidth && getComputedStyle(no).textOverflow !== 'ellipsis'), !!document.querySelector('.ap-mais')]; })()"""
+        for largura, tela in ((356, (1366, 630)), (430, (1920, 1080))):
+            with self.subTest(largura=largura):
+                self.largura(largura, tela)
+                self.web.js(mais)
+                self.assertEqual(self.web.js(lido), [["Telhado", "Garagem", "Reforma do Telhado e da Varanda Azul", "Impermeabilizaçãodavarandaedoterraço", "Horta", "Piscina", "Muro", "Portas"], True, True, False])
+
+    def test_cada_parado_e_uma_peca_com_icone_e_nome(self):
+        dados = """(() => { const c = app.equipe.dados.coordenadores, um = c.find((item) => item.frente === '+Garagem');
+          for (const [n, nome] of ['Reforma completa do telhado e da varanda azul do fundo', 'Horta', 'Muro'].entries()) c.push({ ...um, numero: 200 + n, frente: '+' + nome, agente: { ...um.agente, numero: 200 + n, referencia: '$' + (200 + n) + '@casa' } });
+          Object.assign(app.equipe.dados, { puladas: [{ nome: '+Poço', motivo: 'sem_coordenador' }], escondidas: 0 }); document.dispatchEvent(new Event('visibilitychange')); })()"""
+        lido = """(() => { const r = (no) => no.getBoundingClientRect(), rola = document.querySelector('.ap-rola'), secao = rola.querySelector('.ap-paradas'), pecas = [...secao.querySelectorAll('.ap-parado')], nome = (no) => no.querySelector('.ap-nome').textContent;
+          return { colunas: new Set(pecas.map((no) => Math.round(r(no).left))).size, estreita: Math.min(...pecas.map((no) => r(no).width)) >= 176, curta: Math.round(r(pecas.find((no) => nome(no) === 'Horta')).height), baixa: Math.min(...pecas.map((no) => r(no).height)) >= 46,
+            linhas: r(pecas.find((no) => nome(no).startsWith('Reforma')).querySelector('.ap-nome')).height > 30, icone: [...new Set(pecas.map((no) => Math.round(r(no.querySelector('.agt-icone')).width)))], vao: Math.round(r(secao).top - r(secao.previousElementSibling).bottom),
+            fim: [secao.nextElementSibling.matches('.ap-fora'), secao.nextElementSibling === rola.lastElementChild], selos: secao.querySelectorAll('.ap-selo').length, conta: secao.querySelector('h3').textContent, primeiro: nome(pecas[0]), lado: rola.scrollWidth - rola.clientWidth }; })()"""
+        for largura, colunas in ((340, 1), (400, 2), (620, 3), (1100, 5)):
+            for tema in ("dark", "light"):
+                with self.subTest(largura=largura, tema=tema):
+                    self.largura(largura, (1366, 900))
+                    self.web.js("document.documentElement.dataset.theme = '%s'" % tema)
+                    self.interromper("+Telhado", "erro", 8)
+                    self.web.js(dados)
+                    v = self.web.js(lido)
+                    longo = v.pop("linhas")
+                    self.assertEqual(v, dict(colunas=colunas, estreita=True, curta=v["curta"], baixa=True, icone=[32], vao=40, fim=[True, True], selos=1, conta="Parados5· 1 interrompido", primeiro="Telhado", lado=0))
+                    self.assertTrue(longo)
+                    self.assertGreaterEqual(self.web.js(self.CONTRASTE % ".ap-paradas .ap-nome, .ap-paradas h3 small"), 4.5)
+                    if largura == 340:
+                        self.assertEqual(v["curta"], 46)  # sozinha na linha, a peça de um nome curto tem a altura do desenho
         self.web.js("document.querySelector('.ap-parado').focus()")
-        self.web.tecla("Tab")
-        self.assertTrue(self.web.js("!document.querySelector('.ap-dica').hidden"))
-        self.web.clicar(".ap-mais")
-        self.assertEqual(self.web.js("[document.querySelectorAll('.ap-um:not([hidden]) .ap-nome').length, document.querySelector('.ap-linha-parados h3 button').getAttribute('aria-expanded')]"), [32, "true"])
+        self.web.tecla("Enter")
+        self.web.esperar("document.querySelector('.ap-parado').getAttribute('aria-current') === 'true'", "o coordenador abrir")
+
+    def test_quem_nao_pode_mostrar_o_texto_do_chat_continua_com_o_card(self):
+        # O servidor manda a pessoa sem título, frase, passo nem chamado: o cartão e as concluídas usam só o que é do card.
+        self.web.js(self.CONCLUIDAS)
+        self.web.js("resposta.grupos.forEach((grupo) => { grupo.chamado = null; })")
+        self.mudar("Object.assign(obra.desenvolvedores[0], { titulo: '', frase: '', passo: '', chamado: null, mensagem: null, abertos: [''], ajudantes: [{ tipo: '', descricao: '', cargo: '' }] })")
+        self.web.clicar(".ap-aberto [data-a=feitas]")
+        self.web.ver("Sem registro", ".ap-feitas")
+        self.assertEqual(self.web.js(self.PARTES)["agora"], ["c12"])
+        self.assertRegex(self.web.texto(".ap-cartao"), r"\$8 Desenvolvedor.*@12")
+        self.assertEqual(self.web.js("(() => { const no = document.querySelector('.ap-cartao .ap-eu'), titulo = document.querySelector('.ap-cartao .ap-titulo-do-card').textContent; return no.dataset.dica.replace(titulo, 'CARD'); })()"), "telas\nCARD\nSubagente: sem descrição do trabalho")
+        self.assertNotRegex(self.web.texto(".ap-equipe"), "undefined|null|NaN")
+
+    def test_quem_ficou_de_fora_aparece_no_fim_do_painel_e_da_pagina(self):
+        def avisos(seletor, puladas, escondidas):
+            self.web.js("Object.assign(app.equipe.dados, { puladas: %s, escondidas: %d }); document.dispatchEvent(new Event('visibilitychange')); if (location.hash === '#agentes') render()" % (json.dumps(puladas), escondidas))
+            return self.web.js("[...document.querySelectorAll('%s p')].map((no) => no.textContent)" % seletor)
+        sem, arquivo = (lambda nome: dict(nome=nome, motivo="sem_coordenador")), (lambda nome: dict(nome=nome, motivo="arquivo"))
+        for seletor in (".ap-fora", ".agt-fora"):
+            with self.subTest(seletor=seletor):
+                if seletor == ".agt-fora":
+                    self.web.js("location.hash = 'agentes'")
+                    self.web.esperar("document.querySelector('.agt-tela')", "a tela Agentes")
+                    self.web.js(AGENTES)
+                self.assertEqual(avisos(seletor, [], 0), [])
+                self.assertFalse(self.web.js("!!document.querySelector('%s')" % seletor))
+                self.assertEqual(avisos(seletor, [sem("+Horta"), sem("+Muro"), arquivo("jardim"), arquivo(None)], 1),
+                                 ["Fora da lista, sem coordenador: Horta, Muro", "Fora da lista, arquivo não pôde ser lido: jardim e mais 1", "1 frente não aparece neste PC"])
+                self.assertEqual(avisos(seletor, [arquivo(None)], 2), ["Fora da lista, arquivo não pôde ser lido: 1 frente", "2 frentes não aparecem neste PC"])
+        self.assertTrue(self.web.js("document.querySelector('.agt-parados').nextElementSibling.matches('.agt-fora')"))
+        self.assertTrue(self.web.js("document.querySelector('.ap-rola').lastElementChild.matches('.ap-fora')"))
 
     def test_preferencia_do_arranjo_antigo_nao_esconde_ninguem(self):
         for guardada, esperada in (("trab,pre,par,con,orq", ["pre", "trab", "outros", "con", "orq"]), ("orq,con,par,pre,trab", ["orq", "con", "pre", "trab", "outros"])):
             self.web.js("localStorage['yabook.agentes.ordem'] = '%s'" % guardada)
             self.recarregar()
             self.assertEqual(self.web.js("[...document.querySelectorAll('.ap-rola [data-sec]')].map((item) => item.dataset.sec)"), esperada)
-            self.assertEqual(self.web.js("document.querySelectorAll('.ap-um:not([hidden]) .ap-parado').length"), 2)
+            self.assertEqual(self.web.js("document.querySelectorAll('.ap-parado').length"), 2)
 
     def interromper(self, quem, motivo="erro", minutos=8, mais=""):
         """`quem` é a frente (o coordenador) ou "frente/n" (a pessoa n da equipe)."""

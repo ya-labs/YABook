@@ -51,22 +51,64 @@ def _read(path):
     return data if isinstance(data, dict) else None
 
 
+# Campos que a frente dispensa: o de outro tipo conta como vazio na leitura, e `_write` guarda o valor original.
+OPTIONAL = dict(desenvolvedor=str, assunto=str, cuida=str, documentos=list, nomes_antigos=list)
+
+
+def _valid(data):
+    """Dá para saber o nome, o coordenador e os cards?"""
+    return bool(data and isinstance(data.get("nome"), str) and data["nome"].strip() and isinstance(data.get("cards"), list)
+                and isinstance(data.get("agente"), (str, type(None))))
+
+
+def _is_card(entry):
+    return isinstance(entry, dict) and isinstance(entry.get("tarefa"), str)
+
+
+def _files(store):
+    """(arquivo, dados) de cada frente; None no lugar dos dados do arquivo inválido."""
+    for path in sorted(_folder(store).glob("*.json")):
+        data = _read(path)
+        yield path, data if _valid(data) else None
+
+
+def unread(store):
+    """Os ids das frentes que `listing` pula: o arquivo delas não pôde ser lido."""
+    return [path.stem for path, data in _files(store) if not data]
+
+
+def _broken(store, name):
+    """O aviso de que a frente desse nome tem o arquivo inválido, ou None. Gravar por cima dele apagaria os cards."""
+    for path, data in _files(store):
+        if data:
+            continue
+        try:  # cortado no meio, o arquivo ainda diz o nome, que pode ser outro depois de renomear
+            written = [json.loads(found) for found in re.findall(r'"nome"\s*:\s*("(?:[^"\\]|\\.)*")', path.read_text(encoding="utf-8", errors="replace"))]
+        except (OSError, ValueError):
+            written = []
+        if _plain(name) in [path.stem, *map(_plain, written), *_copied_names(dict(frente=_read(path)))]:
+            return _unreadable(path)
+    return None
+
+
+def _unreadable(path):
+    return "O arquivo da frente não pôde ser lido e ficou como estava. Corrija antes de continuar: %s/%s" % (DIRECTORY, path.name)
+
+
 def listing(store):
     """Frentes cadastradas; arquivo inválido não derruba as outras."""
     items = []
-    folder = _folder(store)
-    for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
-        data = _read(path)
-        if not data or not isinstance(data.get("nome"), str) or not isinstance(data.get("cards"), list):
+    for path, data in _files(store):
+        if not data:
             continue
         cards = [dict(tarefa=card["tarefa"], **({"entrou_depois": True} if card.get("entrou_depois") else {}))
-                 for card in data["cards"] if isinstance(card, dict) and isinstance(card.get("tarefa"), str)]
-        items.append(dict(id=path.stem, nome=data["nome"], agente=data.get("agente"), desenvolvedor=data.get("desenvolvedor"),
-                          pausada=data.get("pausada") is True, assunto=data.get("assunto"),
-                          cuida=data.get("cuida") if isinstance(data.get("cuida"), str) else None,
+                 for card in data["cards"] if _is_card(card)]
+        data = dict(data, **{field: None for field, kind in OPTIONAL.items() if not isinstance(data.get(field), kind)})
+        items.append(dict(id=path.stem, nome=data["nome"], agente=data.get("agente"), desenvolvedor=data["desenvolvedor"],
+                          pausada=data.get("pausada") is True, assunto=data["assunto"], cuida=data["cuida"],
                           emoji=data.get("emoji") if valid_emoji(data.get("emoji")) else None,
-                          documentos=[str(item) for item in data.get("documentos") or []],
-                          nomes_antigos=[str(item) for item in data.get("nomes_antigos") or []],
+                          documentos=[str(item) for item in data["documentos"] or []],
+                          nomes_antigos=[str(item) for item in data["nomes_antigos"] or []],
                           fechado_em=data.get("fechado_em"), cor=data.get("cor") if data.get("cor") in COLORS else None, cards=cards))
     for item in items:  # frente de antes da cor: recebe uma livre, gravada na próxima alteração
         item["cor"] = item["cor"] or _free_color(items)
@@ -189,6 +231,8 @@ def find(store, name):
     else:
         found = list(filter(None, [_match(items, name)]))
     if not found:
+        if broken := _broken(store, name):
+            raise KeyError(broken)
         raise KeyError("Frente inexistente: %s. Cadastradas: %s" % (name, ", ".join(item["nome"] for item in items) or "nenhuma"))
     return found[0]
 
@@ -204,11 +248,24 @@ def of_agent(store, data):
 
 
 def _write(store, item):
-    """Grava a frente; campo do arquivo que esta versão não conhece fica como está, para a versão nova não perdê-lo."""
+    """Grava a frente; campo do arquivo que esta versão não conhece fica como está, para a versão nova não perdê-lo.
+
+    O arquivo inválido é recusado. O que `listing` não leu continua: o campo de outro tipo no lugar dele ou, se ganhou valor,
+    em `ilegiveis`; o item da lista que não é um card, no fim dela."""
     path = _folder(store) / (item["id"] + ".json")
-    unknown = {key: value for key, value in (_read(path) or {}).items() if key not in item and key != "atualizado"}
+    current = _read(path) or {}
+    if path.exists() and not _valid(current):
+        raise ValueError(_unreadable(path))
+    unknown = {key: value for key, value in current.items() if key not in item and key != "atualizado"}
     content = dict(unknown, **{key: value for key, value in item.items() if key != "id" and value not in (None, [], False)})
-    content.setdefault("cards", [])
+    for field, kind in OPTIONAL.items():
+        if current.get(field) is not None and not isinstance(current[field], kind):
+            if field in content:
+                known = content.get("ilegiveis")
+                content["ilegiveis"] = dict(known if isinstance(known, dict) else {}, **{field: current[field]})
+            else:
+                content[field] = current[field]
+    content["cards"] = item["cards"] + [entry for entry in current.get("cards", ()) if not _is_card(entry)]
     atomic_write(path, json.dumps(dict(content, atualizado=now()), ensure_ascii=False, indent=2) + "\n")
 
 
@@ -311,7 +368,10 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
         raise ValueError("Nome, documento ou cuida da frente com termo confidencial; reescreva")
     with store.lock():
         items = listing(store)
-        item = _match(items, name) or dict(
+        item = _match(items, name)
+        if not item and (broken := _broken(store, name)):
+            raise ValueError(broken)
+        item = item or dict(
             id=_plain(name), nome=name, agente=None, desenvolvedor=None, pausada=False, assunto=None, cuida=None, emoji=None, documentos=[],
             nomes_antigos=[], fechado_em=None, cor=_free_color(items), cards=[])
         identifier = item["id"]
@@ -499,6 +559,8 @@ def rename(store, name, new, preview=False):
         if other := next((entry for entry in listing(store) if entry["id"] != item["id"] and plain in names(entry)), None):
             raise ValueError("%s já é o nome da frente %s" % (new, other["nome"]) if plain == _plain(other["nome"])
                              else "%s é um nome antigo da frente %s, que continua atendendo por ele" % (new, other["nome"]))
+        if broken := _broken(store, new):
+            raise ValueError(broken)
         before = item["nome"]
         older = [old for old in item["nomes_antigos"] + [before] if _plain(old) != plain]
         numbers = sorted(plan["numero"] for plan in _plan_groups(store).get(item["id"], ()) if plan.get("situacao") != "descartado")
@@ -571,7 +633,10 @@ def restore(store, name, copy=None, replace=False):
         if chosen not in copies:
             raise ValueError("Não há cópia da frente %s para restaurar" % name)
         data = copies[chosen]
-        current = _read(_folder(store) / (identifier + ".json"))
+        path = _folder(store) / (identifier + ".json")
+        current = _read(path)
+        if broken := _unreadable(path) if path.exists() and not _valid(current) else _broken(store, name):
+            raise ValueError(broken)
         if current:
             own = [plan for plan in _plan_files(store) if plan["frente"] == identifier]
             if not replace and _has_content(current, own):
