@@ -25,6 +25,7 @@ from .helper_request import FOLDER, _index, _path, _save, cards_of, declared, no
 KEPT_DAYS = 7
 PENDING_MINUTES = 10  # tempo em que um pedido ainda pode ser o do ajudante que acabou de começar
 LOCK_WAIT = 8  # segundos pela trava dos cards: quem chama roda fora do turno
+RESUMED = 30  # segundos entre o recado que retoma o ajudante e o começo do turno: os dois eventos chegam em qualquer ordem
 STARTED = "Desenvolvimento iniciado por um ajudante."
 STOPPED = "Ajudante interrompido antes de entregar; a etapa não mudou."
 GRACE = 60  # segundos: o Claude ainda grava o encerramento depois dele
@@ -145,6 +146,33 @@ def redeclared(store, cfg, record, text):
     return _change(store, record["chamada"], change) and apply(store, cfg, record["chamada"])
 
 
+def told(store, record, args, moment):
+    """O trabalho de agora do ajudante que recebeu recado, só para a tela: a fila continua com `cards`. O recado que o retoma, ou
+    que troca o card, vale no lugar do pedido inteiro. O que ele não diz fica vazio: o do primeiro pedido não serve."""
+    from modelo_sombra import acao_da_chamada
+    from . import helper_card
+    if not record:
+        return
+    text, title = args["message"], str(args.get("summary") or "").strip()[:200]
+    cards = cards_of(store, declared(text)[0])[0]
+    said = cards
+    if not said and len(cited := helper_card.cited(title + "\n" + text[:helper_card.REQUEST], None)[1]) == 1:
+        said = cards_of(store, list(cited))[0]
+    action, origin = acao_da_chamada(dict(prompt=text))
+
+    def change(current):
+        before = current.get("agora")
+        shown_ = before["cards"] if before else current["cards"]
+        resumed = (current["fim"] and (not before or _at(before["em"]) < _at(current["fim"]))
+                   and (current["estado"] == "parou" or abs((_at(moment) - _at(current["inicio"])).total_seconds()) < RESUMED))
+        if resumed or cards and shown_ and cards != shown_:
+            kept = (before or current).get("acao") if said and said == shown_ else None
+            current["agora"] = dict(em=moment, descricao=title, cards=said, acao=action if origin else kept)
+        elif cards and before:
+            current["agora"] = dict(before, cards=cards)
+    _change(store, record["chamada"], change)
+
+
 def measured(path):
     """PRs criados pelo ajudante, pela gravação dele."""
     import modelo_sombra
@@ -170,7 +198,9 @@ def changed(store, cfg, event, moment):
         record = _named(store, event, str(args.get("task_id") or ""))
         return bool(record) and stopped(store, cfg, record["chamada"], moment, measured(transcript(event, record["agente"])), proof=True)
     if tool == "SendMessage" and isinstance(args.get("message"), str):
-        return redeclared(store, cfg, _named(store, event, str(args.get("to") or "")), args["message"])
+        record = _named(store, event, str(args.get("to") or ""))
+        told(store, record, args, moment)
+        return redeclared(store, cfg, record, args["message"])
     return False
 
 

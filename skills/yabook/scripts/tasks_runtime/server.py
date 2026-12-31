@@ -762,6 +762,8 @@ class Handler(BaseHTTPRequestHandler):
                 if part.startswith("conversa/"):
                     from . import agents_talks
                     return self._send(HTTPStatus.OK, agents_talks.exchange(self.board.store, self.board.cfg, part.split("/", 1)[1]))
+                if part.startswith("concluidas/"):  # só quando a pessoa abre a seção no painel Agentes
+                    return self._send(HTTPStatus.OK, agents_screen.done(self.board.store, self.board.cfg, part.split("/", 1)[1]))
                 name = "agentes-" + part if part else "agentes"
                 if name in SCREENS:
                     return self._send(HTTPStatus.OK, self.board.screen(name))

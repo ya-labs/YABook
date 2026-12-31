@@ -282,6 +282,49 @@ class FilaTest(unittest.TestCase):
                                             tool_input=dict(to="pintor", summary="card", message="Card: @%d" % self.data(self.a)["numero"])))
         self.assertEqual(self.stages(self.a), ["andamento"])
 
+    # Retomada ---------------------------------------------------------
+    def message(self, to, text, summary=None):
+        self.send("--andamento", self.event("PostToolUse", tool_name="SendMessage", tool_use_id="toolu_msg", tool_response={},
+                                            tool_input=dict(to=to, message=text, **(dict(summary=summary) if summary else {}))))
+
+    def on_screen(self, key):
+        found = agents_screen._Board(self.store, self.cfg).helper(dict(transcricao=str(self.transcript)), dict(id=key, tipo="general-purpose", descricao="Trabalho " + key))
+        return found["descricao"], found["cargo"], [card["titulo"] for card in found["cards"]], bool(found.get("retomado"))
+
+    def test_a_resumed_helper_shows_the_new_work_and_card_and_never_the_old_ones(self):
+        a, b = (self.data(card)["numero"] for card in (self.a, self.b))
+        self.ask("um", "tipo_tarefa: programar\nCard: @%d\nFaça." % a)
+        self.start("um")
+        self.message("um", "Use a tinta azul.", "cor da tinta")  # no meio do trabalho, é o mesmo
+        self.assertEqual(self.on_screen("um"), ("Trabalho um", "Desenvolvedor", ["Pintar a sala"], False))
+        for text, summary, expected in (("tipo_tarefa: revisar\nCard: @%d" % b, "Revisar o piso", ("Revisar o piso", "Revisor", ["Trocar o piso"], False)),
+                                        ("Corrija o rodapé do card @%d." % b, "Corrigir o rodapé", ("Corrigir o rodapé", "Revisor", ["Trocar o piso"], False)),
+                                        ("Agora veja a porta.", "Ver a porta", ("Ver a porta", "", [], True)), ("Siga.", None, ("", "", [], True))):
+            with self.subTest(text):
+                self.stop("um")
+                self.message("um", text, summary)
+                self.start("um")
+                self.assertEqual(self.on_screen("um"), expected)
+        self.message("um", "Card: @%d" % self.data(self.c)["numero"], "card")  # disse depois
+        self.assertEqual(self.on_screen("um")[2:], (["Lixar a porta"], False))
+
+    def test_the_resume_counts_even_when_the_start_arrives_before_the_message(self):
+        self.run_helper("um", self.a)
+        self.stop("um")
+        self.start("um")
+        self.message("um", "Card: @%d" % self.data(self.b)["numero"], "Trocar o piso")
+        self.assertEqual(self.on_screen("um")[::2], ("Trocar o piso", ["Trocar o piso"]))
+
+    def test_a_record_from_the_previous_version_still_shows(self):
+        self.run_helper("um", self.a)
+        path = self.store.root / "local/ajudantes/toolu_um.json"
+        old = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({key: value for key, value in old.items() if key not in ("acao", "agora")}), encoding="utf-8")
+        self.assertEqual(self.on_screen("um"), ("Trabalho um", "", ["Pintar a sala"], False))
+        self.stop("um")
+        self.message("um", "Siga.", "Outro")
+        self.assertEqual(self.on_screen("um"), ("Outro", "", [], True))
+
     # Parada ----------------------------------------------------------
     def kill(self, key):
         self.send("--andamento", self.event("PostToolUse", tool_name="TaskStop", tool_use_id="toolu_s", tool_response={}, tool_input=dict(task_id=key)))
@@ -551,8 +594,8 @@ class FilaTest(unittest.TestCase):
         board.index[self.a]["interrompido"] = "2026-12-30T10:00:00"
         [card] = board.helper(turn, dict(id="um"))["cards"]
         self.assertEqual((card["fazendo"], card["interrompido"]), (False, True))  # quem parou não está fazendo
-        self.assertEqual(board.helper(turn, dict(id="dois")), dict(cards=[], sem_card=True, falha=False))
-        self.assertEqual(board.helper(turn, dict(id="antigo")), {})
+        self.assertEqual(board.helper(turn, dict(id="dois")), dict(tipo="", descricao="", cargo="", cards=[], sem_card=True, falha=False))
+        self.assertEqual(board.helper(turn, dict(id="antigo")), dict(tipo="", descricao="", cargo=""))
 
     def test_the_installed_hooks_run_as_processes(self):
         hooks = json.loads((ROOT / "hooks/claude.json").read_text(encoding="utf-8"))["hooks"]

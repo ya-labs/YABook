@@ -1665,8 +1665,8 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
 
     def test_the_role_comes_from_the_plan_title_or_from_the_kind_of_helper(self):
         self.assertEqual(self.evaluate("""[teamRole({}), teamRole({ area: "telas" }), teamRole({ area: "especialista em testes" }),
-            helperRole("general-purpose"), helperRole(""), helperRole("yabook:conferente-de-docs")]""", []),
-            ["Desenvolvedor", "Desenvolvedor · telas", "Especialista em testes", "Ajudante", "Ajudante", "Especialista · conferente de docs"])
+            helperRole({ cargo: "" }), helperRole({}), helperRole({ cargo: "Especialista · conferente de docs" })]""", []),
+            ["Desenvolvedor", "Desenvolvedor · telas", "Especialista em testes", "Subagente", "Subagente", "Especialista · conferente de docs · subagente"])
 
     def test_the_role_taken_by_the_agent_wins_over_the_plan(self):
         self.assertEqual(self.evaluate("""[["Desenhista de telas", "telas"], ["Desenhista de telas", "Telas"], ["Desenhista de telas", "vitrine"], ["Desenhista de telas", ""],

@@ -164,6 +164,6 @@ def asked(store, event, action=None):
         if cards and dev and (closed := _closed(store, cards)):
             wrong = "com card já concluído ou arquivado (%s)" % ", ".join(closed)
     _save(store, dict(chamada=event["tool_use_id"], sessao=event.get("session_id"), papel=kind, nome=args.get("name"), dev=dev,
-                      cards=cards or [], numeros=numbers if cards is None else [], agente=None, estado="pedido", pedido=now(),
+                      cards=cards or [], numeros=numbers if cards is None else [], acao=action, agora=None, agente=None, estado="pedido", pedido=now(),
                       inicio=None, fim=None, prova=False, fazer=None, prs=[], novos=[], issues=[], gravacao=None, falha=None))
     return NO_CARD % wrong if dev and wrong else ""

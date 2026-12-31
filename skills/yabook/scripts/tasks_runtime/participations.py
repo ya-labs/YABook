@@ -38,6 +38,10 @@ NO_ROLE = "sem cargo"
 ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhista de telas", "yabook:pesquisador": "Pesquisador",
          "yabook:revisor-as-cegas": "Revisor", "yabook:critico": "Crítico", "yabook:provador-real": "Provador real",
          "yabook:conferente-de-docs": "Conferente de documentação", "yabook:analista-de-gravacoes": "Analista de gravações"}
+# A ação dita no pedido, quando o tipo não diz o cargo. As que não aparecem aqui não são de um cargo só. As três do fim são o
+# `tipo_tarefa` das linhas anteriores à ação; "edicao" pode ser programar ou escrever.
+ACTION_ROLES = {"programar": "Desenvolvedor", "revisar": "Revisor", "criticar": "Crítico", "provar": "Provador real", "ler": "Pesquisador",
+                "revisao": "Revisor", "leitura": "Pesquisador"}
 OPENING = ("card_do_chat", "sessao", "tool_use_id_pai", "cargo", "agent_type", "papel", "tipo_tarefa", "comeco")
 ACTION = ("acao", "origem_acao", "regra")  # a ação dita na abertura e a versão da regra que a leu (`modelo_sombra.REGRA`)
 DECIDED = ("tarefa", "origem_card", "frente", "size")
@@ -58,6 +62,21 @@ def _version():
         return found["version"] if found["version"] != "0.0.0" else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def role_of(kind, action=None):
+    """Cargo do ajudante para as telas, pelo tipo dele ou, no genérico, pela ação do pedido; "" quando nenhum dos dois diz."""
+    kind = kind or ""
+    if kind in ROLES:
+        return ROLES[kind]
+    try:
+        from modelo_sombra import CARGOS, GENERICOS
+    except ImportError:  # plugins separados
+        CARGOS, GENERICOS = {}, ("", "general-purpose", "claude", "fork")
+    if kind not in CARGOS and kind not in GENERICOS:  # tipo próprio de um projeto: o nome dele é o cargo
+        name = kind.rpartition(":")[2].replace("-", " ").strip()
+        return name[:1].upper() + name[1:]
+    return ACTION_ROLES.get(CARGOS.get(kind) or action, "")
 
 
 def instant(value):
@@ -319,6 +338,17 @@ def uses_by_machine(store, machine=None):
     for turns in _recorded(store, machine).values():
         first = next(iter(turns.values()))
         found.setdefault(first["maquina"], collections.Counter())[first.get("cargo") or NO_ROLE] += 1
+    return found
+
+
+def by_card(store, machine=None):
+    """{card: [(cargo ou "", conversa que abriu, em sha256)]} dos ajudantes que terminaram, só com prova do card."""
+    found = {}
+    for turns in _recorded(store, machine).values():
+        for row in turns.values():
+            if proven(row):
+                who = role_of(row.get("agent_type"), row.get("acao") if row.get("origem_acao") else row.get("tipo_tarefa")), row.get("sessao")
+                found.setdefault(row["tarefa"], []).append(who)
     return found
 
 
