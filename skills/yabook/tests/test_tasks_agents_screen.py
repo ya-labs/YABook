@@ -338,10 +338,14 @@ class AgentsScreenTest(unittest.TestCase):
         fronts.define(self.store, "+Horta")
         path = self.store.root / "frentes/horta.json"
         good = json.loads(path.read_text(encoding="utf-8"))
-        for field, value in (("agente", 7), ("desenvolvedor", ["$2"]), ("nomes_antigos", 7), ("documentos", 7), ("cuida", 7), ("assunto", ["a"]), ("nome", 5), ("nome", ""), ("cards", {})):
+        for field, value in (("agente", 7), ("nome", 5), ("nome", ""), ("cards", {})):
             with self.subTest(field=field, value=value):
                 path.write_text(json.dumps(dict(good, **{field: value})), encoding="utf-8")
                 self.assertEqual(agents_screen.cards(self.store, self.cfg)["puladas"], [dict(nome=None, motivo="arquivo")])
+        for field, value in (("desenvolvedor", ["$2"]), ("nomes_antigos", 7), ("documentos", 7), ("cuida", 7), ("assunto", ["a"])):
+            with self.subTest(field=field, value=value):
+                path.write_text(json.dumps(dict(good, **{field: value})), encoding="utf-8")
+                self.assertEqual(agents_screen.cards(self.store, self.cfg)["puladas"], [dict(nome="+Horta", motivo="sem_coordenador")])
 
     def test_who_started_on_a_company_card_and_moved_on_stays_without_the_ticket(self):
         first, own = self.card("Ajustar o relatório", demanda="998877"), self.card("Escrever o guia")
@@ -375,13 +379,21 @@ class AgentsScreenTest(unittest.TestCase):
         self.assertNotIn("fiscal", json.dumps([found, details], ensure_ascii=False))
         self.assertIn("fiscal", json.dumps(agents_screen.cards(self.store, dict(self.cfg, machine="trabalho")), ensure_ascii=False))
 
-    def test_a_talk_does_not_name_a_chat_by_the_title_it_had_on_a_company_card(self):
+    def test_who_has_no_text_has_no_talk_and_the_orchestrator_gets_a_neutral_name(self):
         first, own = self.card("Ajustar", demanda="998877"), self.card("Escrever o guia")
         self.chat(6, "Certo.")
-        self.chat(7, self.send("local_6", "Pode revisar?"), title="$7 · Relatório fiscal")
-        agents.save(self.store, dict(agents.get(self.store, 7), frente=first, tarefas=[first, own]))
-        found = agents_talks.listing(self.store, self.cfg)
-        self.assertEqual((found["conversas"], found["contagem"]["empresa"]), ([], 1))
+        for role, title in (("solto", "$7 · Relatório fiscal"), ("coordenador", "$7 · Relatório fiscal"), ("orquestrador", "\U0001F9ED $7 · Orquestrador fiscal")):
+            with self.subTest(role=role):
+                self.chat(7, self.send("local_6", "Pode revisar?"), title=title)
+                agents.save(self.store, dict(agents.get(self.store, 7), frente=first, tarefas=[first, own]))
+                if role == "coordenador":
+                    fronts.define(self.store, "+Guia", agent="$7")
+                agents_screen._lists.clear()
+                found = agents_talks.listing(self.store, self.cfg)
+                self.assertEqual((found["conversas"], found["contagem"]["empresa"]), ([], 1))
+                screen = agents_screen.cards(self.store, self.cfg)
+                self.assertNotIn("fiscal", json.dumps(screen, ensure_ascii=False))
+                self.assertEqual([(boss["nome"], boss["numero"]) for boss in screen["orquestradores"]], [("Orquestrador", 7)] if role == "orquestrador" else [])
 
     def test_a_restricted_term_hides_the_card_and_the_text_that_cite_it(self):
         hidden = self.card("Ligar o fluxo no loja-beta")

@@ -172,6 +172,11 @@ class _Board:
         data = self.agents.get(ref) or {}
         return self.company.card(data.get("frente") or next(iter(data.get("tarefas") or []), None))
 
+    def silent(self, ref):
+        """O texto do chat dele não sai: começou num card da empresa ou o título de um chat dele a cita."""
+        records = [self.app.get(str(chat.get("conversa", "")).lower()) or {} for chat in (self.agents.get(ref) or {}).get("chats", [])]
+        return self.began_away(ref) or self.company.text(*(record.get("titulo") for record in records if not record.get("fora")))
+
     @functools.cached_property
     def running(self):  # abre muitas gravações: só quem mostra o que cada um faz agora lê
         return rounds.running(self.store, self.now, self.files, self.machine)
@@ -190,7 +195,7 @@ class _Board:
             return None
         chats = [(str(chat.get("conversa", "")).lower(), chat.get("ultimo") or chat.get("desde") or "") for chat in data.get("chats", [])]
         card = self.card(data)
-        person = self.speaking(chats, data.get("atualizado") or "", bool(card), self.began_away(ref))
+        person = self.speaking(chats, data.get("atualizado") or "", bool(card), self.silent(ref))
         return dict(person, chave=data.get("_arquivo"), numero=data["numero"], referencia=ref, card=card,
                                chamado=self.tickets.get(ref), coordena=data.get("coordenador"))
 
@@ -281,11 +286,12 @@ class _Board:
             if record.get("fora") or not (face := authors.identity({}, None, record)):
                 continue
             name = re.sub(r"^[^\w$%]*(?:[$%]\d+\s*·\s*)?", "", record.get("titulo") or "")
-            if self.company.text(name):
-                name = "Orquestrador"
-            if name in found or conversation not in self.files:
+            ref, silent = owners.get(conversation), self.silent(owners.get(conversation)) or self.company.text(name)
+            name = "Orquestrador" if silent else name
+            key = name, ref if silent else None  # com o nome neutro, só o mesmo agente se repete
+            if key in found or conversation not in self.files:
                 continue
-            found[name] = dict(self.speaking([(conversation, "")], "", False, self.began_away(owners.get(conversation))), numero=face["numero"], nome=name, referencia=owners.get(conversation))
+            found[key] = dict(self.speaking([(conversation, "")], "", False, silent), numero=face["numero"], nome=name, referencia=ref)
         return list(found.values())
 
 

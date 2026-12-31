@@ -98,12 +98,10 @@ def _face(board, identities, conversation, owners, crews):
     if data and board.company.card((data.get("tarefas") or [data.get("frente")])[-1]):
         return None
     title = record.get("titulo") or ""
-    if board.company.text(title):
+    if board.company.text(title) or board.silent(ref):  # quem fica sem texto na tela também não tem conversa listada
         return None
     face = decisions.authors.identity(identities, data, record)
     if not face:
-        if board.began_away(ref):  # o nome viria do título do chat, que pode ser daquele trabalho
-            return None
         face = dict(nome=re.sub(r"^(?:[^\w$%@]|[$%]\d+)+", "", title) or "Chat sem nome", cor=None,
                     numero=data["numero"] if data else None, papel="desenvolvedor",
                     chamado=board.tickets.get(ref))
