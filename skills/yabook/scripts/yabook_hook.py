@@ -1606,29 +1606,33 @@ RENAME_CHAT = ("YABook Tasks: esta conversa é %s. Antes de responder, %s, com a
                "(ccd_session_mgmt) e session_id self. Se ela faltar ou for recusada, siga sem insistir.")
 
 
-def apply_chat_title(event, session, result):
-    """Título automático no chat: Claude pelo `sessionTitle`; Codex pelo app-server."""
+def apply_chat_title(event, session, result, assumed=False):
+    """Título automático no chat: Claude pelo `sessionTitle`; Codex pelo app-server. `assumed`: o chat assumiu um cargo.
+
+    Devolve False quando o nome não pôde ser conferido: dados em uso ou registro do aplicativo ilegível."""
     agent, thread = host(event), event.get("session_id", "")
     if agent == "claude":
         current = event.get("session_title") or ""
     elif agent == "codex":
         current = codex_thread_name(thread) if tasks_title_applied(session) else ""
     else:
-        return
-    app = claude_app(agent)
-    extra = (True, friction.own_text(own_prompt(event.get("prompt", "")))) if app else (False, "", claude_numbered(agent))
+        return True
+    # No aplicativo vale o nome que ele mostra e quem o deu, lidos antes da trava dos cards (#1294).
+    app = (tasks_capture("app_name", thread, current) or ("ilegivel", "")) if claude_app(agent) else None
+    extra = (app, friction.own_text(own_prompt(event.get("prompt", ""))), False, assumed) if app else (None, "", claude_numbered(agent))
     title = tasks_capture("chat_title", session, agent, thread, current, *extra)
     if not title:
-        return
+        return title is not None and not (app and app[0] == "ilegivel")
     if agent == "claude":
         output = result.setdefault("hookSpecificOutput", {"hookEventName": "UserPromptSubmit"})
-        output["sessionTitle"] = title
-        if app and current:  # o aplicativo ignora o `sessionTitle` em nome dado por outro agente ou pela pessoa (#919)
+        if not app or app[0] in ("auto", "sem_nome"):
+            output["sessionTitle"] = title
+        else:  # nos demais nomes o aplicativo ignora o `sessionTitle` (#919), e só o motor mudaria (#1294)
             number = re.match(r"\W*?([$%>]\d+)", title)  # no chat de um chamado o nome não traz o número (#1219)
             line = RENAME_CHAT % ("do agente " + number.group(1) if number else "de um chamado",
                                   "renomeie a conversa para " + json.dumps(title, ensure_ascii=False))
             output["additionalContext"] = "\n".join(filter(None, (output.get("additionalContext"), line)))
-        return
+        return True
     try:  # Subir o app-server leva cerca de 1 s: roda separado, sem atrasar o prompt.
         flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
         subprocess.Popen([sys.executable, str(Path(__file__).with_name("codex_title.py")), thread, title],
@@ -1636,6 +1640,7 @@ def apply_chat_title(event, session, result):
                          creationflags=flags if os.name == "nt" else 0, start_new_session=os.name != "nt")
     except OSError as error:
         record_stats("tasks.chat_title", 0, result="erro", error=str(error)[:160])
+    return True
 
 
 def tasks_title_applied(session):
@@ -1999,8 +2004,10 @@ def role_sheet(event, session):
     return "\n" + text if text else ""
 
 
-def team_prompt(event, session, prompt):
-    """"YABook assume <cargo>" no começo da mensagem (#1103), ou a ficha que o coordenador mandou: o texto para o agente."""
+def team_prompt(event, session, prompt, ready):
+    """"YABook assume <cargo>" no começo da mensagem (#1103), ou a ficha que o coordenador mandou: o texto para o agente.
+
+    Em `ready["cargo"]` fica o cargo que mudou nesta mensagem; repetir o que o chat já tem não conta."""
     started, asked = time.monotonic(), None
     try:
         cfg = config()
@@ -2019,8 +2026,8 @@ def team_prompt(event, session, prompt):
                 return ""
         else:
             text = team.assume(store, machine, session, host(event), event.get("session_id", ""), asked,
-                               role_sheet.chat_title(event), local, TASKS_WAIT)
-            details = dict(result="assumiu" if text.startswith("YABook: o chat") else "recusado")
+                               role_sheet.chat_title(event), local, TASKS_WAIT, ready)
+            details = dict(result="assumiu" if ready.get("cargo") or ready.get("cargo_repetido") else "recusado")
     except BlockingIOError:
         text, details = "" if asked is None else "YABook assume: os dados do Tasks estão em uso; repita o comando.", dict(result="trava_ocupada")
     except Exception as error:  # o cargo nunca atrapalha o pedido
@@ -2505,8 +2512,16 @@ def run(event, ready=None):
         # O Tasks vem antes da busca, que é a parte lenta: o registro do pedido não depende dela.
         ready["registro"] = tasks_record(with_time(event), prompt)
         tasks_text = tasks_capture("prompt", path.stem, *ready["registro"], TASKS_WAIT)
-        if team_text := team_prompt(event, path.stem, prompt):  # depois do registro: o agente do chat já existe
+        # O nome do cargo fica pendente antes de assumir: o prazo pode acabar com o cargo já gravado (#1294).
+        waits = claude_app(host(event)) and asks_role(prompt) and not state.get("cargo_sem_nome")
+        if waits:
+            state["cargo_sem_nome"] = True
+            session.save(state)
+        if team_text := team_prompt(event, path.stem, prompt, ready):  # depois do registro: o agente do chat já existe
             lines.append(team_text)
+        if waits and not ready.get("cargo"):  # recusado, repetido ou com os dados em uso
+            state.pop("cargo_sem_nome")
+            session.save(state)
 
         def so_far():
             return "\n".join(lines + [tasks_text] if tasks_text else lines)
@@ -2570,7 +2585,10 @@ def run(event, ready=None):
         parts = dict(regras=rules_len, memoria=memory_len, tarefa=len(tasks_text or ""))
         result = context(event_name, so_far(), parts=parts, **details)
         if ready["registrado"]:  # sem a trava dos cards o título também esperaria
-            apply_chat_title(event, path.stem, result)
+            waiting = bool(state.get("cargo_sem_nome"))
+            if apply_chat_title(event, path.stem, result, waiting) and waiting and "fim" not in ready:
+                state.pop("cargo_sem_nome")
+                session.save(state)
         return result
     if event_name == "PreToolUse":
         state["pretool_seen"] = True

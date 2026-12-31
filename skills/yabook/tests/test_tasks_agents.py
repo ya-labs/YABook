@@ -66,7 +66,7 @@ class AgentsTest(unittest.TestCase):
 
     def test_continued_chat_keeps_the_number_in_the_title_before_it_has_a_task(self):
         agents.create(self.store, "claude", "casa", "antiga", self.epic, WHEN)
-        self.app_record("chat", cliSessionId="nova", priorCliSessionIds=["antiga"])
+        self.app_record("chat", cliSessionId="nova", priorCliSessionIds=["antiga"], title="Nome", titleSource="tool")
         self.assertEqual(capture.app_number(self.cfg, "sessao-nova", "claude", "nova"), "$1")
 
     def test_fork_and_unknown_conversation_get_their_own_number(self):
@@ -396,39 +396,122 @@ class AgentsTest(unittest.TestCase):
                 hook.apply_chat_title(dict(session_id="chat-codex"), "codex-s", result)
             spawn.assert_not_called()
 
-    def app_prompt(self, session, text, current="", entry="claude-desktop"):
+    def app_prompt(self, session, text, current="", entry="claude-desktop", source="tool", assumed=False, **record):
+        """`current`: o nome no motor e, sem `title`, também no aplicativo. `source=None`: registro sem origem."""
         event = dict(session_id="chat-" + session, prompt=text, session_title=current)
+        if entry == "claude-desktop" and (current or record):
+            origin = dict(titleSource=source) if source else {}
+            self.app_record(session, **{**dict(sessionId="local_" + session, cliSessionId="chat-" + session, title=current), **origin, **record})
         result = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "antes"}}
         with patch.object(hook, "config", return_value=self.cfg), patch.object(hook, "host", return_value="claude"), \
                 patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT=entry):
-            hook.apply_chat_title(event, session, result)
+            hook.apply_chat_title(event, session, result, *([True] if assumed else []))
         output = result["hookSpecificOutput"]
         return output.get("sessionTitle"), output["additionalContext"]
 
     def test_app_chat_opened_by_another_agent_gets_the_number_on_the_first_message(self):
         text = "<system-reminder>Linked sessions now</system-reminder>\nContexto.\nDesenvolva o card @2."
         title, notice = self.app_prompt("nova", text, "Nome dado pelo agente")
-        self.assertEqual(title, "$1 Nome dado pelo agente")
+        self.assertIsNone(title)  # o motor mudaria e o aplicativo não (#1294)
         self.assertIn('renomeie a conversa para "$1 Nome dado pelo agente"', notice)
         self.assertTrue(notice.startswith("antes\n"))
         self.assertEqual(agents.get(self.store, 1)["frente"], self.fix)
         for current in ("$1 Nome dado pelo agente", "Nome dado pelo agente"):  # aceito, ou recusado: não insiste
             self.assertEqual(self.app_prompt("nova", "siga", current), (None, "antes"))
-        self.assertEqual(self.app_prompt("nova", "siga", "Outro nome")[0], "$1 Outro nome")
+        self.assertIn('"$1 Outro nome"', self.app_prompt("nova", "siga", "Outro nome")[1])
         capture.set_active(self.store, "nova", self.epic)  # nome dado não acompanha a tarefa
         self.assertEqual(self.app_prompt("nova", "siga", "$1 Outro nome"), (None, "antes"))
         self.assertEqual(len(agents.all_agents(self.store)), 1)
 
     def test_app_automatic_title_follows_the_task_with_the_number(self):
         self.assertEqual(self.app_prompt("claude-s", "siga"), ("$1 Épico de agentes", "antes"))
-        self.assertEqual(self.app_prompt("claude-s", "siga", "$1 Épico de agentes"), (None, "antes"))
+        self.assertEqual(self.app_prompt("claude-s", "siga", "$1 Épico de agentes", source="auto"), (None, "antes"))
         capture.set_active(self.store, "claude-s", self.fix)
-        self.assertEqual(self.app_prompt("claude-s", "siga", "$1 Épico de agentes")[0], "$1 Ajuste fora do épico")
+        self.assertEqual(self.app_prompt("claude-s", "siga", "$1 Épico de agentes", source="auto"), ("$1 Ajuste fora do épico", "antes"))
+
+    def test_app_automatic_name_is_changed_by_the_hook_without_asking_the_agent(self):
+        self.assertEqual(self.app_prompt("claude-s", "siga", "Nome automático", source="auto"), ("$1 Nome automático", "antes"))
+        # Não pegou: sai de novo a cada mensagem, sem texto, até o aplicativo mostrar o nome.
+        for _ in range(2):
+            self.assertEqual(self.app_prompt("claude-s", "siga", "$1 Nome automático", source="auto", title="Nome automático"),
+                             ("$1 Nome automático", "antes"))
+        self.assertEqual(self.app_prompt("claude-s", "siga", "$1 Nome automático", source="auto"), (None, "antes"))
+
+    def test_app_name_of_the_card_that_did_not_stick_is_sent_again_and_keeps_the_history(self):
+        for engine in ("", "$1 Épico de agentes", "$1 Épico de agentes"):  # o motor aceitou, o aplicativo não
+            self.assertEqual(self.app_prompt("claude-s", "siga", engine, source="auto", title="Nome automático"),
+                             ("$1 Épico de agentes", "antes"))
+        state = capture._read(capture._session_file(self.store, "claude-s"), {})
+        self.assertEqual((state["titulo_aplicado"], state["titulos_anteriores"]), ("$1 Épico de agentes", []))
+        self.assertNotIn("titulo_pedido", state)
+
+    def test_app_name_that_already_has_the_number_stays_when_the_engine_has_none(self):
+        self.app_prompt("claude-s", "siga")
+        for shown in ("\U0001F535 %1 · +Tasks", "\U0001F9ED $1 · Orquestrador"):
+            self.assertEqual(self.app_prompt("claude-s", "siga", source="auto", title=shown), (None, "antes"))
+
+    def test_app_name_is_compared_the_way_the_app_writes_it(self):
+        self.tasks.edit(self.epic, dict(titulo="Um título de card comprido o bastante para ser cortado"))
+        sent = self.app_prompt("claude-s", "siga")[0]
+        self.assertTrue(sent.endswith("…"), sent)
+        shown = sent.replace("…", "...")  # o aplicativo normaliza o texto que vem do hook
+        self.assertEqual(self.app_prompt("claude-s", "siga", sent, source="auto", title=shown), (None, "antes"))
+        capture.set_active(self.store, "claude-s", self.fix)  # continua sendo o nome do YABook: acompanha o card
+        self.assertEqual(self.app_prompt("claude-s", "siga", sent, source="auto", title=shown)[0], "$1 Ajuste fora do épico")
+
+    def test_app_name_given_by_an_agent_is_read_from_the_app_and_not_from_the_engine(self):
+        title, notice = self.app_prompt("claude-s", "siga", "$1 Do motor", title="Da tela")
+        self.assertIsNone(title)
+        self.assertIn('renomeie a conversa para "$1 Da tela"', notice)
+        self.assertEqual(self.app_prompt("claude-s", "siga", "Do motor", title="$1 Da tela"), (None, "antes"))
+
+    def test_app_name_of_the_person_or_of_unknown_origin_changes_only_with_a_role(self):
+        cases = (dict(source="user"), dict(source="auto", titleTypedInEngine=True), dict(source="auto", titleRenamedRemotely=True),
+                 dict(source=None), dict(source="formato novo"), dict(source=["auto"]))
+        for position, case in enumerate(cases):
+            with self.subTest(case):
+                session = "nome-%d" % position
+                capture.set_active(self.store, session, self.fix)
+                self.assertEqual(self.app_prompt(session, "siga", "Meu nome", **case), (None, "antes"))
+                title, notice = self.app_prompt(session, "yabook assume desenvolvedor", "Meu nome", assumed=True, **case)
+                self.assertIsNone(title)  # só o pedido: com o `sessionTitle` o motor mudaria e a tela não
+                self.assertRegex(notice, r'renomeie a conversa para "\$\d+ Meu nome"')
+                self.assertEqual(self.app_prompt(session, "siga", "Meu nome", **case), (None, "antes"))
+
+    def test_app_record_missing_or_unreadable_changes_nothing(self):
+        self.app_record("outro", cliSessionId="chat-outro", title="Outro", titleSource="auto")
+        event = dict(session_id="chat-claude-s", prompt="siga", session_title="Meu nome")
+        folder = self.base / "app/claude-code-sessions/conta/projeto"
+        for text in (None, '{"cliSessionId": "chat-claude-s", "title"', '["chat-claude-s"]'):
+            if text:
+                (folder / "local_claude-s.json").write_text(text, encoding="utf-8")
+            for name in ("Meu nome", "") if text and text[0] == "{" else ("Meu nome",):
+                result = {"hookSpecificOutput": {}}
+                with self.subTest(text=text, name=name), patch.object(hook, "config", return_value=self.cfg), \
+                        patch.object(hook, "host", return_value="claude"), patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT="claude-desktop"):
+                    hook.apply_chat_title(dict(event, session_title=name), "claude-s", result)
+                    self.assertEqual(result, {"hookSpecificOutput": {}})
+
+    def test_app_index_of_the_transcript_does_not_stand_for_the_chat(self):
+        self.app_record("chat", sessionId="local_x", cliSessionId="c", title="Do chat", titleSource="tool")
+        self.app_record("indice", sessionId="local_c", cliSessionId="c", title="Do índice", adoptedFromOtherSurface=True)
+        os.utime(self.base / "app/claude-code-sessions/conta/projeto/local_chat.json", (1, 1))  # o índice é o mais novo
+        self.assertEqual(capture.app_name(self.cfg, "c"), ("tool", "Do chat"))
+        self.app_record("chat", sessionId="local_x", cliSessionId="outra", priorCliSessionIds=["c"])
+        self.assertEqual(capture.app_name(self.cfg, "c"), ("", "Do índice"))
+
+    def test_app_asks_for_the_number_in_the_middle_of_the_answer_only_for_a_name_given_by_an_agent(self):
+        for position, (source, expected) in enumerate((("auto", ""), ("user", ""), (None, ""), ("tool", "$4"))):
+            session = "meio-%d" % position
+            capture.set_active(self.store, session, self.fix)
+            self.app_record(session, cliSessionId=session, title="Nome", **(dict(titleSource=source) if source else {}))
+            self.assertEqual(capture.app_number(self.cfg, session, "claude", session), expected, source)
+            self.assertEqual(agents.find_chat(self.store, "claude", session)["numero"], position + 1)  # o agente nasce igual
 
     def test_app_replaces_only_the_number_of_an_existing_agent(self):
         agents.create(self.store, "codex", "casa", "outra", self.fix)
-        self.assertEqual(self.app_prompt("claude-s", "siga", "$1 Meu nome")[0], "$2 Meu nome")
-        self.assertEqual(self.app_prompt("claude-s", "siga", "$100 de desconto")[0], "$2 $100 de desconto")
+        self.assertEqual(self.app_prompt("claude-s", "siga", "$1 Meu nome", source="auto")[0], "$2 Meu nome")
+        self.assertEqual(self.app_prompt("claude-s", "siga", "$100 de desconto", source="auto")[0], "$2 $100 de desconto")
 
     def test_name_with_the_number_after_the_front_ball_is_kept(self):
         data = agents.create(self.store, "claude", "casa", "bolinha", self.fix)
@@ -443,7 +526,7 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(agents.all_agents(self.store), [])
 
     def test_app_chat_citing_several_tasks_takes_the_first_one_it_starts_as_front(self):
-        self.assertEqual(self.app_prompt("nova", "Planeje o @1 e o @2", "Plano")[0], "$1 Plano")
+        self.assertEqual(self.app_prompt("nova", "Planeje o @1 e o @2", "Plano", source="auto")[0], "$1 Plano")
         self.assertIsNone(agents.get(self.store, 1)["frente"])
         capture.set_active(self.store, "nova", self.fix)
         capture.record_round(self.cfg, "nova", "claude", "chat-nova", "", ANSWER, WHEN)
@@ -513,7 +596,7 @@ class AgentsTest(unittest.TestCase):
         result = dict(hookSpecificOutput=dict(additionalContext=""))
         with patch.object(hook, "config", return_value=self.cfg), patch.object(hook, "host", return_value="claude"), \
                 patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT="claude-desktop"), \
-                patch.object(hook, "tasks_capture", return_value="\U0001F9E1 %2 · +Design"):
+                patch.object(hook, "tasks_capture", side_effect=[("tool", "Nome"), "\U0001F9E1 %2 · +Design"]):
             hook.apply_chat_title(event, "nova", result)
         self.assertIn("do agente %2.", result["hookSpecificOutput"]["additionalContext"])
 
@@ -603,6 +686,7 @@ class AgentsTest(unittest.TestCase):
             self.assertEqual(agents.event_fields(self.store)["agente_id"], 2)
 
     def test_app_number_is_asked_once_when_the_task_starts_in_the_middle_of_the_answer(self):
+        self.app_record("nova", cliSessionId="chat-nova", title="Nome", titleSource="tool")
         self.assertEqual(capture.app_number(self.cfg, "nova", "claude", "chat-nova"), "")
         capture.set_active(self.store, "nova", self.fix)
         self.assertEqual(capture.app_number(self.cfg, "nova", "claude", "chat-nova"), "$1")
@@ -619,8 +703,9 @@ class AgentsTest(unittest.TestCase):
         for entry in ("claude-vscode", "claude-desktop"):
             capture._write_session(path, {key: value for key, value in capture._read(path, {}).items() if key != "titulo_pedido"})
             title, notice = self.app_prompt("nova", "siga", old, entry=entry)
-            self.assertEqual(title, expected)
+            self.assertEqual(title, expected if entry == "claude-vscode" else None)
         self.assertIn("esta conversa é de um chamado.", notice)
+        self.assertIn('"%s"' % expected, notice)
         self.assertEqual(self.app_prompt("nova", "siga", "Meu nome", entry="claude-vscode")[0], None)
         self.assertEqual(agents.sheet(self.store, "$1")["chamado"], "101")
         self.assertEqual(agents.get(self.store, "$1")["numero"], 1)  # citar o número continua valendo

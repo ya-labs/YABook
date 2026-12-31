@@ -12,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
 import yabook_tasks as cli
-from tasks_runtime import agents, agents_screen, decisions, fronts, role_sheet, team
+from tasks_runtime import agents, agents_screen, capture, decisions, fronts, role_sheet, team
 from tasks_runtime.commands import Tasks
 from tasks_runtime.description import description_model
 from tasks_runtime.store import TaskStore, scaffold
@@ -219,6 +219,152 @@ class AssumeTest(Base):
         self.say("c-dev", "YABook assume desenhista")
         self.assertEqual(self.saved(self.worker)["equipe"], dict(self.saved(self.worker)["equipe"], frente="compras", cargo="desenhista"))
         self.assertIn("Desenhista de telas da frente +Compras.", self.hook_text("SessionStart", "c-dev", source="compact"))
+
+    def test_app_name_of_the_person_gets_the_number_only_when_the_role_was_taken(self):
+        """Quem diz que o cargo foi assumido é o dado, e não o texto da resposta, que pode mudar (#1294)."""
+        folder = self.home / "app/claude-code-sessions/a/b"
+        folder.mkdir(parents=True)
+        (folder / "local_1.json").write_text(json.dumps(dict(sessionId="local_1", cliSessionId="c-dev", title="Meu nome",
+                                                             titleSource="user")), encoding="utf-8")
+        real, asks = team.assume, "renomeie a conversa para"
+        reworded = lambda *args, **more: "Texto novo. " + real(*args, **more)
+        say = lambda prompt: self.hook_text("UserPromptSubmit", "c-dev", prompt=prompt, session_title="Meu nome")
+        with patch.object(agents, "app_folders", return_value=[self.home / "app"]), patch.object(team, "assume", reworded), \
+                patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT="claude-desktop"):
+            self.assertNotIn(asks, say("siga"))
+            self.assertNotIn(asks, say("YABook assume desenvolvedor do +Nada"))  # recusado
+            team.give(self.store, self.saved(self.worker), "desenhista", "coordenador", title="")
+            pending = say("siga")
+            self.assertIn("o coordenador mudou o cargo", pending)
+            self.assertNotIn(asks, pending)  # não foi a pessoa que assumiu neste chat
+            self.assertIn(asks, say("YABook assume desenvolvedor"))
+
+    def app(self, conversation="c-dev", text=None, **record):
+        """O aplicativo do Claude, com o registro deste chat; `text`: o conteúdo cru do arquivo."""
+        folder = self.home / "app/claude-code-sessions/a/b"
+        if not folder.exists():
+            folder.mkdir(parents=True)
+            for item in (patch.object(agents, "app_folders", return_value=[self.home / "app"]),
+                         patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT="claude-desktop")):
+                item.start(); self.addCleanup(item.stop)
+        record = dict(sessionId="local_1", cliSessionId=conversation, **record)
+        (folder / "local_1.json").write_text(json.dumps(record) if text is None else text, encoding="utf-8")
+
+    def names(self, prompt, conversation="c-dev", engine=""):
+        """(`sessionTitle`, nome pedido ao agente) da resposta do hook inteiro."""
+        event = dict(session_id=conversation, cwd=str(self.repo), hook_event_name="UserPromptSubmit", prompt=prompt, session_title=engine)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            hook.main([], io.StringIO(json.dumps(event)))
+        found = json.loads(output.getvalue() or "{}").get("hookSpecificOutput", {})
+        asked = found.get("additionalContext", "").split("renomeie a conversa para ")
+        return found.get("sessionTitle"), json.JSONDecoder().raw_decode(asked[1])[0] if len(asked) > 1 else None
+
+    def test_app_record_that_cannot_be_read_asks_nothing_until_it_can(self):
+        for engine, role in (("", "desenhista"), ("Nome da pessoa", "desenvolvedor")):
+            with self.subTest(engine):
+                self.app(text='{"cliSessionId": "c-dev", "title": "Nome da pess')
+                self.assertEqual(self.names("YABook assume " + role, engine=engine), (None, None))
+                self.assertEqual(self.names("siga", engine=engine), (None, None))
+                self.app(title="Nome da pessoa", titleSource="user")
+                self.assertEqual(self.names("siga", engine=engine), (None, "$2 Nome da pessoa"))  # o pedido do cargo ficou guardado
+                self.assertEqual(self.names("siga", engine=engine), (None, None))
+
+    def test_app_automatic_name_of_a_chat_without_a_card_gets_the_number(self):
+        self.app("c-novo", title="Nome automático", titleSource="auto")
+        for prompt in ("YABook assume desenvolvedor", "siga"):
+            self.assertEqual(self.names(prompt, "c-novo"), ("$3 Nome automático", None))
+        self.app("c-novo", title="$3 Nome automático", titleSource="auto")
+        self.assertEqual(self.names("siga", "c-novo"), (None, None))
+
+    def test_app_request_of_the_role_waits_for_the_lock_and_goes_out_once(self):
+        self.app(title="Nome da pessoa", titleSource="user")
+        real = hook.tasks_capture
+        for busy, role in (("prompt", "desenhista"), ("chat_title", "desenvolvedor")):  # a trava ocupada no registro do pedido ou só no nome
+            with self.subTest(busy):
+                with patch.object(hook, "tasks_capture", side_effect=lambda name, *a: None if name == busy else real(name, *a)):
+                    self.assertEqual(self.names("YABook assume " + role, engine="Nome da pessoa"), (None, None))
+                self.assertEqual(self.names("siga", engine="Nome da pessoa"), (None, "$2 Nome da pessoa"))
+                self.assertEqual(self.names("siga", engine="Nome da pessoa"), (None, None))
+
+    def test_app_request_of_the_role_survives_a_hook_that_ended_right_after_saving_it(self):
+        """O processo sai no prazo com o cargo gravado; a pessoa repete o comando, como o aviso manda."""
+        self.app(title="Nome da pessoa", titleSource="user")
+
+        class Ended(BaseException):
+            pass
+        with patch.object(role_sheet, "render", side_effect=Ended), self.assertRaises(Ended):
+            hook.run(dict(session_id="c-dev", cwd=str(self.repo), hook_event_name="UserPromptSubmit",
+                          prompt="YABook assume desenhista", session_title="Nome da pessoa"))
+        self.assertEqual(self.saved(self.worker)["equipe"]["cargo"], "desenhista")
+        self.assertEqual(self.names("YABook assume desenhista", engine="Nome da pessoa"), (None, "$2 Nome da pessoa"))
+        self.assertEqual(self.names("YABook assume desenhista", engine="Nome da pessoa"), (None, None))
+
+    def test_app_role_that_was_refused_leaves_nothing_waiting(self):
+        self.app(title="Nome da pessoa", titleSource="user")
+        self.say("c-dev", "YABook assume desenhista")
+        self.names("siga", engine="Nome da pessoa")
+        real = team.assume
+        busy = lambda *args, **more: (_ for _ in ()).throw(BlockingIOError())
+        for prompt, answer in (("YABook assume coordenador do +Nada", real), ("YABook assume desenhista", real),
+                               ("YABook assume desenvolvedor", busy)):
+            with self.subTest(prompt), patch.object(team, "assume", answer):
+                self.assertEqual(self.names(prompt, engine="Nome da pessoa"), (None, None))
+                self.assertNotIn("cargo_sem_nome", hook.read_json(hook.state_path(dict(session_id="c-dev"))))
+                self.assertEqual(self.names("siga", engine="Nome da pessoa"), (None, None))
+
+    def test_app_role_asks_again_for_a_name_already_asked_before(self):
+        self.app(title="Nome", titleSource="tool")
+        self.assertEqual(self.names("siga", engine="Nome"), (None, "$2 Nome"))
+        self.app(title="Nome", titleSource="user")  # a pessoa tirou o número
+        self.assertEqual(self.names("siga", engine="Nome"), (None, None))
+        self.assertEqual(self.names("YABook assume desenhista", engine="Nome"), (None, "$2 Nome"))
+        self.assertEqual(self.names("siga", engine="Nome"), (None, None))
+
+    def test_app_name_of_the_person_stays_when_the_role_is_the_same(self):
+        self.say("c-dev", "YABook assume desenhista")
+        self.say("c-dono", "YABook assume coordenador do +Vendas")
+        for conversation, prompt in (("c-dev", "YABook assume desenhista"), ("c-dono", "YABook assume coordenador do +Vendas")):
+            with self.subTest(prompt):
+                self.app(conversation, title="Nome da pessoa", titleSource="user")
+                for text in (prompt, "siga"):
+                    self.assertEqual(self.names(text, conversation, "Nome da pessoa"), (None, None))
+        stats = (self.home / "hook-stats.jsonl").read_text(encoding="utf-8")
+        self.assertNotIn("recusado", stats)  # repetir não é recusa
+
+    def test_app_record_out_of_the_ordinary_does_not_hold_the_hook(self):
+        self.app(title="Nome", titleSource="user")
+        self.assertEqual(capture.app_name({}, "c-dev"), ("user", "Nome"))
+        with patch.object(capture, "APP_RECORD_LIMIT", 10, create=True):
+            self.assertEqual(capture.app_name({}, "c-dev"), ("ilegivel", ""))
+        with patch.object(capture, "APP_TIME", -1.0):  # a listagem gastou o prazo: o mais novo é lido assim mesmo
+            self.assertEqual(capture.app_name({}, "c-dev"), ("user", "Nome"))
+            newer = self.home / "app/claude-code-sessions/a/b/local_2.json"
+            newer.write_text("{}", encoding="utf-8")
+            os.utime(newer, (4e9, 4e9))
+            self.assertEqual(capture.app_name({}, "c-dev"), ("ilegivel", ""))
+            newer.unlink()
+        self.app(text="[" * 200000 + '"c-dev"')
+        self.assertEqual(capture.app_name({}, "c-dev"), ("ilegivel", ""))
+
+    def test_app_record_is_not_read_with_the_lock_of_the_cards_held(self):
+        self.app(title="Nome", titleSource="tool")
+        held, real = [], capture.app_name
+        lock = TaskStore.lock
+
+        @contextlib.contextmanager
+        def watched(store, *args, **more):
+            with lock(store, *args, **more) as kept:
+                held.append(True)
+                try:
+                    yield kept
+                finally:
+                    held.pop()
+        seen = []
+        with patch.object(TaskStore, "lock", watched), \
+                patch.object(capture, "app_name", side_effect=lambda *a: seen.append(bool(held)) or real(*a)):
+            self.assertEqual(capture.app_number(hook.config(), "s", "claude", "c-dev"), "$2")
+        self.assertEqual(seen, [False])
 
     def test_orchestrator_is_refused_in_every_role(self):
         self.say("c-orq", "oi")
