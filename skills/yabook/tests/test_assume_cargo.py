@@ -66,6 +66,41 @@ class CommandTest(Base):
         for text in ("por favor YABook assume desenhista", "YABook assumes desenhista", "assume o desenhista"):
             self.assertIsNone(team.command(text), text)
 
+    def test_every_typed_form_is_read_the_same_by_the_hook_and_by_the_tasks(self):
+        """`hook.asks_role` é cópia de `team.command`: cada frase precisa ter a mesma resposta nas duas."""
+        opened = ("<ide_opened_file>The user opened the file c:\\repo\\a.py in the IDE. This may or may not be related to the "
+                  "current task.</ide_opened_file>")
+        selected = ("<ide_selection>The user selected the lines 1 to 2 from c:\\repo\\a.py:\nyabook assume desenhista\nfim\n\n"
+                    "This may or may not be related to the current task.</ide_selection>")
+        forms = ("yabook", "$yabook", "/yabook", "YABook", "yabook:yabook", "$yabook:yabook", "/yabook:yabook",
+                 "/anthropic-skills:yabook")
+        asked = [(before + form + " " + verb + after, cargo)
+                 for form in forms for verb in ("assume", "assuma", "ASSUME", "assumé")
+                 for before in ("", "  ", opened + "\n", opened, selected + "\n")
+                 for after, cargo in (("", ""), (" +Métricas", "+Métricas"), ("  desenhista de telas\nmais texto", "desenhista de telas"),
+                                      (" coordenador do +Comitê", "coordenador do +Comitê"), ("\tdesenvolvedor", "desenvolvedor"))]
+        common = ("", "assume +Métricas", "assuma a frente +Métricas", "/assume +Métricas", "quem assume a +Métricas?",
+                  "o yabook assume que o arquivo existe", "por favor /yabook assume +Métricas", "quando o YABook assumir a frente",
+                  "YABook assumes desenhista", "yabook assumiu +Métricas", "yabook: assume +Métricas", "yabook, assume +Métricas",
+                  "yabook assume: desenhista", "/yabook", "/yabook continue", "/yabook:outra assume +Métricas",
+                  "/outra:yabook assume +Métricas", "anthropic-skills:yabook assume +Métricas", "//yabook assume +Métricas",
+                  "$/yabook assume +Métricas", "/ yabook assume +Métricas", "a/yabook assume +Métricas", "yabook\nassume +Métricas",
+                  "veja `/yabook assume +Métricas`", opened, opened + "\nassume +Métricas", selected, selected + "\nexplica isso",
+                  "<ide_selection>sem fechamento\nyabook assume +Métricas")
+        for text, cargo in [*asked, *((text, None) for text in common)]:
+            self.assertEqual(team.command(text), cargo, text)
+            self.assertIs(hook.asks_role(text), cargo is not None, text)
+
+    def test_the_front_alone_asks_for_its_coordinator(self):
+        names = ["+Fluxo", "+Fluxo Git", ("docs-web", "+Docs Web")]
+        for text, front in (("+Fluxo", "+Fluxo"), (" +fluxo git. ", "+Fluxo Git"), ("+Docs-Web", "+Docs Web"), ("+Nova", "+Nova")):
+            self.assertEqual(team.role(text, names), ("coordenador", front), text)
+        for text in ("+Fluxo desenvolvedor", "+Fluxo, como desenhista", "+Fluxo não funciona", "que a +Fluxo parou", "a +Fluxo", "+2",
+                     "+2 dias", "fluxo", "+"):
+            self.assertEqual(team.role(text, names)[0], None, text)
+        with self.assertRaisesRegex(ValueError, "cita 2 frentes"):
+            team.role("+Fluxo +Docs Web", names)
+
     def test_roles(self):
         self.assertEqual(team.role("Desenhista de Telas"), ("desenhista", None))
         self.assertEqual(team.role("desenvolvedor"), ("desenvolvedor", None))
@@ -82,6 +117,53 @@ class CommandTest(Base):
         self.assertEqual(team.role("coordenador do +Novo, já", names), ("coordenador", "+Novo"))
         with self.assertRaisesRegex(ValueError, "cita 2 frentes; diga uma só"):
             team.role("coordenador do +Vendas e +Compras", names)
+
+
+class ChatNameTest(Base):
+    """O nome montado do zero (#1294): emoji, número e frente do dono; número e cargo dos demais."""
+
+    def name(self, data, title=""):
+        return role_sheet.chat_name(self.store, self.saved(data), title)
+
+    def test_owner_has_the_percent_sign_and_the_front_whatever_the_name_was(self):
+        number = self.owner["numero"]
+        plain = "%%%d · +Vendas" % number
+        self.assertEqual(self.name(self.owner), plain)
+        fronts.define(self.store, "+Vendas", emoji="\U0001F4CA")
+        for title in ("", "$%d Tela" % number, "$%d \U0001F9E1 %%%d · +Vendas" % (number, number), "$99 X", "\U0001F4CA %7 · +Outra", "Meu nome"):
+            found = self.name(self.owner, title)
+            self.assertEqual(found, "\U0001F4CA " + plain, title)
+            self.assertNotIn("$", found)
+        self.assertEqual(agents.numbered(self.store, self.owner, found), found)  # a regra atual não estraga o nome novo
+        self.assertFalse(agents.OLD_TITLE.match(found))
+        fronts.rename(self.store, "+Vendas", "+Loja")
+        self.assertEqual(self.name(self.owner), "\U0001F4CA %%%d · +Loja" % number)
+
+    def test_the_others_have_the_number_and_the_role_without_an_icon(self):
+        fronts.define(self.store, "+Vendas", emoji="\U0001F4CA")
+        loose = agents.create(self.store, "claude", "casa", "c-solto", None)
+        self.assertEqual(self.name(loose), "$%d Agente" % loose["numero"])
+        self.assertEqual(self.name(self.worker), "$%d Desenvolvedor" % self.worker["numero"])  # trabalha num card da frente
+        self.say("c-dev", "/yabook assume desenhista de telas")
+        self.assertEqual(self.name(self.worker), "$%d Desenhista de telas" % self.worker["numero"])
+        self.say("c-solto", "/yabook assume desenvolvedor")
+        self.assertEqual(self.name(loose), "$%d Desenvolvedor" % loose["numero"])
+        fronts.define(self.store, "+Compras")
+        self.say("c-solto", "/yabook assume +Compras")
+        self.assertEqual(self.name(loose), "%%%d · +Compras" % loose["numero"])  # mesmo número, outro sinal
+        for data in (loose, self.worker):
+            self.assertEqual(agents.numbered(self.store, self.saved(data), self.name(data)), self.name(data))
+
+    def test_orchestrator_and_ticket_keep_the_name(self):
+        title = "\U0001F9ED >%d · Orquestrador" % self.owner["numero"]
+        for kept in (title, "\U0001F9ED Orquestrador"):
+            self.assertEqual(self.name(self.owner, kept), kept)
+        ticket = Tasks(self.store, dict(machine="casa")).add("demanda", "Comissão por produto", demanda="101")
+        chat = agents.create(self.store, "claude", "casa", "c-chamado", ticket["id"])
+        self.assertEqual(self.name(chat, "101 Comissão por produto"), "101 Comissão por produto")
+        self.assertEqual(self.name(chat), "101 Comissão por produto")
+        self.say("c-chamado", "/yabook assume desenvolvedor")
+        self.assertEqual(self.name(chat), "$%d Desenvolvedor" % chat["numero"])  # com cargo, o número volta, como nas telas
 
 
 class AssumeTest(Base):
@@ -103,6 +185,13 @@ class AssumeTest(Base):
         self.assertTrue(data["historico_equipe"][0]["ate"])
         self.assertIn("- Tela nova ou refeita: é do desenhista, que a programa inteira; você faz a parte pesada que ele pedir e o ajuste pequeno.",
                       self.hook_text("SessionStart", "c-dev", source="compact"))
+
+    def test_slash_command_with_an_open_file_and_only_the_front_makes_the_coordinator(self):
+        fronts.define(self.store, "+Compras", cares="compras")
+        text = self.say("c-dev", "<ide_opened_file>The user opened the file a.py in the IDE.</ide_opened_file>\n/yabook:yabook assume +Compras")
+        self.assertIn("o chat $%d assumiu o cargo de coordenador da frente +Compras" % self.worker["numero"], text)
+        self.assertEqual(fronts.find(self.store, "+Compras")["agente"], agents.reference(self.worker))
+        self.assertIn("A frente +Vendas já tem coordenador", self.say("c-novo", "/yabook assume +Vendas"))
 
     def test_unknown_role_lists_the_ones_that_exist(self):
         self.assertIn("Cargos: desenhista de telas, desenvolvedor, coordenador do +X (", self.say("c-dev", "YABook assume gerente"))

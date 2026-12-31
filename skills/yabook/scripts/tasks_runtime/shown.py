@@ -277,7 +277,7 @@ def links(message, cwd, ports=(BOARD_PORT,)):
     paths = dict.fromkeys(match.group("path") for form in WRITTEN for match in form.finditer(rest))
     for raw in list(paths)[:WRITTEN_MAX]:
         if (item := _file(raw, cwd)) and item["alvo"] not in found:
-            found[item["alvo"]] = _named(item, "", {})
+            found[item["alvo"]] = dict(_named(item, "", {}), escrito=True)  # só o caminho, sem link
     return found
 
 
@@ -348,8 +348,9 @@ def _docs(cfg):
 
 
 def _quiet(items, cfg):
-    """Marca o texto do Docs que veio por link: entra na lista mesmo estando no Git, sem aviso nem ponto de novo."""
-    linked = [item for item in items.values() if item["tipo"] == "texto" and not item.get("envio")]
+    """Marca o texto, a página e o desenho do Docs que vieram por link: entram na lista mesmo estando no Git, sem aviso nem ponto de novo."""
+    linked = [item for item in items.values() if item["alvo"].startswith("arquivo|") and item["tipo"] in ("texto", "tela", "desenho")
+              and not (item.get("envio") or item.get("escrito"))]
     root = _docs(cfg) if linked else None
     for item in linked:
         path = Path(item["fonte"])
@@ -363,10 +364,11 @@ def _repository(folder):
 
 
 def private(item, cwd=None):
-    """Texto que veio por link e tem nome de segredo, como `credenciais.txt`, ou está numa pasta dessas: costuma estar fora do
-    Git de propósito. As pastas valem só da raiz do repositório ou da pasta de trabalho para dentro: antes vem o nome da pessoa."""
+    """Texto que veio por link, ou página e desenho do Docs, com nome de segredo, como `credenciais.txt`, ou numa pasta dessas:
+    costuma estar fora do Git de propósito. As pastas valem só da raiz do repositório ou da pasta de trabalho para dentro: antes vem o nome da pessoa."""
     source = Path(item["fonte"])
-    if not item["alvo"].startswith("arquivo|") or TYPES.get(source.suffix.lower()) != "texto" or item.get("envio"):
+    linked = TYPES.get(source.suffix.lower()) == "texto" or item.get("quieto") is not None  # só o que é do Docs tem `quieto`
+    if not item["alvo"].startswith("arquivo|") or not linked or item.get("envio"):
         return False
     name = _unaccented(_plain(source.stem) or "senha")
     if _secret(USUAL.sub(" ", name)) or ACCESS.match(name):
@@ -383,11 +385,11 @@ def private(item, cwd=None):
 
 def _versioned(items):
     """Alvos que o Git acompanha: citar o arquivo do projeto não é mostrar. O prazo é um só: o que não coube nele entra, menos
-    o texto, que quase sempre é citação; o mesmo vale quando o Git não abre ou recusa um repositório. O texto enviado como arquivo e o do Docs entram mesmo estando no Git."""
+    o texto, que quase sempre é citação; o mesmo vale quando o Git não abre ou recusa um repositório. O texto enviado como arquivo e o que `_quiet` marcou entram mesmo estando no Git."""
     from .capture import _git
     found, folders = set(), {}
     for key, item in items.items():
-        if key.startswith("arquivo|") and not (item["tipo"] == "texto" and (item.get("envio") or item.get("quieto"))):
+        if key.startswith("arquivo|") and not (item.get("quieto") or item["tipo"] == "texto" and item.get("envio")):
             folder, name = os.path.split(item["fonte"])
             folders.setdefault(folder, {}).setdefault(os.path.normcase(name), []).append((key, name))
     until = time.monotonic() + GIT_TIME
@@ -437,7 +439,9 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
         if item := _file(name, cwd, sent=True):
             found[item["alvo"]] = dict(_named(item, caption, found.get(item["alvo"], {})), envio=ident)
     known = load()  # antes da trava: o papel e o Git são a parte lenta, e só conferem o que pode entrar
-    fresh = {key: item for key, item in found.items() if _news(known.get(key), item) and not private(item, cwd)}
+    fresh = {key: item for key, item in found.items() if _news(known.get(key), item)}
+    _quiet(fresh, tasks_cfg)  # antes de `private`, que confere também a página e o desenho do Docs
+    fresh = {key: item for key, item in fresh.items() if not private(item, cwd)}
     if not fresh:
         return 0
     if not title:
@@ -447,11 +451,11 @@ def record(store, tasks_cfg, session, provider, conversation, transcript, messag
     face, agent, card = _who(store, tasks_cfg, session, provider, conversation, title)
     if (face or {}).get("papel") not in ROLES and not current["pessoa"]:
         return 0
-    _quiet(fresh, tasks_cfg)
     for key in _versioned(fresh):
         del fresh[key]
     void = [title] if _voided(title) else []
     for key, item in list(fresh.items()):
+        item.pop("escrito", None)
         if texts := item.pop("perdidos") + void:  # o termo que só estava ali não chega ao arquivo: confere agora e deixa a marca
             if _cites(store, tasks_cfg, texts):
                 del fresh[key]

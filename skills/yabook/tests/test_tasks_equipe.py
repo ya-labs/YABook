@@ -48,7 +48,8 @@ class EquipeTest(unittest.TestCase):
         team.give(self.store, person, "desenhista", "coordenador", title="Conversa", front_name="+Horta")
         with patch.object(role_sheet, "catalogo", None, create=True):
             del role_sheet.catalogo
-            self.assertEqual(self.read(), dict(catalogo="ausente", cargos=[], pessoas={"$1@casa": dict(cargo="Desenhista de telas", frente="+Horta")}))
+            self.assertEqual(self.read(), dict(catalogo="ausente", cargos=[], pessoas={"$1@casa": dict(cargo="Desenhista de telas", frente="+Horta")},
+                                               maquinas={"$1@casa": ["casa"]}, aqui=["casa"], nomes_maquinas=dict(casa="Casa"), donos={}))
             self.assertIs(server.Board(self.store, self.cfg).state()["tela_equipe"], False)
             role_sheet.catalogo = None
         self.catalog(role("Desenhista de telas"), role("Desenhista ajudante", "descartável", state="previsto"))
@@ -72,6 +73,23 @@ class EquipeTest(unittest.TestCase):
         for key, name in enumerate(("Crítico", "Crítico", "Desenvolvedor")):
             self.helper(name, "u%d" % key)
         self.assertEqual(uses(), [None, 0, 2])
+
+    def test_the_uses_of_each_machine_add_up_to_the_total(self):
+        self.catalog(role("Desenvolvedor"), role("Revisor", "descartável"))
+        self.helper("Revisor", "u1")
+        for key in ("u2", "u3"):
+            participations._put(self.store.root, "sala-2", [dict(tool_use_id=key, cargo="Revisor", comeco="2026-01-05T10:00:00-03:00", fim="2026-01-05T10:10:00-03:00")])
+        self.assertEqual([(item["usos"], item["usos_maquinas"]) for item in self.read()["cargos"]], [(None, None), (3, {"casa": 1, "sala-2": 2})])
+
+    def test_the_machines_come_from_the_chats_and_then_from_the_record(self):
+        fronts.define(self.store, "+Horta", agent=agents.reference(agents.create(self.store, "claude", "casa", "c-1", None)))
+        agents.bind(self.store, 1, "claude", "Sala-2", "c-2")  # o mesmo agente, com um chat em cada máquina
+        agents.create(self.store, "claude", "", "c-3", None)  # sem máquina
+        agents.reserve(self.store, "Sala-2")  # número guardado, ainda sem chat
+        agents.bind(self.store, agents.reserve(self.store, "casa")["numero"], "claude", "Sala-2", "c-4")  # guardado numa, usado na outra
+        found = self.read()
+        self.assertEqual(found["maquinas"], {"$1@casa": ["casa", "sala-2"], "$2@local": [], "$3@sala-2": ["sala-2"], "$4@casa": ["sala-2"]})
+        self.assertEqual((found["nomes_maquinas"], found["donos"]), ({"casa": "Casa", "sala-2": "Sala 2"}, {"+Horta": "$1@casa"}))
 
     def test_a_company_term_hides_only_the_text_that_has_it(self):
         self.catalog(role("Revisor", "descartável", "Leia tudo.", LOCAL + "\n\n### Outra\n\nSem nada."))

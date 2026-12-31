@@ -302,8 +302,16 @@ def _recorded(store, machine, only=""):
 
 def uses(store, machine=None):
     """{cargo: quantos ajudantes terminaram}. None enquanto nada foi gravado: a conta ainda não começou."""
-    found = collections.Counter(next(iter(turns.values())).get("cargo") or NO_ROLE for turns in _recorded(store, machine).values())
-    return dict(found) or None
+    return dict(sum(uses_by_machine(store, machine).values(), collections.Counter())) or None
+
+
+def uses_by_machine(store, machine=None):
+    """{máquina: {cargo: quantos ajudantes terminaram}}. Cada ajudante conta uma vez, na máquina em que rodou."""
+    found = {}
+    for turns in _recorded(store, machine).values():
+        first = next(iter(turns.values()))
+        found.setdefault(first["maquina"], collections.Counter())[first.get("cargo") or NO_ROLE] += 1
+    return found
 
 
 def of_task(store, task, machine=None, inherited=False):

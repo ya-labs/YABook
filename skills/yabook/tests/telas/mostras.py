@@ -104,6 +104,8 @@ class Mostras:
                 pedido = parse_qs(url.query)
                 id = pedido["id"][0]
                 mostras.abertos.append(id)
+                if rota.headers.get("Sec-Fetch-Site") == "cross-site" and rota.headers.get("Sec-Fetch-Dest") == "iframe":
+                    return rota._strange_frame()
                 if pedido.get("sinal") != [str(mostras.sinal)]:
                     return rota._error(403, "Endereço vencido")
                 if mostras.preso(rota, id):
