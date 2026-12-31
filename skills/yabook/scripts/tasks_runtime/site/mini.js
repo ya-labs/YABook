@@ -175,14 +175,14 @@
     const cfg = { deitada: em, rotulos: true, agentes: 99, decisoes: em ? 5 : baixa ? 3 : 5, mapa: em ? 3 : baixa ? 2 : 3 };
     const topo = Math.max(8, ...[...document.querySelectorAll(".barra-filtro > *")].filter((no) => no.offsetWidth).map((no) => no.getBoundingClientRect().bottom + 6));
     const linha = lado === "cima" ? vao() : null, abaixo = lado === "esquerda" ? Math.max(0, ...[...document.querySelectorAll("#abas button, #abas summary")].filter((no) => no.offsetParent).map((no) => no.getBoundingClientRect().bottom)) + 8 : 0;
-    let cabe = em ? innerWidth - 16 : innerHeight - 16, cima = abaixo, aoLado = false;
+    let cabe = em ? innerWidth - 16 : innerHeight - 16, cima = abaixo, baixo = innerHeight - 8, aoLado = false;
     if (lado === "cima") cabe = linha.largo;
     if (lado === "baixo") cabe = area.width - 16;
     if (lado === "direita" && E.y === null) cabe = piso - topo - 4;  // não sobe sobre os filtros nem desce sobre o trilho
     if (lado === "esquerda") cabe = innerHeight - abaixo - 8;
     let m = medir(lidos, cfg, cabe);
     const tem = lidos.some(([, lista]) => lista?.length);
-    if (lado === "esquerda" && tem && !lidos.some(([grupo, lista]) => Math.min(m.cfg[grupo], lista?.length || 0))) { aoLado = true; cima = 8; m = medir(lidos, cfg, innerHeight - 16); }
+    if (lado === "esquerda" && tem && !lidos.some(([grupo, lista]) => Math.min(m.cfg[grupo], lista?.length || 0))) { aoLado = true; [cima, baixo] = [topo, piso - 4]; m = medir(lidos, cfg, baixo - cima); }  // ao lado do menu, fica entre os filtros e o trilho
     let x, y;
     if (lado === "cima") { x = lim(linha.esq + (linha.largo - m.largo) / 2, 8, innerWidth - m.largo - 8); y = 0; }
     else if (lado === "baixo") { x = lim(E.x ?? area.left + (area.width - m.largo) / 2, area.left + 8, area.right - m.largo - 8); y = (trilho()?.top - 2 || innerHeight) - m.alto;
@@ -192,7 +192,7 @@
         if (lugares.length) [x] = lugares; else y = o.top - 8 - m.alto;
       } }
     else if (lado === "direita") { x = innerWidth - mesa("dir") - m.largo; y = E.y === null ? Math.max(topo, Math.min(138, piso - m.alto - 4)) : lim(E.y, 8, innerHeight - m.alto - 8); }
-    else if (lado === "esquerda") { x = aoLado ? caixaDe(".navegacao").right : 0; y = lim(E.y ?? (aoLado ? 138 : cima), cima, innerHeight - m.alto - 8); }
+    else if (lado === "esquerda") { x = aoLado ? caixaDe(".navegacao").right : 0; y = lim(E.y ?? (aoLado ? 138 : cima), cima, Math.max(cima, baixo - m.alto)); }
     else { x = lim(E.x, 8, innerWidth - m.largo - 8); y = lim(E.y, 8, innerHeight - m.alto - 8); }
     return { ...m, lado, x: Math.round(x), y: Math.round(y) };
   }
@@ -258,6 +258,7 @@
   // Médio ---------------------------------------------------------------------------------------------------------------
   function abrirMedio(grupo, { preso = false, foco = null, teclado = false } = {}) {
     if (E.apagada) return;
+    if (foco || medio?.grupo !== grupo) esquecerFalhas();
     clearTimeout(espia); clearTimeout(some); esconderDica(); fecharMenu();
     const mesmo = medio?.grupo === grupo, de = (medio?.no || secaoDe(grupo))?.getBoundingClientRect(), trocou = Boolean(medio);
     if (!mesmo) {
@@ -266,8 +267,8 @@
       const no = h("section", { class: "mm", role: "dialog", "aria-label": NOMES[grupo], tabindex: "-1" });
       medio = { grupo, no, foco, preso };
       faixa.after(no);
-      no.addEventListener("pointerenter", () => clearTimeout(some));
-      no.addEventListener("pointerleave", sair);
+      no.addEventListener("pointerenter", (e) => { clearTimeout(some); medio.sobre = e.pointerType !== "touch"; });
+      no.addEventListener("pointerleave", () => { if (medio?.no === no) medio.sobre = false; sair(); });
       no.addEventListener("pointerdown", () => { medio.preso = true; apertou = Date.now(); clearTimeout(some); });
       no.addEventListener("click", clicar);
     } else Object.assign(medio, { preso: preso || medio.preso, foco: foco ?? medio.foco });
@@ -322,7 +323,24 @@
       lido.parados.length ? [h("p", { class: "mm-sub" }, "Parados"), h("div", { class: "mm-parados" }, lido.parados.map((entrada) =>
         botao({ "data-chave": entrada.key, "data-a": "painel", "data-k": entrada.key }, icone(entrada, 24, { luz: false }), nomeAgente(entrada), entrada.interrompido ? P.textoParou(entrada.interrompido) : null)))] : null] };
   }
-  const achar = (chave) => decisoes.find((item) => item.chave === chave);
+  const vivas = () => (temDecisoes() ? [...perguntas(), ...perguntas(true)] : []);
+  const achar = (chave) => vivas().find((item) => item.chave === chave) || decisoes.find((item) => item.chave === chave);
+  // Com o mouse ou o teclado no médio, a lista fica onde está e com o texto que tinha, como no painel: o que sumiu avisa no lugar e o resto entra depois.
+  const segura = () => Boolean(medio?.grupo === "decisoes" && medio.lista?.length && (medio.sobre || medio.no.querySelector(":focus-visible")));
+  const bloqueada = (item) => app.decisoes.itens.some((outra) => outra.chave === item.chave && !outra.marca);  // está na leitura, sem marca, e não pode aparecer
+  const saida = (item) => ({ depois: "Deixada para depois.", descartada: "Descartada." })[app.decisoes.itens.find((outra) => outra.chave === item.chave)?.marca] || "Já não espera por você.";
+  function arrumar() {
+    const novos = [false, true].flatMap((fora) => perguntas(fora).map((item) => ({ item, fora, saiu: false })));
+    if (segura()) {
+      medio.lista = medio.lista.map(({ item, fora }) => {
+        const agora = novos.find((linha) => linha.item.chave === item.chave)?.item;
+        if (agora) return { item: P.decisoes.marcaDe(agora) === P.decisoes.marcaDe(item) ? agora : item, fora, saiu: false };
+        return bloqueada(item) ? null : { item, fora, saiu: true };
+      }).filter(Boolean);
+      const ordem = (lista) => lista.map(({ item, fora, saiu }) => P.decisoes.marcaDe(item) + fora + saiu).join();
+      medio.pendente = ordem(medio.lista) !== ordem(novos);
+    } else [medio.lista, medio.pendente] = [novos, false];
+  }
   const copiaDe = (item) => { const feita = copiadas.get(item.chave); return feita?.marca === P.decisoes.marcaDe(item) ? feita : null; };
   function colou(item) {
     const feita = copiaDe(item), chat = chats.get(item.chave);
@@ -334,9 +352,11 @@
   async function conferirMotivo(item) {
     const marcada = P.decisoes.marcaDe(item);
     motivos.set(marcada, "lendo");
-    try { motivos.set(marcada, (await chatRequest("/api/decisoes/" + encodeURIComponent(item.chave))).espera_desde === item.espera_desde ? "ok" : "nao"); } catch (error) { motivos.set(marcada, "nao"); }
+    try { motivos.set(marcada, (await chatRequest("/api/decisoes/" + encodeURIComponent(item.chave))).espera_desde === item.espera_desde ? "ok" : "nao"); } catch (error) { motivos.set(marcada, "falhou"); }
     if (medio?.grupo === "decisoes" && medio.foco === item.chave) pintar();
   }
+  // Quem falhou é pedido de novo só quando a pessoa reabre a decisão: redesenhar não pede.
+  const esquecerFalhas = () => { for (const [marcada, como] of motivos) if (como === "falhou") motivos.delete(marcada); };
   function porque(item) {
     const sobre = item.campos?.sobre;
     if (!sobre || !P.decisoes.temResposta(item)) return sobre || "";
@@ -346,34 +366,39 @@
   }
   const nome = (item) => h("span", { class: P.decisoes.frenteDe(item) ? "coord" : null, ...P.decisoes.cores(item) }, P.decisoes.nomeDe(item));
   function medioDecisoes() {
-    const d = P.decisoes, minhas = temDecisoes() ? perguntas() : [], fora = temDecisoes() ? perguntas(true) : [], aberta = decisoes.find((item) => item.chave === medio.foco);
+    const d = P.decisoes;
     if (!temDecisoes()) return semLer("decisoes", "As decisões não foram lidas.");
+    arrumar();
+    const agora = medio.foco && vivas().find((item) => item.chave === medio.foco), era = medio.foco && !agora && [medio.aberta, ...decisoes].find((item) => item?.chave === medio.foco);
+    const aberta = medio.aberta = agora || (era && !bloqueada(era) ? era : null), minhas = medio.lista.filter(({ fora, saiu }) => !fora && !saiu).map(({ item }) => item);
+    if (!aberta) medio.foco = null;
     const conta = minhas.length ? [minhas.length === 1 ? "Precisa de você " : "Precisam de você ", h("b", {}, minhas.length)] : "";
     if (aberta) {
-      const sobre = porque(aberta), marcada = d.marcaDe(aberta), espera = semLigacao();
+      const sobre = agora ? porque(aberta) : "", marcada = d.marcaDe(aberta), espera = semLigacao();
       const marcar = (marca, texto) => botao({ class: "botao discreto", "data-a": "marcar", "data-marca": marca, "data-k": aberta.chave, "data-m": marcada, disabled: espera ? "" : null, title: espera ? "Espera a ligação voltar" : null }, texto);
       const trocar = minhas.length > 1 ? h("span", { class: "mm-trocar" }, minhas.slice(0, 6).map((item) =>
-        botao({ class: "mm-outra", "data-chave": item.chave, "data-a": "ver", "data-k": item.chave, title: d.nomeDe(item), "aria-label": "Ver a decisão de " + d.nomeDe(item), "aria-current": item === aberta ? "true" : null }, balao(item, 30)))) : null;
+        botao({ class: "mm-outra", "data-chave": item.chave, "data-a": "ver", "data-k": item.chave, title: d.nomeDe(item), "aria-label": "Ver a decisão de " + d.nomeDe(item), "aria-current": item.chave === aberta.chave ? "true" : null }, balao(item, 30)))) : null;
       return { conta, fim: [botao({ class: "botao discreto pequeno", "data-a": "lista", "data-k": aberta.chave }, "Ver a lista"), trocar], corpo: h("div", { class: "mm-aberta", "data-chave": "a" + aberta.chave },
         h("div", { class: "mm-de" }, balao(aberta, 44), h("b", {}, d.nomeDe(aberta)), h("small", {}, d.permissao(aberta) ? "Pede permissão" : d.prazoDe(aberta) || tempo(aberta.em))),
         h("p", { class: "mm-q" }, d.pergunta(aberta)), sobre ? h("p", { class: "mm-sobre" }, sobre) : null,
         aberta.recomendacao ? h("div", { class: "mm-rec" }, h("small", {}, "Recomendado"), aberta.recomendacao) : null,
-        copiaDe(aberta) ? colou(aberta) : null,
-        h("div", { class: "mm-acoes" }, copiaDe(aberta) ? null : [aberta.recomendacao
+        !agora ? h("p", { class: "mm-saiu", role: "status" }, saida(aberta)) : copiaDe(aberta) ? colou(aberta) : null,
+        !agora ? null : h("div", { class: "mm-acoes" }, copiaDe(aberta) ? null : [aberta.recomendacao
           ? botao({ class: "botao primario", "data-a": "responder", "data-k": aberta.chave, "data-m": marcada, "data-primeiro": true }, "Responder com o recomendado")
           : botao({ class: "botao primario", "data-a": "chat", "data-k": aberta.chave, "data-primeiro": true }, aberta.link || aberta.chat ? "Responder no chat" : "Responder no card"),
           aberta.recomendacao && (aberta.link || aberta.chat) ? botao({ class: "botao discreto", "data-a": "chat", "data-k": aberta.chave }, "Abrir o chat") : null],
           marcar("depois", "Deixar para depois"), marcar("descartada", "Descartar")),
-        chats.get(aberta.chave)?.texto && !copiaDe(aberta) ? h("pre", { class: "mm-comando" }, chats.get(aberta.chave).texto) : null) };
+        agora && chats.get(aberta.chave)?.texto && !copiaDe(aberta) ? h("pre", { class: "mm-comando" }, chats.get(aberta.chave).texto) : null) };
     }
-    const linha = (item) => h("div", { class: "mm-dec", "data-chave": item.chave },
+    const linha = ({ item, saiu }) => h("div", { class: "mm-dec", "data-chave": item.chave },
       botao({ class: "mm-ver", "data-a": "ver", "data-k": item.chave }, balao(item, 40), h("span", { class: "mm-txt" },
         h("b", {}, nome(item), h("small", {}, d.prazoDe(item) || tempo(item.em))), h("span", { class: "q" }, d.fala(item)),
-        h("small", {}, item.recomendacao ? ["Recomendado: ", h("em", {}, item.recomendacao)] : d.permissao(item) ? "Pede permissão" : "Sem recomendação"))),
-      copiaDe(item) ? colou(item) : item.recomendacao ? botao({ class: "botao mm-responder", "data-a": "responder", "data-k": item.chave, "data-m": d.marcaDe(item), "aria-label": "Responder com o recomendado: " + item.recomendacao }, "Responder")
+        h("small", {}, saiu ? saida(item) : item.recomendacao ? ["Recomendado: ", h("em", {}, item.recomendacao)] : d.permissao(item) ? "Pede permissão" : "Sem recomendação"))),
+      saiu ? null : copiaDe(item) ? colou(item) : item.recomendacao ? botao({ class: "botao mm-responder", "data-a": "responder", "data-k": item.chave, "data-m": d.marcaDe(item), "aria-label": "Responder com o recomendado: " + item.recomendacao }, "Responder")
         : botao({ class: "botao mm-responder", "data-a": "ver", "data-k": item.chave }, d.permissao(item) ? "Ver o pedido" : "Ver"));
-    return { conta, corpo: [minhas.length ? minhas.map(linha) : h("p", { class: "mm-vazio" }, "Ninguém precisa de você."),
-      fora.length ? botao({ class: "mm-fora", "data-chave": "fora", "data-a": "outros", "aria-expanded": String(outros) }, "Outros chats", h("small", {}, fora.length)) : null, outros ? fora.map(linha) : null] };
+    const dentro = medio.lista.filter(({ fora }) => !fora), fora = medio.lista.filter((uma) => uma.fora);
+    return { conta, corpo: [dentro.length ? dentro.map(linha) : h("p", { class: "mm-vazio" }, "Ninguém precisa de você."),
+      fora.length ? botao({ class: "mm-fora", "data-chave": "fora", "data-a": "outros", "aria-expanded": String(outros) }, "Outros chats", h("small", {}, fora.filter(({ saiu }) => !saiu).length)) : null, outros ? fora.map(linha) : null] };
   }
   // A miniatura de cada entrega, uma de cada vez e só com o médio do Mapa aberto.
   const chaveDaFigura = ({ item }) => item.id + " " + item.hora;
@@ -414,7 +439,13 @@
   }
   function rede(grupo, semNada) {
     const velha = { agentes: falhas.agentes, decisoes: app.decisoes?.erro || app.decisoes?.falhou, mapa: falhas.mapa }[grupo];
-    if (!semLigacao() && !velha) return null;
+    // Na lista parada, o aviso não entra nem sai de cima dela: as linhas andariam sob o mouse.
+    if (segura() && !medio.foco) {
+      if (!medio.rede) { if (semLigacao() || velha) medio.pendente = true; return null; }
+      if (!semLigacao() && !velha) { medio.pendente = true; return h("div", { class: "mm-rede", "data-chave": "rede", role: "status" }, desenho(CORTADA, "mt-de"), h("span", {}, "Lido de novo."), botao({ class: "botao pequeno", "data-a": "tentar", "data-k": "", disabled: "" }, "Tentar de novo")); }
+    }
+    medio.rede = Boolean(semLigacao() || velha);
+    if (!medio.rede) return null;
     const texto = semLigacao() ? `Sem ligação${desde()}.` + (semNada ? "" : " Isto é o que já tinha chegado.") : semNada ? "A leitura falhou." : "Lista desatualizada: a leitura falhou.";
     return h("div", { class: "mm-rede", "data-chave": "rede", role: "status" }, desenho(CORTADA, "mt-de"), h("span", {}, texto), botao({ class: "botao pequeno", "data-a": "tentar", "data-k": "", disabled: tentando ? "" : null }, tentando ? "Tentando" : "Tentar de novo"));
   }
@@ -430,7 +461,9 @@
     desenhar();
   }
   function lugar() {
-    const { no, grupo } = medio, t = faixa.getBoundingClientRect();
+    const { no, grupo } = medio, t = faixa.getBoundingClientRect(), janela = [innerWidth, innerHeight, medio.foco, outros, E.lado].join();
+    if (segura() && medio.janela === janela) return void (no.style.top = lim(parseFloat(no.style.top), 8, (no.dataset.para === "cima" ? t.top : innerHeight - 8) - no.offsetHeight) + "px");  // a faixa mudou de tamanho: o médio não anda sob o mouse
+    medio.janela = janela;
     const secao = faixa.querySelector(`.mt-secao[data-chave="${grupo}"]`)?.getBoundingClientRect() || t;
     if (faixa.classList.contains("deitada")) {
       const baixo = t.top + t.height / 2 < innerHeight / 2;
@@ -448,28 +481,31 @@
   // Responder ------------------------------------------------------------------------------------------------------------
   // A mesma proteção do painel Decisões: a mesma chave volta quando o chat repete a pergunta, então quem diz que é outra é
   // a marca (hora, texto e recomendação), conferida antes e depois de copiar.
-  const viva = (marcada) => [...perguntas(), ...perguntas(true)].some((item) => P.decisoes.marcaDe(item) === marcada);
+  const viva = (marcada) => vivas().find((item) => P.decisoes.marcaDe(item) === marcada);
   function dizer(texto) { aviso.textContent = ""; aviso.textContent = texto; }
-  const mudou = () => { dizer("Essa decisão mudou ou já não espera por você. Leia de novo antes de responder."); announce("Essa decisão mudou ou já não espera por você."); desenhar(); };
-  // `marcada` é a marca que o botão levava quando foi desenhado: vale o que estava na tela no clique.
-  async function responder(item, marcada) {
-    if (copiando || !item.recomendacao) return;
-    if (!viva(marcada)) return mudou();
+  // Só a linha em que a pessoa agiu troca já, mesmo com a lista parada.
+  const mudou = (chave) => { const agora = vivas().find((item) => item.chave === chave); if (medio?.lista && agora) medio.lista = medio.lista.map((linha) => (linha.item.chave === chave ? { ...linha, item: agora } : linha)); dizer("Essa decisão mudou ou já não espera por você. Leia de novo antes de responder."); announce("Essa decisão mudou ou já não espera por você."); desenhar(); };
+  // `marcada` é a marca que o botão levava quando foi desenhado, e o item é o que tem essa marca agora: só se copia o que está escrito na tela.
+  async function responder(chave, marcada) {
+    if (copiando) return;
+    const item = viva(marcada);
+    if (!item) return mudou(chave);
     copiando = true;
     let ok = true;
     try { await navigator.clipboard.writeText(P.decisoes.limpo(item.recomendacao)); } catch (error) { ok = false; }
     copiando = false;
-    if (!viva(marcada)) return mudou();
+    if (!viva(marcada)) return mudou(chave);
     copiadas.set(item.chave, { marca: marcada, ok });
     if (medio) { medio.preso = true; pintar(); }
     dizer(ok ? "Resposta copiada. Cole no chat com Ctrl+V." : "Não copiou a resposta.");
     if (ok) await abrirChat(item);
   }
   // Marca pela mesma função da tela e do painel, que mostra o Desfazer; antes, confere se a pergunta ainda é a que estava na tela.
-  function marcar(item, marca, marcada, teclado) {
-    if (!viva(marcada)) return mudou();
+  function marcar(chave, marca, marcada, teclado) {
+    const item = viva(marcada);
+    if (!item) return mudou(chave);
     if (semLigacao()) return;
-    medio.foco = null;
+    medio.foco = medio.lista = null;
     markDecisions([item.chave], marca, { keyboard: teclado, back: () => { if (faixa) abrirMedio("decisoes", { preso: true, foco: item.chave, teclado: true }); } });
     if (medio) pintar();
   }
@@ -603,17 +639,16 @@
     if (!medio) return;
     medio.preso = true;
     if (a === "agente") { medio.foco = medio.foco === k ? null : k; return pintar(); }
-    if (a === "ver") { medio.foco = k; pintar(); return teclado ? medio.no.querySelector("[data-primeiro]")?.focus() : null; }
-    if (a === "lista") { medio.foco = null; pintar(); return teclado ? medio.no.querySelector(`[data-a="ver"][data-k="${CSS.escape(k)}"]`)?.focus() : null; }
+    if (a === "ver") { esquecerFalhas(); medio.foco = k; medio.aberta = medio.lista?.find(({ item }) => item.chave === k)?.item; pintar(); return teclado ? medio.no.querySelector("[data-primeiro]")?.focus() : null; }
+    if (a === "lista") { medio.foco = medio.lista = null; pintar(); return teclado ? medio.no.querySelector(`[data-a="ver"][data-k="${CSS.escape(k)}"]`)?.focus() : null; }
     if (a === "painel") return abrirPainel(medio.grupo, k, teclado);
     if (a === "outros") { outros = !outros; return pintar(); }
     if (a === "tentar") return tentar();
     if (a === "card") { fecharMedio(); return openTask(k); }
+    if (a === "marcar") return marcar(k, alvo.dataset.marca, alvo.dataset.m, teclado);
+    if (a === "responder") return responder(k, alvo.dataset.m);
     const item = achar(k);
-    if (!item) return;
-    if (a === "marcar") return marcar(item, alvo.dataset.marca, alvo.dataset.m, teclado);
-    if (a === "responder") return responder(item, alvo.dataset.m);
-    if (a === "chat") return abrirChat(item);
+    if (a === "chat" && item) return abrirChat(item);
   }
   function naPega(e) {
     const pega = e.target.closest(".mt-pega");
@@ -631,6 +666,7 @@
   // Leitura: a do app.js e a dos painéis. Aqui só se confere se o que está guardado é outro, e se redesenha quando é.
   function conferir() {
     if (document.hidden || apertando || Date.now() - apertou < 5000) return;
+    if (medio?.pendente && !segura()) pintar();
     const mapa = P.mapa?.ultima(), agora = [app.decisoes, app.estado, app.equipe?.dados, app.equipe?.esperas, currentView(), semLigacao(), Math.floor(Date.now() / 60000), mapa, mapa?.itens.filter((item) => item.visto).length, falhas.agentes, falhas.mapa];
     if (agora.every((valor, i) => valor === visto[i])) return;
     const voltou = visto[5] && !agora[5];
@@ -714,6 +750,8 @@
     }, { ...com, capture: true });
     document.addEventListener("focusin", (e) => { if (medio && !e.target.closest(DENTRO)) fecharMedio(); }, com);
     document.addEventListener("keydown", (e) => {
+      // Tecla segurada não encadeia Descartar, Desfazer e copiar: vale o primeiro toque.
+      if (e.repeat && (e.key === "Enter" || e.key === " ") && e.target.closest?.(DENTRO)) return e.preventDefault();
       if (e.key !== "Escape" || !menu && !medio) return;
       e.preventDefault(); e.stopPropagation();
       if (menu) { fecharMenu(); faixa.querySelector(".mt-fim")?.focus(); } else fecharMedio(true);

@@ -141,6 +141,7 @@
 .mm-um.aberto { background: var(--tema-plano); box-shadow: inset 0 0 0 1px var(--tema-plano-fio); } .mm-um.aberto .agt-icone { --fundo: var(--tema-plano); }
 .mm-mais { padding: 0 12px 12px 68px; color: var(--tema-texto-2); }
 .mm-ativo { display: grid; grid-template-columns: 24px minmax(90px, 150px) minmax(0, 1fr); align-items: center; gap: 8px; min-height: 28px; } .mm-ativo b { overflow: hidden; color: var(--texto); font-weight: 500 !important; white-space: nowrap; text-overflow: ellipsis; } .mm-ativo > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mm-saiu { margin-top: 12px !important; color: var(--tema-texto-2); }
 .mm-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .mm .botao { border-radius: 9px; font-weight: 500 !important; white-space: nowrap; text-decoration: none; }
 .mm .botao.primario { border-color: var(--tema-plano-acao-fio); background: var(--tema-plano-acao); color: var(--tema-plano-acao-texto); font-weight: 600 !important; } .mm .botao.primario:hover { background: var(--tema-plano-acao-hover); }

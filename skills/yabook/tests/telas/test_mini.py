@@ -20,6 +20,12 @@ CAIR = "caiu = true; document.getElementById('conexao').className = 'ponto offli
 MARCAR = """(() => { const verdade = window.chatRequest; window.marcadas = [];
   window.chatRequest = async (caminho, corpo) => { if (caminho !== '/api/decisoes' || !corpo) return verdade(caminho, corpo);
     marcadas.push([corpo.chaves[0], corpo.marca]); return { marcas: { [corpo.chaves[0]]: corpo.marca } }; }; window.loadDecisions = async () => {}; })(); 0"""
+COPIAR = """window.copiado = []; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (texto) => { copiado.push(texto); } } });
+  window.links = []; document.addEventListener('click', (e) => { const a = e.target.closest('a[href]'); if (a) { e.preventDefault(); links.push(a.getAttribute('href')); } }, true); 0"""
+MIRA = "(() => { const b = document.querySelectorAll('.mm [data-a=responder]')[1], r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, b.getAttribute('aria-label').replace('Responder com o recomendado: ', '')]; })()"
+# Uma decisão com prazo vencido, que entra em primeiro.
+CHEGA = """(() => { const novo = structuredClone(app.decisoes), nova = structuredClone(novo.itens.find((i) => i.recomendacao && i.equipe !== false));
+  Object.assign(nova, { chave: 'nova-1', prazo: '2020-01-01', recomendacao: 'CHEGOU AGORA', frente: { ...nova.frente, nome: '+Recem' } }); novo.itens.push(nova); app.decisoes = novo; })(); 0"""
 
 
 @unittest.skipUnless(encontrar(), "Chrome, Edge ou Chromium não encontrado; aponte YABOOK_NAVEGADOR")
@@ -199,6 +205,120 @@ class FaixaMiniTest(unittest.TestCase):
           novo.itens.find((i) => i.chave === botao.dataset.k).espera_desde = new Date().toISOString(); app.decisoes = novo; botao.click(); })()""")
         self.esperar("document.querySelector('.sr-only[role=status]') && document.getElementById('feedback').textContent.startsWith('Essa decisão mudou')")
         self.assertEqual(web.js("marcadas"), [])
+
+    def test_a_lista_nao_anda_sob_o_mouse_nem_sob_o_foco(self):
+        for lado in ("direita", "baixo"):
+            with self.subTest(lado=lado):
+                web = self.abrir({"ligada": True, "lado": lado})
+                web.js(COPIAR)
+                web.clicar('.mt-abre[data-g="decisoes"]')
+                self.esperar("document.querySelectorAll('.mm [data-a=responder]').length > 2 && !document.querySelector('.mm').getAnimations().length")
+                self.esperar("!document.getElementById('conexao').classList.contains('offline') && document.getElementById('conexao').classList.length > 1")  # a ligação de verdade não chega depois
+                x, y, resposta = web.js(MIRA)
+                web._mouse("mouseMoved", x - 2, y)
+                web._mouse("mouseMoved", x, y)
+                web.js(CHEGA)
+                web.js("app.equipe = { ...app.equipe, dados: structuredClone(app.equipe.dados) }; document.getElementById('conexao').className = 'ponto offline'; 0")
+                self.esperar("document.querySelector('.mt-conta.decisoes').textContent === String(decisionsWaiting()) && document.querySelector('.mt-rede')")
+                self.assertEqual(web.js(MIRA), [x, y, resposta])
+                web._mouse("mousePressed", x, y, button="left", clickCount=1)
+                web._mouse("mouseReleased", x, y, button="left", clickCount=1)
+                self.esperar("copiado.length && links.length")
+                self.assertEqual(web.js("copiado"), [resposta])
+                web._mouse("mouseMoved", 700, 400)
+                self.esperar("document.querySelector('.mm-dec [data-a=responder]').getAttribute('aria-label').endsWith('CHEGOU AGORA')")
+                self.esperar("document.querySelector('.mm-rede')")
+        web = self.abrir()
+        web.js("document.querySelector('.mt-abre[data-g=decisoes]').focus()")
+        web.tecla("Enter")
+        self.esperar("document.querySelector('.mm:focus-within')")
+        antes = web.js("[...document.querySelectorAll('.mm-dec')].map((no) => no.dataset.chave)")
+        web.js(CHEGA)
+        self.esperar("document.querySelector('.mt-conta.decisoes').textContent === String(decisionsWaiting())")
+        self.assertEqual(web.js("[...document.querySelectorAll('.mm-dec')].map((no) => no.dataset.chave)"), antes)
+
+    def test_a_que_sumiu_avisa_no_lugar(self):
+        web = self.abrir()
+        web.clicar('.mt-abre[data-g="decisoes"]')
+        self.esperar("document.querySelector('.mm-dec') && !document.querySelector('.mm').getAnimations().length")
+        x, y, _ = web.js(MIRA)
+        web._mouse("mouseMoved", x, y)
+        chaves = "[...document.querySelectorAll('.mm-dec')].map((no) => no.dataset.chave)"
+        antes = web.js(chaves)
+        web.js("app.decisoes = { ...app.decisoes, itens: app.decisoes.itens.filter((i) => i.chave !== '%s') }; 0" % antes[0])
+        self.esperar("document.querySelector('.mm-dec').textContent.includes('Já não espera por você.')")
+        self.assertEqual((web.js(chaves), web.js("document.querySelector('.mm-dec [data-a=responder]')?.closest('.mm-dec').dataset.chave !== '%s'" % antes[0])), (antes, True))
+        web._mouse("mouseMoved", 700, 400)
+        self.esperar("document.querySelector('.mm-dec').dataset.chave !== '%s'" % antes[0])
+
+    def test_copia_sempre_o_que_esta_escrito(self):
+        muda = """(() => { const novo = structuredClone(app.decisoes), alvo = novo.itens.find((i) => i.chave === document.querySelector('.mm [data-a=responder]').dataset.k);
+          alvo.recomendacao = 'RECOMENDACAO NOVA'; alvo.espera_desde = new Date().toISOString(); app.decisoes = novo; %s
+          const b = document.querySelector(`.mm [data-a=responder][data-k="${CSS.escape(alvo.chave)}"]`), tela = b.getAttribute('aria-label').replace('Responder com o recomendado: ', ''); b.click(); return tela; })()"""
+        # a leitura chega e outro clique redesenha antes da conferência: na tela já está a nova
+        web = self.abrir()
+        web.js(COPIAR)
+        web.clicar('.mt-abre[data-g="decisoes"]')
+        self.esperar("document.querySelector('.mm [data-a=responder]')")
+        tela = web.js(muda % "document.querySelectorAll('.mm .mm-ver')[1].click(); document.querySelector('.mm [data-a=lista]').click();")
+        self.esperar("copiado.length")
+        self.assertEqual((tela, web.js("copiado")), ("RECOMENDACAO NOVA", ["RECOMENDACAO NOVA"]))
+        # nada redesenhou: na tela está a antiga, então avisa, não copia e mostra a nova
+        web = self.abrir()
+        web.js(COPIAR)
+        web.clicar('.mt-abre[data-g="decisoes"]')
+        self.esperar("document.querySelector('.mm [data-a=responder]')")
+        self.assertNotEqual(web.js(muda % ""), "RECOMENDACAO NOVA")
+        self.esperar("document.getElementById('feedback').textContent.startsWith('Essa decisão mudou') && document.querySelector('.mm-corpo').textContent.includes('RECOMENDACAO NOVA')")
+        self.assertEqual(web.js("copiado"), [])
+
+    def test_a_aberta_que_deixa_de_esperar_diz_isso(self):
+        web = self.abrir()
+        web.clicar('.mt-item[data-g="decisoes"]')
+        self.esperar("document.querySelector('.mm [data-a=marcar]')")
+        pergunta = web.js("document.querySelector('.mm-q').textContent")
+        web.js("(() => { const k = document.querySelector('.mm [data-a=marcar]').dataset.k; app.decisoes = { ...app.decisoes, itens: app.decisoes.itens.filter((i) => i.chave !== k) }; })(); 0")
+        self.esperar("document.querySelector('.mm-saiu')?.textContent === 'Já não espera por você.'")
+        self.assertEqual((web.js("document.querySelector('.mm-q').textContent"), web.js("document.querySelectorAll('.mm-aberta button').length")), (pergunta, 0))
+        web.clicar(".mm button", "Ver a lista")
+        self.esperar("!document.querySelector('.mm-aberta') && document.querySelector('.mm-dec')")
+
+    def test_tecla_segurada_vale_uma_vez(self):
+        web = self.abrir()
+        web.js(MARCAR + "; " + COPIAR)
+        web.clicar('.mt-item[data-g="decisoes"]')
+        self.esperar("document.querySelector('.mm [data-marca=descartada]')")
+        web.js("document.querySelector('.mm [data-marca=descartada]').focus()")
+        for repete in (False,) + (True,) * 8:
+            web.chamar("Input.dispatchKeyEvent", type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r", autoRepeat=repete)
+            time.sleep(.08)
+        web.chamar("Input.dispatchKeyEvent", type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
+        self.assertEqual((web.js("marcadas.map((m) => m[1])"), web.js("copiado")), (["descartada"], []))
+
+    def test_a_esquerda_nao_cobre_os_filtros(self):
+        web = self.abrir({"ligada": True, "lado": "esquerda"}, 1366, 630)
+        web.js("app.decisoes = { itens: Array.from({ length: 40 }, (_, i) => ({ ...lidas[0], chave: 'n' + i, frente: { ...lidas[0].frente, nome: '+F' + i } })) }; 0")
+        self.esperar("document.querySelector('.mt-conta.decisoes').textContent === '40'")
+        self.assertEqual(web.js("""(() => { const f = document.querySelector('.mt').getBoundingClientRect(); return [...document.querySelectorAll('.barra-filtro > *, .projeto-acoes > *')].filter((no) => no.offsetWidth).filter((no) => {
+          const r = no.getBoundingClientRect(); return r.left < f.right && f.left < r.right && r.top < f.bottom && f.top < r.bottom; }).length; })()"""), 0)
+        self.assertLessEqual(web.js(CAIXA)[3], 630)
+
+    def test_o_porque_volta_depois_da_falha_de_rede(self):
+        web = self.abrir()
+        web.js("""(() => { const verdade = window.chatRequest; window.queda = true; window.conferidas = 0; window.chatRequest = async (caminho, corpo) => { if (!caminho.startsWith('/api/decisoes/')) return verdade(caminho, corpo);
+          conferidas++; if (queda) throw new TypeError('Failed to fetch');
+          return { texto: 'x', espera_desde: app.decisoes.itens.find((i) => i.chave === decodeURIComponent(caminho.split('/').pop())).espera_desde }; };
+          const novo = structuredClone(app.decisoes); for (const item of novo.itens) if (item.campos) item.campos.sobre = 'O motivo guardado.'; app.decisoes = novo; })(); 0""")
+        web.clicar('.mt-item[data-g="decisoes"]')
+        self.esperar("conferidas")
+        web.js("app.decisoes = { ...app.decisoes }; 0")
+        time.sleep(1.5)
+        self.assertEqual((web.js("conferidas"), web.js("document.querySelector('.mm-sobre')")), (1, None))  # sem laço e sem mostrar
+        web.js("window.queda = false; 0")
+        web.tecla("Escape")
+        self.esperar("!document.querySelector('.mm')")
+        web.clicar('.mt-item[data-g="decisoes"]')
+        self.esperar("document.querySelector('.mm-sobre')?.textContent === 'O motivo guardado.'")
 
     def test_o_porque_so_aparece_depois_de_conferido(self):
         web = self.abrir()
