@@ -135,7 +135,7 @@ async function responder($: EngineInterface, dito: Resposta, conversa: string) {
     .catch(async erro => {
       if (enviado !== dito.id) return // o turno começou
       enviado = ''
-      await responder($, await passo($, 'cancelar', { id: dito.id, conversa, motivo: `o Claude Code recusou a mensagem: ${erro}` }), conversa)
+      await responder($, await passo($, 'cancelar', { id: dito.id, conversa, motivo: `o Claude Code recusou a mensagem: ${String(erro).split('\n')[0]}` }), conversa)
     })
     .catch(erro => avisar($, `o pedido na caixa deste chat falhou e continua lá: ${erro}`))
 }

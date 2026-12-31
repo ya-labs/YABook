@@ -4,11 +4,11 @@ import assert from 'node:assert/strict'
 let vez = 0
 async function abrir(ambiente = { HOME: '/h' }) {
   const { register } = await import(`./troca.mjs?${vez++}`) // o estado do mod é do arquivo: cada caso usa um novo
-  const m = { hooks: {}, relogios: [], agora: 1e6, conversa: 'antiga', rascunho: '', limpou: 0, passos: [], enviados: [], visto: '', noPasso: {}, resposta: {} }
+  const m = { hooks: {}, relogios: [], agora: 1e6, conversa: 'antiga', mudou: 1, rascunho: '', limpou: 0, passos: [], enviados: [], visto: '', noPasso: {}, resposta: {} }
   const $ = {
     plugin: { root: '/p' },
     env: { get: async n => ambiente[n], set: async () => ({}) },
-    fs: { exists: async c => { m.visto ||= c; return true }, stat: async () => ({ mtimeMs: 1 }) },
+    fs: { exists: async c => { m.visto ||= c; return true }, stat: async () => ({ mtimeMs: m.mudou }) },
     clock: { now: async () => m.agora, every: (ms, f) => { const r = { ms, f }; m.relogios.push(r); return { cancel() { m.relogios.splice(m.relogios.indexOf(r), 1) } } }, after() {} },
     session: { id: async () => m.conversa, turns: async () => 0, info: async () => ({ transcriptPath: 'x' }), cwd: async () => '/', usage: async () => ({ context: { tokens: 1 } }) },
     agent: { list: async () => [] },
@@ -67,6 +67,7 @@ async function abrir(ambiente = { HOME: '/h' }) {
   await m.olhar()
   assert.deepEqual([m.limpou, m.enviados, m.nomes().at(-1)], [1, [], 'cancelar'])
   m.resposta.situacao = { ligado: false } // desligar aqui não perde a retomada
+  m.mudou = 2
   m.relogios.find(r => r.ms === 60000).f(); await m.espera()
   m.resposta.proximo = { acao: 'enviar', id: 'p1', texto: 'p1 bilhete' }
   await m.olhar()
