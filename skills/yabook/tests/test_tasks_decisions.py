@@ -541,10 +541,13 @@ class DecisionsTest(unittest.TestCase):
         from chat_title import plain_title
         for mark in ("\U0001F4CA", "\u2699\ufe0f", "\u2139\ufe0f", "1\ufe0f\u20e3", "\U0001F1E7\U0001F1F7", "\U0001F44D\U0001F3FD",
                      "\U0001F469\u200d\U0001F4BB", "\u2764\ufe0f \U0001F4CA"):
-            for name in ("%96 · +Métricas", "$88 Desenhista de telas", ">3 · Orquestrador"):
+            for name in ("%96 · +Métricas", ">3 · Orquestrador"):
                 self.assertEqual(plain_title(mark + " " + name), name, ascii(mark))
-        for name in ("\U0001F4CA Relatório", "- $5 de desconto", "— $5", "12 $5", "+Métricas %96", "%96 · +Métricas"):
-            self.assertEqual(plain_title(name), name)  # sem o número, o emoji pode ser do nome da pessoa
+        for name in ("\U0001F4CA Relatório", "\U0001F4B0 $500 de comissao", "\U0001F525 %50 off", "\u27a1\ufe0f >3 dias sem resposta",
+                     "\u2192 $5 de desconto", "\U0001F4CA $88 Desenhista de telas", "\U0001F4CA %96", "- $5 de desconto", "12 $5",
+                     "+Métricas %96", "%96 · +Métricas"):
+            self.assertEqual(plain_title(name), name)  # fora da forma que o YABook gera, o emoji é do nome da pessoa
+        self.assertEqual(plain_title("\U0001F7E3 $58 Tasks"), "$58 Tasks")  # as marcas antigas continuam saindo antes de `$n`
         started = time.monotonic()
         plain_title("\U0001F44D\U0001F3FD\U0001F1E7" * 500 + "x")
         self.assertLess(time.monotonic() - started, 1)

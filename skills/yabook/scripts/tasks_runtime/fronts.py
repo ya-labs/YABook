@@ -64,13 +64,18 @@ def listing(store):
         items.append(dict(id=path.stem, nome=data["nome"], agente=data.get("agente"), desenvolvedor=data.get("desenvolvedor"),
                           pausada=data.get("pausada") is True, assunto=data.get("assunto"),
                           cuida=data.get("cuida") if isinstance(data.get("cuida"), str) else None,
-                          emoji=data.get("emoji") if isinstance(data.get("emoji"), str) else None,
+                          emoji=data.get("emoji") if valid_emoji(data.get("emoji")) else None,
                           documentos=[str(item) for item in data.get("documentos") or []],
                           nomes_antigos=[str(item) for item in data.get("nomes_antigos") or []],
                           fechado_em=data.get("fechado_em"), cor=data.get("cor") if data.get("cor") in COLORS else None, cards=cards))
     for item in items:  # frente de antes da cor: recebe uma livre, gravada na próxima alteração
         item["cor"] = item["cor"] or _free_color(items)
     return items
+
+
+def valid_emoji(text):
+    """Emoji que pode marcar uma frente: um só, reconhecido por `agents.numbered`, e nunca a bússola do Orquestrador."""
+    return isinstance(text, str) and is_emoji(text) and agents.is_mark(text) and not agents.orchestrates(text)
 
 
 def _free_color(items):
@@ -298,10 +303,10 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
         raise ValueError("O campo cuida tem no máximo %d caracteres" % MAX_CARES)
     emoji = None if emoji is None else str(emoji).strip()
     if emoji not in (None, "", "-"):
-        if not is_emoji(emoji):
-            raise ValueError("Emoji inválido: informe um emoji só, como em --emoji \U0001F4CA")
         if agents.orchestrates(emoji):
             raise ValueError("A bússola é a marca do Orquestrador; escolha outro emoji")
+        if not valid_emoji(emoji):
+            raise ValueError("Emoji inválido: informe um emoji só, como em --emoji \U0001F4CA")
     if find_terms("\n".join([name, *(documents or []), cares or ""]), store.terms):
         raise ValueError("Nome, documento ou cuida da frente com termo confidencial; reescreva")
     with store.lock():

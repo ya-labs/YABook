@@ -209,7 +209,8 @@ class FrontsTest(unittest.TestCase):
         self.assertEqual(fronts.define(self.store, "+Docs", emoji="\u2699\ufe0f")["emoji"], "\u2699\ufe0f")
 
     def test_only_one_emoji_and_never_the_compass(self):
-        for wrong in ("x", "%", "$", "1", ":)", "métricas", "\U0001F4CA\U0001F4CB", "\U0001F4CA x", "\ufe0f", "\u00b7"):
+        for wrong in ("x", "%", "$", "1", ":)", "métricas", "\U0001F4CA\U0001F4CB", "\U0001F4CA x", "\ufe0f", "\u00b7",
+                      "\u2776", "\u2192", "\u00a9", "\u00a9\ufe0f", "\u2122", "\u25cf", "\u24c2\ufe0f", "\u3297", "\U0001F100", "\U0001F800"):
             with self.assertRaisesRegex(ValueError, "um emoji só", msg=ascii(wrong)):
                 fronts.define(self.store, "+Tasks", emoji=wrong)
         for compass in ("\U0001F9ED", "\U0001F9ED\ufe0f"):  # faria o chat passar pelo Orquestrador
@@ -217,6 +218,29 @@ class FrontsTest(unittest.TestCase):
                 fronts.define(self.store, "+Tasks", emoji=compass)
         for right in ("\U0001F4CA", "\u2139\ufe0f", "1\ufe0f\u20e3", "\U0001F1E7\U0001F1F7", "\U0001F469\u200d\U0001F4BB", "\U0001F44D\U0001F3FD"):
             self.assertEqual(fronts.define(self.store, "+Tasks", emoji=right)["emoji"], right)
+
+    def test_every_accepted_emoji_is_a_symbol_for_the_rule_that_numbers_the_name(self):
+        from chat_title import plain_title
+        chosen = "\U0001F9E0 \U0001F916 \U0001F4CB \U0001F50C \U0001F4E6 \u23F0 \U0001F4DA \U0001F33F \U0001F4CA \U0001F3A8 \U0001F680 \U0001F4A1 \U0001F9EA".split()
+        accepted = [text for code in (*range(0x80, 0x3400), *range(0x1F000, 0x1FB00)) for text in (chr(code), chr(code) + "\ufe0f")
+                    if fronts.valid_emoji(text)]
+        self.assertEqual([text for text in chosen if text not in accepted], [])
+        everyone = agents.all_agents(self.store)
+        with patch.object(agents, "all_agents", return_value=everyone):
+            for text in [*accepted, "1\ufe0f\u20e3", "\U0001F1E7\U0001F1F7", "\U0001F469\u200d\U0001F4BB"]:
+                name = text + " %1 · +Tasks"
+                self.assertEqual(agents.numbered(self.store, self.agent, name), name, ascii(text))  # nunca dois sinais
+                self.assertEqual(plain_title(name), "%1 · +Tasks", ascii(text))
+        for text in chosen:
+            self.assertEqual(fronts.define(self.store, "+Tasks", emoji=text)["emoji"], text)
+
+    def test_wrong_emoji_written_by_hand_is_ignored(self):
+        path = self.root / "frentes" / "tasks.json"
+        for wrong in ("\u2776", "\u2192", "$", "texto", "\U0001F9ED", 7, ["\U0001F4CA"]):
+            path.write_text(json.dumps(dict(self.saved_front(), emoji=wrong)), encoding="utf-8")
+            self.assertIsNone(fronts.listing(self.store)[0]["emoji"], ascii(wrong))
+        path.write_text(json.dumps(dict(self.saved_front(), emoji="\U0001F4CA")), encoding="utf-8")
+        self.assertEqual(fronts.listing(self.store)[0]["emoji"], "\U0001F4CA")
 
     def test_a_version_that_does_not_know_the_emoji_keeps_it(self):
         fronts.define(self.store, "+Tasks", emoji="\U0001F4CB")
