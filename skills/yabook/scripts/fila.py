@@ -253,13 +253,16 @@ class Fila:
                 if etapa == "recusou":
                     aviso.update(estado="espera", n=aviso["n"] + 1, tentar=0, motivo="")
                     return
-            elif _visto(chat).get("parou"):
-                aviso["motivo"] = "a pessoa apertou Stop; nada acorda este chat até alguém escrever nele"
-                if aviso["para"] != "coordenador":
-                    self.avisar(dados, "parado", "coordenador", "O chat %s está parado pelo Stop e tem aviso esperando (%s). Nada o acorda até "
-                                "alguém escrever nele. Conte à pessoa." % (_curto(aviso["para"]), aviso["tipo"]), numero)
-                return
             else:
+                visto = _visto(chat)
+                preso = visto.get("cortado") and any(item["tipo"] == "trocar" for item in troca.pedidos(chat))  # a troca segura o que vem atrás
+                if visto.get("parou") or preso:
+                    aviso["motivo"] = "%s; nada acorda este chat até alguém escrever nele" % (
+                        "a pessoa apertou Stop" if visto.get("parou") else "a última resposta não terminou, por erro ou limite")
+                    if aviso["para"] != "coordenador":
+                        aviso["avisou"] = True  # basta um aviso sobre o mesmo pedido
+                        self.avisar(dados, "parado", "coordenador", "O chat %s tem aviso esperando (%s): %s. Conte à pessoa." % (
+                            _curto(aviso["para"]), aviso["tipo"], aviso["motivo"]), aviso["id"])
                 return
         if etapa == "recusou":
             aviso.update(estado="espera", n=aviso["n"] + 1, recusas=aviso["recusas"] + 1, tentar=time.time() + DE_NOVO, motivo=dito.get("motivo") or "")
@@ -662,6 +665,7 @@ def responder(ref, texto, aprovada=False, nome=None, imagem=None):
         aviso = next((item for item in abertos if ref == item["id"]), None) or next((item for item in abertos if item["card"] == numero), None)
         if not aviso:
             raise ValueError("Nada espera resposta em %s" % ref)
+        fila.conferir(aviso, dados)  # a rotina pode ainda não ter visto que o turno do aviso já começou
         if aprovada and aviso["tipo"] != "tela":
             raise ValueError("--aprovada vale só para tela")
         data, saida = fila.store.get(aviso["tarefa"])["data"], ""
@@ -917,7 +921,7 @@ def rotina(dados):
     conversa = dados["conversa"]
     chat = troca.chat_de(conversa, dados.get("endereco"))
     troca._gravar(pasta() / "vistos" / (troca._nome(chat) + ".json"), dict(
-        ts=time.time(), parou=bool(dados.get("parou")), livre=(dados.get("livre") or 0) / 1000))
+        ts=time.time(), parou=bool(dados.get("parou")), cortado=bool(dados.get("cortado")), livre=(dados.get("livre") or 0) / 1000))
     from tasks_runtime import agents, fronts, team
     store, _ = troca._tasks()
     agente = store and troca._agente(store, conversa)

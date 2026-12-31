@@ -386,6 +386,7 @@ class EventosTest(FilaBase):
         did, text = self.mod("coord")
         for piece in ("O que travou: Falta a regra", "Opção 2 (recomendada): Usar B", "Dá para seguir: não"):
             self.assertIn(piece, text)
+        self.cli("coord", "avisos")
         self.assertEqual(self.mod("coord"), ("nada", ""))
         self.assertIn("falta a resposta", fila.Fila("+Vendas").leitura().reason(self.data(self.cards[0])))
         self.cli("coord", "responder", self.n(self.cards[0]), "--texto", "Use A.")
@@ -474,10 +475,28 @@ class EventosTest(FilaBase):
         self.assertIn("$2 está parado pelo Stop", said)
         self.assertRegex(said, r"\$2 · proxima @\d+ · na caixa: a pessoa apertou Stop")
         self.assertEqual(len(self.notes("parado")), 1)
-        self.assertIn("parado pelo Stop", self.mod("coord")[1])
+        self.assertIn("apertou Stop", self.mod("coord")[1])
         self.rotina("dev1")
         self.assertEqual(self.mod("dev1", "dev1-b")[0], "enviar")
         self.assertRegex(self.cli("coord", "avisos"), r"\$2 · proxima @\d+ · acordado")
+
+    def test_answer_cut_by_an_error_is_told_once_even_after_the_order_expires(self):
+        self.turn_on()
+        self.first()
+        self.assertEqual(self.mod("dev1", rodando=None)[0], "avisar")
+        for _ in range(3):
+            self.rotina("dev1", cortado=True)
+        clock = time.time()
+        with patch.object(troca.time, "time", return_value=clock + troca.VALIDADE + 60):
+            self.assertEqual(self.mod("dev1", rodando=None)[0], "avisar")  # venceu: o motor solta a caixa
+            self.rotina("dev1", cortado=True)
+        self.later(2 * fila.PRAZO)
+        self.rotina("dev1", cortado=True); self.rotina("dev1", cortado=True)
+        self.assertEqual(([item["tipo"] for item in self.notes() if item["para"] == "coordenador"], len(troca.pedidos("dev1"))), (["parado"], 1))
+        self.assertIn("por erro ou limite", self.mod("coord")[1])
+        self.rotina("dev1")
+        self.assertEqual(self.mod("dev1", "dev1-b")[0], "enviar")
+        self.assertEqual(self.owner(self.cards[1]), self.devs["dev1"])
 
     def test_commands_go_only_to_who_has_the_role_with_it_on(self):
         self.turn_on()
