@@ -51,15 +51,15 @@ def _refs(text):
 
 def place(title, request, before, seen, first):
     """Repositório que segue para o próximo turno, e anota em `seen` os de cada número citado: {número: repositórios}. `before` é o
-    que valia, e o do PR citado só pelo número. No primeiro turno ele é só o da pasta, e o PR de outro repositório o troca; depois,
-    esse PR pode ser só comparação: None, não dá para saber. `dono/repo#n` sem dizer que é PR não troca o repositório."""
+    que valia, e o do PR citado só pelo número. O PR de outro repositório pode ser só comparação: None, não dá para saber. Ele só
+    vale para os próximos no primeiro turno em pasta sem repositório. `dono/repo#n` sem dizer que é PR não troca o repositório."""
     keys, pulls = _refs(title + "\n" + request)
     for number in pulls - {number for _, number in keys}:
         seen.setdefault(number, {before})
     for owner, number in keys:
         seen.setdefault(number, set()).update({owner} if number in pulls else {owner, before})
     cited = {owner for owner, number in keys if number in pulls}
-    if not first or pulls - {number for _, number in keys}:
+    if before or not first or pulls - {number for _, number in keys}:
         cited.add(before)
     return before if not cited else cited.pop() if len(cited) == 1 else None
 

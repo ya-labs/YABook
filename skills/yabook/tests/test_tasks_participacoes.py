@@ -918,11 +918,22 @@ class ParticipacoesTest(unittest.TestCase):
                 (["o/app#41", None, "x/z#30"], ("Revise o PR 41", "Agora https://github.com/x/z/pull/30", "Repita"), dict(linhas=(41, None, 30))),
                 (["o/app#41", None, "#50"], ("Revise o PR 41", "Compare com https://github.com/x/z/pull/30", "Agora o PR 50"), dict(linhas=(41, None, 50))),
                 (["o/app#41", "x/z#30"], ("Revise o PR 41, como em https://github.com/x/z/pull/30", "Agora o outro"), dict(linhas=(41, 30))),
-                ([None, "x/y#50"], (endereco, "Agora o PR 50"), dict(linhas=(None, 50))),
+                # o da pasta também é possível no primeiro turno; o número já citado com o PR de fora continua com o dele
+                ([None, "#50"], (endereco, "Agora o PR 50"), dict(linhas=(None, 50))),
+                ([None, "#41"], ("Revise a mudança desta pasta, ainda sem PR; como referência, o PR https://github.com/x/z/pull/30", "Agora o PR 41"),
+                 dict(linhas=(None, 41))),
+                ([None, "#41"], ("Revise", "Agora o PR 41"), dict(linhas=(None, 41), titulo="Compare com o PR x/z#30")),
+                ([None, None, "#50"], (endereco, "Veja o conserto", "Agora o PR 50"), dict(linhas=(None, None, 50))),
+                ([None, "x/y#41", "x/y#50"], (endereco, "Repita o 41", "Agora o PR 50"), dict(linhas=(None, 41, 50))),
+                ([None, "#50", "x/y#41"], (endereco, "Agora o PR 50", "Repita o 41"), dict(linhas=(None, 50, 41))),
+                (["x/y#41", "x/y#41"], (endereco, "Repita o 41"), {}),
                 ([None, "#41"], ("Revise x/z#41", "Veja o conserto"), dict(linhas=(None, 41))),  # PR ou issue? não dá para saber
                 (["o/app#41", "o/app#41"], ("Revise o PR 41", "Veja o conserto"), {})):
             with self.subTest(pedidos, **campos):
                 self.assertEqual(revisados(*pedidos, **campos), esperado)
+        with patch.object(participations.helper_card, "place_of", return_value=None):  # pasta sem repositório: só há o do PR
+            self.assertEqual(revisados(endereco, "Agora o PR 50", linhas=(None, 50)), [None, "x/y#50"])
+            self.assertEqual(revisados("Revise o PR 41, como em https://github.com/x/z/pull/30", "Agora o PR 50", linhas=(None, 50)), [None, "#50"])
 
     def test_releitura_nao_apaga_o_veredito(self):
         self.veredito(self.disse(self.linha()))
