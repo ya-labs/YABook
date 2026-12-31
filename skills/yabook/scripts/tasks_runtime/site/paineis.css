@@ -97,9 +97,9 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .projeto, .chats-topo { position: relative; }
 .pn-faixa { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: inherit; pointer-events: none; }
 .pn-olho { pointer-events: auto; }
-.navegacao-acoes > .pn-olho { grid-column: 1 / -1; justify-content: center; border-radius: 9px; }
-:root[data-nav="compacta"] .navegacao-acoes > .pn-olho { width: 36px; padding: 0; }
-:root[data-nav="compacta"] .navegacao-acoes > .pn-olho .pn-olho-nome { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* No vão do cabeçalho de um painel, quando eles tomam a tela toda. */
+.pn-olho[data-cabeca] { gap: 6px; min-height: 30px; padding: 0 12px; box-shadow: none; font-size: 12.5px; }
+.pn-olho[data-cabeca="curto"] .pn-olho-nome { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .pn-faixa:is([data-modo="curto"], [data-modo="linha"]) .pn-olho-nome { display: none; }
 .pn-faixa[data-modo="linha"] { position: static; flex: 0 0 100%; order: 9; padding: 0; }
 .pn-faixa[data-modo="linha"] .pn-olho-nome { display: inline; }
