@@ -6426,8 +6426,8 @@ async function removeNote() {
 }
 
 // Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
-const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha", "documentos"];
-const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"];
+const DEFAULT_PINNED = ["quadro", "prazos", "semana", "conversas", "ficha", "documentos"];
+const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"];
 const inMenu = (name) => ORDER.includes(name) && !VIEWS[name].foraDoMenu?.();
 
 // As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
@@ -7119,7 +7119,7 @@ async function render(updating) {
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
-  filter.hidden = name === "prazos" || name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa" || name === "equipe";
+  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa" || name === "equipe";
   document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : name === "documentos" ? "Buscar nos documentos" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : name === "documentos" ? "O que você quer achar? Escreva do seu jeito" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = app.estado ? effectiveState() : null;

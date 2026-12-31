@@ -135,7 +135,7 @@ class TelasTest(unittest.TestCase):
         self.web.tecla("Escape")
         self.web.esperar(FECHADO, "o card fechar")
         self.assertEqual(self.web.js(foco), self.base.id["caixa"])
-        self.web.tecla("2", alt=True)
+        self.web.tecla("3", alt=True)
         self.web.ver("Pegar agora")
 
     def test_arrastar_o_card_e_salvar_grava_a_coluna(self):

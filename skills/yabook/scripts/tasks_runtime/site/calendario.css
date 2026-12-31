@@ -1,5 +1,11 @@
 /* Tela Calendário (#1319). Só as cores do tema e, nas frentes, as de `.agt-icone`; as duas estão no app.css. */
-:root[data-visao="prazos"] .barra-filtro:not(.editando) { display: none; }
+:root[data-visao="prazos"] .barra-filtro:not(.editando) #edicao { display: none; }  /* nada a editar aqui */
+/* A busca sobe para a linha do título, antes dos botões dos painéis; sem largura, fica na linha dela. */
+@media (min-width: 1101px) {
+  :root[data-visao="prazos"] .barra-filtro:not(.editando) { min-height: 36px; margin: -68px 28px 30px; padding-right: 128px; pointer-events: none; }
+  :root[data-visao="prazos"] .projeto:has(.pn-atalho) + .barra-filtro:not(.editando) { margin-top: clamp(-68px, (950px - 100%) * 999, 0px); margin-bottom: clamp(14px, (100% - 950px) * 999, 30px); padding-right: clamp(0px, (100% - 950px) * 999, 456px); }
+  :root[data-visao="prazos"] .barra-filtro:not(.editando) .filtro { flex: none; width: 236px; margin-left: auto; pointer-events: auto; }
+}
 .cl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 :is(.cl, .cl-folha) :where(h2, h3, p, dl, dd) { margin: 0; padding: 0; }
 :is(.cl, .cl-folha) :where(button:not(.botao, .contexto-opcao)) { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -137,4 +143,27 @@
 @media (max-width: 1000px) {
   .cl-topo { grid-template-columns: minmax(0, 1fr); }
   .cl :is(.cl-sem, .cl-mes) { grid-template-columns: repeat(7, minmax(118px, 1fr)); overflow-x: auto; }
+}
+/* Notebook: o alto e as linhas encolhem para o primeiro cartão de cada dia caber inteiro. */
+@media (min-width: 1001px) and (max-height: 700px) {
+  .cl { gap: 7px; }
+  .cl-bloco { gap: 3px; padding: 6px 10px 7px; }
+  .cl-bloco > header { min-height: 24px; }
+  .cl .cl-t { gap: 0; padding: 3px 9px; }
+  .cl .cl-v { min-height: 25px; padding: 0 7px; }
+  .cl-voce .botao.primario { min-height: 24px; }
+  .cl-sem { gap: 5px 6px; }
+  .cl .cl-dia { min-height: 26px; }
+  .cl .cl-faixa { min-height: 20px; margin-top: 0; }
+  .cl-todo { min-height: 28px; padding: 1px 10px; }
+  .cl .cl-chip { min-height: 24px; }
+  .cl-cel { gap: 3px; padding: 4px; }
+  .cl .cl-auto { gap: 0; }
+  .cl .cl-lin { gap: 0; padding: 2px 6px; }
+  .cl-cel .cl-est { font-size: 12px; line-height: 1.25; }
+  .cl .cl-card { gap: 3px; padding: 5px 8px; }
+  .cl .cl-mais { min-height: 20px; }
+  .cl-md { min-height: 100px; }
+  .cl .cl-mi { min-height: 22px; padding-block: 1px; }
+  .cl .cl-mi span:last-child { display: block; white-space: nowrap; }
 }
