@@ -62,7 +62,12 @@ segundo plano. Nome dado pela pessoa é preservado.
 No Claude (aplicativo, VS Code e terminal), o nome recebe o `$n` do agente na frente,
 e nome já dado é mantido, inclusive em conversa de chamado. Se a pessoa tirar o
 número, o YABook não insiste. No VS Code e no terminal, só recebe o número o chat
-que já tem agente.
+que já tem agente. Ao assumir um cargo, o nome sai na mesma mensagem e não segue
+mais o card: `<emoji> %n · +Frente` no coordenador (sem emoji cadastrado, sem emoji)
+e `$n Desenvolvedor` nos demais. Enquanto o chat está num chamado, o nome é o do
+chamado, com o mesmo número e sinal (`%n 101 Título`). O nome do cargo troca até o
+dado pela pessoa; o que ela digitar depois fica. Quem perde a frente volta ao nome
+do card ou a `$n Agente`.
 
 No aplicativo, o agente nasce na mensagem que pede trabalho numa tarefa aberta ou ao
 assumir uma. O aplicativo ignora o hook em nome

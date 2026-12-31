@@ -10,9 +10,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import chat_title
 import yabook_hook as hook
 import yabook_tasks as cli
-from tasks_runtime import agents, agents_screen, decisions, fronts, role_sheet, team
+from tasks_runtime import agents, agents_screen, capture, decisions, fronts, role_sheet, team
 from tasks_runtime.commands import Tasks
 from tasks_runtime.description import description_model
 from tasks_runtime.store import TaskStore, scaffold
@@ -164,6 +165,211 @@ class ChatNameTest(Base):
         self.assertEqual(self.name(chat), "101 Comissão por produto")
         self.say("c-chamado", "/yabook assume desenvolvedor")
         self.assertEqual(self.name(chat), "$%d Desenvolvedor" % chat["numero"])  # com cargo, o número volta, como nas telas
+
+
+class NameOnAssumeTest(Base):
+    """O nome que o hook manda ao VS Code e ao terminal quando o chat assume um cargo (#1294)."""
+    def title(self, prompt, current="", conversation="c-novo", entry="claude-vscode", **fields):
+        event = dict(session_id=conversation, cwd=str(self.repo), hook_event_name="UserPromptSubmit", prompt=prompt,
+                     **(dict(session_title=current) if current else {}), **fields)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT=entry):
+            self.assertEqual(hook.main([], io.StringIO(json.dumps(event))), 0)
+        self.context = json.loads(output.getvalue() or "{}").get("hookSpecificOutput", {})
+        return self.context.get("sessionTitle")
+
+    def front(self, name="+Loja", emoji=None):
+        fronts.define(self.store, name, **(dict(emoji=emoji) if emoji else {}))
+
+    def start(self, conversation="c-novo", card=None):
+        capture.set_active(self.store, hook.state_path(dict(session_id=conversation)).stem, card or self.card["id"])
+
+    def test_the_name_comes_in_the_same_message(self):
+        self.front(emoji="📊")
+        self.front("+Site")
+        for number, (entry, prompt, expected) in enumerate((
+                ("claude-vscode", "yabook assume coordenador +Loja", "📊 %3 · +Loja"),
+                ("cli", "/yabook assume +Site", "%4 · +Site"),
+                ("claude-vscode", "yabook assume desenvolvedor +Loja", "$5 Desenvolvedor"),
+                ("cli", "yabook assume desenhista de telas", "$6 Desenhista de telas"))):
+            with self.subTest(prompt):
+                chat = "c-%d" % number
+                self.assertEqual(self.title(prompt, conversation=chat, entry=entry), expected)
+                self.assertNotIn("set_session_title", self.context["additionalContext"])
+                self.assertIsNone(self.title(prompt, expected, chat, entry))  # repetir não muda
+                self.assertEqual(chat_title.plain_title(expected), expected.replace("📊 ", ""))
+
+    def test_the_open_file_or_the_selection_of_vscode_does_not_hide_the_command(self):
+        self.front()
+        for number, before in enumerate((
+                "<ide_opened_file>The user opened the file c:\\a.py in the IDE. This may or may not be related to the current task."
+                "</ide_opened_file>",
+                "<ide_selection>The user selected the lines 1 to 2 from c:\\a.py:\nx = 1\n\nThis may or may not be related to the "
+                "current task.</ide_selection>")):
+            self.assertEqual(self.title(before + "\nyabook assume desenvolvedor +Loja", conversation="c-%d" % number),
+                             "$%d Desenvolvedor" % (number + 3))
+
+    def test_the_card_does_not_replace_the_name_of_the_role(self):
+        self.front()
+        name = self.title("yabook assume coordenador +Loja")
+        self.start()
+        self.assertIsNone(self.title("siga", name))
+        dev = self.title("yabook assume desenvolvedor", conversation="c-dev")
+        self.start("c-dev")
+        self.assertEqual(dev, "$2 Desenvolvedor")
+        self.assertIsNone(self.title("siga", dev, "c-dev"))
+
+    def ticket(self):
+        tasks = Tasks(self.store, dict(machine="casa"))
+        parent = tasks.add("demanda", "Comissão", coluna="pronto", demanda="101", nivel="epico")["id"]
+        return tasks, parent, tasks.add("tarefa", "Ajuste do cálculo", coluna="pronto", pai=parent, nivel="historia")["id"]
+
+    def test_the_ticket_name_wins_while_the_chat_is_in_it(self):
+        self.front(emoji="📊")
+        tasks, parent, child = self.ticket()
+        for chat, prompt, role, name in (("c-a", "yabook assume coordenador +Loja", "📊 %3 · +Loja", "%3 101 Comissão"),
+                                         ("c-b", "yabook assume desenvolvedor", "$4 Desenvolvedor", "$4 101 Comissão")):
+            with self.subTest(chat):
+                self.assertEqual(self.title(prompt, conversation=chat), role)
+                self.start(chat, parent)
+                self.assertEqual(self.title("siga", role, chat), name)
+                self.start(chat, child)  # card dentro do chamado
+                self.assertIsNone(self.title("siga", name, chat))
+                self.assertIsNone(self.title("siga", "Meu nome", chat))
+                self.start(chat)  # saiu do chamado
+                self.assertEqual(self.title("siga", name, chat), role)
+        self.start("c-a", parent)
+        self.assertEqual(self.title("siga", "📊 %3 · +Loja", "c-a"), "%3 101 Comissão")
+        tasks.move(parent, "concluido")
+        self.assertEqual(self.title("siga", "%3 101 Comissão", "c-a"), "📊 %3 · +Loja")
+
+    def test_assuming_inside_a_ticket_shows_the_ticket(self):
+        self.front()
+        _, parent, _ = self.ticket()
+        for number, (prompt, name) in enumerate((("yabook assume coordenador +Loja", "%3 101 Comissão"),
+                                                 ("yabook assume desenvolvedor", "$4 101 Comissão"))):
+            chat = "c-%d" % number
+            self.title("oi", conversation=chat)
+            self.start(chat, parent)
+            self.assertEqual(self.title(prompt, "Meu nome", chat), name)
+
+    def test_the_typed_name_with_the_own_number_stays(self):
+        for typed in ("$1 minha análise", "$1", "$1 · minha análise", "$1 · minha · +Vendas", "$500 · desconto"):
+            self.assertIsNone(self.title("oi", typed, "c-dono"), typed)
+        path = capture._session_file(self.store, hook.state_path(dict(session_id="c-dono")).stem)
+        capture._write_session(path, dict(capture._read(path, {}), titulo_pedido="$1 Meu nome"))
+        for _ in range(2):  # o `$1` que o YABook pôs no nome dela vira `%1`, também se o envio se perder
+            self.assertEqual(self.title("oi", "$1 Meu nome", "c-dono"), "%1 Meu nome")
+        self.assertIsNone(self.title("oi", "%1 Meu nome", "c-dono"))
+
+    def test_who_loses_the_front_loses_its_name(self):
+        self.front(emoji="📊")
+        lost = "📊 %3 · +Loja"
+        self.assertEqual(self.title("yabook assume coordenador +Loja"), lost)
+        self.assertEqual(self.title("oi", "$2 Tela de pedidos", "c-dev"), None)
+        path = capture._session_file(self.store, hook.state_path(dict(session_id="c-dev")).stem)
+        self.start("c-dev")
+        self.assertEqual(self.title("oi", conversation="c-dev"), "$2 Tela de pedidos")
+        self.assertEqual(capture._read(path, {})["titulo_pedido"], "$2 Tela de pedidos")
+        fronts.define(self.store, "+Loja", agent=agents.reference(self.worker))
+        self.assertEqual(self.title("oi", "$2 Tela de pedidos", "c-dev"), "📊 %2 · +Loja")
+        self.assertEqual(self.title("oi", lost), "$3 Agente")
+        self.assertIsNone(self.title("oi", "$3 Agente"))
+        fronts.define(self.store, "+Loja", agent=agents.reference(agents.create(self.store, "claude", "casa", "c-outro", None)))
+        self.assertEqual(self.title("oi", "📊 %2 · +Loja", "c-dev"), "$2 Tela de pedidos")
+        self.assertIsNone(self.title("oi", "$2 Tela de pedidos", "c-dev"))
+        self.start()  # sem cargo, volta a seguir o card
+        self.assertEqual(self.title("oi", "$3 Agente"), "$3 Tela de pedidos")
+        self.assertIsNone(self.title("oi", "Meu nome"))
+
+    def test_the_sign_comes_from_the_role_and_not_from_the_text(self):
+        tasks = Tasks(self.store, dict(machine="casa"))
+        card = tasks.add("demanda", "Ajuste de 10% no frete", coluna="pronto", demanda="101")["id"]
+        self.title("yabook assume desenvolvedor", conversation="c-dev")
+        self.start("c-dev", card)
+        name = "$2 101 Ajuste de 10% no frete"
+        path = capture._session_file(self.store, hook.state_path(dict(session_id="c-dev")).stem)
+        capture._write_session(path, dict(capture._read(path, {}), titulo_pedido="$2 Meu nome"))
+        self.assertIsNone(self.title("oi", "$2 Meu nome", "c-dev"))
+        self.assertIsNone(self.title("oi", "$ no frete", "c-dev"))
+        self.assertEqual(self.title("oi", "$2 Desenvolvedor", "c-dev"), name)
+
+    def test_the_owner_who_asks_for_the_front_again_gets_its_name(self):
+        self.assertIsNone(self.title("oi", "Meu nome", "c-dono"))
+        self.assertEqual(self.title("yabook assume +Vendas", "Meu nome", "c-dono"), "%1 · +Vendas")
+        self.assertIsNone(self.title("oi", "Outro nome", "c-dono"))
+
+    def test_without_the_name_in_the_event_the_recorded_one_counts(self):
+        self.front()
+        path = self.home / "conversa.jsonl"
+        def record(name):
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(dict(type="custom-title", customTitle=name)) + "\n")
+        name = "%3 · +Loja"
+        self.assertEqual(self.title("yabook assume coordenador +Loja", transcript_path=str(path)), name)
+        for _ in range(2):  # sem evento nem gravação: não repete
+            self.assertIsNone(self.title("oi", transcript_path=str(path)))
+        record(name)
+        self.assertIsNone(self.title("oi", transcript_path=str(path)))
+        record("Meu nome")
+        self.assertIsNone(self.title("oi", transcript_path=str(path)))
+        fronts.define(self.store, "+Loja", emoji="📊")
+        self.assertIsNone(self.title("oi", transcript_path=str(path)))
+        record(name)
+        self.assertEqual(self.title("oi", transcript_path=str(path)), "📊 " + name)
+        self.assertEqual(self.title("yabook assume desenvolvedor", conversation="c-dev"), "$2 Desenvolvedor")
+        self.assertIsNone(self.title("oi", conversation="c-dev"))
+        self.assertEqual(self.title("yabook assume desenhista", conversation="c-dev"), "$2 Desenhista de telas")
+
+    def test_a_refused_name_is_sent_only_twice(self):
+        path = capture._session_file(self.store, hook.state_path(dict(session_id="c-dono")).stem)
+        capture._write_session(path, dict(titulo_aplicado="$1 Tela"))
+        self.assertEqual([self.title("oi", "$1 Tela", "c-dono") for _ in range(4)], ["%1 · +Vendas"] * 2 + [None] * 2)
+        self.assertEqual([self.title(text, "Meu nome", "c-dono") for text in ("yabook assume +Vendas", "oi", "oi", "oi")],
+                         ["%1 · +Vendas"] * 2 + [None] * 2)
+
+    def test_the_owner_never_keeps_the_dollar_sign_nor_two_signs(self):
+        path = capture._session_file(self.store, hook.state_path(dict(session_id="c-dono")).stem)
+        capture._write_session(path, dict(titulo_aplicado="$1 Tela de pedidos"))
+        for current in ("$1 Tela de pedidos", "$1 %1 · +Vendas", "$1 · +Vendas"):
+            with self.subTest(current):
+                self.assertEqual(self.title("oi", current, "c-dono"), "%1 · +Vendas")
+        fronts.define(self.store, "+Vendas", emoji="📊")
+        self.assertEqual(self.title("oi", "%1 · +Vendas", "c-dono"), "📊 %1 · +Vendas")  # nome posto aqui segue o cadastro
+        for typed in ("$10 de desconto", "Meu nome", "🧭 >1 · Orquestrador"):
+            self.assertIsNone(self.title("oi", typed, "c-dono"), typed)
+
+    def test_the_typed_name_changes_only_when_the_person_assumes_another_role(self):
+        self.front()
+        self.assertEqual(self.title("yabook assume desenvolvedor", "Meu nome"), "$3 Desenvolvedor")
+        for prompt in ("oi", "yabook assume desenvolvedor"):
+            self.assertIsNone(self.title(prompt, "Outro nome"))
+        self.assertIsNone(self.title("oi", "Meu nome"))  # voltou ao de antes: também é escolha dela
+        self.assertEqual(self.title("yabook assume coordenador +Loja", "Outro nome"), "%3 · +Loja")
+        self.assertIsNone(self.title("yabook assume desenvolvedor", "Mais um"))  # recusado: é dono de frente
+
+    def test_the_name_lost_by_the_deadline_comes_in_the_next_message(self):
+        self.front()
+        with patch.object(hook, "apply_chat_title"):  # o prazo acabou antes do nome
+            self.assertIsNone(self.title("yabook assume coordenador +Loja", "Meu nome"))
+        for _ in range(2):  # a primeira resposta também se perdeu
+            self.assertEqual(self.title("oi", "Meu nome"), "%3 · +Loja")
+            self.assertNotIn("%3", self.context.get("additionalContext", ""))
+        self.assertIsNone(self.title("oi", "%3 · +Loja"))
+        self.assertIsNone(self.title("oi", "Meu nome"))
+
+    def test_other_hosts_and_chats_without_a_role_stay_as_they_were(self):
+        self.front()
+        for number, entry in enumerate(("claude-desktop", "sdk-cli")):
+            self.assertIsNone(self.title("yabook assume coordenador +Loja" if number else "yabook assume desenvolvedor",
+                                         conversation="c-%d" % number, entry=entry))
+        self.assertNotIn("cargo_sem_nome", "".join(path.read_text(encoding="utf-8")
+                                                       for path in (self.store.root / "local/sessoes").glob("*.json")))
+        self.assertNotIn("+Vendas", self.title("oi", "Meu nome", "c-dono", "claude-desktop") or "")
+        self.assertIsNone(self.title("oi"))
+        with patch.object(hook, "host", lambda event=None: "codex"), patch.object(hook.subprocess, "Popen") as spawn:
+            self.assertIsNone(self.title("yabook assume desenvolvedor", conversation="c-codex"))
+        self.assertNotIn("codex_title.py", str([call.args[0] for call in spawn.call_args_list if call.args]))
 
 
 class AssumeTest(Base):
