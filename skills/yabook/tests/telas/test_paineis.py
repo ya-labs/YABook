@@ -757,8 +757,8 @@ class PaineisTest(unittest.TestCase):
                 self.assertEqual(avisos(seletor, [], 0), [])
                 self.assertFalse(self.web.js("!!document.querySelector('%s')" % seletor))
                 self.assertEqual(avisos(seletor, [sem("+Horta"), sem("+Muro"), arquivo("jardim"), arquivo(None)], 1),
-                                 ["Fora da lista, sem coordenador: Horta, Muro", "Fora da lista, arquivo não pôde ser lido: jardim e mais 1", "1 coordenador não aparece neste PC"])
-                self.assertEqual(avisos(seletor, [arquivo(None)], 2), ["Fora da lista, arquivo não pôde ser lido: 1 frente", "2 coordenadores não aparecem neste PC"])
+                                 ["Fora da lista, sem coordenador: Horta, Muro", "Fora da lista, arquivo não pôde ser lido: jardim e mais 1", "1 frente não aparece neste PC"])
+                self.assertEqual(avisos(seletor, [arquivo(None)], 2), ["Fora da lista, arquivo não pôde ser lido: 1 frente", "2 frentes não aparecem neste PC"])
         self.assertTrue(self.web.js("document.querySelector('.agt-parados').nextElementSibling.matches('.agt-fora')"))
         self.assertTrue(self.web.js("document.querySelector('.ap-rola').lastElementChild.matches('.ap-fora')"))
 

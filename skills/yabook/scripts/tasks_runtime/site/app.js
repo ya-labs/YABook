@@ -4236,14 +4236,14 @@ function teamStopped(list, others) {
       teamItem(entry, h("b", {}, entry.face.nome), entry.person.turno ? "trabalhando " : "parado ", teamAgo(entry.since)))) : null];
 }
 
-// Os coordenadores que a tela deixou de fora, por motivo; do que não pode aparecer neste PC, só a contagem.
+// As frentes que a tela deixou de fora, por motivo; do que não pode aparecer neste PC, só a contagem.
 const SKIPPED = { sem_coordenador: "sem coordenador", arquivo: "arquivo não pôde ser lido" };
 function teamSkipped({ puladas = [], escondidas = 0 }) {
   const lines = Object.entries(SKIPPED).map(([reason, text]) => {
     const its = puladas.filter((item) => item.motivo === reason), names = its.filter((item) => item.nome).map((item) => shortFront(item.nome)), rest = its.length - names.length;
     return its.length ? `Fora da lista, ${text}: ${names.join(", ")}${rest ? (names.length ? ` e mais ${rest}` : `${rest} ${rest > 1 ? "frentes" : "frente"}`) : ""}` : null;
   });
-  const hidden = escondidas > 1 ? `${escondidas} coordenadores não aparecem neste PC` : escondidas ? "1 coordenador não aparece neste PC" : null;
+  const hidden = escondidas > 1 ? `${escondidas} frentes não aparecem neste PC` : escondidas ? "1 frente não aparece neste PC" : null;
   return [...lines, hidden].filter(Boolean).map((line) => h("p", {}, line));
 }
 

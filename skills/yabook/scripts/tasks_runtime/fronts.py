@@ -51,11 +51,18 @@ def _read(path):
     return data if isinstance(data, dict) else None
 
 
+def _valid(data):
+    """O nome e a lista de cards existem, e nenhum campo é de outro tipo."""
+    return bool(data and isinstance(data.get("nome"), str) and data["nome"].strip() and isinstance(data.get("cards"), list)
+                and all(isinstance(data.get(field), (str, type(None))) for field in ("agente", "desenvolvedor", "assunto", "cuida"))
+                and all(isinstance(data.get(field), (list, type(None))) for field in ("documentos", "nomes_antigos")))
+
+
 def _files(store):
     """(arquivo, dados) de cada frente; None no lugar dos dados do arquivo inválido."""
     for path in sorted(_folder(store).glob("*.json")):
         data = _read(path)
-        yield path, data if data and isinstance(data.get("nome"), str) and isinstance(data.get("cards"), list) else None
+        yield path, data if _valid(data) else None
 
 
 def unread(store):
@@ -73,7 +80,7 @@ def listing(store):
                  for card in data["cards"] if isinstance(card, dict) and isinstance(card.get("tarefa"), str)]
         items.append(dict(id=path.stem, nome=data["nome"], agente=data.get("agente"), desenvolvedor=data.get("desenvolvedor"),
                           pausada=data.get("pausada") is True, assunto=data.get("assunto"),
-                          cuida=data.get("cuida") if isinstance(data.get("cuida"), str) else None,
+                          cuida=data.get("cuida"),
                           emoji=data.get("emoji") if valid_emoji(data.get("emoji")) else None,
                           documentos=[str(item) for item in data.get("documentos") or []],
                           nomes_antigos=[str(item) for item in data.get("nomes_antigos") or []],
