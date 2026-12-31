@@ -48,6 +48,9 @@ class IssueFlowTest(unittest.TestCase):
         self.env = patch.dict(os.environ, dict(GIT_ENV, YABOOK_CONFIG=str(self.base / "config.json"),
                                                YABOOK_STATE=str(self.base / "sessions"), YABOOK_QUEUE=str(self.base / "queue")))
         self.env.start()
+        # O processo de verdade gravaria na base durante o teste e na limpeza da pasta (#1280).
+        self.background = patch.object(hook, "spawn_background")
+        self.background.start()
         self.root = self.base / "dados"
         scaffold(self.root)
         self.cfg = dict(root=str(self.root), machine="trabalho")
@@ -60,6 +63,7 @@ class IssueFlowTest(unittest.TestCase):
         shutil.copytree(model(), self.repo, copy_function=shutil.copy)
 
     def tearDown(self):
+        self.background.stop()
         self.env.stop()
         self.tmp.cleanup()
 
