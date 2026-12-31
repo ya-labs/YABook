@@ -12,12 +12,12 @@ from pathlib import Path
 FOLDER = Path("local", "ajudantes")
 NUMBERS = Path("local", "numeros-dos-cards.json")
 STALE = 200  # cards a ler no máximo enquanto a conversa espera; com mais, quem roda em segundo plano lê
-# Só estes papéis desenvolvem; o `tipo_tarefa:` do pedido (`modelo_sombra.TOKEN`) só serve para dizer que não é o caso.
+# Só estes papéis desenvolvem; a ação do pedido (`modelo_sombra.acao_da_chamada`) só serve para dizer que não é o caso.
 DEVELOPERS = ("general-purpose", "claude", "fork", "yabook:desenvolvedor", "yabook:desenhista")
-OTHER_WORK = ("leitura", "revisao", "decisao")
+OTHER_WORK = ("ler", "revisar", "provar", "decidir", "planejar", "criticar")
 FIELD = "uma linha só com `Card: @123` (ou `Cards: @123, @124`)"
 NO_CARD = ("YABook: ajudante de desenvolvimento %s; a fila não acompanha este trabalho. Mande a ele " + FIELD + " e use essa linha "
-           "nos próximos pedidos. Se não é desenvolvimento, ponha no pedido `tipo_tarefa: leitura`, `revisao` ou `decisao`.")
+           "nos próximos pedidos. Se não é desenvolvimento, comece o pedido com a linha `tipo_tarefa: ler`, `revisar` ou `decidir`.")
 _HIDDEN = re.compile(r"<!--.*?(?:-->|\Z)|<(pre|code)\b.*?(?:</\1>|\Z)", re.S | re.I)
 _FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?=[^`]*$)|~{3,})")
 _BLOCK = re.compile(r"\s{0,3}#{1,6}\s|\s*(?:[-*+]|\d+[.)])\s")  # título ou item de lista
@@ -61,8 +61,8 @@ def now():
     return datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")
 
 
-def develops(kind, token=None):
-    return kind in DEVELOPERS and token not in OTHER_WORK
+def develops(kind, action=None):
+    return kind in DEVELOPERS and action not in OTHER_WORK
 
 
 def _path(store, key):
@@ -152,12 +152,12 @@ def _closed(store, cards):
     return []
 
 
-def asked(store, event, token=None):
+def asked(store, event, action=None):
     """PreToolUse do Agent: guarda o pedido e devolve o aviso a quem pediu, ou ''."""
     args = event.get("tool_input") or {}
     kind = args.get("subagent_type") or "general-purpose"
     numbers, wrong = declared(args.get("prompt"))
-    dev, cards = develops(kind, token), []
+    dev, cards = develops(kind, action), []
     if numbers:
         cards, wrong = cards_of(store, numbers, STALE)
         if cards and dev and (closed := _closed(store, cards)):

@@ -7472,6 +7472,7 @@ function backToTab() {
 function listen() {
   const dot = document.getElementById("conexao");
   const connection = (className, message) => {
+    if (className !== "offline") delete dot.dataset.desde; else dot.dataset.desde ||= new Date().toISOString();  // desde quando, para a faixa mini
     dot.className = "ponto " + className; dot.title = message; dot.setAttribute("aria-label", message);
     const status = document.getElementById("conexao-texto");
     status.textContent = SNAPSHOT ? "Cópia estática" : className === "vivo" ? "Ao vivo" : "Reconectando";

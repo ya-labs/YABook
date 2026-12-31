@@ -233,7 +233,7 @@ class FilaTest(unittest.TestCase):
     def test_other_roles_are_linked_without_moving_the_card(self):
         number = self.data(self.a)["numero"]
         for key, kind, text in (("rev", "yabook:revisor-as-cegas", ""), ("pes", "yabook:pesquisador", ""), ("cri", "yabook:critico", ""),
-                                ("gen", None, "tipo_tarefa: revisao\n"), ("out", "outro-papel", ""), ("tok", "yabook:revisor-as-cegas", "tipo_tarefa: codigo-delimitado\n")):
+                                ("gen", None, "tipo_tarefa: revisar\n"), ("out", "outro-papel", ""), ("tok", "yabook:revisor-as-cegas", "tipo_tarefa: programar\n")):
             with self.subTest(key):
                 self.assertEqual(self.ask(key, text + "Card: @%d" % number, kind), "")
                 self.start(key, kind or "general-purpose")
@@ -251,7 +251,7 @@ class FilaTest(unittest.TestCase):
         self.assertEqual(self.stages(self.b), ["backlog"])  # ninguém com esse nome
         self.assertIn("não existe (@999)", self.ask("tres", "Cards: @1, @999"))
         self.assertEqual(self.ask("rev", "Leia.", "yabook:revisor-as-cegas") + self.ask("exp", "Leia.", "Explore")
-                         + self.ask("lei", "tipo_tarefa: leitura"), "")
+                         + self.ask("lei", "tipo_tarefa: ler"), "")
         self.launched("um")
         self.send("--andamento", self.event("PostToolUse", tool_name="SendMessage", tool_use_id="toolu_msg", tool_response={},
                                             tool_input=dict(to="um", summary="card", message="Card: @%d" % self.data(self.a)["numero"])))

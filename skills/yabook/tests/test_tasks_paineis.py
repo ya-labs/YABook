@@ -25,7 +25,7 @@ class PaineisFilesTest(unittest.TestCase):
             scaffold(root)
             server.Board(TaskStore(root), dict(machine="casa")).export(Path(folder) / "quadro.html")
             page = (Path(folder) / "quadro.html").read_text(encoding="utf-8")
-        self.assertNotRegex(page, r'(?:src|href)="(?:paineis|painel-)')
+        self.assertNotRegex(page, r'(?:src|href)="(?:paineis|painel-|mini)')
         for name in server.PANELS:
             self.assertIn((server.SITE / name).read_text(encoding="utf-8"), page)
 

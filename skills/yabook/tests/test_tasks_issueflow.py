@@ -1,9 +1,12 @@
+import atexit
 import contextlib
+import functools
 import io
 import threading
 import datetime
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,13 +24,37 @@ from tasks_runtime.store import TaskStore, scaffold
 from test_tasks_store import GIT_ENV
 
 
+@functools.lru_cache(maxsize=None)
+def model():
+    """Repositório com um commit, montado uma vez por processo; cada teste recebe a sua cópia (#1296)."""
+    folder = tempfile.TemporaryDirectory()
+    atexit.register(folder.cleanup)
+    repo = Path(folder.name)
+    # Sem as variáveis do Git que um teste anterior tenha deixado: o modelo vale para todos os seguintes.
+    env = dict({key: value for key, value in os.environ.items() if not key.startswith("GIT_")}, **GIT_ENV)
+    for args in (["init", "-q", "-b", "main"], ["remote", "add", "origin", "git@github.com:org/app.git"],
+                 ["commit", "-q", "--allow-empty", "-m", "inicio"]):
+        # Sem a manutenção automática, que no Linux segue em segundo plano e mexeria no modelo durante a cópia.
+        subprocess.run(["git", "-c", "maintenance.auto=false", "-C", str(repo), *args], check=True, capture_output=True, env=env)
+    for sample in (repo / ".git/hooks").glob("*.sample"):  # inertes: menos arquivos em cada cópia
+        sample.unlink()
+    return repo
+
+
 class IssueFlowTest(unittest.TestCase):
     def setUp(self):
+        # Limpeza registrada a cada passo: vale também quando o preparo quebra no meio, e aí não há `tearDown`.
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         self.env = patch.dict(os.environ, dict(GIT_ENV, YABOOK_CONFIG=str(self.base / "config.json"),
                                                YABOOK_STATE=str(self.base / "sessions"), YABOOK_QUEUE=str(self.base / "queue")))
         self.env.start()
+        self.addCleanup(self.env.stop)
+        # O processo de verdade gravaria na base durante o teste e na limpeza da pasta (#1280).
+        background = patch.object(hook, "spawn_background")
+        background.start()
+        self.addCleanup(background.stop)
         self.root = self.base / "dados"
         scaffold(self.root)
         self.cfg = dict(root=str(self.root), machine="trabalho")
@@ -36,17 +63,42 @@ class IssueFlowTest(unittest.TestCase):
         self.tasks = Tasks(self.store, self.cfg)
         self.tasks.add("issue", "Agenda", issue=["Org/App#12"], aguardando="retorno")
         self.repo = self.base / "app"
-        self.repo.mkdir()
-        for args in (["init", "-q", "-b", "main"], ["remote", "add", "origin", "git@github.com:org/app.git"],
-                     ["commit", "-q", "--allow-empty", "-m", "inicio"]):
-            subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
-
-    def tearDown(self):
-        self.env.stop()
-        self.tmp.cleanup()
+        # `copy` não traz a data do arquivo: a da cópia é a de agora, como num arquivo recém-criado.
+        shutil.copytree(model(), self.repo, copy_function=shutil.copy)
 
     def data(self):
         return self.store.get("issue-agenda")
+
+    def test_each_test_changes_only_its_own_copy(self):
+        """O que um teste grava no repositório e na base não chega ao teste seguinte nem ao modelo (#1296)."""
+        def files(folder):
+            return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+        original = files(model())
+        self.assertEqual(files(self.repo), original)
+        for args in (["remote", "set-url", "origin", "outro"], ["switch", "-q", "-c", "12-agenda"],
+                     ["commit", "-q", "--allow-empty", "-m", "outro"]):
+            subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
+        self.tasks.edit("issue-agenda", dict(coluna="andamento"))
+        following = IssueFlowTest()
+        following.setUp()
+        try:
+            self.assertEqual(files(following.repo), original)
+            self.assertEqual([path for path in following.repo.rglob("*") if path.is_file() and path.stat().st_nlink > 1], [])
+            self.assertEqual([task["data"]["coluna"] for task in following.store.view()], ["backlog"])
+        finally:
+            self.assertTrue(following.doCleanups())  # chamada à mão, não levanta o erro
+        self.assertEqual(files(model()), original)
+
+    def test_broken_setup_leaves_nothing_behind(self):
+        before, spawn = dict(os.environ), hook.spawn_background
+        broken, result = IssueFlowTest("test_own_branch_still_takes_the_task"), unittest.TestResult()
+        with patch.object(shutil, "copytree", side_effect=OSError("disco cheio")):
+            broken.run(result)
+        self.assertEqual(len(result.errors), 1)
+        self.assertIs(hook.spawn_background, spawn)
+        self.assertEqual(dict(os.environ), before)
+        self.assertFalse(broken.base.exists())
 
     def test_background_reconciles_after_merge_and_respects_validation_columns(self):
         self.tasks.edit("issue-agenda", {"size": 2})
@@ -495,7 +547,7 @@ class IssueFlowTest(unittest.TestCase):
             done.start()
             done.join(30)
         stuck = done.is_alive()
-        release.set()  # antes do tearDown, que apaga a pasta
+        release.set()  # antes da limpeza, que apaga a pasta
         worker.join()
         done.join()
         self.assertFalse(stuck)
