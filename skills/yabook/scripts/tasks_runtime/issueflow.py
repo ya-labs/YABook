@@ -24,6 +24,7 @@ from repo_identity import identity
 from . import events, gitea, helper_queue, tree
 from .commands import DEFAULT_RECIPIENT, Tasks, _append_log
 from .description import open_ai_block, with_summary
+from .helper_request import own_lines
 from .precommit_hook import find_terms
 from .store import Conflict, atomic_write, now
 
@@ -631,27 +632,17 @@ def _branch_first(refs, branch_ref):
 
 
 _CARD_LINE = re.compile(r"(?:- )?Conclui o card [@#]?(\d+)(?:: (\S.*?))?\.?", re.I)
-_HIDDEN = re.compile(r"<!--.*?(?:-->|\Z)|<(pre|code)\b.*?(?:</\1>|\Z)", re.S | re.I)
-_FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?=[^`]*$)|~{3,})")
-_BLOCK = re.compile(r"\s{0,3}#{1,6}\s|\s*(?:[-*+]|\d+[.)])\s")  # título ou item de lista
 _STABLE = ("main", "master", "dev")
 
 
 def _declared(body):
     """{número: títulos escritos, ou None} das linhas inteiras `Conclui o card N`, fora de código e comentário.
 
-    Antes da linha: início, linha vazia, título, item de lista ou outra declaração; senão é o resto de uma frase."""
-    found, fence, opened = {}, None, True
-    for line in _HIDDEN.sub("§", (body or "").replace("\r\n", "\n")).split("\n"):
-        if fence:
-            if line.strip().startswith(fence) and set(line.strip()) == {fence[0]}:
-                fence = None
-        elif mark := _FENCE.match(line):
-            fence, opened = mark[1], False
-        elif opened and (said := _CARD_LINE.fullmatch(line.rstrip())):
+    Só a linha que abre um bloco; senão é o resto de uma frase."""
+    found = {}
+    for said, opened in own_lines(body, _CARD_LINE):
+        if opened:
             found.setdefault(int(said[1]), set()).add(said[2])
-        else:
-            opened = not line.strip() or bool(_BLOCK.match(line))
     return found
 
 
@@ -1093,12 +1084,13 @@ def _reconcile_opened(store, cfg):
     for task in store.list():
         opened = _OPENED.findall(task["body"]) if roles.get(task["data"].get("coluna")) == "validacao" else ()
         if opened and not re.search(r"— (?:Entrega parcial: PR|Integrado no PR) #%s\b" % opened[-1][1], task["body"]):
-            waiting[opened[-1][0]] = opened[-1][1]
-    for url, number in waiting.items():
+            waiting.setdefault(opened[-1], []).append(task)
+    for (url, number), tasks in waiting.items():
         if (pull(url) or {}).get("state") != "MERGED":
             continue
         try:
-            updated = bool(conclude_pr(store, cfg, url, number).get("id")) or updated
+            conclude_pr(store, cfg, url, number)
+            updated = updated or any(store.get(task["data"]["id"])["revision"] != task["revision"] for task in tasks)
         except (ValueError, FileNotFoundError):  # inclui Conflict: outra operação mudou a tarefa
             continue
     return updated

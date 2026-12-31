@@ -54,8 +54,10 @@ class ParticipacoesTest(unittest.TestCase):
         saida = io.StringIO()
         with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps(dados).encode()))), redirect_stdout(saida):
             self.assertEqual(sombra.main([modo]), 0)
-        if saida.getvalue():  # só fala na abertura, e só do card que falta no pedido (@1369)
-            self.assertEqual(modo, "--hook")
+        papel = (dados.get("tool_input") or {}).get("subagent_type", "general-purpose")
+        if modo != "--hook" or papel not in ("general-purpose", "claude", "fork"):
+            self.assertEqual(saida.getvalue(), "")  # nunca escreve na conversa
+        elif saida.getvalue():  # quem desenvolve ouve só do card que falta no pedido (@1369)
             self.assertIn("ajudante de desenvolvimento sem card", json.loads(saida.getvalue())["hookSpecificOutput"]["additionalContext"])
 
     def abrir(self, chamada, tipo="yabook:critico", pai=None):

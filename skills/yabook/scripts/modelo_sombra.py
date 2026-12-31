@@ -665,10 +665,9 @@ def parada(event, dados, medido):
     registro = helper_queue.of_event(store, event)
     if not registro:
         return
-    turnos = medido["turnos"]
-    if helper_queue.stopped(store, tasks, registro["chamada"], medido["lido"],
-                            list(dict.fromkeys(url for turno in turnos for url in turno["prs"])),
-                            list(turnos[-1]["prs"]) if turnos else []):
+    prs = list(dict.fromkeys(url for turno in medido["turnos"] for url in turno["prs"]))
+    if helper_queue.stopped(store, tasks, registro["chamada"], medido["lido"], prs, agent=event.get("agent_id"),
+                            recording=helper_queue.transcript(event, event.get("agent_id"))):
         agendar(tasks)
 
 

@@ -251,7 +251,7 @@ class _Board:
         if not record:
             return {}
         cards = _queue(self, dict(cards=[dict(tarefa=card) for card in record["cards"]]))
-        return dict(cards=cards, sem_card=record["dev"] and not record["cards"], falha=bool(record["falha"]))
+        return dict(cards=cards, sem_card=record["dev"] and not helper_queue.has_card(record), falha=bool(record["falha"]))
 
     def codex_end(self, conversation):
         path = _listed(self.store.root, interruptions.codex_files).get(conversation)

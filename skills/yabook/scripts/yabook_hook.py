@@ -1467,7 +1467,7 @@ def tasks_issue_flow(event, session, unchanged=False):
                 active = None if by_subagent(event) else capture.chosen(store, session)
                 context = active or capture.chosen(store, session, include_epic=True)
                 cache = {}
-                if linked := helper_queue.link_issue(store, tasks_cfg, helper, ref, cache):
+                if linked := helper_queue.link_issue(store, tasks_cfg, helper, ref, cache, lock_wait()):
                     notice, own_card = linked
                     if own_card:  # Size e épico, sem esperar a rede
                         spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref,
@@ -1540,17 +1540,16 @@ def tasks_issue_flow(event, session, unchanged=False):
                 own = not by_subagent(event) and (not context or switched and same_tree(cwd, origin))
                 result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
                                            automatic=True, activate=own, wait=lock_wait())
-                created, cache, linked = None, {}, None
-                if result is None and (linked := helper_queue.link_issue(store, tasks_cfg, helper, ref, cache)) and linked[1]:
-                    result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
-                                               automatic=True, activate=False, wait=lock_wait())
-                if result is None and not linked:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa
+                created, cache = None, {}
+                # O número da branch de um ajudante com card pode nem ser de issue: só vale a que o Tasks já conhece.
+                known = result is not None or helper_queue.has_card(helper)
+                if not known:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa
                     created = issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active if own else None,
                                                          session_context=context)
                     result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
                                                automatic=True, activate=own, wait=lock_wait())
                 # O resultado do vínculo informa; a cobrança de fatores da estimativa não vai ao agente (#841).
-                notice = linked[0] if linked else (result or {}).get("aviso_retroativo", "")
+                notice = (result or {}).get("aviso_retroativo", "")
                 if created:
                     notice = ("YABook Tasks: tarefa %s criada a partir da issue %s%s. %s"
                               % (created, ref, " e ativa na sessão" if own else "", notice)).strip()
@@ -1565,7 +1564,7 @@ def tasks_issue_flow(event, session, unchanged=False):
                         notice = (notice + " YABook Tasks: tarefa %s é filha de %s." % (result["id"], parent)).strip()
                     spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref,
                                       "--tasks-source", "branch"])
-                elif not linked and not cache.get(ref.lower(), {}).get("pr"):  # número de PR não é issue: não há o que avisar (#992)
+                elif not known and not cache.get(ref.lower(), {}).get("pr"):  # número de PR não é issue: não há o que avisar (#992)
                     notice = ("YABook Tasks: não foi possível criar ou avançar a tarefa de %s; "
                               "verifique o acesso à issue e execute task issue --criar após resolver." % ref)
         record_stats("tasks.issue", 0, result="ok", ms=round((time.monotonic() - started) * 1000, 1))

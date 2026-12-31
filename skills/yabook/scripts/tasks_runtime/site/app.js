@@ -343,8 +343,8 @@ function waitingDays(task) {
   return task.aguardando_desde ? Math.max(0, -daysUntil(task.aguardando_desde)) : 0;
 }
 
-// O ajudante parou sem entregar; a etapa continua a mesma.
-const stoppedTitle = (task) => `O ajudante parou sem entregar em ${fmtDate(task.interrompido.slice(0, 10))}`;
+// O ajudante foi encerrado antes de entregar; a etapa continua a mesma.
+const stoppedTitle = (task) => `O ajudante foi interrompido em ${fmtDate(task.interrompido.slice(0, 10))}`;
 
 function waitingPill(task) {
   const days = waitingDays(task);

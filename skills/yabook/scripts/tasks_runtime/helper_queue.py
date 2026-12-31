@@ -5,26 +5,30 @@ do texto. Cada ajudante tem um registro em `local/ajudantes/<tool_use_id>.json`,
 
 - PreToolUse do Agent grava o pedido e avisa quem pediu desenvolvimento sem card;
 - SubagentStart (também na retomada) e a resposta do Agent marcam `trabalhando`, e o card vai para o papel ativo;
-- SubagentStop, TaskStop e a conferência periódica marcam `parou`: PR do ajudante segue as fases de `issueflow`, e o card que
-  continua no papel ativo fica com `interrompido`, na mesma etapa.
+- SubagentStop marca `parou`, que não é o fim: o ajudante pode esperar um teste em segundo plano e voltar sem evento. O card não
+  muda, e PR ou gravação nova depois disso valem;
+- `interrompido` só com prova: o TaskStop ou o aviso do Claude, na conversa que o abriu, de que ele foi encerrado. Silêncio não é.
 
-Só ajudante de desenvolvimento mexe no card. Cada mudança é aplicada uma vez (`aplicado`): repetir o evento não desfaz o que a
-pessoa mudou depois. A que falha fica em `falha`, aparece na tela Agentes e é tentada de novo na conferência.
+Só ajudante de desenvolvimento mexe no card. O que falta fazer fica em `fazer` e `novos` (PRs) e sai de lá quando é feito: repetir
+o evento não desfaz o que a pessoa mudou depois. O que falha fica em `falha`, aparece na tela Agentes e a conferência repete.
 """
 import contextlib
 import datetime
 import json
+import re
 import time
 from pathlib import Path
 
 from memory_runtime.file_lock import file_lock
-from .helper_request import FOLDER, _declare, _index, _path, _pending, _save, now
+from .helper_request import FOLDER, _index, _path, _save, cards_of, declared, now
 
 KEPT_DAYS = 7
 PENDING_MINUTES = 10  # tempo em que um pedido ainda pode ser o do ajudante que acabou de começar
 LOCK_WAIT = 8  # segundos pela trava dos cards: quem chama roda fora do turno
 STARTED = "Desenvolvimento iniciado por um ajudante."
-STOPPED = "Ajudante parou sem entregar; a etapa não mudou."
+STOPPED = "Ajudante interrompido antes de entregar; a etapa não mudou."
+GRACE = 60  # segundos: o Claude ainda grava o encerramento depois dele
+KILLED = re.compile(r"<status>(?:stopped|killed)</status>")
 CLOSED = ("concluido", "arquivado")
 
 
@@ -70,8 +74,8 @@ def of_event(store, event, starting=False):
     agent = str(event.get("agent_id") or "")
     if not agent:
         return None
-    if found := load(store, _meta(event, agent)):
-        return found
+    if key := _meta(event, agent):  # a ficha diz o pedido; sem registro dele, não há outro que sirva
+        return load(store, key)
     known = records(store)
     if found := next((record for record in known if record.get("agente") == agent), None):
         return found
@@ -82,49 +86,70 @@ def of_event(store, event, starting=False):
 
 
 # Eventos -------------------------------------------------------------
-def working(store, cfg, key, agent, moment, recording=None):
-    """O ajudante começou ou voltou. Repetido, ou atrasado em relação à parada, não muda nada."""
+def _named(store, event, who):
+    """O registro do ajudante chamado pelo id ou, na mesma conversa, pelo nome; do nome repetido vale o último."""
+    known = records(store)
+    return (next((record for record in known if who and record["agente"] == who), None)
+            or max((record for record in known if who and record["nome"] == who and record["sessao"] == event.get("session_id")),
+                   key=lambda record: record["pedido"], default=None))
+
+
+def _change(store, key, change):
+    """Aplica `change` no registro, com a trava. False sem ele."""
     with _locked(store):
         record = load(store, key)
         if not record:
             return False
-        late = record["fim"] and _at(moment) < _at(record["fim"])
+        before = json.dumps(record)
+        change(record)
+        if json.dumps(record) != before:
+            _save(store, record)
+    return True
+
+
+def working(store, cfg, key, agent, moment, recording=None):
+    """O ajudante começou ou voltou. Repetido, ou atrasado em relação à parada, não muda nada."""
+    def change(record):
         record.update(agente=agent, gravacao=str(recording or record["gravacao"] or ""))
-        if record["estado"] != "trabalhando" and not late:
-            record.update(estado="trabalhando", inicio=moment, aplicado=_pending(record), falha=None)
-        _save(store, record)
-    return apply(store, cfg, key)
+        if record["estado"] != "trabalhando" and not (record["fim"] and _at(moment) < _at(record["fim"])):
+            record.update(estado="trabalhando", inicio=moment, prova=False, fazer="comecar", falha=None)
+    return _change(store, key, change) and apply(store, cfg, key)
 
 
-def stopped(store, cfg, key, moment, prs=(), new=()):
-    """O ajudante parou. `prs`: os que ele criou; `new`: os deste turno. Se ele já recomeçou depois disso, não vale."""
-    with _locked(store):
-        record = load(store, key)
-        if not record or record["estado"] == "parou" or record["inicio"] and _at(moment) < _at(record["inicio"]):
-            return False
-        _save(store, dict(record, estado="parou", fim=moment, prs=list(prs), novos=list(new), aplicado=_pending(record), falha=None))
-    return apply(store, cfg, key)
+def stopped(store, cfg, key, moment, prs=(), proof=False, agent=None, recording=None):
+    """O ajudante parou. `prs`: os que ele criou até aqui; o que ainda não foi visto vale mesmo fora de ordem. `proof`: foi
+    encerrado, e não só terminou o turno."""
+    def change(record):
+        new = [url for url in prs if url not in record["prs"]]
+        record.update(prs=record["prs"] + new, novos=record["novos"] + new, agente=agent or record["agente"],
+                      gravacao=str(recording or record["gravacao"] or ""))
+        if record["inicio"] and _at(moment) < _at(record["inicio"]):
+            return
+        if record["estado"] == "pedido":  # o começo se perdeu
+            record["fazer"] = "comecar"
+        record.update(estado="parou", fim=max(record["fim"] or moment, moment, key=_at))
+        if proof and not record["prova"]:
+            record.update(prova=True, fazer="marcar")
+    return _change(store, key, change) and apply(store, cfg, key)
 
 
-def redeclared(store, cfg, agent, text):
+def redeclared(store, cfg, record, text):
     """Recado ao ajudante com a linha do card: vale no lugar do que o pedido trazia."""
-    cards, wrong = _declare(store, text)
-    if not cards or wrong:
+    numbers, _ = declared(text)
+    cards, _ = cards_of(store, numbers)
+    if not record or not cards or record["cards"] == cards:
         return False
-    with _locked(store):
-        record = next((record for record in records(store) if record.get("agente") == agent), None)
-        if not record or record["cards"] == cards:
-            return False
-        record["cards"] = cards
-        _save(store, dict(record, aplicado=record["estado"] != "trabalhando" or _pending(record)))
-    return apply(store, cfg, record["chamada"])
+
+    def change(current):
+        current.update(cards=cards, numeros=[], fazer="comecar" if current["estado"] == "trabalhando" else current["fazer"])
+    return _change(store, record["chamada"], change) and apply(store, cfg, record["chamada"])
 
 
 def measured(path):
-    """(PRs criados pelo ajudante, os do último turno), pela gravação dele."""
+    """PRs criados pelo ajudante, pela gravação dele."""
     import modelo_sombra
     turns = modelo_sombra.medir(path, modelo_sombra.ficha(path), parou=True)["turnos"]
-    return list(dict.fromkeys(url for turn in turns for url in turn["prs"])), list(turns[-1]["prs"]) if turns else []
+    return list(dict.fromkeys(url for turn in turns for url in turn["prs"]))
 
 
 def changed(store, cfg, event, moment):
@@ -142,28 +167,36 @@ def changed(store, cfg, event, moment):
             return False
         return bool(record) and working(store, cfg, record["chamada"], answer["agentId"], moment, transcript(event, answer["agentId"]))
     if tool == "TaskStop":
-        record = next((record for record in records(store) if args.get("task_id") and record.get("agente") == args["task_id"]), None)
-        return bool(record) and stopped(store, cfg, record["chamada"], moment, *measured(transcript(event, record["agente"])))
+        record = _named(store, event, str(args.get("task_id") or ""))
+        return bool(record) and stopped(store, cfg, record["chamada"], moment, measured(transcript(event, record["agente"])), proof=True)
     if tool == "SendMessage" and isinstance(args.get("message"), str):
-        return redeclared(store, cfg, str(args.get("to") or ""), args["message"])
+        return redeclared(store, cfg, _named(store, event, str(args.get("to") or "")), args["message"])
     return False
 
 
 # Cards ---------------------------------------------------------------
 def apply(store, cfg, key):
-    """Leva o card ao que o registro diz, uma vez. A falha fica no registro."""
+    """Faz o que falta no registro, uma vez. A falha fica nele."""
     record = load(store, key)
-    if not record or record["aplicado"]:
+    if record and record["numeros"]:  # o pedido saiu antes de a lista de cards ficar pronta
+        cards = cards_of(store, record["numeros"])[0]
+        _change(store, key, lambda current: current.update(cards=cards, numeros=[]))
+        record = load(store, key)
+    if not record or not record["dev"] or not record["cards"] or not (record["fazer"] or record["novos"]):
         return False
-    moved, failure = False, None
+    moved, failure, done = False, None, []
     try:
-        moved = (_begin if record["estado"] == "trabalhando" else _finish)(store, cfg, record)
+        moved = _deliver(store, cfg, record, done)
+        if record["fazer"]:
+            moved = (_begin if record["fazer"] == "comecar" else _mark)(store, cfg, record) or moved
     except Exception as error:  # noqa: BLE001 - o ajudante não para por causa do registro
         failure = type(error).__name__
-    with _locked(store):
-        current = load(store, key)
-        if current and all(current[field] == record[field] for field in ("estado", "inicio", "fim", "cards")):
-            _save(store, dict(current, aplicado=not failure, falha=failure))
+
+    def change(current):
+        current.update(novos=[url for url in current["novos"] if url not in done], falha=failure)
+        if not failure and all(current[field] == record[field] for field in ("fazer", "inicio", "cards")):
+            current["fazer"] = None
+    _change(store, key, change)
     return moved
 
 
@@ -189,87 +222,114 @@ def _begin(store, cfg, record):
     return moved
 
 
-def _finish(store, cfg, record):
+def _deliver(store, cfg, record, done):
+    """PRs do ajudante que ainda não foram vistos. Sem resposta do GitHub, o card não muda até a conferência seguinte."""
     from . import issueflow
-    from .commands import Tasks
-    cards, silent, moved = record["cards"], False, False
-    alone = cards if len(cards) == 1 else ()
-    for url in record["prs"]:
+    moved, alone = False, record["cards"] if len(record["cards"]) == 1 else ()
+    for url in record["novos"]:
         info = issueflow.pull(url)
-        silent = silent or info is None
-        state = (info or {}).get("state")
-        if state in ("OPEN", "MERGED"):
+        if info is None:
+            raise ConnectionError("GitHub sem resposta")
+        if info.get("state") in ("OPEN", "MERGED"):
             moved = bool(issueflow.opened_pr(store, cfg, url, info=info, cards=alone)) or moved
-        if state == "MERGED":
+        if info.get("state") == "MERGED":
             moved = bool(issueflow.conclude_pr(store, cfg, url, info["number"]).get("movida")) or moved
-    others = {card for other in records(store) if other["estado"] == "trabalhando" and other["dev"] for card in other["cards"]}
-    for card in cards:
-        with store.lock(LOCK_WAIT):
-            task, role = _task(store, card)
-            if not task or role != "ativo" or card in others or task["data"].get("interrompido"):
-                continue
-            if silent and alone and record["novos"]:  # sem rede, o PR deste turno ainda prova a entrega
-                issueflow._advance_task(store, cfg, task, "revisao", pr=record["novos"][-1], automatic=True, wait=LOCK_WAIT)
-            elif silent:
-                raise ConnectionError("GitHub sem resposta")
-            else:
-                Tasks(store, cfg).edit(card, dict(interrompido=now()[:19]), append=STOPPED)
-            moved = True
+        done.append(url)
     return moved
 
 
-def sweep(store, cfg):
-    """Conferência periódica: repete o que falhou, acha quem parou sem o evento do fim e apaga registro antigo."""
+def _mark(store, cfg, record):
+    """`interrompido` no card que continua no papel ativo, se nenhum outro ajudante está nele."""
+    from .commands import Tasks
+    others, moved = {card for other in records(store) if other["estado"] == "trabalhando" and other["dev"] for card in other["cards"]}, False
+    for card in record["cards"]:
+        with store.lock(LOCK_WAIT):
+            task, role = _task(store, card)
+            if task and role == "ativo" and card not in others and not task["data"].get("interrompido"):
+                Tasks(store, cfg).edit(card, dict(interrompido=now()[:19]), append=STOPPED)
+                moved = True
+    return moved
+
+
+def _killed(store, record, path, last, tails):
+    """O Claude avisou, na conversa que abriu o ajudante, que ele foi encerrado, e ele não gravou nada depois disso?"""
     from . import rounds
-    moved = False
+    parent = path.parent.parent.with_name(path.parent.parent.name + ".jsonl")
+    if "ativo" not in (_task(store, card)[1] for card in record["cards"]):
+        return False  # não há o que marcar
+    if parent not in tails:
+        tails[parent] = [line for line in rounds._lines(parent) if "<task-notification>" in line]
+    named = re.compile(r"(?<![\w-])%s(?![\w-])" % re.escape(record["agente"]))
+    for line in tails[parent]:
+        with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):
+            item = json.loads(line)
+            when = _at(item["timestamp"].replace("Z", "+00:00"))
+            text = rounds._text(item["message"]["content"], ("text",))
+            if (item["origin"]["kind"] == "task-notification" and KILLED.search(text) and named.search(text)
+                    and when > _at(record["inicio"]) and when.timestamp() + GRACE >= last):
+                return True
+    return False
+
+
+def sweep(store, cfg):
+    """Conferência periódica: repete o que falhou, vê o que o ajudante gravou sem evento e apaga registro antigo."""
+    from . import rounds
+    moved, tails = False, {}
     _index(store)  # pronto para a próxima abertura
     for record in records(store):
-        if not record["aplicado"]:
-            moved = apply(store, cfg, record["chamada"]) or moved
-        path = Path(record.get("gravacao") or "")
-        if record["estado"] == "trabalhando" and record.get("gravacao"):
-            last, idle = path.stat().st_mtime if path.is_file() else 0, rounds.SUBAGENT_IDLE * 60
-            fresh = max(last, _at(record["inicio"]).timestamp())
-            finished = last >= _at(record["inicio"]).timestamp() and rounds._subagent_finished(path)
-            if finished or time.time() - fresh > idle:
-                moved = stopped(store, cfg, record["chamada"], now(), *(measured(path) if last else ())) or moved
-        elif record["aplicado"] and time.time() - _path(store, record["chamada"]).stat().st_mtime > KEPT_DAYS * 86400:
-            _path(store, record["chamada"]).unlink(missing_ok=True)
+        key, path = record["chamada"], Path(record["gravacao"] or "")
+        moved = apply(store, cfg, key) or moved
+        last = path.stat().st_mtime if record["gravacao"] and path.is_file() else 0
+        if time.time() - max(last, _path(store, key).stat().st_mtime) > KEPT_DAYS * 86400:
+            _path(store, key).unlink(missing_ok=True)
+        elif last and record["inicio"] and record["dev"] and record["cards"]:
+            seen = _at(record["inicio"]).timestamp() if record["estado"] == "trabalhando" else _at(record["fim"]).timestamp() + GRACE
+            if last > seen:
+                if rounds._subagent_finished(path):
+                    moved = stopped(store, cfg, key, now(), measured(path)) or moved
+                else:
+                    moved = working(store, cfg, key, record["agente"], now()) or moved
+            if not record["prova"] and _killed(store, record, path, last, tails):
+                moved = stopped(store, cfg, key, now(), measured(path), proof=True) or moved
     return moved
 
 
 # Issues --------------------------------------------------------------
-def link_issue(store, cfg, record, ref, cache=None):
-    """Issue que o ajudante criou: liga ao card declarado, sem abrir outro, e devolve (aviso, ligada).
+def link_issue(store, cfg, record, ref, cache=None, wait=LOCK_WAIT):
+    """Issue que o ajudante criou: vai para o card do pedido que o texto dela cita, sem abrir outro. Devolve (aviso, ligada).
 
-    None quando vale o caminho de sempre: ajudante sem card, de outro papel, card fechado ou épico, ou a issue com o marcador
-    `YABook-Tasks-Origem`. Com dois cards, ou se o card já tem outra issue (cada um aceita uma), a issue fica sem card até
-    alguém escolher."""
-    from . import issueflow
+    None quando vale o caminho de sempre: ajudante sem card, de outro papel, ou a issue com o marcador `YABook-Tasks-Origem`.
+    A que não cita um card, cita dois ou cita o que já tem outra issue (cada um aceita uma) fica sem card até alguém escolher."""
+    from . import helper_card, issueflow
     from .commands import Tasks
-    if not record or not record["dev"] or not record["cards"]:
+    if not has_card(record):
         return None
-    with store.lock(LOCK_WAIT):
+    info = issueflow._issue_info(ref, {} if cache is None else cache)
+    title, body = info.get("title") or "", info.get("body") or ""
+    if "YABook-Tasks-Origem:" in body:
+        return None
+    numbers = helper_card.cited(title + "\n" + body, None)[1]
+    with store.lock(wait):
         if found := issueflow.find(store, ref, offline=True):
             return "YABook Tasks: %s vinculada à tarefa @%s." % (ref, found["data"].get("numero")), True
-        open_cards = [task for task, _ in (_task(store, card) for card in record["cards"]) if task]
-        if len(record["cards"]) == 1:
-            if not open_cards:
-                return None
-            data = open_cards[0]["data"]
-            if not data.get("issue"):
-                Tasks(store, cfg).edit(data["id"], dict(issue=[ref]))
-                return "YABook Tasks: %s vinculada à tarefa @%s, a do pedido." % (ref, data.get("numero")), True
-    if "YABook-Tasks-Origem:" in (issueflow._issue_info(ref, {} if cache is None else cache).get("body") or ""):
-        return None
-    with _locked(store):
-        current = load(store, record["chamada"])
-        if current and ref not in current["issues"]:
-            _save(store, dict(current, issues=[*current["issues"], ref]))
-    numbers = ", ".join("@%s" % task["data"].get("numero") for task in open_cards)
-    why = ("o pedido traz mais de um card (%s); ligue ao certo com task edit <card> --issue %s" % (numbers or "todos fechados", ref)
-           if len(record["cards"]) > 1 else "%s já tem a issue %s" % (numbers, open_cards[0]["data"]["issue"][0]))
-    return "YABook Tasks: %s ficou sem card: %s. Se é outro trabalho, crie o card com task issue --criar --ref %s." % (ref, why, ref), False
+        cards = [task["data"] for task, _ in (_task(store, card) for card in record["cards"]) if task]
+        said = [data for data in cards if data.get("numero") in numbers or issueflow._same_scope(data, title, body)]
+        if len(said) == 1 and not said[0].get("issue"):
+            Tasks(store, cfg).edit(said[0]["id"], dict(issue=[ref]))
+            return "YABook Tasks: %s vinculada à tarefa @%s, a do pedido." % (ref, said[0].get("numero")), True
+
+    def change(current):
+        current["issues"] = list(dict.fromkeys([*current["issues"], ref]))
+    _change(store, record["chamada"], change)
+    why = ("a tarefa @%s já tem a issue %s" % (said[0].get("numero"), said[0]["issue"][0]) if len(said) == 1
+           else "o texto dela cita mais de um card do pedido" if said else "o texto dela não cita o card do pedido")
+    return ("YABook Tasks: %s ficou sem card: %s. Ligue com task edit <card> --issue %s ou, se é outro trabalho, crie o card com "
+            "task issue --criar --ref %s." % (ref, why, ref, ref)), False
+
+
+def has_card(record):
+    """Ajudante de desenvolvimento com card no pedido: a issue ou a branch dele não abre outro card."""
+    return bool(record and record["dev"] and (record["cards"] or record["numeros"]))
 
 
 def loose_issues(store):

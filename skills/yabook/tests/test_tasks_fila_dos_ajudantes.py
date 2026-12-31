@@ -130,28 +130,67 @@ class FilaTest(unittest.TestCase):
 
     # Campo -----------------------------------------------------------
     def test_only_the_line_of_its_own_names_the_card(self):
-        for text, expected in (("Card: @12", ([12], False)), ("a\r\n  cards: @12, @13\r\nb", ([12, 13], False)), ("Cards: @12, @12", ([12], False)),
-                               ("Faça o card 12, @13", ([], False)), ("use a linha `Card: @12`", ([], False)), ("Card: 12", ([], True)),
-                               ("Cards: @12 e @13", ([], True)), ("Card: @12 depois", ([], True)), (None, ([], False))):
+        for text, expected in (("Card: @12", [12]), ("a\r\n  cards: @12, @13\r\nb", [12, 13]), ("Cards: @12, @12", [12]),
+                               ("Card: @12\n\nCard: @12", [12]), ("Card: @12\nCard: @13", "diferentes"), ("Faça o card 12, @13", "sem card"),
+                               ("use a linha `Card: @12`", "sem card"), ("Card: 12", "formato"), ("Cards: @12 e @13", "formato"),
+                               ("Card: @12 depois", "formato"), (None, "sem card"), ("> Card: @12", "sem card"), ("    Card: @12", "sem card"),
+                               ("```\nCard: @13\n```\nO seu:\nCard: @12", [12]), ("~~~\nCard: @13\n~~~", "sem card"),
+                               ("<pre>\nCard: @13\n</pre>\nCard: @12", [12]), ("<!--\nCard: @13\n-->", "sem card")):
             with self.subTest(text=text):
-                self.assertEqual(helper_card.declared(text), expected)
+                numbers, wrong = helper_request.declared(text)
+                self.assertEqual((numbers, wrong), (expected, None)) if isinstance(expected, list) else self.assertIn(expected, wrong)
+                self.assertEqual(bool(numbers), not wrong)
         number = self.data(self.a)["numero"]
         decided = helper_card.decide(self.store, dict(titulo="Card @%d" % self.data(self.b)["numero"], pedido="x " * 400 + "\nCard: @%d" % number))
         self.assertEqual((decided["tarefa"], decided["origem_card"]), (self.a, "pedido"))  # o gasto vai para o mesmo card
 
+    def test_two_lines_with_different_cards_move_none(self):  # p04 e p05 da revisão
+        a, b = self.data(self.a)["numero"], self.data(self.b)["numero"]
+        self.assertIn("cards diferentes", self.ask("um", "Card: @%d\ntexto\nCard: @%d" % (a, b)))
+        self.start("um")
+        self.assertEqual(self.stages(self.a, self.b), ["backlog", "backlog"])
+        self.assertEqual(self.ask("dois", "Siga este exemplo:\n```\nCard: @%d\n```\nAgora o seu trabalho:\nCard: @%d\n" % (b, a)), "")
+        self.launched("dois")
+        self.assertEqual(self.stages(self.a, self.b), ["andamento", "backlog"])
+
+    def test_a_closed_card_is_warned_and_stays_closed(self):
+        for stage in ("concluido", "arquivado"):
+            self.tasks.edit(self.a, dict(coluna=stage))
+            line = "Card: @%d" % self.data(self.a)["numero"]
+            self.assertIn("já concluído ou arquivado (@%d)" % self.data(self.a)["numero"], self.ask("k" + stage, line))
+            self.assertEqual(self.ask("r" + stage, line, "yabook:revisor-as-cegas"), "")
+            self.launched("k" + stage)
+            self.assertEqual(self.stages(self.a), [stage])
+
+    def test_an_old_helper_without_record_does_not_take_a_pending_request(self):  # p08
+        self.rows("velho", end=False)
+        self.ask("novo", "Card: @%d" % self.data(self.a)["numero"])
+        self.start("velho")
+        self.assertEqual((self.stages(self.a), helper_queue.load(self.store, "toolu_novo")["agente"]), (["backlog"], None))
+
+    def test_without_the_list_ready_the_request_waits_for_the_background(self):
+        with patch.object(helper_request, "STALE", 2):
+            self.assertEqual(self.ask("um", "Card: @%d" % self.data(self.a)["numero"]), "")
+        self.assertEqual(helper_queue.load(self.store, "toolu_um")["cards"], [])
+        self.start("um")
+        self.assertEqual((helper_queue.load(self.store, "toolu_um")["cards"], self.stages(self.a)), ([self.a], ["andamento"]))
+        helper_queue.sweep(self.store, self.cfg)
+        with patch.object(helper_request, "STALE", 0):  # com a lista pronta, não há o que ler
+            self.assertIn("não existe (@999)", self.ask("dois", "Card: @999"))
+
     def test_the_number_is_found_without_reading_every_card_again(self):
         numbers = {card: self.data(card)["numero"] for card in (self.a, self.b, self.c)}
-        self.assertEqual(helper_request._numbers(self.store, [numbers[self.a]]), {numbers[self.a]: self.a})
+        self.assertEqual(helper_request.cards_of(self.store, [numbers[self.a]]), ([self.a], None))
         novo = self.tasks.add("tarefa", "Regar a horta")["id"]
         real, read = helper_request._number, []
         with patch.object(helper_request, "_number", side_effect=lambda store, card: read.append(card) or real(store, card)):
-            self.assertEqual(helper_request._numbers(self.store, [self.data(novo)["numero"]]), {self.data(novo)["numero"]: novo})
-        self.assertEqual(set(read), {novo})
+            self.assertEqual(helper_request.cards_of(self.store, [self.data(novo)["numero"]]), ([novo], None))
+            self.assertIn("não existe (@999)", helper_request.cards_of(self.store, [999])[1])
+        self.assertEqual(read, [novo])  # nem o número que não existe relê os outros
         path = self.store.root / "tarefas" / (self.a + ".md")  # a sincronização trocou o número do card
         path.write_text(path.read_text(encoding="utf-8").replace("numero: %d\n" % numbers[self.a], "numero: 77\n"), encoding="utf-8")
-        self.assertEqual(helper_request._numbers(self.store, [77]), {77: self.a})
-        self.assertEqual(helper_request._numbers(self.store, [numbers[self.a]]), {})
-        self.assertEqual(helper_request._numbers(self.store, [999]), {})
+        self.assertEqual(helper_request.cards_of(self.store, [77]), ([self.a], None))
+        self.assertEqual(helper_request.cards_of(self.store, [numbers[self.a]])[0], [])
 
     # Início ----------------------------------------------------------
     def test_start_moves_every_card_of_the_request_and_repeating_changes_nothing(self):
@@ -194,7 +233,7 @@ class FilaTest(unittest.TestCase):
     def test_other_roles_are_linked_without_moving_the_card(self):
         number = self.data(self.a)["numero"]
         for key, kind, text in (("rev", "yabook:revisor-as-cegas", ""), ("pes", "yabook:pesquisador", ""), ("cri", "yabook:critico", ""),
-                                ("gen", None, "tipo_tarefa: revisao\n"), ("out", "outro-papel", "")):
+                                ("gen", None, "tipo_tarefa: revisao\n"), ("out", "outro-papel", ""), ("tok", "yabook:revisor-as-cegas", "tipo_tarefa: codigo-delimitado\n")):
             with self.subTest(key):
                 self.assertEqual(self.ask(key, text + "Card: @%d" % number, kind), "")
                 self.start(key, kind or "general-purpose")
@@ -206,6 +245,10 @@ class FilaTest(unittest.TestCase):
     def test_development_without_a_card_warns_at_once_and_the_message_fixes_it(self):
         self.assertIn("sem card", self.ask("um", "Faça a tela do card 1."))
         self.assertIn("fora do formato", self.ask("dois", "Card: 1"))
+        self.launched("dois")
+        self.send("--andamento", self.event("PostToolUse", tool_name="SendMessage", tool_use_id="toolu_msg", tool_response={},
+                                            tool_input=dict(to="pintor", summary="card", message="Card: @%d" % self.data(self.b)["numero"])))
+        self.assertEqual(self.stages(self.b), ["backlog"])  # ninguém com esse nome
         self.assertIn("não existe (@999)", self.ask("tres", "Cards: @1, @999"))
         self.assertEqual(self.ask("rev", "Leia.", "yabook:revisor-as-cegas") + self.ask("exp", "Leia.", "Explore")
                          + self.ask("lei", "tipo_tarefa: leitura"), "")
@@ -220,14 +263,41 @@ class FilaTest(unittest.TestCase):
         self.start("um")
         self.assertFalse((self.store.root / "local/ajudantes").exists())
 
+    def test_the_message_finds_the_helper_by_name(self):
+        self.send("--hook", self.event("PreToolUse", tool_name="Agent", tool_use_id="toolu_um", tool_input=dict(description="x", prompt="Pinte.", name="pintor")))
+        self.launched("um")
+        self.send("--andamento", self.event("PostToolUse", tool_name="SendMessage", tool_use_id="toolu_msg", tool_response={},
+                                            tool_input=dict(to="pintor", summary="card", message="Card: @%d" % self.data(self.a)["numero"])))
+        self.assertEqual(self.stages(self.a), ["andamento"])
+
     # Parada ----------------------------------------------------------
-    def test_stopping_without_delivery_marks_the_card_and_resuming_clears_it(self):
+    def kill(self, key):
+        self.send("--andamento", self.event("PostToolUse", tool_name="TaskStop", tool_use_id="toolu_s", tool_response={}, tool_input=dict(task_id=key)))
+
+    def test_stopping_alone_never_marks_nor_writes_in_the_card(self):  # p02 e p21
         self.run_helper("um", self.a)
-        self.stop("um")
+        before = self.snapshot()
+        for _ in range(3):  # cada espera por um teste em segundo plano termina com um SubagentStop
+            self.stop("um")
+        self.assertFalse(helper_queue.sweep(self.store, self.cfg))
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(helper_queue.load(self.store, "toolu_um")["estado"], "parou")
+        self.pulls[7] = {}  # acorda sem SubagentStart e entrega
+        self.stop("um", prs=[7])
+        self.assertEqual(self.stages(self.a), ["testes"])
+        before = self.snapshot()
+        self.stop("um", prs=[7])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_stop_that_was_asked_marks_the_card_and_resuming_clears_it(self):
+        self.run_helper("um", self.a)
+        self.rows("um", end=False)
+        self.kill("um")
         self.assertEqual(self.stages(self.a), ["andamento"])
         self.assertTrue(self.data(self.a)["interrompido"])
         self.assertTrue(self.tasks.brief(self.store.get(self.a))["interrompido"])
         before = self.snapshot()
+        self.kill("um")
         self.stop("um")
         self.assertEqual(self.snapshot(), before)
         time.sleep(0.01)
@@ -246,7 +316,7 @@ class FilaTest(unittest.TestCase):
         self.run_helper("um", self.a)
         record = helper_queue.load(self.store, "toolu_um")
         old = "2026-01-01T00:00:00.000+00:00"
-        self.assertFalse(helper_queue.stopped(self.store, self.cfg, "toolu_um", old))  # a parada de antes da retomada
+        self.assertFalse(helper_queue.stopped(self.store, self.cfg, "toolu_um", old, proof=True))  # a parada de antes da retomada
         self.assertEqual(helper_queue.load(self.store, "toolu_um"), record)
         self.stop("um")
         self.assertFalse(helper_queue.working(self.store, self.cfg, "toolu_um", "um", old))
@@ -256,23 +326,62 @@ class FilaTest(unittest.TestCase):
         self.run_helper("um", self.a)
         self.launched("um")
         self.run_helper("dois", self.a)
-        self.stop("um")
+        self.kill("um")
         self.assertNotIn("interrompido", self.data(self.a))
 
-    def test_task_stop_and_a_silent_death_count_as_a_stop(self):
+    def long_ago(self, key, seconds):
+        """O ajudante começou em 1º de dezembro e gravou pela última vez há tantos segundos."""
+        helper_queue._save(self.store, dict(helper_queue.load(self.store, "toolu_" + key), inicio="2026-12-01T00:00:00.000+00:00"))
+        path = helper_queue.transcript(self.event("x"), key)
+        os.utime(path, (time.time() - seconds,) * 2)
+
+    def test_silence_is_no_proof_and_what_comes_later_counts(self):  # p03
         self.run_helper("um", self.a)
         self.rows("um", end=False)
-        self.send("--andamento", self.event("PostToolUse", tool_name="TaskStop", tool_use_id="toolu_s", tool_response={}, tool_input=dict(task_id="um")))
+        self.long_ago("um", 1200)
+        before = self.snapshot()
+        self.assertFalse(helper_queue.sweep(self.store, self.cfg))  # permissão esperando, ajudante dele ou comando longo
+        self.assertEqual(self.snapshot(), before)
+        self.kill("um")
         self.assertIn("interrompido", self.data(self.a))
-        self.run_helper("dois", self.b)
-        path = self.rows("dois", end=False)
-        self.assertFalse(helper_queue.sweep(self.store, self.cfg))  # ainda grava
-        self.assertNotIn("interrompido", self.data(self.b))
-        record = helper_queue.load(self.store, "toolu_dois")
-        helper_queue._save(self.store, dict(record, inicio="2026-12-01T00:00:00.000+00:00"))
-        os.utime(path, (time.time() - 3600,) * 2)
+        path = self.rows("um", end=False)  # voltou a gravar sem nenhum evento
+        os.utime(path, (time.time() + 120,) * 2)
         self.assertTrue(helper_queue.sweep(self.store, self.cfg))
-        self.assertIn("interrompido", self.data(self.b))
+        self.assertNotIn("interrompido", self.data(self.a))
+        self.pulls[7] = {}
+        self.stop("um", prs=[7])
+        self.assertEqual((self.stages(self.a), helper_queue.load(self.store, "toolu_um")["prs"]), (["testes"], [PR % 7]))
+        before = self.snapshot()
+        helper_queue.sweep(self.store, self.cfg)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_end_that_no_event_told_still_delivers(self):
+        self.run_helper("um", self.a)
+        self.pulls[7] = {}
+        path = self.rows("um", prs=[7])
+        os.utime(path, (time.time() + 5,) * 2)
+        self.assertTrue(helper_queue.sweep(self.store, self.cfg))
+        self.assertEqual(self.stages(self.a), ["testes"])
+
+    def test_the_notice_that_claude_ended_it_is_a_proof(self):
+        def notice(agent, status, kind="task-notification"):
+            stamp = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+            text = ("<task-notification>\n<task-id>%s</task-id>\n<status>%s</status>\n<summary>Background agent \"x\" didn't finish before "
+                    "the previous session ended</summary>\n</task-notification>" % (agent, status))
+            row = dict(type="user", timestamp=stamp, origin=dict(kind=kind), message=dict(role="user", content=text))
+            self.transcript.write_text(json.dumps(row) + "\n", encoding="utf-8")
+        self.run_helper("um", self.a)
+        self.rows("um", end=False)
+        for wrong in (("outro", "stopped"), ("um", "completed"), ("um", "stopped", "human")):
+            notice(*wrong)
+            helper_queue.sweep(self.store, self.cfg)
+            self.assertNotIn("interrompido", self.data(self.a))
+        notice("um", "stopped")
+        self.assertTrue(helper_queue.sweep(self.store, self.cfg))
+        self.assertIn("interrompido", self.data(self.a))
+        before = self.snapshot()
+        self.assertFalse(helper_queue.sweep(self.store, self.cfg))
+        self.assertEqual(self.snapshot(), before)
 
     # PR --------------------------------------------------------------
     def test_the_pull_request_takes_the_card_to_validation_and_the_merge_concludes_it(self):
@@ -316,6 +425,8 @@ class FilaTest(unittest.TestCase):
         self.start("um")
         self.pulls[7] = dict(body="Conclui o card %d" % numbers[0])
         self.stop("um", prs=[7])
+        self.assertNotIn("interrompido", self.data(self.b))
+        self.kill("um")
         self.assertEqual(self.stages(self.a, self.b), ["testes", "andamento"])
         self.assertIn("interrompido", self.data(self.b))
 
@@ -329,10 +440,19 @@ class FilaTest(unittest.TestCase):
         self.offline, self.pulls[7] = False, dict(body="Conclui o card %d" % self.data(self.a)["numero"])
         helper_queue.sweep(self.store, self.cfg)
         self.assertEqual((self.stages(self.a, self.b), helper_queue.load(self.store, "toolu_um")["falha"]), (["testes", "andamento"], None))
-        self.run_helper("dois", self.c)
-        self.offline = True
-        self.stop("dois", prs=[9])  # um card só: o PR da gravação basta
-        self.assertEqual(self.stages(self.c), ["testes"])
+        before = self.snapshot()
+        helper_queue.sweep(self.store, self.cfg)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_card_that_does_not_change_is_not_a_change(self):  # p13
+        self.run_helper("um", self.a)
+        self.pulls[7] = dict(body="Conclui o card %d" % self.data(self.a)["numero"])
+        self.stop("um", prs=[7])
+        self.pulls[7]["state"] = "MERGED"
+        task = self.store.get(self.a)
+        self.store.save(dict(task["data"], responsavel="Outra pessoa"), task["body"], task["revision"])
+        with patch.object(issueflow.subprocess, "run", self.view):
+            self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
 
     def test_a_busy_board_does_not_stop_the_helper(self):
         with patch.object(issueflow, "_advance_task", side_effect=BlockingIOError("em uso")):
@@ -342,42 +462,53 @@ class FilaTest(unittest.TestCase):
         self.assertEqual(self.stages(self.a), ["andamento"])
 
     # Issue criada pelo ajudante --------------------------------------
-    def create_issue(self, number, agent=None):
+    def create_issue(self, number, agent=None, body="Corpo."):
         event = self.event("PostToolUse", tool_name="Bash", tool_input=dict(command="gh issue create --title X --body Y"), tool_use_id="toolu_i",
                            tool_response=dict(stdout="https://github.com/org/app/issues/%d\n" % number, stderr="", interrupted=False),
                            **(dict(agent_id=agent, agent_type="general-purpose") if agent else {}))
-        info = dict(id="I%d" % number, url="https://github.com/org/app/issues/%d" % number, title="Outro título %d" % number, body="Corpo.", labels=[])
+        info = dict(id="I%d" % number, url="https://github.com/org/app/issues/%d" % number, title="Outro título %d" % number, body=body, labels=[])
         with patch.object(issueflow, "_issue_info", return_value=info):
             return hook.tasks_issue_flow(event, "sessao")
 
-    def test_the_card_with_another_issue_keeps_it_and_no_other_card_is_opened(self):
-        self.tasks.edit(self.a, dict(issue=["org/app#5"]))
+    def test_the_issue_that_cites_the_card_goes_to_it(self):
         self.run_helper("um", self.a)
-        total = len(self.store.list())
-        for _ in range(2):
-            self.assertIn("já tem a issue org/app#5", self.create_issue(40, "um"))
-        self.assertEqual((self.data(self.a)["issue"], len(self.store.list())), (["org/app#5"], total))
-        self.assertEqual(helper_queue.loose_issues(self.store), {"org/app#40"})
-
-    def test_the_issue_of_a_helper_goes_to_its_card(self):
-        self.run_helper("um", self.a)
-        total = len(self.store.list())
+        number, total = self.data(self.a)["numero"], len(self.store.list())
         for _ in range(2):  # repetido, não duplica
-            self.assertIn("vinculada à tarefa @%d" % self.data(self.a)["numero"], self.create_issue(40, "um"))
+            self.assertIn("vinculada à tarefa @%d" % number, self.create_issue(40, "um", "Parte do card @%d." % number))
             self.assertEqual((self.data(self.a)["issue"], len(self.store.list())), (["org/app#40"], total))
         self.assertEqual(hook.spawn_background.call_args.args[0][-4:], ["--tasks-created", "org/app#40", "--tasks-source", "hook_issue_create"])
 
-    def test_with_two_cards_the_issue_waits_for_a_choice(self):
-        numbers = [self.data(card)["numero"] for card in (self.a, self.b)]
-        self.ask("um", "Cards: @%d, @%d" % tuple(numbers))
+    def test_the_issue_that_does_not_point_to_one_free_card_waits_for_a_choice(self):  # p10
+        a, b = self.data(self.a)["numero"], self.data(self.b)["numero"]
+        self.ask("um", "Cards: @%d, @%d" % (a, b))
         self.start("um")
         total = len(self.store.list())
-        notice = self.create_issue(40, "um")
-        self.assertIn("ficou sem card", notice)
-        self.assertIn("@%d, @%d" % tuple(numbers), notice)
-        self.assertEqual(len(self.store.list()), total)
-        self.assertEqual(helper_queue.loose_issues(self.store), {"org/app#40"})
+        self.assertIn("não cita o card", self.create_issue(40, "um"))
+        self.assertIn("mais de um card", self.create_issue(41, "um", "Cards @%d e @%d." % (a, b)))
+        self.assertIn("vinculada à tarefa @%d" % b, self.create_issue(42, "um", "Do card @%d." % b))
+        hook.spawn_background.reset_mock()
+        self.assertIn("já tem a issue org/app#42", self.create_issue(43, "um", "Do card @%d." % b))
         hook.spawn_background.assert_not_called()
+        self.assertEqual((self.data(self.a).get("issue"), self.data(self.b)["issue"], len(self.store.list())), (None, ["org/app#42"], total))
+        self.assertEqual(helper_queue.loose_issues(self.store), {"org/app#40", "org/app#41", "org/app#43"})
+
+    def test_the_number_of_the_branch_is_not_an_issue_by_itself(self):  # p09
+        repo = self.base / "repo"
+        repo.mkdir()
+        git = lambda *args: subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@x", *args], cwd=repo, capture_output=True, check=True)
+        for args in (("init", "-b", "dev"), ("remote", "add", "origin", "https://github.com/org/app.git"), ("commit", "--allow-empty", "-m", "x"),
+                     ("switch", "-c", "2026-relatorio")):
+            git(*args)
+        self.run_helper("um", self.a)
+        event = dict(self.event("PostToolUse", tool_name="Bash", tool_input=dict(command="git switch -c 2026-relatorio"),
+                                tool_response=dict(stdout="", stderr=""), agent_id="um", agent_type="general-purpose"), cwd=str(repo))
+        total = len(self.store.list())
+        with patch.object(issueflow, "_issue_info", side_effect=AssertionError("consultou a rede")):
+            self.assertFalse(hook.tasks_issue_flow(event, "sessao"))
+            self.assertEqual((self.data(self.a).get("issue"), len(self.store.list())), (None, total))
+            self.tasks.edit(self.b, dict(issue=["org/app#2026"]))  # a que o Tasks já conhece vale
+            hook.tasks_issue_flow(event, "sessao")
+        self.assertEqual(self.stages(self.b), ["andamento"])
 
     def test_without_a_declared_card_the_issue_still_opens_one(self):
         self.ask("um", "Faça.")
