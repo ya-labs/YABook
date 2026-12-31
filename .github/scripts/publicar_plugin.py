@@ -32,7 +32,7 @@ MAIN_VERSION = "0.0.0"
 PACKAGE_PATHS = (*ROOTS, MEMORY)
 FEATURE = "feature"
 # Código comum da memória, copiado da skill yabook na montagem: o Claude Code não lê fora da pasta do plugin.
-COMMON = ("memory_runtime", "yabook_memory.py", "background.py", "stdio_utf8.py")
+COMMON = ("memory_runtime", "yabook_memory.py", "background.py", "notices.py", "stdio_utf8.py")
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "tests")
 SEMVER = re.compile(r"\d+\.\d+\.\d+")
 README = """# Plugins do YABook
