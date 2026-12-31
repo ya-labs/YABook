@@ -44,6 +44,11 @@ def is_ref(text):
     return any(sign in value for sign in SIGNS) and bool(_NUMBER.match(value))
 
 
+def is_mark(text):
+    """Símbolo que `numbered` aceita antes do sinal; com outro, o nome ganharia um segundo sinal."""
+    return bool(_TAG.match("%s %%1" % text))
+
+
 def orchestrates(title):
     """O nome do chat é o do Orquestrador."""
     return str(title or "").startswith(ORCHESTRATOR_MARK)

@@ -12,11 +12,30 @@ _known = {}  # {arquivo: (marca, títulos)}: as telas pedem o nome de todos os c
 # número, nunca a marca: duas frentes podem usar o mesmo coração.
 MARKS = re.compile(r"^[\U0001F534\U0001F535\U0001F7E0-\U0001F7EB\u26AA\u26AB\u2B1B\u2B1C"
                    r"\U0001F499\U0001F49A\U0001F49C\U0001F90D\U0001F90E\U0001FA75-\U0001FA77\u2764\uFE0F\U0001F9ED\s]+")
+# Um emoji: tecla (1️⃣), bandeira, ou desenho com cor de pele e junções. As partes não se sobrepõem, para um nome cheio de
+# emojis não travar a busca. Até o U+3030 só o que o Unicode marca como emoji, porque seta, bolinha e número em círculo
+# ficam nos mesmos blocos; ©, ™ e letra em círculo ficam de fora de propósito. Acima, os blocos de emoji inteiros.
+_DRAWING = (r"[\u2139\u2194-\u2199\u21A9\u21AA\u231A\u231B\u2328\u23CF\u23E9-\u23F3\u23F8-\u23FA\u25AA\u25AB\u25B6\u25C0\u25FB-\u25FE"
+            r"\u2600-\u2604\u260E\u2611\u2614\u2615\u2618\u261D\u2620\u2622\u2623\u2626\u262A\u262E\u262F\u2638-\u263A\u2640\u2642"
+            r"\u2648-\u2653\u265F\u2660\u2663\u2665\u2666\u2668\u267B\u267E\u267F\u2692-\u2697\u2699\u269B\u269C\u26A0\u26A1\u26A7"
+            r"\u26AA\u26AB\u26B0\u26B1\u26BD\u26BE\u26C4\u26C5\u26C8\u26CE\u26CF\u26D1\u26D3\u26D4\u26E9\u26EA\u26F0-\u26F5"
+            r"\u26F7-\u26FA\u26FD\u2702\u2705\u2708-\u270D\u270F\u2712\u2714\u2716\u271D\u2721\u2728\u2733\u2734\u2744\u2747\u274C"
+            r"\u274E\u2753-\u2755\u2757\u2763\u2764\u2795-\u2797\u27A1\u27B0\u27BF\u2934\u2935\u2B05-\u2B07\u2B1B\u2B1C\u2B50\u2B55"
+            r"\u3030\U0001F300-\U0001F3FA\U0001F400-\U0001F64F\U0001F680-\U0001F6FF\U0001F7E0-\U0001F7F0\U0001F900-\U0001F9FF"
+            r"\U0001FA70-\U0001FAFF]\uFE0F?[\U0001F3FB-\U0001F3FF]?")
+EMOJI = r"(?:[0-9#*]\uFE0F?\u20E3|[\U0001F1E6-\U0001F1FF]{2}|%s(?:\u200D%s)*)" % (_DRAWING, _DRAWING)
+# O emoji da frente (#1294) só sai na forma que o YABook gera, `📊 %96 · +Frente`: em "💰 $500 de comissão" ele é do nome.
+FRONT_MARK = re.compile(r"^\s*(?:%s\s*)+(?=[%%>]\d+ · )" % EMOJI)
+
+
+def is_emoji(text):
+    """Um emoji só, sem mais nada."""
+    return bool(re.fullmatch(EMOJI, str(text or "")))
 
 
 def plain_title(title):
     """Nome do chat sem o emoji do começo; um nome só de emoji fica como está."""
-    return title and (MARKS.sub("", title) or title)
+    return title and (FRONT_MARK.sub("", MARKS.sub("", title)) or title)
 
 
 def chat_titles(transcript_path, previous=None):
