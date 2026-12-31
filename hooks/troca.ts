@@ -28,6 +28,7 @@ let trocando = false
 let marcaDeMensagens = -1 // com a limpeza pedida, quantas mensagens havia na conferência
 let chegou = false // a limpeza foi cancelada porque chegou mensagem
 let naoAntes = 0 // hora em que se pode olhar a caixa de novo; mensagem nova zera
+let avisado = '' // último motivo mostrado; mensagem nova zera
 let enviado = '' // pedido cuja mensagem foi enviada e cujo turno ainda não começou
 let enviadoEm = 0
 let relogio: { cancel: () => void } | undefined // o do pedido, só com a função ligada neste chat
@@ -118,7 +119,9 @@ async function atender($: EngineInterface) {
 async function responder($: EngineInterface, dito: Resposta, conversa: string) {
   if (dito.acao === 'avisar') {
     if (dito.espera) naoAntes = (await $.clock.now()) + PAUSA
-    if (parou) naoAntes = Infinity // só uma mensagem muda isso
+    if (dito.ate_mensagem) naoAntes = Infinity
+    if (dito.motivo === avisado) return // o mesmo motivo não enche o chat
+    avisado = dito.motivo
     avisar($, `${dito.espera ? 'o pedido na caixa deste chat espera' : 'não troquei de conversa'}: ${dito.motivo}.`)
   }
   if (dito.acao !== 'enviar') return
@@ -168,6 +171,11 @@ async function limpar($: EngineInterface, id: string, antiga: string, antes: num
   })
   await $.env.set('YABOOK_TROCA', undefined)
   vista = nova
+  if (dito.acao === 'enviar' && mensagens !== antes) {
+    // A pessoa escreveu durante a troca e o bilhete já foi com a mensagem dela. O pedido sai depois da resposta, sem ele.
+    await passo($, 'cancelar', { id, conversa: nova, motivo: 'chegou mensagem durante a troca; o bilhete foi com ela' })
+    return
+  }
   await responder($, dito, nova)
 }
 
@@ -204,6 +212,7 @@ export const register: Register = on => {
     mensagens++
     parou = false
     naoAntes = 0
+    avisado = ''
     if (sinal) mexeu = await $.clock.now()
     return next(e)
   })

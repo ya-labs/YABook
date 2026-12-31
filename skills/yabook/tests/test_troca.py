@@ -226,7 +226,7 @@ class CaixaTest(TrocaBase):
         sent = self.check(conversa="nova")
         self.assertEqual(sent["acao"], "enviar")  # o texto do pedido ainda não tinha ido; limpar de novo, nunca
         self.assertIn("Pegue o próximo card", sent["texto"])
-        self.assertNotIn("Leia inteiro", sent["texto"])
+        self.assertNotIn("eia inteiro", sent["texto"])
         self.record_turn(sent)
         self.later()
         self.assertEqual((self.check(conversa="nova"), self.box("nova")), (dict(acao="nada"), []))
@@ -285,7 +285,7 @@ class ConferenciaTest(TrocaBase):
     def test_each_failed_check_leaves_the_conversation_and_says_why(self):
         self.on()
         self.refused("segundo plano", rodando=[dict(id="b1")])
-        self.refused("não sei se há algo", rodando=None)
+        self.refused("conversa reaberta", espera=True, rodando=None)
         self.refused("agendada", agendadas=[dict(id="c1")])
         self.refused("ajudante", ajudantes=1)
         self.refused("ajudante", ajudantes=None)
@@ -448,6 +448,15 @@ class RetomadaTest(TrocaBase):
             self.assertIn(note.name, self.submit("cheguei durante", "nova"))
         self.assertEqual(troca.retomar(dict(id=self.task, conversa="nova", chegou=True)), dict(acao="nada"))
         self.assertEqual((self.box("nova"), self.now("nova")["etapa"]), ([], "trocou"))
+
+    def test_message_during_the_swap_takes_the_note_and_the_request_goes_after(self):
+        self.on(); note = self.clear(texto="Pegue o próximo card")
+        self.assertIn(note.name, troca.retomar(dict(id=self.task, conversa="nova"))["texto"])
+        self.assertIn(note.name, self.submit("cheguei durante", "nova"))  # o hook dela corre antes do envio do mod
+        troca.cancelar(dict(id=self.task, conversa="nova", motivo="chegou mensagem durante a troca"))
+        text = self.check(conversa="nova")["texto"]
+        self.assertIn("Pegue o próximo card", text)
+        self.assertNotIn(note.name, text)
 
     def test_message_at_the_instant_cancels_and_the_request_tries_again(self):
         self.on(); note = self.clear()
