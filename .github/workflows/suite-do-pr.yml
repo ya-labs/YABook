@@ -1,7 +1,7 @@
 name: Suíte do PR
 
 # A `dev` só aceita PR com a suíte completa verde (#976). Os dois checks exigidos são `Suíte do PR / Suíte · Python 3.10`
-# e `Suíte do PR / Suíte · Python 3.x`: trocar o nome daqui, o do job em `suite.yml` ou as versões prende os PRs abertos.
+# e `Suíte do PR / Suíte · Python 3.x`: trocar o nome daqui, o do job `suite` em `suite.yml` ou as versões prende os PRs abertos.
 # Sem filtro de arquivos: job pulado contaria como aprovado. Vale enquanto o repositório for público, com minutos grátis.
 # Como voltar atrás: manual/guias/skill-yabook.md, "Verificações automáticas".
 on:

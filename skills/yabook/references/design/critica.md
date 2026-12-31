@@ -11,4 +11,6 @@ De preferência, critica quem não desenhou, sem saber quem fez. Leia antes o go
 
 **Entregue** em ordem de importância: o que impede usar, o que atrapalha, o que é acabamento. Cada ponto diz onde está, por que pesa e o que mudar. Separe defeito de gosto. Diga em que tamanhos e temas olhou e o que não viu. Se está bom, diga; não invente defeito.
 
+**Ao mostrar uma mudança à pessoa:** a foto vai com o lugar que mudou contornado, sem escurecer nem mudar o resto, e a legenda diz o que olhar. O comando é `scripts/yabook_marcar.py <foto.png> --lugar x,y,largura,altura`; `--lugar` repete, e `--corte` deixa só a parte em volta. Tire a posição do elemento na própria página e olhe a foto marcada antes de mandar. Tela nova inteira vai sem marca.
+
 **Ao receber críticas:** junte-as em um entendimento só antes de mudar. "Menos texto" não quer dizer "desenho em todo lugar". Corrija o que mais pesa, veja o conjunto de novo e confira se nada piorou.

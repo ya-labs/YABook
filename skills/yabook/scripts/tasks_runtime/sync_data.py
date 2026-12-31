@@ -92,11 +92,11 @@ def _merge_rows(base, ours, theirs):
 
 
 def _merge_participations(base, ours, theirs):
-    """Uma linha por ajudante: no que os dois lados gravaram, vale a do fim mais recente."""
+    """Uma linha por turno de ajudante: no que os dois lados gravaram, vale a leitura mais completa (`joined`)."""
     rows = {}
     for line in _lines(ours) + _lines(theirs):
         row = json.loads(line)
-        key = row["tool_use_id"]
+        key = participations.identity(row)
         old = rows.setdefault(key, row)
         if old != row:
             if not all(participations.instant(side.get("fim")) for side in (old, row)):

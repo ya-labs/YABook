@@ -33,6 +33,7 @@ Ao decidir o conserto de um apontamento de revisão de PR, o coordenador anota o
 
 ```text
 python3 <skill>/scripts/yabook_revisao.py anotar --pr N --item K --gravidade grave|menor|estilo --desfecho confirmado|falso|sem-prova|passou [--prova teste|conserto|depois] [--sha X] [--substituir]
+python3 <skill>/scripts/yabook_revisao.py veredito --pr N --sha <40 caracteres> --resultado passou|barrou --barram N [--substituir]
 python3 <skill>/scripts/yabook_revisao.py nota [--dias 30 | --tudo] [--pr N]
 ```
 
@@ -41,3 +42,5 @@ python3 <skill>/scripts/yabook_revisao.py nota [--dias 30 | --tudo] [--pr N]
   ou outra gravidade exige `--substituir`. `--prova depois` só vale com `passou`.
 - Nota: 4 × graves confirmados + 0,5 × menores confirmados − 0,3 × falsos − 5 × graves que passaram; estilo vale 0.
   `passou` é o grave achado depois do merge. `sem-prova` aparece à parte e não entra.
+- `veredito` anota à mão se a revisão de um commit liberou ou barrou o PR, quando o hook não leu a [linha do
+  revisor](task/metricas.md); leva `origem: mao` e não muda a nota.

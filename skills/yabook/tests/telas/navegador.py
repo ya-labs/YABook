@@ -139,6 +139,23 @@ class Navegador:
                 break
             time.sleep(0.1)
 
+    def janela(self):
+        """A janela própria que a página abriu (Document Picture-in-Picture), dirigida como outra página; `tamanho` não vale nela."""
+        porta = (self.pasta / "DevToolsActivePort").read_text().splitlines()[0]
+        fim = time.monotonic() + ESPERA
+        while True:
+            for alvo in self.chamar("Target.getTargets")["targetInfos"]:
+                if alvo["type"] == "page" and alvo.get("openerId"):
+                    outra = object.__new__(Janela)
+                    outra.pasta, outra.erros, outra.dialogos, outra.aceitar, outra.numero = self.pasta, self.erros, self.dialogos, True, 0
+                    outra.canal = Canal("ws://127.0.0.1:%s/devtools/page/%s" % (porta, alvo["targetId"]))
+                    for dominio in ("Page", "Runtime", "Log"):
+                        outra.chamar(dominio + ".enable")
+                    return outra
+            if time.monotonic() > fim:
+                raise AssertionError("Esperei %d s pela janela própria" % ESPERA)
+            time.sleep(0.05)
+
     # Protocolo ----------------------------------------------------------------
     def chamar(self, metodo, **parametros):
         self.numero += 1
@@ -286,3 +303,9 @@ class Navegador:
     def imagem(self, destino):
         Path(destino).parent.mkdir(parents=True, exist_ok=True)
         Path(destino).write_bytes(base64.b64decode(self.chamar("Page.captureScreenshot", format="png")["data"]))
+
+
+class Janela(Navegador):
+    def fechar(self):
+        """Larga a conexão; a janela continua aberta."""
+        self.canal.fechar()

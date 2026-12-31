@@ -34,6 +34,7 @@ class Mostras:
         self.entregas, self.arquivos, self.pedidos, self.fora, self.recusa = [], {}, [], False, False
         self.leituras, self.sinal, self.vencido, self.abertos = 0, 1, 0, []  # `vencido = 1`: a próxima lista sai com o endereço já vencido
         self.sempre_vencido = False
+        self.parcial = False  # a conferência do servidor ainda não terminou
         self.ocupado = {}  # {"lista" ou id do arquivo: quantos pedidos ainda respondem 503, como com o registro preso}
         self.presa, self.livre = "", threading.Event()
         self.cortados, self.sumidos = set(), set()  # textos de que só vai o começo; arquivos que somem depois da lista
@@ -88,7 +89,7 @@ class Mostras:
                 mostras.leituras += 1
                 if mostras.preso(rota, "lista"):
                     return None
-                fora, resposta = mostras.fora, json.loads(json.dumps(mostras.entregas))  # como estava quando a página pediu
+                fora, parcial, resposta = mostras.fora, mostras.parcial, json.loads(json.dumps(mostras.entregas))  # como estava quando a página pediu
                 if mostras.presa in ("lista", "uma"):
                     mostras.presa = "lista" if mostras.presa == "lista" else ""
                     mostras.livre.wait(20)
@@ -98,7 +99,7 @@ class Mostras:
                     if isinstance(entrega, dict) and isinstance(entrega.get("id"), str) and entrega["id"] in mostras.arquivos and not entrega.get("falha") and "arquivo" in entrega:
                         entrega["arquivo"] = entrega["arquivo"] or "/api/mostras/arquivo?id=%s&sinal=%d" % (entrega["id"], mostras.sinal - mostras.vencido)
                 mostras.vencido = mostras.vencido if mostras.sempre_vencido else 0
-                return rota._send(200, dict(entregas=resposta))
+                return rota._send(200, dict(entregas=resposta, parcial=parcial))
             if url.path == "/api/mostras/arquivo":
                 pedido = parse_qs(url.query)
                 id = pedido["id"][0]

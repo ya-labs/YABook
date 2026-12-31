@@ -700,12 +700,17 @@ integrado na `main`, com Python 3.10 e o atual. O plugin só é publicado se ele
 [release](../processos/release-do-plugin.md). Na `dev`, a mesma suíte roda todo dia com Python 3.10, só quando
 houve commit desde a última suíte verde, e sob demanda em qualquer branch.
 
+Cada versão do Python roda em seis partes ao mesmo tempo, e o job `Suíte · Python <versão>` só passa se todas
+passarem. `.github/scripts/parte_da_suite.py` divide os arquivos de teste pelo tempo gravado em `tempos_da_suite.json`;
+arquivo novo entra sozinho, com o tempo médio. Para voltar à suíte num job só, reverta por PR a mudança que a dividiu
+(#1268). Os nomes exigidos são os mesmos, então a regra da `dev` não muda.
+
 Nos PRs para a `dev`, a suíte roda antes do merge (`.github/workflows/suite-do-pr.yml`), e a `dev`
 exige os checks `Suíte do PR / Suíte · Python 3.10` e `Suíte do PR / Suíte · Python 3.x`. A regra vale
 enquanto o repositório for público, porque os minutos do Actions são grátis. PR sem os dois checks, aberto antes
 da regra ou com a base trocada para a `dev`, fica barrado até um push, `gh pr update-branch` ou fechar e reabrir.
 
-Para voltar atrás, nesta ordem, e antes de tornar o repositório privado:
+Para deixar de exigir a suíte no PR, nesta ordem, e antes de tornar o repositório privado:
 
 1. Em Settings > Branches, na regra da `dev`, retire os dois checks da lista de exigidos.
 2. Por PR, remova `suite-do-pr.yml`, o teste `test_pull_request_to_dev_runs_the_whole_suite_under_the_required_names`,
@@ -780,3 +785,41 @@ python skills/yabook/scripts/yabook_context_report.py --dias 7 --sessoes 5
 
 O relatório traz o total por componente e as sessões mais pesadas. É a base do
 ciclo de uso de tokens; a estimativa por caracteres é aproximada.
+
+## Aviso de contexto grande
+
+Desligado por padrão. Ligado, um programa mede, sem modelo, o contexto da última resposta gravada pelo Claude Code e
+avisa uma vez por limite. Não limpa nem troca a conversa.
+
+```json
+"avisar_contexto": {"ligado": true, "chat": [250000, 300000], "ajudante": 200000}
+```
+
+Os limites são opcionais e, sem eles, valem os do exemplo. O que cada um pede:
+
+- **Chat, 250 mil:** trocar de conversa na próxima etapa concluída.
+- **Chat, 300 mil:** trocar na primeira pausa segura.
+- **Ajudante, 200 mil:** não mandar outro pedido a ele e abrir um novo com uma passagem curta.
+
+| Quem passou do limite | Quem recebe | Quando |
+|---|---|---|
+| Chat | O próprio chat | No próximo pedido ou ferramenta da lista abaixo |
+| Ajudante | Quem o abriu | No próximo pedido ou ferramenta da lista, depois que o ajudante para |
+| Ajudante aberto por outro ajudante | O ajudante que o abriu; se ele não buscar o aviso em 10 minutos, o chat | Igual ao anterior |
+
+No meio do turno, o aviso sai depois de `Bash`, `PowerShell`, `Monitor`, `Read`, `Edit`, `Write`, `MultiEdit` e
+`NotebookEdit`, quando terminam sem erro. Nas outras, como `Agent`, `Grep`, `WebFetch` e MCP, ele espera uma ferramenta da
+lista ou o próximo pedido.
+
+O limite volta a valer na primeira resposta depois de compactar ou quando o contexto cai abaixo de 80% dele. A compactação
+é procurada nos últimos 4 MB da gravação; se a resposta ficar mais longe que isso, ela não é vista nem registrada. Vale só
+para o Claude Code.
+
+Nos [plugins separados](../../plugins/separados/README.md), ainda um protótipo, este aviso não existe: o pacote base tem um
+hook próprio, que não mede o contexto, e não recebe `SubagentStop` nem `SessionEnd`.
+
+Cada aviso, compactação e limpeza vira uma linha em `contexto-trocas.jsonl`, ao lado do config, só nesta máquina: hora
+de São Paulo, conversa, chat ou ajudante, tamanho antes e depois e o card, quando o YABook já o conhece. Nada do texto é
+gravado, e o arquivo gira aos 2 MB. No `/clear`, a conversa encerrada registra o `antes` e a nova, o `depois`, em linhas
+separadas: o Claude Code não informa a ligação entre as duas. O Claude Code dá 1,5 segundo aos hooks do `/clear`; se a
+máquina demorar mais, o `antes` não é gravado.

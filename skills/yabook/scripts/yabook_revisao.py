@@ -4,9 +4,13 @@ Quem grava é o coordenador, quando decide o conserto. O log guarda só os campo
 apontamento. Grave achado depois do merge tem o desfecho `passou`. Reanotar um PR e item com outro desfecho ou outra
 gravidade exige `--substituir`; a última anotação vale, e a janela de dias se aplica depois disso.
 
+`veredito` anota à mão, no mesmo log, se a revisão de um commit passou ou barrou, quando a linha do revisor não foi lida
+pelo hook (#1282). Leva `origem` "mao" e não entra na nota.
+
 Uso: python yabook_revisao.py [--arquivo X] anotar --pr N --item K --gravidade grave|menor|estilo
                                      --desfecho confirmado|falso|sem-prova|passou [--prova teste|conserto|depois]
                                      [--sha X] [--substituir]
+     python yabook_revisao.py [--arquivo X] veredito --pr N --sha X --resultado passou|barrou --barram N [--substituir]
      python yabook_revisao.py [--arquivo X] nota [--dias 30 | --tudo] [--pr N]
 """
 import argparse
@@ -19,6 +23,7 @@ from pathlib import Path
 
 GRAVIDADES = ("grave", "menor", "estilo")
 DESFECHOS = ("confirmado", "falso", "sem-prova", "passou")
+RESULTADOS = ("passou", "barrou")
 PROVAS = ("teste", "conserto", "depois")
 PESOS = {"grave": 4.0, "menor": 0.5, "estilo": 0.0, "falso": -0.3, "passou": -5.0}
 SHA = re.compile(r"[0-9a-fA-F]{7,40}")
@@ -60,6 +65,10 @@ def anotar(path, pr, item, gravidade, desfecho, prova=None, sha=None, substituir
     linha = {"data": (agora or datetime.now(timezone.utc)).isoformat(timespec="seconds"), "pr": pr, "item": item,
              "gravidade": gravidade, "desfecho": desfecho}
     linha.update({key: value for key, value in (("prova", prova), ("sha", sha)) if value})
+    return _gravar(path, linha)
+
+
+def _gravar(path, linha):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("ab") as handle:
         if handle.tell():
@@ -69,6 +78,27 @@ def anotar(path, pr, item, gravidade, desfecho, prova=None, sha=None, substituir
                     handle.write(b"\n")
         handle.write((json.dumps(linha, ensure_ascii=False) + "\n").encode("utf-8"))
     return linha
+
+
+def veredito(path, pr, sha, resultado, barram, substituir=False, agora=None):
+    """Sem `item`, a linha é pulada por `ler`, também nas versões antigas."""
+    sha = sha.lower()
+    if not _inteiro(pr) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("--pr precisa ser a partir de 1 e --sha, o commit completo, com 40 caracteres")
+    if resultado not in RESULTADOS or barram < 0 or (resultado == "passou") != (barram == 0):
+        raise ValueError("passou pede --barram 0; barrou, a partir de 1")
+    anterior = None
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else ():
+        try:
+            linha = json.loads(raw)
+            if linha["origem"] == "mao" and (linha["pr"], linha["sha"]) == (pr, sha):
+                anterior = linha["resultado"], linha["barram"]
+        except (ValueError, KeyError, TypeError):
+            continue
+    if anterior and anterior != (resultado, barram) and not substituir:
+        raise ValueError("PR #%d já anotado neste commit como %s, barram %s; use --substituir" % (pr, *anterior))
+    return _gravar(path, {"data": (agora or datetime.now(timezone.utc)).isoformat(timespec="seconds"), "pr": pr, "sha": sha,
+                          "resultado": resultado, "barram": barram, "origem": "mao"})
 
 
 def ler(path, dias=None, pr=None, agora=None):
@@ -154,6 +184,12 @@ def main(argv=None):
     a.add_argument("--prova", choices=PROVAS)
     a.add_argument("--sha")
     a.add_argument("--substituir", action="store_true", help="troca o desfecho ou a gravidade de um PR e item já anotado")
+    v = sub.add_parser("veredito", help="anota à mão se a revisão de um commit passou ou barrou")
+    v.add_argument("--pr", type=int, required=True)
+    v.add_argument("--sha", required=True, help="commit revisado, com 40 caracteres")
+    v.add_argument("--resultado", choices=RESULTADOS, required=True)
+    v.add_argument("--barram", type=int, required=True, help="quantos apontamentos barram o PR")
+    v.add_argument("--substituir", action="store_true", help="troca o veredito já anotado deste PR e commit")
     n = sub.add_parser("nota")
     janela = n.add_mutually_exclusive_group()
     janela.add_argument("--dias", type=dias_validos, default=30)
@@ -167,6 +203,12 @@ def main(argv=None):
         except ValueError as error:
             parser.error(str(error))
         print("Anotado: PR #%d item %d, %s %s." % (args.pr, args.item, args.gravidade, args.desfecho))
+    elif args.comando == "veredito":
+        try:
+            veredito(path, args.pr, args.sha, args.resultado, args.barram, args.substituir)
+        except ValueError as error:
+            parser.error(str(error))
+        print("Anotado: PR #%d, %s, barram %d." % (args.pr, args.resultado, args.barram))
     else:
         print(nota(path, None if args.tudo else args.dias, args.pr))
     return 0

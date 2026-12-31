@@ -3015,6 +3015,7 @@ function leavePanel(restoreFocus) {
 // De onde saiu o último clique ou tecla: diz de que painel o card foi aberto.
 for (const name of ["click", "keydown"]) document.addEventListener(name, (event) => {
   app.gesto = event.target;
+  app.avisoEm = document;
   app.gestoVezes = event.detail || 0;
   if (app.gestoVezes < 2) app.folhaFechada = null;
 }, true);
@@ -3027,7 +3028,7 @@ function closeSame() {
 window.addEventListener("mesa:mudou", () => { placePanel(); markOpened(); });
 
 // Marca na lista de Agentes o coordenador ou o card aberto ao lado. A lista se refaz sozinha: enquanto há folha, a marca volta.
-const MARKED = '[data-a="detalhe"], .ap-co > button, .ap-parado, .ap-espera > button';
+const MARKED = '[data-a="detalhe"], .ap-co > button:not(.ap-recolher), .ap-parado, .ap-espera > button';
 let listWatch;
 function markOpened() {
   const panel = document.getElementById("painel"), list = document.getElementById("pn-agentes");
@@ -4040,7 +4041,7 @@ function teamModel(data, found, reading) {
   const of = (test) => waits.filter(test).sort((a, b) => Date.parse(a.em) - Date.parse(b.em));
   const text = (app.busca || "").trim().toLowerCase();
   const matches = (...values) => !text || values.join(" ").toLowerCase().includes(text);
-  const bosses = data.orquestradores.map((person, index) => ({ key: "orq" + index, person, waits: person.fora ? [] : of((item) => item.frente === "Orquestrador"),
+  const bosses = data.orquestradores.map((person, index) => ({ key: "orq" + (person.referencia || index) + (person.fora ? "@fora" : ""), person, waits: person.fora ? [] : of((item) => item.frente === "Orquestrador"),
     face: { nome: teamBoss(person.nome), numero: person.numero, papel: "orquestrador", cor: "" } }));
   const people = data.coordenadores.map((item) => {
     const face = { nome: item.frente, cor: item.cor, numero: item.numero, papel: "coordenador" }, work = teamWork(item);
@@ -4058,7 +4059,8 @@ function teamModel(data, found, reading) {
       since: person.turno ? person.desde : person.ultimo,
       face: { nome: teamChatName(person) || personRef(person), numero: person.numero, chamado: person.chamado, papel: "desenvolvedor", cor: "" },
       shown: matches(person.referencia, person.chamado || "", teamCard(person.card), person.frase, person.titulo, its.map(teamAsked).join(" ")) };
-  }).filter(({ person, waits, shown }) => (text ? shown : person.turno || waits.length || halted.some((wait) => wait.agente === person.referencia)));
+  }).filter(({ person, waits, shown }) => (text ? shown : person.turno || waits.length || halted.some((wait) => wait.agente === person.referencia)
+    || Date.now() - Date.parse(person.interrompido?.em) <= 86400000));
   const group = (name) => [...people, ...loose].filter((entry) => entry.group === name);
   const talks = (reading.conversas || []).filter((talk) => matches(talk.entre.map((face) => face.nome + " " + (face.numero || "")).join(" "), talk.assunto, talk.ultimo));
   const usual = talks.filter((talk) => !talk.entre.some((face) => face.nome.startsWith("Recados")));
@@ -4411,6 +4413,8 @@ const personState = (person) => (person?.turno ? "trabalhando " + agentAgo(perso
 // Com os painéis ligados, a decisão abre no painel Decisões, sem trocar de tela; sem eles, na tela.
 function showDecision(key) {
   if (window.Paineis?.mesa && window.Paineis.conteudos.some((panel) => panel.id === "decisoes")) {
+    if (!leaveCard()) return;  // o painel abriria atrás da folha de detalhes
+    closePanel(false);
     return window.dispatchEvent(new CustomEvent("mesa:abrir", { detail: { id: "decisoes", foco: key } }));
   }
   (app.decisoesTexto = app.decisoesTexto || new Set()).add(key);
@@ -4455,6 +4459,7 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
     } }, `Ver todas (${lined.length})`) : null) : null,
     talks.length ? teamPart("Conversas recentes", "", teamList(talks.map((talk) => h("button", { type: "button", class: "agt-card", onclick: () => openTalk(talk) },
       h("span", { class: "agt-par" }, teamPair(talk.entre), h("span", { class: "agt-tempo" }, agentAgo(talk.em))), h("span", { class: "agt-sobre" }, talk.assunto))))) : null,
+    face.papel === "desenvolvedor" && person?.ajudantes?.length ? teamPart("Ajudantes", "", teamHelpers(person)) : null,
     developers.length ? teamPart(mixed ? "Equipe" : "Desenvolvedores", "", teamDevelopers(face, developers)) : null,
     arrived.length ? teamPart("Pronto, chega na próxima sincronização", "", teamList(arrived.map((item) => (item.card ? teamTask(item.card, item.titulo) : item.titulo)))) : null, said);
   if (person?.mensagem) show({ mensagem: person.mensagem, campos: person.campos });
@@ -4617,6 +4622,8 @@ async function renderDecisions() {
   // A que veio por "Ver em Decisões" ou pelo aviso, se for de outro chat, abre com a linha deles.
   if (wanted && !fromTeam(wanted)) app.decisoesGrupo = "outros";
   if (wanted) focusDecision(wanted.chave);
+  // A de um card escondido neste PC não é desenhada: sem o aviso, o pedido não faria nada.
+  if (wanted && !wanted.marca && ["chat", "card"].includes(wanted.origem) && !openDecisions().includes(wanted)) announce("Essa decisão é de um card escondido neste PC.");
   app.decisoesAbrir = null;
   const open = items.filter((item) => !item.marca), from = (origin) => open.filter((item) => item.origem === origin);
   const asked = openDecisions().filter((item) => items.includes(item)), now = asked.filter(fromTeam), others = asked.filter((item) => !fromTeam(item)), later = items.filter((item) => item.marca === "depois" && !waitingDelivery(item));
@@ -7096,17 +7103,18 @@ function showMenuOrganizer() {
 
 // Com `undo`, o aviso traz "Desfazer" e fica mais tempo; com o mouse ou o foco nele, espera.
 function announce(message, undo, focus) {
-  const feedback = document.getElementById("feedback");
+  // Sai onde a pessoa mexeu por último: a janela própria de um painel tem o seu. Os relógios são sempre os da aba.
+  const onde = app.avisoEm?.defaultView ? app.avisoEm : document, feedback = onde.getElementById("feedback");
   if (!feedback) return;
-  clearTimeout(app.feedbackTimer);
+  clearTimeout(feedback.relogio);
   feedback.textContent = message;
   if (undo) {
     const button = h("button", { class: "botao pequeno", type: "button", onclick: (event) => { feedback.textContent = ""; undo(event.detail === 0); } }, "Desfazer");
     feedback.append(button);
     if (focus) button.focus({ preventScroll: true });
   }
-  app.feedbackTimer = setTimeout(function clear() {
-    if (undo && feedback.matches(":hover, :focus-within")) app.feedbackTimer = setTimeout(clear, 2000); else feedback.textContent = "";
+  feedback.relogio = setTimeout(function clear() {
+    if (undo && feedback.matches(":hover, :focus-within")) feedback.relogio = setTimeout(clear, 2000); else feedback.textContent = "";
   }, undo ? 10000 : 3500);
 }
 
@@ -7480,7 +7488,11 @@ function listen() {
   });
   // Aviso que chega com a aba escondida é atendido na volta.
   const chatsChanged = () => {
-    if (document.hidden) { app.conversasPerdidas = true; return; }
+    if (document.hidden) {
+      app.conversasPerdidas = true;
+      if (window.documentPictureInPicture?.window) refreshDecisions();  // um painel à vista em janela própria não espera
+      return;
+    }
     loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue();
   };
   const queueChanged = () => {

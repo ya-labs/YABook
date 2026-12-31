@@ -16,6 +16,7 @@ import unicodedata
 from pathlib import Path
 
 import aviso_entrega
+import contexto_aviso
 import friction
 from diff_runtime import capture as diff_capture
 from background import launch, run_apart
@@ -1482,6 +1483,8 @@ def tasks_issue_flow(event, session, unchanged=False):
                 if cache.get("parecidas"):
                     notice += (" Títulos parecidos sem issue: " + ", ".join(cache["parecidas"]) +
                                "; se for a mesma tarefa, vincule com task edit --issue e arquive o card novo.")
+                if warning := issueflow.Tasks(store, tasks_cfg).plan_warning(task["data"]["id"]):
+                    notice += " " + warning
                 spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref,
                                   "--tasks-source", "hook_issue_create"])
         merge = PR_MERGE.search(command)
@@ -1536,6 +1539,8 @@ def tasks_issue_flow(event, session, unchanged=False):
                 if created and cache.get("sem_pai_sessao"):
                     number = store.get(created)["data"]["numero"]
                     notice += f" A tarefa @{number} ficou sem épico. Indique a história com task edit @{number} --pai <história>."
+                if created and (warning := issueflow.Tasks(store, tasks_cfg).plan_warning(created)):
+                    notice += " " + warning
                 if result:  # completa Size e parentesco sem esperar a rede
                     parent = store.get(result["id"])["data"].get("pai")
                     if parent and (created or parent == active):
@@ -2278,11 +2283,21 @@ def answer_prompt(event, deadline):
     return output, after
 
 
-def with_text(output, text):
-    """A saída do pedido com `text` antes do que ela já traz."""
-    hook_output = dict(output.get("hookSpecificOutput") or {"hookEventName": "UserPromptSubmit"})
+def with_text(output, text, name="UserPromptSubmit"):
+    """A saída do evento com `text` antes do que ela já traz."""
+    hook_output = dict(output.get("hookSpecificOutput") or {"hookEventName": name})
     hook_output["additionalContext"] = "\n".join(filter(None, (text, hook_output.get("additionalContext"))))
     return dict(output, hookSpecificOutput=hook_output)
+
+
+def with_size(output, event):
+    """A saída com o aviso de contexto grande (#1267). Sem espaço no evento, o aviso fica para o próximo."""
+    used = len((output.get("hookSpecificOutput") or {}).get("additionalContext") or "")
+    text = contexto_aviso.aviso(event, config(), config_path().parent / "contexto") if used + contexto_aviso.ESPACO < PROMPT_LIMIT else ""
+    if not text:
+        return output
+    record_stats("Contexto", len(text), sessao=SESSION["id"])
+    return with_text(output, text, event["hook_event_name"])
 
 
 def finish_opening(event, pending, ready):
@@ -2361,15 +2376,20 @@ def respond(event, age):
         return run(event), [lambda: tasks_capture("shown", state_path(event).stem, host(event), event.get("session_id", ""),
                                                   event.get("transcript_path", ""), event.get("last_assistant_message", ""),
                                                   event.get("cwd", ""), event.get("session_title") or "", lock_wait())]
+    if name == "PostToolUse":
+        return with_size(run(event), event), []
     if name not in ("SessionStart", "UserPromptSubmit"):
         return run(event), []
     left = -age() if age else 0
     if name == "SessionStart":
+        if event.get("source") == "clear" and not by_subagent(event):
+            contexto_aviso.nasceu_limpa(event, config(), config_path().parent / "contexto")
         return open_conversation(event, time.monotonic() + OPENING_LIMIT + left)
     held = recados.segurar(event, config())
     if held:  # mensagem de outro chat marcada para guardar: o turno não abre
         return held, []
     output, after = answer_prompt(event, time.monotonic() + PROMPT_TIME + left)
+    output = with_size(output, event)
     if by_subagent(event):
         return output, after
     built = (output.get("hookSpecificOutput") or {}).get("additionalContext") or ""

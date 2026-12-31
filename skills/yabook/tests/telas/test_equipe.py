@@ -92,7 +92,7 @@ class Equipe(Exemplo):
         team.give(self.base, novo(), "desenvolvedor", "coordenador", title="Conversa")  # sem coordenador
         novo()  # agente antigo, sem cargo e sem trabalhar: não é da equipe
         for n, nome in enumerate(["Revisor"] * 12 + ["Pesquisador"]):
-            participations._put(self.base.root, "casa", dict(tool_use_id="uso-%d" % n, cargo=nome, comeco="2026-01-05T10:00:00-03:00", fim="2026-01-05T10:10:00-03:00"))
+            participations._put(self.base.root, "casa", [dict(tool_use_id="uso-%d" % n, cargo=nome, comeco="2026-01-05T10:00:00-03:00", fim="2026-01-05T10:10:00-03:00")])
 
     def conversas(self):
         super().conversas()

@@ -413,6 +413,21 @@ class DiretoTest(unittest.TestCase):
         with patch.object(direto, "_log_subagent", side_effect=OSError):
             self.assertIn(MARK, self.spawn())
 
+    def test_verdict_line_is_asked_only_to_the_reviewer_and_only_when_on(self):
+        path = self.home / "cfg/config.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        config = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        for value, asked in ((None, False), ("sim", False), (False, False), (True, True)):
+            path.write_text(json.dumps(dict(config, pedir_veredito=value)), encoding="utf-8")
+            self.assertEqual("VEREDITO:" in self.spawn(kind=direto.REVISOR), asked)
+        for kind in ("general-purpose", "yabook:desenvolvedor", "Explore"):
+            self.assertEqual(self.spawn(kind=kind), "")
+        self.helpers_on()
+        both = self.spawn(kind=direto.REVISOR)
+        self.assertTrue(MARK in both and "VEREDITO:" in both)
+        path.write_text("{", encoding="utf-8")  # configuração ilegível não leva as regras junto
+        self.assertIn(MARK, self.spawn(kind=direto.REVISOR))
+
     def test_registered_for_subagent_start(self):
         groups = json.loads((Path(direto.__file__).resolve().parents[3] / "hooks/claude.json").read_text(
             encoding="utf-8"))["hooks"]["SubagentStart"]
