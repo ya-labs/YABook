@@ -1,6 +1,6 @@
 // Tela Equipe do Tasks (@1153): os coordenadores, quem trabalha com cada um e os cargos do YABook. Só lê.
 // Carrega depois do app.js e usa as funções dele. A equipe vem da tela Agentes (`/api/tela-agentes` e `teamModel`); os
-// cargos, de `/api/equipe`. O que não tem fonte não aparece.
+// cargos e a máquina de cada agente, de `/api/equipe`. O que não tem fonte não aparece.
 "use strict";
 
 (() => {
@@ -80,37 +80,60 @@
     if (naTela() && ui.falhou) ui.no.querySelector(".eq-acao")?.focus({ preventScroll: true });
   }
 
+  // Máquinas: as do cadastro. O seletor só existe com duas ou mais na equipe; a escolha que não está nela vale como Todos.
+  const nomeMaquina = (maquina) => ui.papeis.nomes_maquinas[maquina] || maquina;
+  const nomesMaquinas = (item) => item.maquinas.map(nomeMaquina).join(" e ") || "sem máquina";
+  const daEquipe = (equipe) => [...equipe.orquestradores, ...equipe.chefes, ...equipe.chefes.flatMap((chefe) => chefe.equipe), ...equipe.soltos];
+  function filtrar(equipe) {
+    const todos = daEquipe(equipe), escolha = pref("equipe.maquina", "");
+    const maquinas = [...new Set(todos.flatMap((item) => item.maquinas))].sort((a, b) => nomeMaquina(a).localeCompare(nomeMaquina(b), "pt-BR"));
+    if (maquinas.length < 2) return { ...equipe, maquinas: [], maquina: "" };
+    if (!maquinas.includes(escolha)) return { ...equipe, maquinas, maquina: "" };
+    const nela = (item) => item.maquinas.includes(escolha);
+    // Coordenador de outra máquina fica só como título de quem trabalha com ele nesta, e não entra na conta.
+    const chefes = equipe.chefes.map((chefe) => ({ ...chefe, deFora: !nela(chefe), parte: chefe.equipe.length > 0, equipe: chefe.equipe.filter(nela) }));
+    return { ...equipe, maquinas, maquina: escolha, semMaquina: todos.filter((item) => !item.maquinas.length).length,
+      orquestradores: equipe.orquestradores.filter(nela), chefes: chefes.filter((chefe) => !chefe.deFora || chefe.equipe.length), soltos: equipe.soltos.filter(nela) };
+  }
+  // O mesmo seletor do quadro (`.contexto`); o clique é o da tela.
+  function seletor(equipe) {
+    return equipe?.maquinas.length ? h("div", { class: "contexto", role: "group", "aria-label": "Máquina" }, ["", ...equipe.maquinas].map((maquina) =>
+      h("button", { type: "button", class: "contexto-opcao", "data-chave": "m" + maquina, "data-acao": "maquina", "data-maquina": maquina, "aria-pressed": String(maquina === equipe.maquina) }, maquina ? nomeMaquina(maquina) : "Todos"))) : null;
+  }
+
   // O modelo da tela Agentes, sem a busca de outra tela. Quem tem cargo gravado fica na frente do cargo, que vale mais que a do card.
   function montar() {
-    const busca = app.busca, pessoas = ui.papeis.pessoas;
+    const busca = app.busca, { pessoas, maquinas, donos, aqui } = ui.papeis, onde = (referencia) => maquinas[referencia] || [];
     let modelo;
     app.busca = "";
     try { modelo = teamModel(ui.time, [], {}); } finally { app.busca = busca; }
-    const chefes = modelo.everyone.filter((entrada) => entrada.item).map(({ key, face, item }) => ({ chave: key, face, frente: item.frente, nome: shortFront(face.nome), numero: "%" + face.numero, equipe: [], item }));
+    const chefes = modelo.everyone.filter((entrada) => entrada.item).map(({ key, face, item }) => ({ chave: key, face, frente: item.frente, nome: shortFront(face.nome), numero: "%" + face.numero, maquinas: onde(item.agente?.referencia || donos[item.frente]), equipe: [], item }));
     const soltos = [];
     const por = (pessoa, chefe) => {
       const papel = pessoas[pessoa.referencia];
       const dona = papel?.frente ? chefes.find((outro) => outro.frente === papel.frente) : chefe;
-      (dona ? dona.equipe : soltos).push({ cargo: papel?.cargo || DESENVOLVEDOR, chave: pessoa.referencia, ordem: pessoa.numero, numero: personRef(pessoa) });
+      (dona ? dona.equipe : soltos).push({ cargo: papel?.cargo || DESENVOLVEDOR, chave: pessoa.referencia, ordem: pessoa.numero, numero: personRef(pessoa), maquinas: onde(pessoa.referencia) });
     };
     for (const chefe of chefes) for (const pessoa of chefe.item.desenvolvedores) por(pessoa, chefe);
     // Agente antigo sem frente não é equipe: entra quem tem cargo gravado ou trabalha agora.
     for (const pessoa of ui.time.outros) if (pessoa.turno || pessoas[pessoa.referencia]) por(pessoa, null);
     for (const lista of [soltos, ...chefes.map((chefe) => chefe.equipe)]) lista.sort((a, b) => a.ordem - b.ordem);  // ordem fixa, para a pessoa decorar
-    const orquestradores = modelo.bosses.map(({ key, person, face }) => ({ chave: key, cargo: ORQUESTRADOR, nome: person.fora ? face.nome : ORQUESTRADOR, numero: person.numero ? ">" + person.numero : "" }));
-    return { chefes, soltos, orquestradores, vazia: !chefes.length && !soltos.length };
+    const orquestradores = modelo.bosses.map(({ key, person, face }) => ({ chave: key, cargo: ORQUESTRADOR, nome: person.fora ? face.nome : ORQUESTRADOR, numero: person.numero ? ">" + person.numero : "", maquinas: person.referencia ? onde(person.referencia) : aqui }));  // sem cadastro, o chat foi achado neste PC
+    return filtrar({ chefes, soltos, orquestradores, vazia: !chefes.length && !soltos.length });
   }
 
   // Quem ocupa um cargo. A equipe vazia não conta o Orquestrador: sem coordenador, os cargos fixos vão para Faltam.
   function quem(equipe, cargo) {
     if (!equipe || equipe.vazia) return [];
-    if (cargo === COORDENADOR) return equipe.chefes.map(({ nome, numero }) => ({ onde: nome, numero }));
+    if (cargo === COORDENADOR) return equipe.chefes.filter((chefe) => !chefe.deFora).map(({ nome, numero }) => ({ onde: nome, numero }));
     const em = (lista, onde) => lista.filter((pessoa) => pessoa.cargo === cargo).map(({ numero }) => ({ onde, numero }));
     return [...equipe.chefes.flatMap((chefe) => em(chefe.equipe, chefe.nome)), ...em([...equipe.orquestradores, ...equipe.soltos], "")];
   }
   // Falta: cargo que o YABook ainda não tem ou vaga fixa sem ninguém. Pausado e descartável não faltam.
   const falta = (equipe, cargo) => cargo.previsto || Boolean(equipe) && cargo.fixo && !cargo.pausado && !quem(equipe, cargo.nome).length;
   const usos = (numero) => (numero ? `${numero} ${numero === 1 ? "uso" : "usos"}` : "sem uso gravado");
+  const usosDe = (equipe, item) => (item.usos === null || !equipe?.maquina ? item.usos : item.usos_maquinas[equipe.maquina] || 0);
+  const naEquipe = (equipe) => (equipe?.maquina ? "na máquina " + nomeMaquina(equipe.maquina) : "na sua equipe");
   const cargos = () => ui.papeis?.cargos || [];
   const cargo = (nome) => cargos().find((item) => item.nome === nome);
 
@@ -131,14 +154,15 @@
   }
 
   function lista(equipe) {
-    const total = equipe.chefes.reduce((soma, chefe) => soma + chefe.equipe.length, 0), vagos = cargos().filter((item) => falta(equipe, item)).length;
+    const chefes = quem(equipe, COORDENADOR).length, total = equipe.chefes.reduce((soma, chefe) => soma + chefe.equipe.length, 0), vagos = cargos().filter((item) => falta(equipe, item)).length;
     const conta = (numero, texto) => h("span", {}, h("b", {}, numero), " ", texto);
     return h("div", { class: "eq-lista" }, ui.falhou || ui.time.falhou ? h("p", { class: "eq-velha", role: "status" }, "Não consegui atualizar a equipe. ", h("button", { type: "button", class: "eq-link", "data-acao": "tentar" }, "Tentar de novo")) : null,
-      h("p", { class: "eq-conta" }, conta(equipe.chefes.length, equipe.chefes.length === 1 ? "coordenador" : "coordenadores"), conta(total, "na equipe deles"),
-        ui.papeis.catalogo === "lido" ? conta(vagos, vagos === 1 ? "cargo falta" : "cargos faltam") : null),
+      h("div", { class: "eq-topo" }, h("p", { class: "eq-conta", "aria-live": "polite" }, conta(chefes, chefes === 1 ? "coordenador" : "coordenadores"), conta(total, "na equipe deles"),
+        ui.papeis.catalogo === "lido" ? conta(vagos, vagos === 1 ? "cargo falta" : "cargos faltam") : null), seletor(equipe)),
+      equipe.semMaquina ? h("p", { class: "eq-fora" }, equipe.semMaquina === 1 ? "1 agente sem máquina registrada ficou de fora." : `${equipe.semMaquina} agentes sem máquina registrada ficaram de fora.`) : null,
       h("div", { class: "eq-grade" }, equipe.orquestradores.map(orquestrador),
-        equipe.chefes.map((chefe) => cartao(chefe.chave, h("div", { class: "eq-dono" }, iconeFrente(chefe.face), h("div", {}, h("h2", { class: "eq-nome" }, chefe.nome), h("span", { class: "eq-num" }, chefe.numero))),
-          chefe.equipe.length ? chefe.equipe.map((item) => pessoa(item, chefe.face)) : h("li", { class: "eq-so" }, "Trabalha sozinho"))),
+        equipe.chefes.map((chefe) => cartao(chefe.chave, h("div", { class: "eq-dono" }, iconeFrente(chefe.face), h("div", {}, h("h2", { class: "eq-nome" }, chefe.nome), h("span", { class: "eq-num" }, chefe.deFora ? `${chefe.numero} · ${nomesMaquinas(chefe)}` : chefe.numero))),
+          chefe.equipe.length ? chefe.equipe.map((item) => pessoa(item, chefe.face)) : h("li", { class: "eq-so" }, chefe.parte ? "Sem equipe nesta máquina" : "Trabalha sozinho"))),
         equipe.soltos.length ? cartao("soltos", h("div", { class: "eq-dono solta" }, h("h2", { class: "eq-nome" }, "Sem coordenador")), equipe.soltos.map((item) => pessoa(item, { cor: "cinza" }))) : null));
   }
 
@@ -153,7 +177,7 @@
   function coluna(equipe) {
     const cartaoCargo = (item) => {
       const vago = falta(equipe, item), n = quem(equipe, item.nome).length;
-      const nota = item.previsto ? "ainda não existe" : item.pausado ? "pausado" : vago ? "ninguém ocupa" : item.fixo ? (equipe ? `${n} na equipe` : "") : item.usos === null ? "" : usos(item.usos);
+      const nota = item.previsto ? "ainda não existe" : item.pausado ? "pausado" : vago ? "ninguém ocupa" : item.fixo ? (equipe ? `${n} na equipe` : "") : item.usos === null ? "" : usos(usosDe(equipe, item));
       return h("button", { type: "button", class: "eq-ca" + (vago ? " falta" : ""), "data-chave": item.nome, "data-cargo": item.nome, "data-origem": "c" + item.nome, "aria-pressed": String(ui.aberto === item.nome) },
         iconeCargo(item.nome, 34, vago), h("span", {}, h("b", {}, item.nome), nota ? h("span", { class: "eq-num" }, nota) : null));
     };
@@ -162,7 +186,7 @@
     const linha = !ui.papeis ? (ui.falhou ? "Não consegui ler os cargos." : "Lendo os cargos…") : estado === "ausente" ? "O catálogo de cargos ainda não está nesta versão do YABook."
       : estado === "falhou" ? "Não consegui ler os cargos." : cargos().length ? null : "O catálogo de cargos está vazio.";
     return [h("h2", { class: "eq-titulo" }, "Cargos do YABook"), linha ? h("p", { class: "eq-sem" }, linha, estado === "falhou" ? [" ", h("button", { type: "button", class: "eq-link", "data-acao": "tentar" }, "Tentar de novo")] : null) : null,
-      grupo("Faltam na sua equipe", cargos().filter(vaga)), grupo("Fixos", cargos().filter((item) => item.fixo && !vaga(item))),
+      grupo("Faltam " + naEquipe(equipe), cargos().filter(vaga)), grupo("Fixos", cargos().filter((item) => item.fixo && !vaga(item))),
       grupo("Descartáveis", cargos().filter((item) => !item.fixo && !vaga(item)), "entram, entregam e saem")];
   }
 
@@ -193,10 +217,10 @@
     const gente = quem(equipe, item.nome), fato = (rotulo, valor) => h("span", {}, h("span", {}, rotulo), valor);
     const nomes = gente.map(({ onde, numero }) => (item.nome === COORDENADOR ? onde : [onde, numero].filter(Boolean).join(" "))).join(", ");
     const fatos = [item.previsto ? fato("Situação", "O YABook ainda não tem") : item.pausado ? fato("Situação", "Pausado") : null,
-      !item.previsto && item.fixo && equipe && (nomes || !item.pausado) ? fato("Quem ocupa", nomes || "Ninguém na sua equipe") : null,
-      !item.previsto && !item.fixo && item.usos !== null ? fato("Usos", item.usos || "nenhum gravado") : null].filter(Boolean);
+      !item.previsto && item.fixo && equipe && (nomes || !item.pausado) ? fato("Quem ocupa", nomes || "Ninguém " + naEquipe(equipe)) : null,
+      !item.previsto && !item.fixo && item.usos !== null ? fato("Usos", usosDe(equipe, item) || "nenhum gravado") : null].filter(Boolean);
     return h("article", { class: "eq-doc", "data-chave": item.nome, "aria-labelledby": "eq-doc-titulo" },
-      h("div", { class: "eq-doc-barra" }, h("button", { type: "button", class: "eq-volta", "data-acao": "volta" }, svg('<path d="M15 5l-7 7 7 7"/>', "eq-seta"), "Equipe")),
+      h("div", { class: "eq-doc-barra" }, h("button", { type: "button", class: "eq-volta", "data-acao": "volta" }, svg('<path d="M15 5l-7 7 7 7"/>', "eq-seta"), "Equipe"), seletor(equipe)),
       h("header", {}, h("div", { class: "eq-doc-topo" }, iconeCargo(item.nome, 54, falta(equipe, item)), h("div", {}, h("h2", { id: "eq-doc-titulo", tabindex: "-1" }, item.nome), item.frase ? h("p", {}, item.frase) : null)),
         fatos.length ? h("div", { class: "eq-fatos" }, fatos) : null),
       h("div", { class: "eq-texto" }, corpo(item)));
@@ -247,6 +271,10 @@
     const acao = event.target.closest("[data-acao]")?.dataset.acao;
     if (acao === "volta") return fechar();
     if (acao === "tentar") return tentar();
+    if (acao === "maquina") {
+      setPref("equipe.maquina", event.target.closest("[data-maquina]").dataset.maquina);
+      return desenhar();
+    }
     if (acao === "tudo") {
       const abertas = !ui.tudo;
       for (const no of ui.no.querySelectorAll(".eq-texto details")) no.open = abertas;
