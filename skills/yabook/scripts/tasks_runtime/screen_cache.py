@@ -80,8 +80,10 @@ class ScreenCache:
             self._failed.discard(name)
             self._path(name).unlink(missing_ok=True)
 
-    def get(self, name, mark, build):
-        """O que `build` devolveu, mais `lido_em`, `atualizando` e `falhou`. `mark` diz se a origem mudou."""
+    def get(self, name, mark, build, wait=None):
+        """O que `build` devolveu, mais `lido_em`, `atualizando` e `falhou`. `mark` diz se a origem mudou.
+
+        Com `wait`, a resposta sai nesse prazo mesmo sem nada guardado: None diz que a primeira leitura ainda corre."""
         with self._lock:
             entry = self._memory.get(name) or self._load(name)
             if entry:
@@ -90,13 +92,17 @@ class ScreenCache:
             if job is None:
                 job = self._running[name] = _Job()
                 threading.Thread(target=self._run, args=(name, mark, build, job), daemon=True).start()
-        job.done.wait(self.wait if entry else None)
+        job.done.wait(self.wait if wait is None and entry else wait)
         if job.done.is_set() and not job.error:
             entry, updating = job.entry, job.stale
         elif entry:
             updating = not job.done.is_set()
-        else:
+        elif job.done.is_set():
             raise job.error
+        elif name in self._failed:
+            raise RuntimeError("A última leitura falhou")
+        else:
+            return None
         return dict(entry["value"], lido_em=entry["at"], atualizando=updating, falhou=name in self._failed)
 
     def _run(self, name, mark, build, job):

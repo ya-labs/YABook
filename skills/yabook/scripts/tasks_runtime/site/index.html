@@ -6,6 +6,11 @@
 <meta name="yabook-token" content="{{TOKEN}}">
 <meta name="theme-color" content="#0d0f12">
 <title>YABook Tasks</title>
+<script>
+  // Aberto pelo link de uma página de agente, dentro do quadro isolado dela no Mapa: não monta nada e vai a um endereço que a política
+  // do Tasks barra, e o Mapa põe a página de volta. O quadro do VS Code não é isolado assim: nele a origem é a do Tasks.
+  if (self !== top && self.origin === "null" && location.protocol === "http:") { window.stop(); location.replace("https://tasks.invalid/"); }
+</script>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="paineis.css">
@@ -14,6 +19,8 @@
 <link rel="stylesheet" href="documentos.css">
 <link rel="stylesheet" href="testes.css">
 <link rel="stylesheet" href="equipe.css">
+<link rel="stylesheet" href="calendario.css">
+<link rel="stylesheet" href="mini.css">
 <script>
   // Tema antes da primeira pintura: evita piscar ao abrir no escuro.
   try { const t = localStorage.getItem("yabook.tema"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
@@ -27,7 +34,9 @@
 <script src="documentos.js" defer></script>
 <script src="testes.js" defer></script>
 <script src="equipe.js" defer></script>
+<script src="calendario.js" defer></script>
 <script src="vscode.js" defer></script>
+<script src="mini.js" defer></script>
 </head>
 <body>
 <a class="pular-conteudo" href="#conteudo">Pular para o conteúdo</a>

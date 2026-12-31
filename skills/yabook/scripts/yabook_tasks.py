@@ -149,11 +149,14 @@ def build_parser():
                           help="agente quando criado sem pedido da pessoa")
     reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
     routine = sub.add_parser("rotina", help="Rotinas: o que se repete, com a próxima e a última vez; não agenda nem dispara")
-    routine.add_argument("acao", nargs="?", default="lista", choices=["lista", "definir", "registrar", "decidir", "itens"])
+    routine.add_argument("acao", nargs="?", default="lista", choices=["lista", "definir", "registrar", "decidir", "itens", "disparo"])
     routine.add_argument("nome", nargs="?", help="Nome da rotina; em decidir, o id da vez ou do item; em itens, a frente ou pessoa")
-    routine.add_argument("--quando", help='"todo-dia 07:00", "qua 16:00", "seg,ter 22:30-06:30", "sab", "entregas", "sem-dia" ou "" com horário a definir')
+    routine.add_argument("--quando", help='"todo-dia 07:00", "qua 16:00", "seg,ter 22:30-06:30", "sab", "a-cada 5min", "entregas", "sem-dia" ou "" com horário a definir')
     routine.add_argument("--quem", choices=["pessoa", "pedido", "agente"], help="pedido: o agente, quando a pessoa pede")
-    routine.add_argument("--onde", help="Onde acontece, como casa ou trabalho")
+    routine.add_argument("--onde", help="Onde acontece, como casa ou trabalho; em disparo, o agendador: windows, claude ou github")
+    routine.add_argument("--frente", help='Frente que cuida da rotina; "" tira')
+    routine.add_argument("--desligada", action="store_true", help="Em disparo: o agendador está com ela desligada")
+    routine.add_argument("--proxima", help="Em disparo: a próxima vez que o agendador mostra, AAAA-MM-DD HH:MM")
     routine.add_argument("--situacao", choices=["ativa", "desligada", "proposta", "encerrada"],
                          help="desligada: existe, mas falta ligar; só a ativa entra na semana")
     routine.add_argument("--nota", help="Observação curta")
@@ -166,11 +169,11 @@ def build_parser():
     routine.add_argument("--tarefas", nargs="+", help="Cards que nasceram desta vez: @n ou id")
     routine.add_argument("--documento", help="Endereço http(s) do documento; com --confidencial, o arquivo deste computador")
     routine.add_argument("--confidencial", action="store_true", help="Guarda o arquivo só na base confidencial desta máquina")
-    routine.add_argument("--data", help="Quando aconteceu: AAAA-MM-DD ou AAAA-MM-DD HH:MM; padrão agora")
+    routine.add_argument("--data", help="Quando aconteceu: AAAA-MM-DD ou AAAA-MM-DD HH:MM; em disparo, quando foi conferida; padrão agora")
     routine.add_argument("--resposta", help="O que a pessoa decidiu; em item: aceito, descartado ou depois")
     routine.add_argument("--itens", help="Arquivo JSON com a lista do que a vez trouxe")
     routine.add_argument("--rodada", help="Identificador da rodada; repetir a mesma não grava de novo")
-    plan = sub.add_parser("plano", help="Tela Semana: metas de uso por dia, próximo card de cada plano, contas e limites")
+    plan = sub.add_parser("plano", help="Tela Uso e atividade: metas de uso por dia, próximo card de cada plano, contas e limites")
     plan.add_argument("acao", nargs="?", default="mostrar",
                       choices=["mostrar", "uso", "limites", "adicionar-conta", "remover-conta"])
     plan.add_argument("--data", help="Primeiro dia mostrado; padrão hoje")
@@ -223,6 +226,7 @@ def build_parser():
     front.add_argument("--copia", help="restaurar: outra cópia guardada, pelo nome listado em `outras`")
     front.add_argument("--substituir", action="store_true", help="restaurar: põe a cópia no lugar da frente atual")
     front.add_argument("--cor", help="definir: cor do coordenador nas telas; sem ela, o programa escolhe uma livre")
+    front.add_argument("--emoji", help="definir: marca da frente no nome do chat do dono, uma para cada frente; - apaga")
     front.add_argument("--cuida", help="definir: uma linha com os assuntos da frente, que frente quem procura; - apaga")
     front.add_argument("--papel", choices=["coordenador", "desenvolvedor"], help="continuar: papel que este chat assume")
     front.add_argument("--estado", choices=["conferir", "bloqueada", "plano"], help="devolver: como o card volta ao coordenador")
@@ -689,12 +693,12 @@ def front_command(args, store, cfg, tasks):
     """Frentes (#964): o plano é dado do Tasks, e a etapa de cada item vem do card."""
     from tasks_runtime import agents, front_choice, front_queue, fronts
     texts = ("titulo", "descricao", "documento")
-    allowed = dict(incluir=("posicao", "numero", "mover"), retirar=("numero",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano", "cor", "cuida"),
+    allowed = dict(incluir=("posicao", "numero", "mover"), retirar=("numero",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano", "cor", "emoji", "cuida"),
                    **{"plano-criar": texts, "plano-mudar": texts + ("numero", "situacao"), "plano-descartar": ("numero",)},
                    continuar=("papel",), devolver=("estado", "texto", "repo_dir", "mensagem"), depois=("texto",),
                    escrever=("assunto", "conversa", "desde", "ate"), renomear=("previa",))
     extra = [key for key in ("posicao", "agente", "desenvolvedor", "papel", "estado", "texto", "repo_dir", "mensagem", "assunto", "documento", "plano",
-                             "cor", "cuida", "conversa", "desde", "ate", "numero", "titulo", "descricao", "situacao", "mover", "previa")
+                             "cor", "emoji", "cuida", "conversa", "desde", "ate", "numero", "titulo", "descricao", "situacao", "mover", "previa")
              if getattr(args, key) is not None and key not in allowed.get(args.acao, ())]
     if extra:
         raise ValueError("--%s não vale em frente %s" % (extra[0].replace("_", "-"), args.acao))
@@ -729,7 +733,8 @@ def front_command(args, store, cfg, tasks):
             except (OSError, ValueError) as error:
                 raise ValueError("Não foi possível ler o plano: %s" % error) from None
         result = fronts.define(store, args.nome, agent=args.agente, subject=args.assunto, documents=args.documento, plan=plan,
-                               developer=args.desenvolvedor, machine=cfg.get("machine"), color=args.cor, cares=args.cuida)
+                               developer=args.desenvolvedor, machine=cfg.get("machine"), color=args.cor, cares=args.cuida,
+                               emoji=args.emoji)
         if plan and "cards" in plan:
             result = dict(result, **front_queue.release(tasks, result["nome"]))
     elif not args.nome:
@@ -1019,7 +1024,9 @@ def run(args):
         machine = cfg.get("machine")
         if args.acao == "definir":
             return routines.define(store, machine, args.nome, args.quando, args.quem, args.onde, args.situacao, args.nota,
-                                   parse_date(args.inicio) if args.inicio else args.inicio, args.marcada)
+                                   parse_date(args.inicio) if args.inicio else args.inicio, args.marcada, args.frente)
+        if args.acao == "disparo":
+            return routines.dispatch(store, machine, args.nome, args.onde, not args.desligada, args.proxima, args.data)
         if args.acao == "registrar":
             return routines.register(store, machine, args.nome, args.resultado, args.pendente, args.data, args.falhou,
                                      args.tarefas, args.decisao, args.documento, args.confidencial, cfg,

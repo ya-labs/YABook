@@ -191,6 +191,70 @@ class FrontsTest(unittest.TestCase):
         self.assertEqual([color for color in automatic if color.startswith("limao")], [])
         self.assertEqual(fronts.define(self.store, "+F0", color="limao")["cor"], "limao")
 
+    def saved_front(self, name="tasks"):
+        return json.loads((self.root / "frentes" / (name + ".json")).read_text(encoding="utf-8"))
+
+    def test_emoji_is_kept_and_the_one_of_another_front_is_refused(self):
+        code, result, _ = self.run_cli("frente", "definir", "+Tasks", "--emoji", " \U0001F4CB ")
+        self.assertEqual((code, result["emoji"], self.saved_front()["emoji"]), (0, "\U0001F4CB", "\U0001F4CB"), result)
+        fronts.define(self.store, "+Tasks", emoji="\U0001F4CB", cares="cards")  # o próprio emoji de novo
+        fronts.define(self.store, "+Tasks", emoji="\u2699")
+        for same in ("\u2699", "\u2699\ufe0f"):  # com ou sem o seletor de cor, é o mesmo desenho na tela
+            with self.assertRaisesRegex(ValueError, "já é da frente \\+Tasks"):
+                fronts.define(self.store, "+Docs", emoji=same)
+        self.assertEqual([item["nome"] for item in fronts.listing(self.store)], ["+Tasks"])  # a recusa não cria a frente
+        self.assertNotEqual(self.run_cli("frente", "mostrar", "+Tasks", "--emoji", "\U0001F4CB")[0], 0)
+        fronts.define(self.store, "+Tasks", emoji="-")
+        self.assertNotIn("emoji", self.saved_front())
+        self.assertEqual(fronts.define(self.store, "+Docs", emoji="\u2699\ufe0f")["emoji"], "\u2699\ufe0f")
+
+    def test_only_one_emoji_and_never_the_compass(self):
+        for wrong in ("x", "%", "$", "1", ":)", "métricas", "\U0001F4CA\U0001F4CB", "\U0001F4CA x", "\ufe0f", "\u00b7",
+                      "\u2776", "\u2192", "\u00a9", "\u00a9\ufe0f", "\u2122", "\u25cf", "\u24c2\ufe0f", "\u3297", "\U0001F100", "\U0001F800"):
+            with self.assertRaisesRegex(ValueError, "um emoji só", msg=ascii(wrong)):
+                fronts.define(self.store, "+Tasks", emoji=wrong)
+        for compass in ("\U0001F9ED", "\U0001F9ED\ufe0f"):  # faria o chat passar pelo Orquestrador
+            with self.assertRaisesRegex(ValueError, "Orquestrador"):
+                fronts.define(self.store, "+Tasks", emoji=compass)
+        for right in ("\U0001F4CA", "\u2139\ufe0f", "1\ufe0f\u20e3", "\U0001F1E7\U0001F1F7", "\U0001F469\u200d\U0001F4BB", "\U0001F44D\U0001F3FD"):
+            self.assertEqual(fronts.define(self.store, "+Tasks", emoji=right)["emoji"], right)
+
+    def test_every_accepted_emoji_is_a_symbol_for_the_rule_that_numbers_the_name(self):
+        from chat_title import plain_title
+        chosen = "\U0001F9E0 \U0001F916 \U0001F4CB \U0001F50C \U0001F4E6 \u23F0 \U0001F4DA \U0001F33F \U0001F4CA \U0001F3A8 \U0001F680 \U0001F4A1 \U0001F9EA".split()
+        accepted = [text for code in (*range(0x80, 0x3400), *range(0x1F000, 0x1FB00)) for text in (chr(code), chr(code) + "\ufe0f")
+                    if fronts.valid_emoji(text)]
+        self.assertEqual([text for text in chosen if text not in accepted], [])
+        everyone = agents.all_agents(self.store)
+        with patch.object(agents, "all_agents", return_value=everyone):
+            for text in [*accepted, "1\ufe0f\u20e3", "\U0001F1E7\U0001F1F7", "\U0001F469\u200d\U0001F4BB"]:
+                name = text + " %1 · +Tasks"
+                self.assertEqual(agents.numbered(self.store, self.agent, name), name, ascii(text))  # nunca dois sinais
+                self.assertEqual(plain_title(name), "%1 · +Tasks", ascii(text))
+        for text in chosen:
+            self.assertEqual(fronts.define(self.store, "+Tasks", emoji=text)["emoji"], text)
+
+    def test_wrong_emoji_written_by_hand_is_ignored(self):
+        path = self.root / "frentes" / "tasks.json"
+        for wrong in ("\u2776", "\u2192", "$", "texto", "\U0001F9ED", 7, ["\U0001F4CA"]):
+            path.write_text(json.dumps(dict(self.saved_front(), emoji=wrong)), encoding="utf-8")
+            self.assertIsNone(fronts.listing(self.store)[0]["emoji"], ascii(wrong))
+        path.write_text(json.dumps(dict(self.saved_front(), emoji="\U0001F4CA")), encoding="utf-8")
+        self.assertEqual(fronts.listing(self.store)[0]["emoji"], "\U0001F4CA")
+
+    def test_a_version_that_does_not_know_the_emoji_keeps_it(self):
+        fronts.define(self.store, "+Tasks", emoji="\U0001F4CB")
+        known = fronts.listing
+        older = lambda store: [{key: value for key, value in item.items() if key != "emoji"} for item in known(store)]
+        with patch.object(fronts, "listing", older):  # a 0.100.0 lê a frente sem o campo e a regrava
+            fronts.include(self.store, "+Tasks", str(self.numbers[3]))
+            fronts.define(self.store, "+Tasks", cares="cards")
+            fronts.rename(self.store, "+Tasks", "+Quadro")
+        self.assertEqual({key: self.saved_front()[key] for key in ("nome", "cuida", "emoji")},
+                         dict(nome="+Quadro", cuida="cards", emoji="\U0001F4CB"))
+        fronts.rename(self.store, "+Quadro", "+Tasks")
+        self.assertEqual(self.saved_front()["emoji"], "\U0001F4CB")
+
     def test_front_saved_before_the_color_gets_a_free_one(self):
         path = self.root / "frentes" / "tasks.json"
         path.write_text(json.dumps(dict(nome="+Tasks", cards=[])), encoding="utf-8")
@@ -493,6 +557,56 @@ process.stdout.write(JSON.stringify(vm.runInContext(`
         fronts.delete(self.store, "+Quadro")
         self.assertEqual(fronts.restore(self.store, "+Quadro")["nome"], "+Quadro")
         self.assertEqual(fronts.find(self.store, "+Tasks")["id"], "tasks")
+
+    def test_a_front_file_that_cannot_be_read_is_never_written_over(self):
+        path, other = self.root / "frentes/tasks.json", self.agent["numero"]
+        good = json.loads(path.read_text(encoding="utf-8"))
+        fronts.define(self.store, "+Loja")
+        writers = dict(define=lambda: fronts.define(self.store, "+Tasks", cares="telas"), plan=lambda: fronts.define(self.store, None, plan=self.plan()),
+                       novo=lambda: fronts.define(self.store, "Tasks", agent=str(other), developer="novo", machine="casa"),
+                       include=lambda: fronts.include(self.store, "+Tasks", self.ids[3]), withdraw=lambda: fronts.withdraw(self.tasks, "+Tasks", self.ids[0]),
+                       pause=lambda: fronts.pause(self.store, "+Tasks", True), rename=lambda: fronts.rename(self.store, "+Tasks", "+Quadro"),
+                       take=lambda: fronts.rename(self.store, "+Loja", "+Tasks"), delete=lambda: fronts.delete(self.store, "+Tasks"),
+                       plano=lambda: fronts.create_plan(self.store, "+Tasks", "Outro"), write=lambda: fronts._write(self.store, dict(good, id="tasks")))
+        folder = self.root / "frentes/excluidas/tasks"
+        folder.mkdir(parents=True)
+        (folder / "20260101-000000-000000.json").write_text(json.dumps(dict(frente=good, planos={})), encoding="utf-8")
+        writers.update(restore=lambda: fronts.restore(self.store, "+Tasks"), replace=lambda: fronts.restore(self.store, "+Tasks", replace=True))
+        for broken in ('{"nome": "+Tasks", "cards": [', "[]", "", json.dumps(dict(good, agente=7)), json.dumps(dict(good, cards={})), json.dumps(dict(good, nome=5))):
+            path.write_text(broken, encoding="utf-8")
+            before = {file: file.read_bytes() for file in self.root.rglob("*.json")}
+            for name, write in writers.items():
+                with self.subTest(name, broken=broken[:30]):
+                    with self.assertRaisesRegex((ValueError, KeyError), "frentes/tasks.json"):
+                        write()
+                    self.assertEqual({file: file.read_bytes() for file in self.root.rglob("*.json")}, before)
+
+    def test_a_broken_file_of_a_renamed_front_is_found_by_its_name(self):
+        fronts.rename(self.store, "+Tasks", "+Quadro")
+        path = self.root / "frentes/tasks.json"
+        good = path.read_text(encoding="utf-8")
+        for broken in (json.dumps(dict(json.loads(good), agente=7)), good[:len(good) // 2]):
+            path.write_text(broken, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "frentes/tasks.json"):
+                fronts.define(self.store, "+Quadro")
+            self.assertFalse((self.root / "frentes/quadro.json").exists())
+
+    def test_an_optional_field_of_another_type_reads_as_empty_and_is_kept_by_the_next_writes(self):
+        path = self.root / "frentes/tasks.json"
+        good = json.loads(path.read_text(encoding="utf-8"))
+        for field, value, empty in (("cuida", 7, None), ("assunto", ["a"], None), ("documentos", "doc", []), ("nomes_antigos", "x", []), ("desenvolvedor", ["$2"], None)):
+            with self.subTest(field):
+                path.write_text(json.dumps(dict(good, **{field: value, "cards": good["cards"] + ["solto"]})), encoding="utf-8")
+                self.assertEqual((fronts.find(self.store, "+Tasks")[field], len(self.order())), (empty, 3))
+                fronts.include(self.store, "+Tasks", self.ids[3])
+                saved = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual((saved[field], len(self.order()), saved["cards"][-1]), (value, 4, "solto"))
+                self.assertEqual({key: saved.get(key) for key in good if key not in ("cards", "atualizado", field)}, {key: good[key] for key in good if key not in ("cards", "atualizado", field)})
+        path.write_text(json.dumps(dict(good, nomes_antigos="x", cuida=7)), encoding="utf-8")
+        fronts.rename(self.store, "+Tasks", "+Quadro")  # o nome antigo entra no campo: o valor de antes vai para o lado
+        fronts.define(self.store, "+Quadro", cares="telas")
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((saved["nomes_antigos"], saved["cuida"], saved["ilegiveis"], len(saved["cards"])), (["+Tasks"], "telas", dict(nomes_antigos="x", cuida=7), 3))
 
 
 class PurposeTest(unittest.TestCase):

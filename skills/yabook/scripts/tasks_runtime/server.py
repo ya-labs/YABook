@@ -37,6 +37,7 @@ PING_SECONDS = 15.0
 WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes", "plano", "assuntos", "frentes", "rotinas", "revisoes")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
 STATE_AGE = 10  # teto da resposta guardada do estado, além da marca
+CALENDAR_WAIT = 0.1  # o Calendário não espera a leitura das Decisões: mostra a guardada ou diz que ainda está lendo
 RECENT_NS = 2 * 10**9  # gravação mais nova que isto pode se repetir sem mudar data nem tamanho: a resposta não fica
 # O que o estado lê dentro do repositório de dados.
 STATE_SOURCES = (*(name + "/*" for name in WATCHED_DIRS), "frentes/planos/*", *WATCHED_FILES)
@@ -44,7 +45,8 @@ ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do qua
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
 PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js", "painel-mapa.css", "painel-mapa.js",
-          "documentos.css", "documentos.js", "testes.css", "testes.js", "equipe.css", "equipe.js", "vscode.js")
+          "documentos.css", "documentos.js", "testes.css", "testes.js", "equipe.css", "equipe.js", "calendario.css", "calendario.js", "vscode.js",
+          "mini.css", "mini.js")
 SHELL = ("index.html", "app.css", "app.js", *PANELS, "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
@@ -132,7 +134,7 @@ class Board:
                 "agentes-entregas": agents_screen.deliveries}[name]
         return lambda: read(store, cfg)
 
-    def screen(self, name):
+    def screen(self, name, wait=None):
         """Leitura de tela guardada; a marca junta o quadro, os turnos, os testes e o que ela marcou nas Decisões."""
         if name.startswith("agentes"):
             self.fresh_terms()
@@ -148,7 +150,7 @@ class Board:
                     pass
             return "%s %s %s %s" % (self.fingerprint(), rounds.signature(store), duels.signature(cfg), marked)
         read = self.reading(name)  # a releitura por trás também espera a junção: senão ficaria marcada como falha
-        return self.screens.get(name, lambda: self.steady.read(mark), lambda: self.steady.read(read))
+        return self.screens.get(name, lambda: self.steady.read(mark), lambda: self.steady.read(read), wait)
 
     def tests(self):
         """A tela Testes: o placar guardado com os textos do Docs, lidos a cada pedido."""
@@ -459,6 +461,13 @@ class Board:
         current = today().isoformat()
         return plan.week(self.store, datetime.date.fromisoformat(day or current).isoformat(), current, self.cfg.get("machine"))
 
+    def calendar(self, first=None, last=None):
+        """O período da tela Calendário, lido só quando ela pede. As decisões vêm da mesma leitura guardada da tela Decisões."""
+        from . import calendar_data
+        self.fresh_terms()
+        return calendar_data.reading(self.store, self.cfg, first, last, lambda: self.screen("decisoes", CALENDAR_WAIT),
+                                     lambda data: self.confidential_state(data) == "bloqueado")
+
     def history(self, limit=200):
         entries = events.read_all(self.store.root, months=2)
         pending = {e["id"] for e in events.pending(self.store.root, months=2)}
@@ -598,6 +607,12 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, status, message):
         self._send(status, dict(error=message))
 
+    def _strange_frame(self):
+        """A recusa a uma página de agente que troca o próprio endereço (`?x`): em vez do erro, sai para um endereço que a política
+        do Mapa barra, e ele põe a página de volta."""
+        self._send(HTTPStatus.FORBIDDEN, '<script>location.replace("https://tasks.invalid/")</script>', "text/html; charset=utf-8",
+                   {"Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'"})
+
     def _reject(self, status, message):
         # Lê o corpo antes de recusar: fechar o socket com dados não lidos envia RST,
         # e o navegador recebe erro de rede no lugar da mensagem.
@@ -736,7 +751,7 @@ class Handler(BaseHTTPRequestHandler):
                     "mostras", lambda: shown_screen.overview(self.board.store, self.board.cfg, self.port, self.signing_key)))
             if url.path == "/api/mostras/arquivo":  # `<img>` e `<iframe>` não mandam o token: vale o endereço assinado da lista
                 if self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none"):
-                    return self._error(HTTPStatus.FORBIDDEN, "Origem não permitida")
+                    return self._strange_frame() if self.headers.get("Sec-Fetch-Dest") == "iframe" else self._error(HTTPStatus.FORBIDDEN, "Origem não permitida")
                 from . import shown_screen
                 if not self._valid_token() and not shown_screen.signed(self.signing_key, query):
                     return self._error(HTTPStatus.FORBIDDEN, "Endereço vencido ou inválido; atualize a lista")
@@ -755,6 +770,8 @@ class Handler(BaseHTTPRequestHandler):
                 if part.startswith("conversa/"):
                     from . import agents_talks
                     return self._send(HTTPStatus.OK, agents_talks.exchange(self.board.store, self.board.cfg, part.split("/", 1)[1]))
+                if part.startswith("concluidas/"):  # só quando a pessoa abre a seção no painel Agentes
+                    return self._send(HTTPStatus.OK, agents_screen.done(self.board.store, self.board.cfg, unquote(part.split("/", 1)[1])))
                 name = "agentes-" + part if part else "agentes"
                 if name in SCREENS:
                     return self._send(HTTPStatus.OK, self.board.screen(name))
@@ -788,6 +805,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, self.board.week(query.get("data")))
             if url.path == "/api/plano":
                 return self._send(HTTPStatus.OK, self.board.plan(query.get("data")))
+            if url.path == "/api/calendario":
+                if not self._valid_token():  # traz perguntas das conversas locais
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                first, last = query.get("inicio"), query.get("fim")
+                return self._send(HTTPStatus.OK, self.board.shared("calendario %s %s" % (first, last), lambda: self.board.calendar(first, last)))
             if url.path == "/api/rotinas":
                 from . import routines
                 return self._send(HTTPStatus.OK, routines.week(self.board.store, self.board.cfg, query.get("data")))

@@ -97,19 +97,19 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .projeto, .chats-topo { position: relative; }
 .pn-faixa { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: inherit; pointer-events: none; }
 .pn-olho { pointer-events: auto; }
-.navegacao-acoes > .pn-olho { grid-column: 1 / -1; justify-content: center; border-radius: 9px; }
-:root[data-nav="compacta"] .navegacao-acoes > .pn-olho { width: 36px; padding: 0; }
-:root[data-nav="compacta"] .navegacao-acoes > .pn-olho .pn-olho-nome { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* No vão do cabeçalho de um painel, quando eles tomam a tela toda. */
+.pn-olho[data-cabeca] { gap: 6px; min-height: 30px; padding: 0 12px; box-shadow: none; font-size: 12.5px; }
+.pn-olho[data-cabeca="curto"] .pn-olho-nome { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .pn-faixa:is([data-modo="curto"], [data-modo="linha"]) .pn-olho-nome { display: none; }
 .pn-faixa[data-modo="linha"] { position: static; flex: 0 0 100%; order: 9; padding: 0; }
 .pn-faixa[data-modo="linha"] .pn-olho-nome { display: inline; }
 :is(.projeto, .chats-topo):has(> .pn-faixa[data-modo="linha"]) { flex-wrap: wrap; row-gap: 8px; }
 .projeto:has(> .pn-faixa[data-modo="linha"]) > .projeto-titulo { flex: 1 1 0; min-width: 0; }
 
-/* Na tela Agentes a busca sobe para a linha do título: aqui ela para antes dos botões dos painéis ou, sem largura, fica na linha dela. */
+/* Nas telas Agentes e Calendário a busca sobe para a linha do título: aqui ela para antes dos botões dos painéis ou, sem largura, fica na linha dela. */
 @media (min-width: 1101px) {
-  :root[data-visao="agentes"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (950px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 950px) * 999, 450px); }
-  :root[data-visao="agentes"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro { margin-top: clamp(-52px, (1010px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 1010px) * 999, min(640px, 50% - 28px) + 98px); }
+  :root[data-visao="agentes"] .projeto:has(.pn-atalho) + .barra-filtro, :root[data-visao="prazos"] .projeto:has(.pn-atalho) + .barra-filtro:not(.editando) { margin-top: clamp(-52px, (950px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 950px) * 999, 450px); }
+  :root[data-visao="agentes"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro, :root[data-visao="prazos"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro:not(.editando) { margin-top: clamp(-52px, (1010px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 1010px) * 999, min(var(--busca-meio, 640px), 50% - 28px) + 98px); }
 }
 /* Sem largura para o nome, como entre dois painéis fixos: fica o ícone, e o nome continua para o leitor de tela. */
 .projeto.apertado .pn-atalho { width: 34px; padding: 0; justify-content: center; }
@@ -195,7 +195,7 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap .ap-chat.forte { box-shadow: inset 0 0 0 1.5px var(--texto); }
 .ap-espera, .ap-um { display: flex; align-items: center; gap: 6px; }
 .ap .ap-espera > button { flex: 1; min-width: 0; }
-.ap-um[hidden] { display: none; }
+.ap-um { max-width: 100%; }
 .ap-linha-parados.todos .ap-um { flex: 1 0 240px; min-width: 0; }
 .ap .ap-linha-parados.todos .ap-um > .ap-parado { flex: 1; justify-content: flex-start; gap: 10px; width: auto; height: auto; min-height: 40px; padding: 4px; text-align: left; }
 .ap .ap-linha-parados .ap-sec > button { display: flex; flex: 1; align-items: center; gap: 9px; width: auto; height: auto; min-height: 30px; justify-content: flex-start; padding: 0 8px; }
@@ -281,6 +281,13 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 .ap .ap-semdono:hover { background: var(--tema-hover); }
 .ap-soltos { display: grid; gap: 4px; padding: 0 6px 8px; }
 .ap .ap-soltos h4 { display: flex; gap: 9px; padding: 0 0 6px; color: var(--tema-texto-2); font-size: 13px; font-weight: 500 !important; }
+/* Concluídas: um grupo por pessoa, lado a lado quando couber. */
+.ap-feitas { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px 16px; align-items: start; }
+.ap-feitas > :is(.ap-falha, .ap-nota, .ap-carrega) { grid-column: 1 / -1; }
+.ap .ap-feitas h4 { align-items: center; min-height: 34px; color: var(--texto); }
+.ap .ap-feitas h4 small { color: var(--tema-texto-2); font-size: 13px; }
+.ap-feitas h4 .ap-cargo { width: 22px; height: 22px; } .ap-feitas h4 svg { width: 14px; height: 14px; stroke-width: 2; }
+.ap-feitas ol { grid-template-columns: minmax(0, 1fr); }
 /* Sem largura para as colunas: cada pessoa é uma linha que abre no lugar. */
 .ap-linhas { display: grid; gap: 4px; }
 .ap-membro { min-width: 0; --fundo: light-dark(var(--tema-sutil), var(--tema-hover)); }
@@ -312,14 +319,17 @@ body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada
 /* Recolhido, são dois alvos como no aberto: o nome abre os detalhes, a seta abre. */
 .ap-co { display: flex; align-items: center; gap: 6px; }
 .ap .ap-co > button:first-child { flex: 1; width: auto; min-width: 0; }
-.ap .ap-co > .ap-recolher { flex: none; width: 36px; min-height: 36px; padding: 0; justify-content: center; }
+.ap :is(.ap-co, .ap-espera) > .ap-recolher { flex: none; width: 36px; min-height: 36px; padding: 0; justify-content: center; }
+.ap .ap-espera > .ap-recolher:not(:hover) { background: light-dark(var(--tema-hover), var(--tema-linha-forte)); }
 .ap-curta { display: -webkit-box; overflow: hidden; color: var(--tema-texto-2); line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* Parados: a última seção da lista. */
 .ap-linha-parados { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 44px; }
 .ap-linha-parados.todos { padding-block: 4px; }
 .ap .ap-linha-parados button { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 9px; }
-.ap .ap-linha-parados .ap-mais { width: auto; min-width: 34px; padding: 0 6px; color: var(--tema-texto-2); font-size: 12px; font-variant-numeric: tabular-nums; }
-.ap .ap-linha-parados button[hidden] { display: none; }
+.ap .ap-linha-parados .ap-parado { flex: 0 1 auto; gap: 8px; width: auto; min-width: 0; height: auto; min-height: 36px; padding: 4px 9px 4px 4px; text-align: left; }
+.ap-parado > .ap-nome { color: var(--tema-texto-2); font-size: 13px; font-weight: 400 !important; overflow-wrap: anywhere; }
+.ap-fora { padding: 6px 8px; color: var(--tema-texto-2); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.ap-fora p { margin: 0; }
 .ap :is(.ap-parado, .ap-outro, .ap-conversa):hover, .ap button.ap-orq:hover { background: var(--tema-hover); --fundo: var(--tema-hover); }
 .ap .ap-conversa { display: grid; width: 100%; padding: 6px 8px; border-radius: 9px; }
 .ap-par { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; } .ap-par b { font-weight: 500 !important; } .ap-par .seta svg { width: 12px; height: 12px; }

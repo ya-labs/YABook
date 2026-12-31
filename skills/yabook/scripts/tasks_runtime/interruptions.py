@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 from . import conversations, decisions, rounds
+from .company import Fixed
 
 _endings = {}  # {caminho: (marca do arquivo, fim)}
 
@@ -139,8 +140,13 @@ def codex(rows):
 
 def note(path, mark, rows, read=claude):
     """Guarda o fim lido junto com a última resposta: a gravação não é aberta outra vez."""
-    if rows:  # a leitura falhou: vale o fim anterior
-        _endings[str(path)] = mark, read(rows)
+    if not rows:  # a leitura falhou: vale o fim anterior
+        return
+    try:
+        end = read(rows)
+    except (TypeError, ValueError, AttributeError):  # campo de tipo inesperado: não dá para saber como parou
+        end = None
+    _endings[str(path)] = mark, end
 
 
 def ending(path):
@@ -172,5 +178,5 @@ def public(end, now):
         if now - moment <= datetime.timedelta(minutes=limit):
             return None
         reason = "fechou"
-    return dict(em=moment.astimezone().isoformat(timespec="seconds"), motivo=None if reason == "desconhecido" else reason,
+    return dict(em=moment.astimezone().isoformat(timespec="seconds"), motivo=None if reason == "desconhecido" else Fixed(reason),
                 volta=end.get("volta"))

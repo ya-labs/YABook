@@ -30,4 +30,4 @@ consulte quando a pessoa perguntar ou ao planejar.
   na leitura real seguinte.
 
 Os registros ficam em `plano/` e chegam às outras máquinas pelo sync. `uso` tem o
-formato que a tela Semana lê; não crie outra leitura.
+formato que a tela Uso e atividade lê; não crie outra leitura.

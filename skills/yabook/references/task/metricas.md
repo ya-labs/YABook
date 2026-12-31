@@ -61,7 +61,8 @@ memória:
   O gasto do chat fora dos turnos da pessoa (resposta a aviso automático, pedido
   interrompido sem fim de resposta) fica à parte, em
   `tokens/AAAA-MM-<máquina>-automatico.jsonl`, com `automatico: true`, `tarefa`
-  vazia e `card_do_chat`, o card ativo, só informação. Não entra nestes totais,
+  vazia, `card_do_chat`, o card ativo, só informação, e `trecho`, os bytes da
+  gravação que a linha conta. Não entra nestes totais,
   nas fichas, nas horas nem na contagem de pedidos. Somado aos turnos, dá o total
   da gravação desde o primeiro fim de resposta visto pelo hook.
 - `custo_ms`: custo do próprio cálculo.
@@ -71,7 +72,9 @@ Cada subagente do Claude grava uma linha por turno em
 agente, modelo, começo, fim, tokens do turno e `como_terminou`. A soma dos turnos
 é o total do ajudante; cada fim relê todos os turnos e vale a leitura com mais
 `respostas` e, no empate, a mais recente (`lido`). O cargo sai da tabela fechada de `participations.py`; tipo genérico fica
-`sem cargo`. Fork leva `fork: true` e fica sem tokens.
+`sem cargo`. Fork leva `fork: true` e fica sem tokens. `acao` (ler, programar, revisar, provar, decidir,
+planejar, criticar, escrever ou `não sei`) é gravada na abertura e não muda: sai do cargo ou da linha
+`tipo_tarefa: revisar` sozinha no começo do pedido, e `regra` é a versão. Linha sem `regra` é da antiga, que errava o tipo.
 
 O card (`tarefa`) só entra com prova, e `origem_card` diz qual: `pr_criado` (PR que
 ele abriu no turno), `titulo` (só no primeiro turno), `pedido` (primeiros 300
@@ -89,9 +92,11 @@ No turno de revisor, o fim lê a última linha do relatório,
 `barram` a partir de 1), e grava `resultado`, `barram`, `pr_revisado`, `commit_revisado`
 e `origem_resultado: hook`. Linha citada, em bloco de código, com marcação, incoerente,
 de outro PR ou commit, ou duas diferentes no turno: `resultado` fica vazio. Turno que
-revisa dois PRs também. `"pedir_veredito": true` no `config.json` (desligado por padrão)
+revisa dois PRs também. Vale o fim do turno: mensagem, entrega ou trabalho depois da linha,
+sem repeti-la, a anula; o encerramento que segue a entrega ao chat pai, não, nem traz a linha que faltou nela. Turno retomado
+sem repositório no pedido usa o do turno anterior, e issue citada não o troca; sem saber qual, `pr_revisado` fica só com o número. `"pedir_veredito": true` no `config.json` (desligado por padrão)
 pede a linha ao `yabook:revisor-as-cegas` na abertura; revisão feita por papel genérico
-não recebe o pedido, e a linha dela só é lida quando `tipo_tarefa` é `revisao`.
+não recebe o pedido, e a linha dela só é lida quando a ação é `revisar` ou o rótulo começa por revis, review, audit, confer, critic ou valid.
 
 O log bruto (`hook-stats.jsonl`) continua só na máquina.
 

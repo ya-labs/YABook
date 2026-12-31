@@ -6,6 +6,7 @@
 - Um nome para cada coisa, do começo ao fim. Se o título disse, o parágrafo não repete.
 - Erro: o que houve e o que fazer. Vazio: o motivo, uma vez, e o próximo passo.
 - Corte frase de efeito que não afirma nada concreto.
+- Duração em horas e minutos: "1h 20m", não "1,3 h".
 
 **Letra**
 - Use a fonte do projeto. Se for escolher, parta do assunto; uma família com pesos definidos costuma bastar.

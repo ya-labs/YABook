@@ -6,6 +6,7 @@ transcrição só vale na máquina de origem; resultado e próxima etapa viajam 
 """
 
 import datetime
+import functools
 import json
 import os
 import re
@@ -63,6 +64,71 @@ def _lines(path, tail=TAIL_BYTES):
     # Linha a linha: um emoji no texto inteiro faria cada letra dele ocupar quatro bytes.
     rows = [row.decode("utf-8", errors="replace") for row in rows]
     return rows[1:] if tail is not None and size > tail else rows  # A primeira linha pode ter sido cortada.
+
+
+CHECK = 64  # bytes conferidos antes do ponto em que a leitura continua
+
+
+def _place(handle, position):
+    """Até onde o arquivo foi lido: (qual arquivo é, posição, o que vem logo antes dela)."""
+    handle.seek(max(0, position - CHECK))
+    return os.fstat(handle.fileno()).st_ino, position, handle.read(min(position, CHECK))
+
+
+def _continues(handle, place):
+    """O arquivo só cresceu desde `place`: não foi trocado, encurtado nem reescrito."""
+    return bool(place) and handle.seek(0, 2) >= place[1] and _place(handle, place[1]) == place
+
+
+def _grown(path, place=None, tail=TAIL_BYTES):
+    """(linhas, até onde leu, se continuam as de `place`): só o que foi acrescentado, ou o fim do arquivo quando não dá para continuar.
+
+    A última linha, se ainda está sendo escrita, fica para a próxima leitura."""
+    with open(path, "rb", buffering=0) as handle:  # com buffer, conferir 64 bytes leria muito mais
+        continued = _continues(handle, place)
+        size = handle.seek(0, 2)
+        start = place[1] if continued else max(0, size - tail)
+        if size - start > tail:
+            continued, start = False, size - tail
+        handle.seek(start)
+        *rows, last = handle.read().split(b"\n")
+        read = sum(map(len, rows)) + len(rows)
+        if last:
+            try:
+                json.loads(last)
+                rows.append(last)
+                read += len(last)
+            except ValueError:
+                pass
+        place = _place(handle, start + read)
+    rows = [row.decode("utf-8", errors="replace") for row in rows]
+    return rows if continued or not start else rows[1:], place, continued
+
+
+def _by_tail(*limits):
+    """`read(linhas)` vira uma leitura do fim do arquivo, repetida só quando ele muda. Vai ao limite seguinte enquanto der None."""
+    def wrap(read):
+        known = {}
+
+        @functools.wraps(read)
+        def reader(path):
+            try:
+                stat = os.stat(path)
+            except (OSError, TypeError, ValueError):
+                return read([])
+            mark, saved = (stat.st_mtime_ns, stat.st_size, stat.st_ino), known.get(str(path))
+            if saved and saved[0] == mark:
+                return saved[1]
+            for limit in limits:
+                rows = _lines(path, limit)
+                found = read(rows)
+                if found is not None or stat.st_size <= limit:
+                    break
+            if rows:  # a leitura que falhou não fica guardada
+                known[str(path)] = mark, found
+            return found
+        return reader
+    return wrap
 
 
 def _records(path, tail=TAIL_BYTES):
@@ -287,22 +353,28 @@ def _codex_limit(transcript, since):
     return None
 
 
+@_by_tail(LIMIT_TAIL, TAIL_BYTES)
+def _claude_last(rows):
+    """(hora, se é o erro de limite de uso) da última resposta da conversa principal."""
+    for line in reversed(rows):
+        if '"assistant"' not in line:
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict) and item.get("type") == "assistant" and not item.get("isSidechain"):
+            return _moment(item.get("timestamp")), item.get("isApiErrorMessage") is True and item.get("error") == "rate_limit"
+    return None
+
+
 def _claude_limit(transcript, since):
     """Momento do erro de limite de uso do Claude (`error: rate_limit`), quando é a última resposta da conversa
     principal e veio depois de `since`. Uma nova tentativa grava outra resposta ou abre outro turno.
 
     Só turnos com o marcador aberto passam por aqui: nesse erro não há fim de turno registrado."""
-    for line in reversed(_lines(transcript) if transcript else []):
-        try:
-            item = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(item, dict) or item.get("type") != "assistant" or item.get("isSidechain"):
-            continue
-        moment = _moment(item.get("timestamp"))
-        limited = item.get("isApiErrorMessage") is True and item.get("error") == "rate_limit"
-        return moment if limited and moment and moment >= since else None
-    return None
+    moment, limited = _claude_last(transcript) or (None, False)
+    return moment if limited and moment and moment >= since else None
 
 
 def _usage_limit(agent, transcript, since):
@@ -343,9 +415,10 @@ def _claude_recent_reply(transcript, since, now):
     return None
 
 
-def _subagent_finished(path):
+@_by_tail(TAIL_BYTES)
+def _subagent_finished(rows):
     """O subagente termina ao entregar o resultado à conversa principal ou ao responder sem chamar ferramenta."""
-    for line in reversed(_lines(path)):
+    for line in reversed(rows):
         try:
             item = json.loads(line)
         except ValueError:
@@ -414,12 +487,13 @@ def automatic(item):
     return "comando" if text.startswith(("<command-name>", "<local-command-")) else None
 
 
-def _turn_of(path):
+@_by_tail(RUNNING_TAIL)
+def _turn_of(rows):
     """(turno sem fim, quando começou, o que o agente está fazendo, última linha de antes) pelo fim do histórico do Claude.
 
     A última linha de antes só vem quando depois dela há apenas linhas automáticas: elas mudam o arquivo, não o turno."""
     since, step, last, skipped, before = None, "", None, False, None
-    for line in reversed(_lines(path, RUNNING_TAIL)):
+    for line in reversed(rows):
         if '"type":"assistant"' not in line and '"type":"user"' not in line:
             continue
         try:

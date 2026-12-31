@@ -13,6 +13,7 @@ tarefas. A etapa nunca é copiada; vem de cada card.
 | Ver o que cada chat recebe | `frente fichas`: em Markdown, a ficha de cada dono de frente e do Orquestrador, os tokens e o que falta |
 | Dar dona aos cards antigos | `frente donas` conta quantos ficam com cada frente e por qual regra; só `--apply` grava |
 | Escolher a cor | `frente definir +Tasks --cor <nome>`: `azul`, `verde` (verde-água), `laranja` (rosa), `roxo`, `marrom` (roxo acinzentado), `amarelo` (azul-claro), `vermelho`, `preto` (cinza), `branco` (lilás-claro) ou o mesmo com `-quadrado` (cor igual na tela, para quando as cores acabarem); duas frentes não usam a mesma |
+| Escolher o emoji | `frente definir +Tasks --emoji 📋`: a marca antes do número no nome do chat do dono; duas frentes não usam o mesmo, a bússola é do Orquestrador, e `-` apaga |
 | "Fechado": escrever o plano no Docs | `frente escrever +Tasks [--desde "21/12 21:53"]`, em segundo plano (leva minutos); confira as páginas e `avisos` e crie os cards que faltam. Sem a fala que fecha, sai como rascunho, que o `definir` recusa |
 | Conferir o Docs | `yabook_docs.py conferir [--corrigir]`: links, índice e repetidos; `ligar` corrige a cada commit |
 | Gravar o plano fechado | `frente definir +Tasks --plano <arquivo.json>`; substitui os cards do anterior e leva os prontos para a coluna Pronto; `ficaram_no_backlog` traz o motivo dos outros |
@@ -71,10 +72,10 @@ da frente, mesmo sem desenvolvedor) ou Desenvolvedor (o segundo papel da frente
 ou quem trabalha num card dela). Sem papel, sai uma linha pedindo `assuma +X`
 ou `frente continuar +X`. A ficha não dá permissão.
 
-A mensagem que começa por `YABook assume <cargo>` (ou `$yabook assuma`) muda o
-cargo do próprio chat e já traz a ficha: `desenhista de telas`, `desenvolvedor`
-(os dois também com `do +X`) ou `coordenador do +X`, de uma frente que já existe
-e ainda sem coordenador. O nome da frente pode ter espaço (`+Fluxo Git`), hífen no lugar
+A mensagem que começa por `YABook assume <cargo>` (também `assuma`, com `$yabook`,
+`/yabook` ou `/yabook:yabook`) muda o cargo do próprio chat e já traz a ficha:
+`desenhista de telas`, `desenvolvedor` (os dois também com `do +X`) ou `coordenador
+do +X`, que pode ser só `+X`, de uma frente que já existe e ainda sem coordenador. O nome da frente pode ter espaço (`+Fluxo Git`), hífen no lugar
 do espaço ou o nome antigo; duas frentes diferentes no pedido são recusadas. O mesmo
 cargo de novo não muda o cadastro, só apaga a ficha pendente. O coordenador muda o de
 outro chat com `agente cargo '$n' desenhista`; ele recebe a ficha na próxima
@@ -84,6 +85,24 @@ no cadastro, cada troca em `historico_equipe`; dono de frente e Orquestrador sã
 O arquivo opcional `papeis.md`, ao lado do config do YABook, acrescenta linhas
 que começam com `-` sob um título `## Coordenador`, `## +Frente`,
 `## Desenvolvedor +Frente` ou `## $n`.
+
+## Card no pedido ao ajudante
+
+Pedido de desenvolvimento a um ajudante (ferramenta Agent) leva o card em uma linha
+só dela: `Card: @123` ou, com vários, `Cards: @123, @124`. Dentro de código a linha não
+conta, e duas linhas com cards diferentes não movem nenhum. Sem a linha, com card que
+não existe ou já fechado, quem pediu recebe um aviso; mandar a linha ao ajudante por
+`SendMessage` corrige.
+
+O card vai para o papel ativo quando o ajudante começa, para validação com o PR aberto
+e para concluído com o PR juntado. Parar sem entregar não muda o card: ele pode estar
+esperando um teste. `interrompido` aparece só quando o ajudante foi encerrado, pelo
+`TaskStop` ou com a conversa que o abriu. Revisor, pesquisador e crítico nunca movem o
+card; a linha `tipo_tarefa: ler`, `revisar` ou `decidir` no começo do pedido, antes ou depois
+da linha do card, faz o mesmo com o ajudante genérico.
+
+A issue criada pelo ajudante vai para o card do pedido quando o texto dela cita o card
+(`@123`). Sem a citação, ela fica sem card e sai um aviso.
 
 ## Vários planos
 

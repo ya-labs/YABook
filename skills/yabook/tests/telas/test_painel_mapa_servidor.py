@@ -19,6 +19,7 @@ from exemplo import Exemplo
 from mostras import TELA, esquema
 from navegador import Navegador
 from tasks_runtime import shown, shown_screen
+from test_mostras import ATTACK
 from test_painel_mapa import Pagina
 
 
@@ -63,6 +64,9 @@ class PainelMapaServidorTest(unittest.TestCase):
 
     def carregada(self):
         self.web.esperar("document.querySelector('.mp-foco .mp-espera')?.hidden", "a obra carregar")
+
+    def abas(self):
+        return [alvo["type"] for alvo in self.web.chamar("Target.getTargets")["targetInfos"]].count("page")
 
     def escolher(self, n):
         self.web.clicar(".mp-linha[data-k='%032x']" % n)
@@ -125,6 +129,81 @@ class PainelMapaServidorTest(unittest.TestCase):
                 self.assertEqual(self.web.js("[document.querySelector('.mp-pagina h3').textContent, document.querySelectorAll('.mp-pagina img').length, Boolean(window.invadiu)]"), ["Plano", 0, False])
                 self.assertIn("Ação de amanhã.", self.web.texto(".mp-pagina"))
         self.assertEqual(self.web.erros, [])
+
+    def test_pagina_ampliada_continua_isolada_com_o_servidor_de_verdade(self):
+        pedidos = []
+
+        class Vizinho(Pagina):
+            def do_GET(rota):
+                pedidos.append(rota.path)
+                super().do_GET()
+        vizinho = ThreadingHTTPServer(("127.0.0.1", 0), Vizinho)
+        threading.Thread(target=vizinho.serve_forever, daemon=True).start()
+        self.addCleanup(vizinho.server_close)
+        self.addCleanup(vizinho.shutdown)
+        # Tudo é tentado depois de um clique da pessoa, que libera mais coisas no navegador.
+        ataque = ATTACK.replace("(async () => {", "onclick = async () => {", 1).replace("})();</script>", "};</script>")
+        # O `parent` da página é a moldura vazia; o Tasks fica acima dela. Quem ela tenta mover aqui é a moldura.
+        ataque = ataque.replace("  parent.postMessage", "  top.postMessage")
+        for tentativa in ("attempt(\"acima\", () => top.document.documentElement.outerHTML)", "attempt(\"variavel de cima\", () => top.app.token)", "attempt(\"moldura\", () => { parent.location.href = other + '/moldura'; return 'saiu'; })",
+                          "attempt(\"formulario\", () => { const f = document.createElement('form'); f.action = other + '/form'; f.target = '_blank'; document.body.append(f); f.submit(); throw 0; })",
+                          "attempt(\"baixar\", () => { const a = document.createElement('a'); a.href = 'data:text/plain,oi'; a.download = 'baixado.txt'; document.body.append(a); a.click(); throw 0; })",
+                          "attempt(\"token\", async () => { const r = await fetch(board + '/api/mostras'); return r.status; })", "attempt(\"aviso\", () => navigator.sendBeacon(other + '/aviso', 'x') || (() => { throw 0; })())"):
+            ataque = ataque.replace("  top.postMessage", "  await " + tentativa + ";\n  top.postMessage", 1)
+        self.gravar(1, "tela", self.arquivo("ataque.html", ataque % dict(other="http://127.0.0.1:%d" % vizinho.server_address[1], board=self.base.url.rstrip("/"))), "Ataque", 1)
+        self.abrir()
+        self.carregada()
+        self.web.chamar("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(self.pasta / "baixados"))
+        self.web.js("window.contou = []; window.addEventListener('message', (e) => contou.push([e.origin, e.data]))")
+        self.web.clicar(".mp-acoes button", "Ampliar")
+        self.web.esperar("document.querySelector('dialog iframe') && document.querySelector('dialog .mp-espera').hidden && !document.querySelector('dialog').getAnimations().length", "ampliar")
+        abas = self.abas()
+        self.web.clicar_em(900, 600)
+        self.web.esperar("contou.length", "a página responder")
+        origem, resposta = self.web.js("contou[0]")
+        self.assertEqual(origem, "null")
+        passou = {nome: valor for nome, valor in resposta["found"].items() if valor != "barrado"}
+        passou.pop("aviso", None)  # o `sendBeacon` diz que sim antes de a política barrar: quem prova é o vizinho, sem pedido
+        self.assertEqual((passou, len(resposta["found"])), ({}, 16))
+        self.web.js("new Promise((fim) => setTimeout(fim, 500))")
+        self.assertEqual((pedidos, self.web.js("location.href"), self.abas()), ([], self.base.url, abas))
+        self.assertFalse((self.pasta / "baixados").exists() and list((self.pasta / "baixados").iterdir()))
+        self.assertTrue(self.web.js("Boolean(document.querySelector('dialog[open] iframe'))"))
+
+    def test_o_tasks_abre_no_quadro_da_extensao_e_nao_no_da_pagina_de_agente(self):
+        base = self.base.url
+        # Como a aba do VS Code (apps/vscode/lib/tasks-panel.js): outra origem, com o lugar no endereço. E como um link clicado na página de agente.
+        extensao = '<iframe id="tasks" allow="clipboard-read; clipboard-write" src="%s?projeto=loja#quadro"></iframe>' % base
+        agente = '<iframe id="tasks" sandbox="allow-scripts" src="%s"></iframe>' % base
+
+        class Fora(Pagina):
+            def do_GET(rota):
+                rota.send_response(200)
+                rota.send_header("Content-Type", "text/html; charset=utf-8")
+                rota.end_headers()
+                politica = "<meta http-equiv='Content-Security-Policy' content='frame-src %s'>" % base.rstrip("/")
+                rota.wfile.write((politica + "<script>window.barrados = []; document.addEventListener('securitypolicyviolation', (e) => barrados.push(e.blockedURI.replace(/[/]$/, '')))</script>" + (extensao if rota.path == "/extensao" else agente)).encode())
+        fora = ThreadingHTTPServer(("127.0.0.1", 0), Fora)
+        threading.Thread(target=fora.serve_forever, daemon=True).start()
+        self.addCleanup(fora.server_close)
+        self.addCleanup(fora.shutdown)
+        self.web.abrir("http://127.0.0.1:%d/extensao" % fora.server_address[1])
+        fim = time.monotonic() + 8
+        while True:  # lê o quadro por dentro, pelo protocolo de depuração
+            quadro = self.web.chamar("Page.getFrameTree")["frameTree"]["childFrames"][0]["frame"]
+            mundo = self.web.chamar("Page.createIsolatedWorld", frameId=quadro["id"])["executionContextId"]
+            lido = self.web.chamar("Runtime.evaluate", contextId=mundo, returnByValue=True, expression="[location.href, Boolean(document.querySelector('.projeto-acoes')?.checkVisibility())]")["result"].get("value")
+            if lido == [base + "?projeto=loja#quadro", True]:
+                break
+            self.assertLess(time.monotonic(), fim, "o Tasks não abriu no quadro da extensão: %s" % lido)
+            time.sleep(0.1)
+        self.assertEqual(self.web.js("barrados"), [])
+        self.web.abrir("http://127.0.0.1:%d/agente" % fora.server_address[1])
+        self.web.esperar("barrados.length", "o Tasks sair do quadro isolado")
+        self.web.js("new Promise((fim) => setTimeout(fim, 500))")
+        self.assertEqual(self.web.js("barrados"), ["https://tasks.invalid"])
+        self.assertNotIn(base, [alvo["url"] for alvo in self.web.chamar("Target.getTargets")["targetInfos"]])
+        self.web.erros.clear()
 
     def test_endereco_vencido_se_renova(self):
         for n, (tipo, nome, texto) in enumerate((("desenho", "a.svg", esquema(840, 680, 18)), ("tela", "a.html", TELA)), 1):

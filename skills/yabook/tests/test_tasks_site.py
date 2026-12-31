@@ -99,12 +99,13 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
                           confidencial: true, disponivel: false, nesta_maquina: false, maquina: "trabalho", documento: "" };
             const rotinas = [{ ...base, id: "a", nome: "Descobertas", quando: "todo-dia 07:00", situacao: "ativa" },
               { ...base, id: "b", nome: "Revisão", quando: "entregas", situacao: "ativa", contador: { entregas: 38, dias: 10, minimo_entregas: 50, minimo_dias: 3, pronta: false } },
+              { ...base, id: "e", nome: "Vigia", quando: "a-cada 5min", situacao: "ativa", ultima: { data: "2026-12-20 02:00", estado: "falhou" } },
               { ...base, id: "c", nome: "Estudos", quando: "seg 22:30-06:30", situacao: "desligada" }, { ...base, id: "d", nome: "Resumo", quando: "", situacao: "proposta" }];
-            const dias = [21, 22, 23, 24, 25, 26, 27].map((dia) => ({ data: `2026-12-${dia}`, itens: dia === 23 ? [{ rotina: "a", estado: "falhou", hora: "07:00", vez }] : dia === 25 ? [{ rotina: "a", estado: "vai", hora: "07:00", vez: null }] : [] }));
+            const dias = [21, 22, 23, 24, 25, 26, 27].map((dia) => ({ data: `2026-12-${dia}`, itens: dia === 23 ? [{ rotina: "a", estado: "falhou", hora: "07:00", vez }] : dia === 22 ? [{ rotina: "a", estado: "rodou_atrasada", hora: "07:00", rodou_em: "2026-12-22 09:00", vez }] : dia === 25 ? [{ rotina: "a", estado: "vai", hora: "07:00", vez: null }] : [] }));
             words(weekRoutines({ hoje: "2026-12-24", itens_hoje: [{ rotina: "a", estado: "rodou", hora: "07:00", vez }], dias, rotinas, decisoes: [{ rotina: "a", vez }] }, "2026-12-24"));
         """, [])
         for expected in ("Precisa de você (1)", "Testar a busca?", "Hoje, quinta, 24/12", "Duas ideias", "Ficou pendente: Ler o resto", "@7", "Original confidencial em outra máquina: trabalho",
-                         "Falhou", "Vai rodar", "Nada roda", "38 de 50 entregas. Falta: 12 entrega(s)", "Falta ligar (1)", "Segunda, das 22h30 às 6h30", "Só proposta (1)", "horário a definir"):
+                         "Falhou", "Vai rodar", "Nada roda", "38 de 50 entregas. Falta: 12 entrega(s)", "Falta ligar (1)", "Segunda, das 22h30 às 6h30", "Só proposta (1)", "horário a definir", "rodou ter 09:00", "A cada 5 min. Último registro: domingo, 20/12, às 2h: falhou"):
             self.assertIn(expected, text)
 
     def test_postponed_routine_decision_stays_on_the_screen_with_its_buttons(self):
@@ -604,8 +605,8 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             app.menu.toggle.onclick();
             [first, current, [menuShown().length, app.menu.sum.hidden]]
         """, [])
-        pinned = ["quadro", "semana", "conversas", "ficha", "documentos"]
-        self.assertEqual(result, [[[*pinned, "perguntas"], 7, "false"], [[*pinned, "prazos", "perguntas"], 4, "page"], [15, True]])
+        pinned = ["quadro", "prazos", "semana", "conversas", "ficha", "documentos"]
+        self.assertEqual(result, [[[*pinned, "perguntas"], 4, "false"], [[*pinned, "perguntas"], 4, "page"], [15, True]])
 
     def test_menu_arrows_only_visit_visible_views(self):
         self.assertEqual(self.evaluate(self.MENU + """
@@ -633,13 +634,13 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             [broken, empty, unknown, visible, menuOrder().slice(0, 3), app.menu.buttons.perguntas["aria-keyshortcuts"],
              app.menu.sum.textContent, app.menu.pinned.children.map(n => n["data-view"])]
         """, [])
-        default = ["quadro", "semana", "conversas", "ficha", "documentos"]
+        default = ["quadro", "prazos", "semana", "conversas", "ficha", "documentos"]
         self.assertEqual(result, [[default, default], [], ["perguntas"], ["quadro", "perguntas"],
-                                  ["perguntas", "quadro", "semana"], "Alt+1", 7, ["perguntas"]])
+                                  ["perguntas", "quadro", "prazos"], "Alt+1", 7, ["perguntas"]])
 
     def test_navigation_keeps_every_view_legacy_routes_and_shortcuts(self):
         self.assertEqual(self.evaluate("[ORDER, Object.keys(VIEWS).filter(name => !ORDER.includes(name))]", []),
-                         [["quadro", "semana", "conversas", "ficha", "documentos", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"], []])
+                         [["quadro", "prazos", "semana", "conversas", "ficha", "documentos", "agentes", "anotacoes", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"], []])
         self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None] * 6)
         self.assertEqual(self.evaluate("[menuOrder().includes('equipe'), (app.estado.tela_equipe = true, menuOrder().includes('equipe'))]", []), [False, True])
         for route, title in [("documentos", "Documentos"), ("documentos/pagina/tasks%2Fplano.md/em-aberto", "Documentos"), ("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"), ("testes", "Testes"),
@@ -918,7 +919,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             const node = (text) => ({ getAttribute: () => "mapa-um", querySelector: () => ({ textContent: "Pronto" }), closest: () => ({ textContent: text }) });
             ({ same: detailKey(node("antes")) === detailKey(node("depois")), last: ORDER.at(-1), agents: viewShortcut(ORDER.indexOf("agentes")) })
         """, [])
-        self.assertEqual(found, {"same": True, "last": "mapa", "agents": "Alt+6"})
+        self.assertEqual(found, {"same": True, "last": "mapa", "agents": "Alt+7"})
 
     def test_sheet_code_opens_owner_instead_of_child_with_inherited_code(self):
         tasks = [dict(id="epico", tipo="projeto", projeto="1001"),
@@ -1665,8 +1666,8 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
 
     def test_the_role_comes_from_the_plan_title_or_from_the_kind_of_helper(self):
         self.assertEqual(self.evaluate("""[teamRole({}), teamRole({ area: "telas" }), teamRole({ area: "especialista em testes" }),
-            helperRole("general-purpose"), helperRole(""), helperRole("yabook:conferente-de-docs")]""", []),
-            ["Desenvolvedor", "Desenvolvedor · telas", "Especialista em testes", "Ajudante", "Ajudante", "Especialista · conferente de docs"])
+            helperRole({ cargo: "" }), helperRole({}), helperRole({ cargo: "Especialista · conferente de docs" })]""", []),
+            ["Desenvolvedor", "Desenvolvedor · telas", "Especialista em testes", "Subagente", "Subagente", "Especialista · conferente de docs · subagente"])
 
     def test_the_role_taken_by_the_agent_wins_over_the_plan(self):
         self.assertEqual(self.evaluate("""[["Desenhista de telas", "telas"], ["Desenhista de telas", "Telas"], ["Desenhista de telas", "vitrine"], ["Desenhista de telas", ""],

@@ -323,6 +323,7 @@ function badges(task, options = {}) {
     items.push(pill(fmtDate(task.prazo), days < 0 ? "red" : days <= 2 ? "orange" : "gray", { icon: "calendario", title: "Prazo" }));
   }
   if (task.aguardando && !CLOSED.includes(task.papel)) items.push(waitingPill(task));
+  if (task.interrompido) items.push(pill("Interrompido", "gray", { title: stoppedTitle(task) }));
   if (task.perguntas_abertas && !options.compacto) items.push(pill(`${task.perguntas_abertas} pergunta${task.perguntas_abertas > 1 ? "s" : ""}`, "blue", { icon: "pergunta" }));
   if (task.confidencial === "disponivel" && (!options.compacto || options.confidencial)) items.push(pill("Confidencial", "red", { icon: "cadeado", title: "Referência confidencial disponível nesta máquina" }));
   if (task.confidencial === "bloqueado" && (!options.compacto || options.confidencial)) items.push(pill("Confidencial", "red", { icon: "cadeado", title: "Base confidencial ausente nesta máquina" }));
@@ -342,15 +343,17 @@ function waitingDays(task) {
   return task.aguardando_desde ? Math.max(0, -daysUntil(task.aguardando_desde)) : 0;
 }
 
+// O ajudante foi encerrado antes de entregar; a etapa continua a mesma.
+const stoppedTitle = (task) => `O ajudante foi interrompido em ${fmtDate(task.interrompido.slice(0, 10))}`;
+
 function waitingPill(task) {
   const days = waitingDays(task);
   return pill(`Aguardando · ${task.aguardando}${days ? ` · ${days}d` : ""}`, days >= 3 ? "orange" : "yellow",
     { icon: "ficha", title: `Aguardando desde ${fmtDate(task.aguardando_desde || app.estado.hoje)}` });
 }
 
-// Apresentação do quadro e do calendário: no celular, lista e agenda por padrão.
+// Apresentação do quadro: no celular, lista por padrão.
 const NARROW = () => matchMedia("(max-width: 760px)").matches;
-function calendarMode() { return pref("prazos.modo", NARROW() ? "agenda" : "mes"); }
 
 const MAX_SEGMENTS = 20;
 
@@ -1060,6 +1063,7 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
     selos.push(h("span", { class: "card-espera" + (days >= 3 ? " longa" : ""), role: "img", title: waitTitle, "aria-label": waitTitle },
       icon("ficha")));
   }
+  if (task.interrompido) selos.push(h("span", { class: "selo neutro", title: stoppedTitle(task) }, "Interrompido"));
   const age = CLOSED.includes(task.papel) ? 0 : statusAge(task);
   if (age >= 1) {
     const ageTitle = `No status atual há ${age} dia${age === 1 ? "" : "s"}`;
@@ -4150,18 +4154,23 @@ function teamRole(person) {
   if (otherRole(person)) return [person.cargo, ` ${person.cargo}`.toLowerCase().endsWith(" " + area.toLowerCase()) ? "" : area].filter(Boolean).join(" · ");
   return /^especialista\b/i.test(area) ? area.replace(/^./, (letter) => letter.toUpperCase()) : [TEAM_ROLE, area].filter(Boolean).join(" · ");
 }
-const PLAIN_HELPERS = ["", "general-purpose", "claude", "fork", "explore", "plan", "web-fetch"];  // sem especialidade própria
-const helperRole = (type) => (PLAIN_HELPERS.includes(type.toLowerCase()) ? "Ajudante" : "Especialista · " + type.split(":").pop().replace(/-/g, " "));
+// O cargo vem do servidor, pelo tipo ou pela ação do pedido; sem nenhum dos dois, só "Subagente".
+const helperRole = (helper) => (helper.cargo ? helper.cargo + " · subagente" : "Subagente");
 const itself = (person) => Boolean(person?.turno && person.proprio !== false);  // o chat dele trabalha, e não só os ajudantes
 
 const teamHelpers = (person) => (person?.ajudantes || []).map((helper, index) => h("div", { class: "agt-membro", "data-chave": "aj" + index },
-  h("b", {}, helperRole(helper.tipo)), h("span", { class: "agt-oque" }, helper.descricao || "Sem descrição do trabalho"), h("span", { class: "agt-selo azul" }, "trabalhando")));
+  h("b", {}, helperRole(helper)), h("span", { class: "agt-oque" }, helper.descricao || "Sem descrição do trabalho"), h("span", { class: "agt-selo azul" }, "trabalhando"),
+  helper.cards?.length ? h("div", { class: "agt-dentro" }, teamQueue(helper.cards)) : null, helperNote(helper) ? h("span", { class: "agt-tempo" }, helperNote(helper)) : null));
+// O que falta ao subagente: o card do recado que o retomou, o do pedido ou o registro, que o programa tenta de novo.
+const helperNote = (helper) => (helper.retomado ? "Retomado sem dizer o card" : helper.sem_card ? "Sem card" : helper.falha ? "Registro pendente" : "");
 
-// A fila por etapa: o que está sendo feito primeiro, depois "Pronto para dev" e as outras; em cada uma, a ordem do plano.
+// A fila por etapa: o que está sendo feito primeiro, depois o interrompido, "Pronto para dev" e as outras; em cada uma, a ordem do plano.
+const queueStage = (card) => (card.interrompido ? "Interrompido" : card.fazendo ? "Fazendo" : card.etapa || "Sem etapa");
+
 function queueGroups(cards) {
-  const groups = new Map(), rank = (name) => (name === "Fazendo" ? 0 : name === "Pronto para dev" ? 1 : 2);
+  const groups = new Map(), rank = (name) => (["Fazendo", "Interrompido", "Pronto para dev"].indexOf(name) + 4) % 4;
   for (const card of cards) {
-    const name = card.fazendo ? "Fazendo" : card.etapa || "Sem etapa";
+    const name = queueStage(card);
     groups.set(name, [...(groups.get(name) || []), card]);
   }
   return [...groups].sort(([a], [b]) => rank(a) - rank(b));
@@ -4188,7 +4197,8 @@ const looseQueues = (item) => [...(item.fila?.length ? [{ titulo: "Fila do coord
 
 // O total da equipe e quantas em cada etapa, uma vez por tarefa.
 function teamTotal(item) {
-  const cards = [...new Map([...item.desenvolvedores.flatMap((person) => person.fila || []), ...looseQueues(item).flatMap((plan) => plan.fila)].map((card) => [card.id, card])).values()];
+  const cards = [...new Map([...item.desenvolvedores.flatMap((person) => person.fila || []), ...looseQueues(item).flatMap((plan) => plan.fila),
+    ...(item.agente?.ajudantes || []).flatMap((helper) => helper.cards || [])].map((card) => [card.id, card])).values()];
   const stage = (name, many) => (name === "Pronto para dev" ? `${many} ${many === 1 ? "pronta" : "prontas"} para dev` : `${many} ${name.toLowerCase()}`);
   return { total: cards.length, etapas: queueGroups(cards).map(([name, list]) => [name, stage(name, list.length)]) };
 }
@@ -4225,6 +4235,17 @@ function teamStopped(list, others) {
       teamItem(entry, h("b", {}, entry.face.nome), entry.person.turno ? "trabalhando " : "parado ", teamAgo(entry.since)))) : null];
 }
 
+// As frentes que a tela deixou de fora, por motivo; do que não pode aparecer neste PC, só a contagem.
+const SKIPPED = { sem_coordenador: "sem coordenador", arquivo: "arquivo não pôde ser lido" };
+function teamSkipped({ puladas = [], escondidas = 0 }) {
+  const lines = Object.entries(SKIPPED).map(([reason, text]) => {
+    const its = puladas.filter((item) => item.motivo === reason), names = its.filter((item) => item.nome).map((item) => shortFront(item.nome)), rest = its.length - names.length;
+    return its.length ? `Fora da lista, ${text}: ${names.join(", ")}${rest ? (names.length ? ` e mais ${rest}` : `${rest} ${rest > 1 ? "frentes" : "frente"}`) : ""}` : null;
+  });
+  const hidden = escondidas > 1 ? `${escondidas} frentes não aparecem neste PC` : escondidas ? "1 frente não aparece neste PC" : null;
+  return [...lines, hidden].filter(Boolean).map((line) => h("p", {}, line));
+}
+
 // Cada ponta da conversa: o ícone e o nome; o desenvolvedor leva o número, porque o nome é o da frente.
 const teamSide = (face) => [agentIcon(face, 24), h("b", {}, shortFront(face.nome)), face.papel === "desenvolvedor" && face.numero ? h("span", { class: "agt-num" }, personRef(face)) : null];
 const teamPair = ([from, to]) => [teamSide(from), h("span", { class: "seta" }, icon("seta")), h("span", { class: "sr-only" }, "para"), teamSide(to)];
@@ -4238,12 +4259,13 @@ function teamTalks({ text, total, talks }, reading) {
 }
 
 function teamDraw(model, usage, reading, chosen) {
-  const { text, precisa, trabalhando, parado, outro, talks } = model, none = (list) => !!text && !teamSeen(list), stopped = [...parado, ...outro];
+  const { text, precisa, trabalhando, parado, outro, talks } = model, none = (list) => !!text && !teamSeen(list), stopped = [...parado, ...outro], skipped = teamSkipped(reading.dados || {});
   const section = (kind, title, hidden, content) => h("section", { class: kind, "aria-labelledby": title, hidden }, content);
   return [teamNote(reading), h("div", { class: "agt-estado" }, h("div", { class: "agt-orqs" }, model.bosses.map(teamBossItem)), teamUsage(usage)),
     section("agt-solto", "agt-t-tra", none(trabalhando), teamWorking(trabalhando)),
     section("agt-precisam", "agt-t-pre", none(precisa), teamAsks(precisa, chosen)),
     section("agt-parados agt-bandeja", "agt-t-par", none(stopped) || !stopped.length, teamStopped(parado, outro)),
+    skipped.length ? h("div", { class: "agt-fora", "data-chave": "fora" }, skipped) : null,
     section("agt-conversas agt-bandeja", "agt-t-con", !!text && !talks.length, teamTalks(model, reading)),
     text && !talks.length && [precisa, trabalhando, stopped].every(none) ? h("p", { class: "agt-vazio" }, "Nenhum agente ou conversa com esse texto.") : null];
 }
@@ -4441,7 +4463,7 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
   const doing = work ? teamPart("Fazendo agora", "", h("p", { class: "agt-fala" }, work.texto || "Sem descrição do trabalho"),
     work.card?.numero || hands ? h("p", { class: "agt-nota" }, work.card?.numero ? teamTask(work.card, "@" + work.card.numero) : null, work.card?.numero && hands ? " · " : null,
       hands ? `${hands} ${mixed ? "da equipe" : hands > 1 ? "desenvolvedores" : "desenvolvedor"}` : null) : null,
-    helpers.length ? h("p", { class: "agt-nota" }, "Ajudantes: " + helpers.join(", ")) : null, chat) : waits.length ? null : teamPart("", "", h("p", { class: "agt-nota" }, "Sem trabalho em andamento."), chat);
+    helpers.length ? h("p", { class: "agt-nota" }, "Subagentes: " + helpers.join(", ")) : null, chat) : waits.length ? null : teamPart("", "", h("p", { class: "agt-nota" }, "Sem trabalho em andamento."), chat);
   const places = (app.equipe?.dados?.orquestradores || []).map((item) => h("section", { class: "agt-parte agt-lugar" + (item.fora ? "" : " aqui") },
     h("h3", {}, teamBoss(item.nome).replace("Orquestrador ", ""), item.fora ? null : h("span", { class: "agt-selo acento" }, "neste PC")), h("p", {}, personState(item)), item.fora ? null : teamChat(item.link, name)));
   const lined = [...queue].sort((a, b) => Boolean(b.fazendo) - Boolean(a.fazendo));
@@ -4459,7 +4481,7 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
     } }, `Ver todas (${lined.length})`) : null) : null,
     talks.length ? teamPart("Conversas recentes", "", teamList(talks.map((talk) => h("button", { type: "button", class: "agt-card", onclick: () => openTalk(talk) },
       h("span", { class: "agt-par" }, teamPair(talk.entre), h("span", { class: "agt-tempo" }, agentAgo(talk.em))), h("span", { class: "agt-sobre" }, talk.assunto))))) : null,
-    face.papel === "desenvolvedor" && person?.ajudantes?.length ? teamPart("Ajudantes", "", teamHelpers(person)) : null,
+    face.papel === "desenvolvedor" && person?.ajudantes?.length ? teamPart("Subagentes", "", teamHelpers(person)) : null,
     developers.length ? teamPart(mixed ? "Equipe" : "Desenvolvedores", "", teamDevelopers(face, developers)) : null,
     arrived.length ? teamPart("Pronto, chega na próxima sincronização", "", teamList(arrived.map((item) => (item.card ? teamTask(item.card, item.titulo) : item.titulo)))) : null, said);
   if (person?.mensagem) show({ mensagem: person.mensagem, campos: person.campos });
@@ -5535,52 +5557,12 @@ const VIEWS = {
       return app.notas.node;
     },
   },
-  prazos: {
+  prazos: {  // desenho e leitura em calendario.js
     titulo: "Calendário",
-    descricao: "Calendário e agenda das tarefas com prazo.",
+    descricao: "O que os agentes têm agendado e o que você tem para fazer, por semana ou por mês.",
     icone: "prazos",
-    opcoes() {
-      return [h("select", { "aria-label": "Apresentação do calendário", onchange: (e) => { setPref("prazos.modo", e.target.value); render(); } },
-        [["mes", "Mês"], ["agenda", "Agenda"]].map(([value, text]) => h("option", { value, selected: calendarMode() === value }, text)))];
-    },
-    render(estado) {
-      const rows = deadlineTasks(filtered(work(estado)));
-      app.contagem = rows.length;
-      const agenda = app.prazoDia ? rows.filter((t) => t.prazo === app.prazoDia) : rows;
-      const groups = [
-        { title: "Atrasados", icon: "alerta", class: "atrasada", test: (days) => days < 0 },
-        { title: "Próximos 2 dias", icon: "calendario", class: "proximo", test: (days) => days >= 0 && days <= 2 },
-        { title: "Mais adiante", icon: "prazos", class: "", test: (days) => days > 2 },
-      ];
-      return h("section", { class: "prazos-visao" + (calendarMode() === "agenda" ? " so-agenda" : "") },
-        calendarMode() === "agenda" ? null : deadlineCalendar(rows, estado.hoje),
-        h("section", { class: "prazos-lista", "aria-label": "Agenda de prazos" },
-          h("div", { class: "prazos-agenda-topo" },
-            h("h2", { id: "prazos-agenda-titulo", tabindex: "-1" }, app.prazoDia ? "Prazos de " + fmtDate(app.prazoDia) : "Todos os prazos"),
-            app.prazoDia ? h("button", { class: "botao pequeno", type: "button", onclick: () => { app.prazoDia = null; render(); } }, "Ver todos") : null),
-          !agenda.length ? emptyState(app.prazoDia ? "Nenhum prazo neste dia" : app.busca ? "Nenhum prazo com esse filtro" : "Nenhuma tarefa aberta com prazo", "Os prazos aparecem aqui quando definidos nas tarefas.") : groups.map((group) => {
-            const items = agenda.filter((task) => group.test(daysUntil(task.prazo)));
-            if (!items.length) return null;
-            return h("section", { class: "prazo-grupo " + group.class },
-              h("header", {}, h("h3", {}, icon(group.icon), group.title), h("span", { class: "contador" }, items.length)),
-              items.map((task, index) => {
-                const days = daysUntil(task.prazo);
-                const sameDay = index > 0 && items[index - 1].prazo === task.prazo;  // mesma data: um cabeçalho só
-                const date = new Date(task.prazo + "T12:00:00");
-                const month = date.toLocaleDateString("pt-BR", { month: "short" }).replace(".", "");
-                const distance = days < 0 ? `${-days} dia${days === -1 ? "" : "s"} de atraso` : days === 0 ? "Hoje" : days === 1 ? "Amanhã" : `Em ${days} dias`;
-                return h("article", { class: "prazo-item " + group.class + (sameDay ? " mesma-data" : "") },
-                  h("time", { class: "prazo-data", datetime: task.prazo, "aria-label": fmtDate(task.prazo) },
-                    h("strong", {}, task.prazo.slice(8, 10)), h("span", {}, month + (task.prazo.slice(0, 4) !== estado.hoje.slice(0, 4) ? " " + task.prazo.slice(0, 4) : ""))),
-                  h("div", { class: "prazo-conteudo" }, h("div", { class: "prazo-titulo" }, stateIcon(task), titleLink(task)),
-                    h("div", { class: "prazo-meta" },
-                      pill((LEVEL[task.nivel] || LEVEL.tarefa)[0], (LEVEL[task.nivel] || LEVEL.tarefa)[1]),
-                      task.codigo ? pill(task.codigo, "gray", { icon: "repo", title: "Código" }) : null,
-                      h("span", { class: "selo neutro" }, h("span", { class: `status papel-${task.papel}` }), columnName(task.coluna)))),
-                  h("span", { class: "prazo-indicador" }, days < 0 ? icon("alerta") : icon("calendario"), distance));
-              }));
-          })));
-    },
+    semEstado: true,
+    render: () => window.Calendario.render(),
   },
   perguntas: {
     titulo: "Decisões",
@@ -5629,7 +5611,7 @@ const VIEWS = {
     },
   },
   semana: {
-    titulo: "Semana",
+    titulo: "Uso e atividade",
     descricao: "Limites de uso, atividade e rotinas da semana.",
     icone: "semana",
     parte: () => SNAPSHOT ? "" : pref("semana.aba", "limites"),
@@ -6456,8 +6438,8 @@ async function removeNote() {
 }
 
 // Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
-const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha", "documentos"];
-const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"];
+const DEFAULT_PINNED = ["quadro", "prazos", "semana", "conversas", "ficha", "documentos"];
+const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"];
 const inMenu = (name) => ORDER.includes(name) && !VIEWS[name].foraDoMenu?.();
 
 // As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
@@ -6479,76 +6461,6 @@ function viewShortcut(index) {
   return index < 10 ? `Alt+${(index + 1) % 10}` : null;
 }
 
-function deadlineMonth(iso, delta = 0) {
-  const date = new Date(iso.slice(0, 7) + "-01T12:00:00Z");
-  date.setUTCMonth(date.getUTCMonth() + delta);
-  return date.toISOString().slice(0, 10);
-}
-
-function deadlineCalendar(tasks, today) {
-  const month = app.prazoMes || deadlineMonth(today);
-  const start = new Date(month + "T12:00:00Z");
-  const offset = (start.getUTCDay() + 6) % 7;
-  const count = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
-  const groups = new Map();
-  for (const task of tasks) {
-    if (!groups.has(task.prazo)) groups.set(task.prazo, []);
-    groups.get(task.prazo).push(task);
-  }
-  const showMonth = (value, control) => {
-    app.prazoMes = value;
-    app.prazoDia = null;
-    render().then(() => document.querySelector(`[data-calendar-nav="${control}"]`)?.focus({ preventScroll: true }));
-  };
-  const selectDay = (day) => {
-    app.prazoDia = app.prazoDia === day ? null : day;
-    render().then(() => {
-      const agenda = document.getElementById("prazos-agenda-titulo");
-      agenda?.focus({ preventScroll: true });
-      agenda?.scrollIntoView({ block: "nearest" });
-    });
-  };
-  const navigateDay = (event, iso) => {
-    const steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
-    if (!(event.key in steps)) return;
-    event.preventDefault();
-    const next = new Date(iso + "T12:00:00Z");
-    next.setUTCDate(next.getUTCDate() + steps[event.key]);
-    const day = next.toISOString().slice(0, 10);
-    const focus = () => document.querySelector(`[data-calendar-day="${day}"]`)?.focus({ preventScroll: true });
-    if (day.slice(0, 7) !== month.slice(0, 7)) {
-      app.prazoMes = deadlineMonth(day);
-      app.prazoDia = null;
-      render().then(focus);
-    } else focus();
-  };
-  const title = start.toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
-  const monthTasks = tasks.filter((t) => t.prazo.slice(0, 7) === month.slice(0, 7)).length;
-  return h("section", { class: "calendario caixa", "aria-labelledby": "calendario-mes" },
-    h("header", { class: "calendario-topo" },
-      h("div", {}, h("h2", { id: "calendario-mes" }, title[0].toUpperCase() + title.slice(1)),
-        h("span", { class: "vazio" }, `${monthTasks} prazo${monthTasks === 1 ? "" : "s"} neste mês`)),
-      h("div", { class: "calendario-nav" },
-        h("button", { class: "botao-icone", type: "button", "aria-label": "Mês anterior", "data-calendar-nav": "anterior", onclick: () => showMonth(deadlineMonth(month, -1), "anterior") }, "‹"),
-        h("button", { class: "botao", type: "button", "data-calendar-nav": "hoje", onclick: () => showMonth(deadlineMonth(today), "hoje") }, "Hoje"),
-        h("button", { class: "botao-icone", type: "button", "aria-label": "Próximo mês", "data-calendar-nav": "proximo", onclick: () => showMonth(deadlineMonth(month, 1), "proximo") }, "›"))),
-    h("div", { class: "calendario-semana", "aria-hidden": "true" }, ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].map((day) => h("span", {}, day))),
-    h("div", { class: "calendario-grade", role: "group", "aria-label": "Dias de " + title },
-      Array.from({ length: Math.ceil((offset + count) / 7) * 7 }, (_, index) => {
-        const number = index - offset + 1;
-        if (number < 1 || number > count) return h("div", { class: "calendario-vazio", "aria-hidden": "true" });
-        const day = month.slice(0, 7) + "-" + String(number).padStart(2, "0");
-        const due = groups.get(day) || [];
-        const label = new Date(day + "T12:00:00Z").toLocaleDateString("pt-BR", { dateStyle: "full", timeZone: "UTC" });
-        return h("button", { class: "calendario-dia" + (day === today ? " hoje" : "") + (due.length && day < today ? " atrasado" : ""),
-          type: "button", "data-calendar-day": day, "aria-label": `${label}: ${due.length} prazo${due.length === 1 ? "" : "s"}`,
-          "aria-current": day === today ? "date" : null, "aria-pressed": String(app.prazoDia === day),
-          onclick: () => selectDay(day), onkeydown: (event) => navigateDay(event, day) },
-          h("span", { class: "calendario-dia-topo" }, h("time", { datetime: day }, number), due.length ? h("span", { class: "contador" }, due.length) : null),
-          h("span", { class: "calendario-tarefas", "aria-hidden": "true" }, due.slice(0, 2).map((task) => h("span", {}, stateIcon(task), h("span", {}, task.titulo))), due.length > 2 ? h("small", {}, `+${due.length - 2}`) : null));
-      })));
-}
-
 function hours(value) {
   const n = Math.round((value || 0) * 100) / 100;
   return (Number.isInteger(n) ? n : n.toFixed(2).replace(/0$/, "")).toString().replace(".", ",") + "h";
@@ -6568,7 +6480,7 @@ function longDay(iso) {
 function weekTabs(current) {
   const tab = (key, name) => h("button", { type: "button", "data-focus": "semana-" + key, "aria-pressed": String(key === current),
     onclick: () => { setPref("semana.aba", key); render(); } }, name);
-  return h("div", { class: "semana-abas", role: "group", "aria-label": "Abas da semana" },
+  return h("div", { class: "semana-abas", role: "group", "aria-label": "Abas de uso e atividade" },
     tab("limites", "Limites"), tab("atividade", "Atividade"), tab("rotinas", "Rotinas"));
 }
 
@@ -6745,13 +6657,15 @@ function weekLimits(plan, ref) {
 
 // Aba Rotinas (#926): hoje, semana e o que ainda não funciona. Só mostra e registra; nada é agendado aqui.
 const ROUTINE_DAYS = { seg: "segunda", ter: "terça", qua: "quarta", qui: "quinta", sex: "sexta", sab: "sábado", dom: "domingo" };
-const ROUTINE_STATES = { vai: ["→", "Vai rodar"], agora: ["→", "No horário"], rodou: ["✓", "Rodou"], falhou: ["✕", "Falhou"], sem_registro: ["!", "Sem registro"] };
+const ROUTINE_STATES = { vai: ["→", "Vai rodar"], marcada: ["→", "Marcada"], desligada: ["–", "Desligada no computador"], agora: ["→", "No horário"],
+  aguardando: ["→", "Aguardando registro"], rodou: ["✓", "Rodou"], rodou_atrasada: ["✓", "Rodou atrasada"], falhou: ["✕", "Falhou"], sem_registro: ["!", "Sem registro"] };
 
 function routineRule(item) {
   const rule = item.quando;
   if (!rule) return "Horário a definir";
   if (rule === "entregas") return "Por quantidade de entregas";
   if (rule === "sem-dia") return "Sem dia fixo";
+  if (rule.startsWith("a-cada ")) return `A cada ${parseInt(rule.slice(7), 10)} min`;
   const [days, time] = rule.split(" ");
   const names = days === "todo-dia" ? "Todo dia" : days === "seg,ter,qua,qui,sex" ? "Segunda a sexta"
     : days.split(",").map((day) => ROUTINE_DAYS[day]).join(", ").replace(/^./, (letter) => letter.toUpperCase());
@@ -6763,6 +6677,7 @@ function routineRule(item) {
 function routineTag(item) {
   const days = item.quando.split(" ")[0];
   const [kind, name] = !days ? ["definir", "horário a definir"] : days === "entregas" ? ["entregas", "por entregas"] : days === "sem-dia" ? ["so", "só neste dia"]
+    : days === "a-cada" ? ["intervalo", "o dia todo"]
     : days === "todo-dia" || days === "seg,ter,qua,qui,sex" ? ["diaria", "diária"] : ["semanal", "semanal"];
   return h("span", { class: "selo neutro rotina-tipo", "data-tipo": kind }, name);
 }
@@ -6792,6 +6707,7 @@ function routineNext(item) {
   if (item.situacao === "encerrada") return "Encerrada";
   if (item.situacao !== "ativa") return item.situacao === "proposta" ? "Depois de aprovada" : "Depois de ligada";
   if (item.quando === "entregas") return routineCounter(item);
+  if (item.quando.startsWith("a-cada ")) return routineRule(item);
   return item.proxima ? routineMoment(item.proxima) : "Sem data marcada";
 }
 
@@ -6843,11 +6759,11 @@ function openRoutine(item) {
     h("p", { class: "vazio" }, [routineRule(item), item.onde, item.quem_nome].filter(Boolean).join(" · ")),
     item.nota ? h("p", {}, item.nota) : null,
     h("p", {}, h("strong", {}, "Próxima: "), routineNext(item)),
-    item.atrasada ? h("p", { class: "rotina-atraso" }, "Atrasada: sem registro desde " + routineMoment(item.atrasada)) : null,
+    item.atrasada ? h("p", { class: "rotina-atraso" }, "Sem registro desde " + routineMoment(item.atrasada)) : null,
     h("p", {}, `${item.vezes} ${item.vezes === 1 ? "vez registrada" : "vezes registradas"}; ${item.geraram} ${item.geraram === 1 ? "gerou" : "geraram"} tarefa ou decisão.`),
     h("h3", {}, "Histórico"),
     item.historico.length ? h("ul", {}, item.historico.map((run) => h("li", {},
-      h("div", { class: "rotina-vez" }, h("strong", {}, routineMoment(run.data)), routineState(run.situacao)),
+      h("div", { class: "rotina-vez" }, h("strong", {}, routineMoment(run.data)), routineState(run.estado || run.situacao)),
       h("span", {}, run.resultado),
       run.pendente ? h("span", {}, "Ficou pendente: " + run.pendente) : null,
       run.decisao ? h("span", {}, (run.decidida ? "Decidido: " : "Para decidir: ") + run.decisao + (run.resposta ? ` (${run.resposta})` : "")) : null,
@@ -6862,10 +6778,23 @@ function openRoutine(item) {
   dialog.showModal();
 }
 
+function routineRan(entry) {
+  if (!entry.rodou_em) return null;
+  const [date, time] = entry.rodou_em.split(" ");
+  return h("span", { class: "vazio" }, [entry.estado === "falhou" ? "falhou" : "rodou", weekday(date), time].filter(Boolean).join(" "));
+}
+
+function routineUndated(item) {
+  if (!item.quando) return "Horário a definir";
+  if (item.quando === "sem-dia") return "Sem dia fixo e sem data marcada";
+  const last = item.ultima;
+  return `${routineRule(item)}. ` + (last ? `Último registro: ${routineMoment(last.data)}: ${ROUTINE_STATES[last.estado || last.situacao][1].toLowerCase()}` : "Nenhum registro");
+}
+
 function routineToday(entry, item) {
   const run = entry.vez;
   return h("li", { "data-estado": entry.estado }, h("span", { class: "rotina-hora" }, entry.hora ? shortHour(entry.hora) : "—"),
-    h("div", {}, routineName(item),
+    h("div", {}, routineName(item), routineRan(entry),
       run ? [h("span", { class: "rotina-trouxe" }, run.resultado), run.pendente ? h("span", { class: "vazio" }, "Ficou pendente: " + run.pendente) : null, routineCards(run), routineDocument(run)]
         : item.nota ? h("span", { class: "vazio" }, item.nota) : null),
     routineTag(item), routineState(entry.estado));
@@ -6895,22 +6824,22 @@ function weekRoutines(data, ref) {
   const active = data.rotinas.filter((item) => item.situacao === "ativa");
   const next = active.filter((item) => item.proxima).sort((a, b) => a.proxima.localeCompare(b.proxima))[0];
   const late = active.filter((item) => item.atrasada), counted = active.filter((item) => item.quando === "entregas");
-  const undated = active.filter((item) => !item.quando || (item.quando === "sem-dia" && !item.proxima));
+  const undated = active.filter((item) => !item.quando || item.quando.startsWith("a-cada ") || (item.quando === "sem-dia" && !item.proxima));
   return [
     routineDecisions("Precisa de você", data.decisoes, byId),
     routineDecisions("Para depois", data.para_depois || [], byId),
     h("section", {}, h("h2", {}, `Hoje, ${longDay(data.hoje)}, ${fmtDate(data.hoje)}`),
       data.itens_hoje.length ? h("ul", { class: "rotinas-hoje" }, data.itens_hoje.map((entry) => routineToday(entry, byId[entry.rotina])))
         : h("p", { class: "rotinas-nada" }, "Nenhuma rotina roda hoje.", next ? h("span", { class: "vazio" }, `Próxima: ${next.nome}, ${routineMoment(next.proxima)}.`) : null),
-      late.length ? h("p", { class: "rotina-atraso" }, "Atrasadas, sem registro: ", late.map((item, index) => [index ? "; " : null, routineName(item), ` desde ${routineMoment(item.atrasada)}`])) : null),
+      late.length ? h("p", { class: "rotina-atraso" }, "Sem registro: ", late.map((item, index) => [index ? "; " : null, routineName(item), ` desde ${routineMoment(item.atrasada)}`])) : null),
     h("section", {}, h("h2", {}, "Semana"), dayNav("rotinas", ref, 7, `${fmtDate(data.dias[0].data)} a ${fmtDate(data.dias[6].data)}`),
       h("div", { class: "plano-linha rotinas-semana", style: "--dias:7" }, data.dias.map((day) =>
         h("article", { class: "dia-card" + (day.data === data.hoje ? " hoje" : ""), "aria-label": `${longDay(day.data)}, ${fmtDate(day.data)}` },
           h("div", { class: "dia-topo" }, h("span", {}, weekday(day.data)), h("strong", {}, day.data.slice(8, 10))),
           day.itens.length ? h("ul", {}, day.itens.map((entry) => h("li", {}, entry.hora ? h("span", { class: "rotina-hora" }, shortHour(entry.hora)) : null,
-            routineName(byId[entry.rotina]), routineTag(byId[entry.rotina]), routineState(entry.estado)))) : h("p", { class: "vazio" }, "Nada roda")))),
+            routineName(byId[entry.rotina]), routineTag(byId[entry.rotina]), routineRan(entry), routineState(entry.estado)))) : h("p", { class: "vazio" }, "Nada roda")))),
       counted.map((item) => h("p", { class: "rotinas-nada" }, h("span", {}, routineName(item), " ", routineTag(item)), h("span", { class: "vazio" }, "Sem dia: " + routineCounter(item)))),
-      undated.map((item) => h("p", { class: "rotinas-nada" }, routineName(item), h("span", { class: "vazio" }, item.quando ? "Sem dia fixo e sem data marcada" : "Horário a definir")))),
+      undated.map((item) => h("p", { class: "rotinas-nada" }, routineName(item), h("span", { class: "vazio" }, routineUndated(item))))),
     h("section", {}, h("h2", {}, "Ainda não funcionam"), h("div", { class: "rotinas-faltam" },
       routineGroup("Falta ligar", data.rotinas.filter((item) => item.situacao === "desligada"), "Já existem, mas não rodam sozinhas."),
       routineGroup("Só proposta", data.rotinas.filter((item) => item.situacao === "proposta"), "Ainda são ideia ou desenho.")))];
@@ -7461,6 +7390,7 @@ function backToTab() {
 function listen() {
   const dot = document.getElementById("conexao");
   const connection = (className, message) => {
+    if (className !== "offline") delete dot.dataset.desde; else dot.dataset.desde ||= new Date().toISOString();  // desde quando, para a faixa mini
     dot.className = "ponto " + className; dot.title = message; dot.setAttribute("aria-label", message);
     const status = document.getElementById("conexao-texto");
     status.textContent = SNAPSHOT ? "Cópia estática" : className === "vivo" ? "Ao vivo" : "Reconectando";
@@ -7575,6 +7505,8 @@ function showShortcuts() {
       h("dt", {}, h("kbd", {}, "Home"), " / ", h("kbd", {}, "End")), h("dd", {}, "Ir à primeira ou à última tela visível no menu"),
       h("dt", {}, h("kbd", {}, "Enter"), " / ", h("kbd", {}, "Espaço")), h("dd", {}, "Abrir o card em foco"),
       h("dt", {}, h("kbd", {}, "Esc")), h("dd", {}, "Fechar o painel e voltar ao item de origem"),
+      h("dt", {}, h("kbd", {}, "←"), " / ", h("kbd", {}, "→"), " / ", h("kbd", {}, "T")), h("dd", {}, "No Calendário: período anterior, próximo e hoje. Com o foco num dia do mês, as setas andam entre os dias"),
+      h("dt", {}, h("kbd", {}, "S"), " / ", h("kbd", {}, "M")), h("dd", {}, "No Calendário: semana ou mês"),
       window.Paineis?.mesa ? [h("dt", {}, h("kbd", {}, "\\")), h("dd", {}, "Ocultar os painéis abertos ou mostrá-los de novo"),
         h("dt", {}, h("kbd", {}, "F6")), h("dd", {}, "Passar o foco entre os painéis e a tela")] : null,
       h("dt", {}, h("kbd", {}, "?")), h("dd", {}, "Mostrar esta ajuda")),

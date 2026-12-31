@@ -9,7 +9,7 @@ não se sabe fica null.
 `pr_visto_em` traz, na ordem de `pr`, a hora em que cada PR apareceu para ele, para conferir com a criação no GitHub.
 `card_do_chat` é o ativo na abertura, só informação. A linha antiga, sem `turno`, cobre o ajudante inteiro até ali, se tem
 números, e guarda em `tarefa` esse card ativo: não é reescrita e não entra no gasto do card. Sem conseguir ler a gravação, a
-linha sai com `turno` null e sem tokens, e some quando os turnos dela são lidos. `motivo` e `prova_do_motivo` ainda não são preenchidos.
+linha sai com `turno` null e sem tokens, e some quando os turnos dela são lidos. `motivo` e `prova_do_motivo` ainda não são preenchidos. `acao`, `origem_acao` e `regra` são os da abertura e não mudam mais.
 
 Só no turno de revisor, `resultado` (passou ou barrou), `barram`, `pr_revisado` e `commit_revisado` vêm da linha fixa do relatório
 (`verdict.py`), com `origem_resultado` "hook" e `resultado_lido`, a hora da leitura. Origem preenchida e `resultado` null: a linha
@@ -23,6 +23,7 @@ import datetime
 import functools
 import hashlib
 import json
+import re
 import uuid
 from pathlib import Path
 
@@ -37,10 +38,17 @@ NO_ROLE = "sem cargo"
 ROLES = {"yabook:desenvolvedor": "Desenvolvedor", "yabook:desenhista": "Desenhista de telas", "yabook:pesquisador": "Pesquisador",
          "yabook:revisor-as-cegas": "Revisor", "yabook:critico": "Crítico", "yabook:provador-real": "Provador real",
          "yabook:conferente-de-docs": "Conferente de documentação", "yabook:analista-de-gravacoes": "Analista de gravações"}
+# A ação dita no pedido, quando o tipo não diz o cargo. As que não aparecem aqui não são de um cargo só. As três do fim são o
+# `tipo_tarefa` das linhas anteriores à ação; "edicao" pode ser programar ou escrever.
+ACTION_ROLES = {"programar": "Desenvolvedor", "revisar": "Revisor", "criticar": "Crítico", "provar": "Provador real", "ler": "Pesquisador",
+                "revisao": "Revisor", "leitura": "Pesquisador"}
 OPENING = ("card_do_chat", "sessao", "tool_use_id_pai", "cargo", "agent_type", "papel", "tipo_tarefa", "comeco")
+ACTION = ("acao", "origem_acao", "regra")  # a ação dita na abertura e a versão da regra que a leu (`modelo_sombra.REGRA`)
 DECIDED = ("tarefa", "origem_card", "frente", "size")
 VERDICT = (*verdict.FIELDS, "origem_resultado", "resultado_lido")
 COUNTS = ("respostas", "entrada", "cache_leitura", "cache_escrita", "saida")
+# Rótulo do papel genérico que manda procurar a linha do veredito, que tem formato fixo. Não diz a ação dele, que segue "não sei".
+REVIEW = re.compile(r"\s*(?:revis|review|audit|confer|cr[ií]tic|valid)", re.I)
 LABEL = 60  # tamanho da descrição na abertura (`modelo_sombra.DESCRICAO`)
 APPROVAL_DAYS = 7
 UNKNOWN = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)  # horário que não se conhece vem antes
@@ -54,6 +62,27 @@ def _version():
         return found["version"] if found["version"] != "0.0.0" else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def role_of(kind, action=None):
+    """Cargo do ajudante para as telas, pelo tipo dele ou, no genérico, pela ação do pedido; "" quando nenhum dos dois diz."""
+    kind = kind or ""
+    if kind in ROLES:
+        return ROLES[kind]
+    try:
+        from modelo_sombra import CARGOS, GENERICOS
+    except ImportError:  # plugins separados
+        CARGOS, GENERICOS = {}, ("", "general-purpose", "claude", "fork")
+    if kind not in CARGOS and kind not in GENERICOS:  # tipo próprio de um projeto: o nome dele é o cargo
+        name = kind.rpartition(":")[2].replace("-", " ").strip()
+        return name[:1].upper() + name[1:]
+    return ACTION_ROLES.get(CARGOS.get(kind) or action, "")
+
+
+def shown_role(company, kind, action=None):
+    """`role_of` com a barreira das telas (`company.Company`), no tipo como foi gravado e no nome pronto. None: não aparece."""
+    role = role_of(kind, action)
+    return None if company.text(kind, role) else role
 
 
 def instant(value):
@@ -112,12 +141,25 @@ def build_turns(store, tool_use_id, session, agent_type, parent, opening, measur
     if recorded is None:
         recorded = _recorded(store, None, tool_use_id).get(tool_use_id, {}) if len(turns) > 1 else {}
     rows, before = [], None
+    place = helper_card.place_of(measured.get("pasta")) if _reviews(agent_type or opening.get("papel"), opening) else None
+    seen = {}  # {PR: repositórios já citados com ele}
     for turn in turns:
         decided = _decide(store, title, measured.get("pasta"), turn, before, known)
-        rows.append(build(store, tool_use_id, session, agent_type, parent, opening, dict(measured, **turn, titulo=title if turn.get("turno") == 1 else ""), end if turn is turns[-1]
-                          else turn["fim"], decided))
+        rows.append(build(store, tool_use_id, session, agent_type, parent, opening, dict(measured, **turn, titulo=title if turn.get("turno") == 1 else "",
+                          repositorio=place, repositorios=seen), end if turn is turns[-1] else turn["fim"], decided))
+        # o turno retomado fica no repositório do anterior: o da pasta é o da conversa e só vale no primeiro
+        first = turn.get("turno") == 1
+        place = verdict.place(title if first else "", turn.get("pedido") or "", place, seen, first)
+        owner, _, number = (rows[-1]["pr_revisado"] or "").rpartition("#")
+        if owner:  # o do veredito é certo
+            place, seen[int(number)] = owner, {owner}
         before = joined(recorded.get(turn["turno"], rows[-1]), rows[-1])["tarefa"]
     return rows
+
+
+def _reviews(agent_type, opening):
+    return (agent_type == "yabook:revisor-as-cegas" or opening.get("tipo_tarefa") == "revisao"
+            or not ROLES.get(agent_type) and bool(REVIEW.match(opening.get("descricao") or "")))
 
 
 def build(store, tool_use_id, session, agent_type, parent, opening, measured, end=None, decided=None):
@@ -132,10 +174,10 @@ def build(store, tool_use_id, session, agent_type, parent, opening, measured, en
         end = datetime.datetime.fromisoformat(end).astimezone().isoformat(timespec="milliseconds")
     # nome de agente próprio de um projeto pode ter termo restrito, que pararia a sincronização inteira
     shown, role = None if store.terms and find_terms(agent_type or "", store.terms) else agent_type, ROLES.get(agent_type, NO_ROLE)
-    reviews = role == ROLES["yabook:revisor-as-cegas"] or opening.get("tipo_tarefa") == "revisao"
+    reviews = _reviews(agent_type, opening)
     reviewed = dict(dict.fromkeys(VERDICT), commit_revisado=helper_card.commit(measured.get("pedido")) if reviews else None)
     if reviews and (found := verdict.read((measured.get("entregas") or {}).values(), measured.get("titulo") or "",
-                                          measured.get("pedido") or "", measured.get("pasta"))):
+                                          measured.get("pedido") or "", measured.get("repositorio"), measured.get("repositorios") or {})):
         reviewed = dict(found, origem_resultado="hook", resultado_lido=measured.get("lido"))
         if store.terms and find_terms(reviewed["pr_revisado"] or "", store.terms):  # sem o nome do repositório, fica o número
             reviewed["pr_revisado"] = "#" + reviewed["pr_revisado"].rpartition("#")[2]
@@ -143,7 +185,8 @@ def build(store, tool_use_id, session, agent_type, parent, opening, measured, en
         **{field: (decided or {}).get(field) for field in (*DECIDED, "pr", "pr_visto_em")}, card_do_chat=opening.get("tarefa"), motivo=None, prova_do_motivo=None,
         sessao=hashlib.sha256(session.encode()).hexdigest() if session else None,  # a mesma de `tokens/`
         tool_use_id=tool_use_id, turno=turn, tool_use_id_pai=parent, cargo=role, agent_type=shown, papel=shown,
-        **reviewed, tipo_tarefa=opening.get("tipo_tarefa"), modelo=measured.get("modelo_completo"),
+        **reviewed, tipo_tarefa=opening.get("tipo_tarefa"),
+        **{field: opening.get(field) for field in ACTION}, modelo=measured.get("modelo_completo"),
         esforco=measured.get("esforco") or opening.get("esforco_real"), comeco=began, fim=end, lido=measured.get("lido"),
         como_terminou=measured.get("como_terminou"), fork=fork, leitura_falhou=bool(measured.get("leitura_falhou")),
         **{field: measured.get(field) if measured.get("respostas") and not fork else None for field in COUNTS}, versao=_version())
@@ -216,7 +259,9 @@ def _combined(rows):
     for row in rows:
         turn = identity(row)[1]
         old = found.get(turn)
-        found[turn] = dict(joined(old, row), **{field: old.get(field) for field in OPENING}) if old else row
+        # a versão anterior do plugin regrava a linha sem a ação: vale a primeira que a trouxe
+        known = next((side for side in (old, row) if side and side.get("regra")), {})
+        found[turn] = dict(joined(old, row), **{field: old.get(field) for field in OPENING}, **{field: known.get(field) for field in ACTION}) if old else row
     at = lambda row, field: instant(row.get(field)) or UNKNOWN
     if 0 in found and _numbered(found[0]):
         found = {turn: row for turn, row in found.items() if not turn or at(row, "comeco") >= at(found[0], "fim")}
@@ -290,8 +335,28 @@ def _recorded(store, machine, only=""):
 
 def uses(store, machine=None):
     """{cargo: quantos ajudantes terminaram}. None enquanto nada foi gravado: a conta ainda não começou."""
-    found = collections.Counter(next(iter(turns.values())).get("cargo") or NO_ROLE for turns in _recorded(store, machine).values())
-    return dict(found) or None
+    return dict(sum(uses_by_machine(store, machine).values(), collections.Counter())) or None
+
+
+def uses_by_machine(store, machine=None):
+    """{máquina: {cargo: quantos ajudantes terminaram}}. Cada ajudante conta uma vez, na máquina em que rodou."""
+    found = {}
+    for turns in _recorded(store, machine).values():
+        first = next(iter(turns.values()))
+        found.setdefault(first["maquina"], collections.Counter())[first.get("cargo") or NO_ROLE] += 1
+    return found
+
+
+def by_card(store, company, machine=None):
+    """{card: [(cargo ou "", conversa que abriu, em sha256)]} dos ajudantes que terminaram, só com prova do card. O cargo que
+    `company` esconde sai ""."""
+    found = {}
+    for turns in _recorded(store, machine).values():
+        for row in turns.values():
+            if proven(row):
+                who = shown_role(company, row.get("agent_type"), row.get("acao") if row.get("origem_acao") else row.get("tipo_tarefa")) or "", row.get("sessao")
+                found.setdefault(row["tarefa"], []).append(who)
+    return found
 
 
 def of_task(store, task, machine=None, inherited=False):

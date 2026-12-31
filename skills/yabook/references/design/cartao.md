@@ -11,6 +11,8 @@
 - Poucos itens, cartões; muitos, peças compactas com busca e filtro.
 - Não estique cartão para encher a linha nem ponha cartão dentro de cartão.
 - Zero e campo vazio não ocupam lugar. Um item fica em um grupo só, e as contagens batem com o que aparece.
+- Urgência e prioridade: selo junto do título ou ícone, não faixa lateral nem borda forte.
+- Lista longa: grupos que abrem e fecham, com a contagem no título.
 - Separe do fundo pela cor; borda fina se a cor não bastar. Cantos de até 16 px.
 
 **Certo:** "Pedido da Ana · Aprovar a troca do endereço? · há 2 h".
