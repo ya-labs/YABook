@@ -17,17 +17,40 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 
 def load_terms(path):
     if not path or not os.path.isfile(path):
         return None
     with open(path, encoding="utf-8-sig") as stream:  # editores do Windows gravam o BOM antes do primeiro termo
-        return [line.strip() for line in stream if line.strip() and not line.lstrip().startswith("#")]
+        text = stream.read()
+    if "\0" in text:  # UTF-16 sem BOM
+        raise ValueError("A lista de termos restritos não está em UTF-8")
+    return [line.strip() for line in text.split("\n") if line.strip() and not line.lstrip().startswith("#")]
+
+
+UNREAD = ("\0lista não lida",)  # no lugar dos termos: a lista existe na configuração e não deu para confiar na leitura
+STABLE = 5  # segundos que um arquivo mais curto precisa ficar igual para valer: quem grava pode estar no meio
+
+
+def unread(terms):
+    return terms is None or UNREAD[0] in terms
+
+
+def first_terms(path):
+    """Os termos ao abrir o Tasks. Sem o arquivo, None; ilegível ou esvaziado agora há pouco, UNREAD."""
+    try:
+        terms = load_terms(path)
+        return UNREAD if terms == [] and abs(time.time() - os.path.getmtime(path)) < STABLE else terms
+    except (OSError, ValueError):
+        return UNREAD
 
 
 def find_terms(text, terms):
     """Termos presentes como palavra inteira, sem diferenciar maiúsculas."""
+    if terms and UNREAD[0] in terms:  # sem a lista, todo texto é suspeito
+        return ["lista de termos restritos não lida"] if text.strip() else []
     found = []
     for term in terms or ():
         if re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", text, re.IGNORECASE) and term not in found:
@@ -54,7 +77,11 @@ def staged_hits(terms, git=_git):
 
 
 def main():
-    terms = load_terms(_git("config", "--get", "yabook.terms").strip())
+    try:
+        terms = load_terms(_git("config", "--get", "yabook.terms").strip())
+    except (OSError, ValueError):
+        print("YABook Tasks: commit bloqueado; a lista de termos proibidos não pôde ser lida. Salve-a em UTF-8.", file=sys.stderr)
+        return 1
     if terms is None:
         print("YABook Tasks: lista de termos proibidos ausente nesta máquina; commit sem verificação.", file=sys.stderr)
         return 0

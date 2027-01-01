@@ -196,7 +196,7 @@ def working(store, now=None, hours=24):
         if not front:
             continue
         entry = found.setdefault(front["id"], dict(nome=front["nome"], cards={}))["cards"]
-        entry.setdefault(card["id"], dict(numero=card.get("numero"), titulo=card.get("titulo"), agentes=[]))["agentes"].append(agents.reference(data))
+        entry.setdefault(card["id"], dict(id=card["id"], numero=card.get("numero"), titulo=card.get("titulo"), agentes=[]))["agentes"].append(agents.reference(data))
     return {key: dict(value, cards=sorted(value["cards"].values(), key=lambda card: card["numero"] or 0)) for key, value in found.items()}
 
 

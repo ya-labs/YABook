@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import agents, authors, conversations, decisions, events, helper_queue, interruptions, participations, rounds, tree, waiting
 from .company import WORK_MACHINE, Company as _Company, Fixed, clean
+from .precommit_hook import unread as terms_unread
 from .store import slug
 
 try:
@@ -160,7 +161,7 @@ class _Board:
         self.index = tree.index_of(store.view())
         self.roles = {column["id"]: column["papel"] for column in store.columns()}
         self.company = _Company(self.index, store.terms, self.machine)
-        self.unread = bool(cfg.get("terms") and store.terms is None)  # a lista de termos existe e não pôde ser lida
+        self.unread = bool(cfg.get("terms") and terms_unread(store.terms))  # a lista de termos existe e não pôde ser lida
         self.fronts = fronts.listing(store) if fronts else []
         self.files, self.app = _listed(store.root, conversations._files), _listed(store.root, decisions.app_chats)
         self.agents = {agents.reference(data): data for data in agents.all_agents(store) if data.get("estado") != "mesclado"}

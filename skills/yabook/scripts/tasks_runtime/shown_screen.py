@@ -24,6 +24,7 @@ from chat_title import plain_title
 
 from . import shown, tree
 from .company import Company
+from .precommit_hook import unread as terms_unread
 
 PORT_WAIT = 0.3
 MAX_FILE = 30 * 1024 * 1024
@@ -150,7 +151,7 @@ def _company_matcher(company):
 def cites(store, cfg, texts):
     """Para a gravação: os textos que o filtro de segredo vai anular têm termo que não pode aparecer neste PC?"""
     company = Company(tree.index_of(store.view()), store.terms, cfg.get("machine"))
-    unread = company.hide and bool(cfg.get("terms")) and store.terms is None
+    unread = company.hide and bool(cfg.get("terms")) and terms_unread(store.terms)
     return unread or _matcher(_hidden_terms(cfg))(texts) or _company_matcher(company)(texts)
 
 
@@ -356,7 +357,7 @@ def _allowed(store, cfg, pending, barred):
     company = Company(tree.index_of(store.view()), store.terms, cfg.get("machine"))
     hidden, readable, cited = _hidden(cfg, company.index), _content_filter(cfg, company, pending, barred), _company_matcher(company)
     listed = bool(cfg.get("terms"))
-    unread = listed and store.terms is None  # a lista de termos existe na configuração e não pôde ser lida
+    unread = listed and terms_unread(store.terms)  # a lista de termos existe na configuração e não pôde ser lida
 
     def about(item):
         if shown.private(item) or hidden(item):

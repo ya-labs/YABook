@@ -4,12 +4,53 @@ Módulo leve de propósito: o `/api/estado` o usa em toda tela, e não pode carr
 """
 import functools
 import re
+from pathlib import Path
 
 from . import tree
 from .precommit_hook import find_terms
 
 WORK_MACHINE = "trabalho"
+BLOCKED = "bloqueado"
 STAMP = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?")  # data não é texto: um código de quatro dígitos casaria com o ano
+
+
+def local_base(cfg):
+    """A pasta do complemento confidencial, quando está neste PC."""
+    value = cfg.get("confidential")
+    return Path(value).expanduser() if value and Path(value).expanduser().is_dir() else None
+
+
+def ref_path(base, target):
+    if base is None:
+        return None
+    base = base.resolve()
+    targets = [Path(target)]
+    # Algumas referências incluem o nome da própria pasta da base.
+    if targets[0].parts and targets[0].parts[0] == base.name:
+        targets.append(Path(*targets[0].parts[1:]))
+    for relative in targets:
+        candidate = base / relative
+        for path in (candidate, candidate.with_name(candidate.name + ".md")):
+            resolved = path.resolve()
+            if base not in resolved.parents:
+                continue  # inclusive links simbólicos e o fallback com .md
+            if resolved.is_file():
+                return resolved
+    return None
+
+
+def confidential_state(base, data):
+    refs = [r.split(":", 1)[1] for r in data.get("refs", []) if r.startswith("confidencial:")]
+    if base is not None and (base / "tarefas" / (data["id"] + ".md")).is_file() or refs and all(ref_path(base, r) for r in refs):
+        return "disponivel"
+    return BLOCKED if refs else None
+
+
+def blocked_cards(store, cfg):
+    """Ids dos cards bloqueados neste PC e das perguntas sobre eles."""
+    base, tasks = local_base(cfg), [task["data"] for task in store.view()]
+    found = {data["id"] for data in tasks if data.get("refs") and confidential_state(base, data) == BLOCKED}
+    return found | {data["id"] for data in tasks if data.get("sobre") in found}
 
 
 @functools.lru_cache(maxsize=4096)

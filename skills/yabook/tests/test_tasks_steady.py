@@ -174,7 +174,8 @@ class MergeReadingTest(unittest.TestCase):
             for path in paths:  # cada rota como a primeira pedida depois do termo novo
                 with self.subTest(path):
                     listed.write_text("", encoding="utf-8")
-                    self.get(path)
+                    with patch("tasks_runtime.precommit_hook.STABLE", 0):  # a lista esvaziada vale já, sem repetir a leitura
+                        self.get(path)
                     self.assertIn((path, True), board.steady._kept)
                     served = board.steady.served
                     listed.write_text(term, encoding="utf-8")
