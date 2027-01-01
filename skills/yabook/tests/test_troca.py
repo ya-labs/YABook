@@ -908,7 +908,7 @@ class SozinhaTest(TrocaBase):
                 now, real, turns = [time.time()], troca._copiar, 0
                 later = lambda seconds=0: datetime.datetime.fromtimestamp(now[0] + seconds, datetime.timezone.utc).isoformat()
                 with patch.object(time, "time", lambda: now[0]), patch.dict(globals(), stamp=later), patch.object(
-                        troca, "_copiar", side_effect=broken or real):
+                        troca, "_copiar", side_effect=broken or real), patch.object(troca, "_rodar", return_value=""):  # sem o Git, que só demora
                     for _ in range(72):
                         now[0] += 600
                         self.says("Siga", self.PEER); self.reply("Feito."); troca.etapa("antiga", "commit")
@@ -1008,6 +1008,23 @@ class SozinhaTest(TrocaBase):
                 type="queued_command", commandMode="prompt", origin=origin, prompt="Mude a cor")))
             self.assertFalse(self.trigger()); self.assertEqual(self.reasons()[-1], "linha_ausente")
             self.reply("Feito."); self.assertTrue(self.trigger())
+
+    def test_note_is_checked_again_at_the_moment_of_sending(self):
+        for name, (change, code) in dict(ajudante=(dict(ajudantes=1), "ajudante"), pergunta=({}, "linha_pessoa")).items():
+            with self.subTest(name):
+                self.size(300_000); self.assertTrue(self.trigger())
+                if name == "pergunta":
+                    self.says("Siga", self.PEER); self.reply("Qual cor?", "Esperando você")
+                self.assertEqual(troca.proximo(self.facts(**change))["acao"], "avisar")
+                self.assertEqual((self.box(), self.reasons()[-1]), ([], code))  # o pedido de troca que vinha junto também sai
+                self.says("Azul", self.PEER if name == "ajudante" else self.HUMAN); self.reply("Feito.")
+                self.assertTrue(self.trigger())  # nenhum turno foi gasto
+        self.size(300_000); self.assertTrue(self.trigger())
+        self.assertTrue(troca.proximo(self.facts(caixa="escrev"))["espera"]); self.assertEqual(len(self.box()), 2)
+        real = troca.conferir
+        with patch.object(troca, "conferir", side_effect=lambda *args: (real(*args), troca.mudar_chave(False, chat="antiga"))[0]):
+            self.assertEqual(troca.proximo(self.facts())["acao"], "avisar")  # desligaram durante a conferência
+        self.assertEqual(self.box(), [])
 
     def test_program_refusals_win_over_the_line(self):
         self.size(300_000)

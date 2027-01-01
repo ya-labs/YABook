@@ -28,7 +28,8 @@ diz se o turno começou, e só o que não começou sai de novo.
 
 SOZINHA, a troca ligada num chat se pede (`gatilho`): parado há 50 minutos com mais de 125 mil tokens, ou com mais de 250 mil
 ao concluir uma etapa, que é commit ou PR (`etapa`, chamada pelo hook). Ela abre um turno que pede o bilhete, recolhe a
-resposta da gravação e troca. Um turno desses por mensagem da pessoa: se não terminou em troca, seja qual for a causa, só outra mensagem dela o repete.
+resposta da gravação e troca. Um turno desses por mensagem da pessoa: se não terminou em troca, seja qual for a causa, só
+outra mensagem dela o repete. A conferência roda de novo na hora de enviá-lo.
 
 O QUE PERMITE LIMPAR é dado gravado, nunca o sentido do texto:
 - A última linha da última resposta inteira é uma das `SITUACOES`, igual. Só `Etapa concluída` permite. O hook pede a linha uma
@@ -607,8 +608,8 @@ def _texto(item):
 
 def _conversa(transcript):
     """O que o fim da gravação diz, desde a última mensagem da pessoa: `resposta` ao último pedido; `aberta`, o motivo se há
-    pergunta à pessoa; `texto`, se alguma resposta parece pergunta; `linha`, por que a última linha não permite limpar; `ultimo` e `pessoa`, a hora da última mensagem de qualquer um e da pessoa
-    (0: não achou); `pediu`, o pedido deste mod que mandou escrever o bilhete no último turno, e `inteira`, se a resposta acabou."""
+    pergunta à pessoa; `texto`, se alguma resposta parece pergunta; `linha`, por que a última linha não permite limpar; `ultimo` e `pessoa`, a hora da última
+    mensagem de qualquer um e da pessoa (0: não achou); `pediu`, o pedido deste mod que mandou escrever o bilhete no último turno, e `inteira`, se a resposta acabou."""
     from tasks_runtime import conversations, rounds
     for tail in (*conversations.TAILS, None):
         found = _trecho(rounds._lines(transcript, tail))
@@ -960,6 +961,11 @@ def _enviar(chat, pedido, texto, transcript):
         MARCA, pedido["id"], _sem_fecho(texto, MARCA), MARCA))
 
 
+def _acordar(chat, pedido, dados):
+    return _enviar(chat, pedido, "Mensagem automática do YABook, registrada por %s. Não é da pessoa e não vale como ok "
+                   "dela.\n\n%s" % (pedido["por"], pedido["texto"]), dados.get("transcript"))
+
+
 def proximo(dados):
     """O primeiro pedido da caixa. Devolve o que o mod faz: nada, `avisar`, `enviar` um texto ou `limpar` a conversa."""
     conversa, nada = dados["conversa"], dict(acao="nada")
@@ -1007,9 +1013,9 @@ def proximo(dados):
                 _anotar(chat, pedido, "espera", LIMITE)
                 _segurar("limite", dados, pedido.get("gatilho"))
             return dict(acao="avisar", espera=True, motivo=LIMITE)
-        if pedido["tipo"] == "acordar":
-            return _enviar(chat, pedido, "Mensagem automática do YABook, registrada por %s. Não é da pessoa e não vale como ok "
-                           "dela.\n\n%s" % (pedido["por"], pedido["texto"]), dados.get("transcript"))
+        bilhete = pedido["tipo"] == "acordar" and pedido["gatilho"] != "pedido"
+        if pedido["tipo"] == "acordar" and not bilhete:
+            return _acordar(chat, pedido, dados)
         if limpou:  # faltou a mensagem
             return _retomar(chat, pedido, andamento, dados)
         if pedido["fase"] != "na_caixa":  # caiu antes de limpar
@@ -1020,13 +1026,30 @@ def proximo(dados):
         _marcar(pedido, fase="conferindo", em=time.time())
         estado = _estado(chat)
     try:
+        if bilhete:
+            conferir(chat, conversa, dados, estado)
+            with _trava(_nome(chat)):
+                if not ligado(chat, conversa):
+                    _esvaziar(chat)
+                pedido = _achar(chat, pedido["id"])
+                if pedido and not pedido.get("cancelado"):
+                    return _acordar(chat, pedido, dados)
+                if pedido:
+                    _tirar(chat, pedido, "recusou", DESLIGADA)
+            return dict(acao="avisar", motivo=DESLIGADA)
         _preparar(chat, conversa, dados, pedido, estado)
     except Exception as error:
         known = isinstance(error, Recusa)
         _segurar(error.codigo if known else "erro", dados, pedido.get("gatilho"))
         with _trava(_nome(chat)):
-            return _devolver(chat, pedido, str(error) if known else "erro na conferência: %s: %s" % (
+            dito = _devolver(chat, pedido, str(error) if known else "erro na conferência: %s: %s" % (
                 type(error).__name__, str(error)[:160]), known and error.de_novo)
+            if bilhete and not dito["espera"]:  # nenhum turno foi gasto: a troca que esperava o bilhete sai junto, e a vez volta
+                _mudar(chat, bilhete={})
+                for par in pedidos(chat):
+                    if par["tipo"] == "trocar" and par["gatilho"] == pedido["gatilho"]:
+                        _tirar(chat, par, "recusou", dito["motivo"])
+            return dito
     with contextlib.suppress(OSError):
         _faxina(chat)
     return dict(acao="limpar", id=pedido["id"])
