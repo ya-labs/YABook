@@ -103,7 +103,7 @@ def build_parser():
     plan.add_argument("--root", help="Pasta local do repositório de dados")
     plan.add_argument("--machine", help="Nome desta máquina nos arquivos por máquina")
     plan.add_argument("--confidential", help="Pasta da base confidencial local")
-    plan.add_argument("--terms", help="Arquivo local de termos proibidos")
+    plan.add_argument("--terms", help="Arquivo local de termos proibidos; precisa existir, em UTF-8, com ao menos um termo")
     plan.add_argument("--local", action="store_true", help="Quadro só neste PC, sem conta nem repositório no GitHub")
     plan.add_argument("--output", required=True)
     apply = sub.add_parser("init-apply", help="Aplica o plano aprovado (do task init)")
@@ -184,6 +184,11 @@ def build_parser():
     plan.add_argument("--renova-5h", help="Renovação do limite de 5 horas: AAAA-MM-DD HH:MM")
     plan.add_argument("--desenvolver", type=float, help="Limite de desenvolvimento, em percentual usado")
     plan.add_argument("--maximo", type=float, help="Limite máximo, em percentual usado")
+    checking = sub.add_parser("termos", help="Confere, só lendo, se os dados já gravados do Tasks citam termos restritos",
+                              description="Procura os termos da lista configurada nos arquivos gravados do Tasks neste PC. Mostra só o tipo, o "
+                                          "número do card e a quantidade; não grava nada. Não confere o histórico do Git, o complemento "
+                                          "confidencial nem o conteúdo de imagens, PDF e outros binários, contados em nao_conferidos.")
+    checking.add_argument("acao", choices=["conferir"])
     usage = sub.add_parser("uso", help="Uso das contas do Claude: estimativa, leitura real, meta do dia e ordem de uso")
     usage.add_argument("acao", nargs="?", default="mostrar", choices=["mostrar", "atualizar", "conta", "leitura", "calibrar", "erro", "copias"])
     usage.add_argument("--previa", action="store_true", help="copias: mostra o que anularia, sem gravar")
@@ -913,6 +918,9 @@ def run(args):
     if args.command == "policy":
         from tasks_runtime.commands import set_policy
         return set_policy(args.config, args.mode)
+    if args.command == "termos":
+        from tasks_runtime import terms_check
+        return terms_check.run(lambda: machine_config(args.config))
     from tasks_runtime.commands import Tasks, sync, validate_task_details
     store, cfg = open_store(args.config)
     if args.command == "sync-background":

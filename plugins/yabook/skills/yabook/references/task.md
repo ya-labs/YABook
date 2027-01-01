@@ -36,7 +36,8 @@ Leia ao tratar do tema:
 - Padrão: `YABook-task-<loginGitHub>`, o mesmo nas duas máquinas (a segunda
   conecta e avisa); outra conta exige repositório privado; sem conta, `--local`.
 - A aplicação define `core.hooksPath` para `.githooks` e, com `--terms`, grava
-  `yabook.terms` no Git local. Sem lista, o `pre-commit` apenas avisa.
+  `yabook.terms` no Git local. Sem lista, o `pre-commit` só avisa.
+  Conferência: `task termos conferir`.
 
 ## Formato
 

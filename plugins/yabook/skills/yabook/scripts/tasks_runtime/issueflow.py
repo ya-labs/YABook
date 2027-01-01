@@ -25,7 +25,7 @@ from . import events, gitea, helper_queue, tree
 from .commands import DEFAULT_RECIPIENT, Tasks, _append_log
 from .description import open_ai_block, with_summary
 from .helper_request import own_lines
-from .precommit_hook import find_terms
+from .precommit_hook import hides
 from .store import Conflict, atomic_write, now
 
 PHASES = ("inicio", "revisao", "integrado")
@@ -208,7 +208,7 @@ def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, s
             changes["cobertura_estimativa"] = coverage
         if role != "concluido" and not held:
             unset += [k for k in ("proximo_passo", "aguardando") if k in data]
-        if relatorio and not held and not (data.get("relatorio_conclusao") or "").strip() and not find_terms(relatorio, store.terms):
+        if relatorio and not held and not (data.get("relatorio_conclusao") or "").strip() and not hides(relatorio, store.terms):
             changes["relatorio_conclusao"] = relatorio
     note = registro or {"inicio": "Desenvolvimento iniciado%s." % (" na branch " + branch if branch else ""),
                         "revisao": "PR aberto: %s." % pr if pr else "Desenvolvimento concluído; aguardando revisão.",
@@ -849,7 +849,7 @@ def _card_from_pr(store, cfg, cwd, info, pr):
     title, body = info["title"], info.get("body") or ""
     clean = bool(leaked) and not leaked(body)
     text = issue_description(body if clean else "", title)
-    if leaked and leaked(title) or find_terms(title + "\n" + text, store.terms):
+    if leaked and leaked(title) or hides(title + "\n" + text, store.terms):
         return none
     with store.lock():
         entries = store.list()
