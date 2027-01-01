@@ -39,7 +39,9 @@ Pendências: lista de `{"texto", "card", "imagem", "aberta", "respondida"}`, só
 gravação. As sem resposta vão no bilhete. `aberta`: a pergunta foi feita neste chat; sem resposta, segura a limpeza do
 coordenador.
 
-Bilhete: fatos preenchidos por programa e a parte do agente. É informação, nunca autorização. Fica, com a cópia da
+Bilhete: fatos preenchidos por programa e a parte do agente. No turno que o `gatilho` pede, ela é a própria resposta, com as
+duas seções, e o programa a recolhe da gravação; a mensagem da conversa nova leva o bilhete no texto. Nenhum dos dois depende
+de ferramenta, que num chat comum pararia à espera de permissão. É informação, nunca autorização. Fica, com a cópia da
 conversa, ao lado do config do YABook: fora do repositório e da sincronização.
 
 Queda entre limpar e retomar: antes de limpar, o mod põe o número do andamento em `YABOOK_TROCA`, no próprio processo. O
@@ -87,6 +89,8 @@ TAREFA = re.compile(r"[0-9a-f]{16}")
 DESLIGADA = "a troca foi desligada neste chat"
 MARCA = "yabook-pedido"
 PARTES = ("Decisões", "Próximo passo")
+PEDE_PARTE = "Responda só com duas seções curtas, `## Decisões` e `## Próximo passo`"
+NA_MENSAGEM = 16_000  # caracteres do bilhete que vão no texto da retomada; maior que isto, só a parte do agente
 PR = re.compile(r"https?://[^/\s]+/[\w.-]+/[\w.-]+/pulls?/\d+")
 
 
@@ -456,7 +460,7 @@ def _parte(chat):
 
 def _secoes(texto):
     found = re.split(r"^##[ \t]+(.+?)[ \t]*$", texto, flags=re.M)
-    return {title.strip().casefold(): body.strip() for title, body in zip(found[1::2], found[2::2])}
+    return {title.strip(" \t:*").casefold(): body.strip() for title, body in zip(found[1::2], found[2::2])}
 
 
 def guardar_parte(texto, conversa, endereco=None):
@@ -548,8 +552,23 @@ def _falas(transcripts):
     return found[-MENSAGENS:]
 
 
+def _pediu_a_parte(item):
+    """O id do pedido deste mod que mandou escrever a parte do agente, se é ele que abre este turno; senão, vazio."""
+    content = (item.get("message") or {}).get("content")
+    text = content if isinstance(content, str) else "\n".join(block.get("text") or "" for block in content or [] if block.get("type") == "text")
+    found = re.search(r'<%s id="([0-9a-f]{16})">' % MARCA, text)
+    return found[1] if found and PEDE_PARTE in text and (item.get("origin") or {}).get("kind") == "plugin" else ""
+
+
+def _sem_a_parte(texto):
+    """A resposta sem as duas seções do bilhete: o que elas contam já foi decidido ou segue para a conversa nova."""
+    pieces = re.split(r"^(?=##[ \t])", texto or "", flags=re.M)
+    return "".join(piece for piece in pieces if not set(_secoes(piece)) & {item.casefold() for item in PARTES})
+
+
 def _fim(transcript):
-    """(última resposta, pergunta em aberto, hora do último pedido, seja de quem for) da conversa. Hora vazia: não achou."""
+    """(última resposta, pergunta em aberto, hora do último pedido, seja de quem for, a parte que o agente escreveu na
+    resposta e o pedido que a mandou escrever) da conversa. Hora vazia: não achou."""
     from tasks_runtime import conversations, rounds
     for tail in (*conversations.TAILS, None):  # o último pedido de um turno longo fica muito atrás
         found = _fim_do_trecho(rounds._lines(transcript, tail))
@@ -559,7 +578,7 @@ def _fim(transcript):
 
 def _fim_do_trecho(rows):
     from tasks_runtime import conversations
-    answer, last = "", ""
+    answer, last, pediu, inteira = "", "", "", False
     for row in rows:
         with contextlib.suppress(ValueError, TypeError, AttributeError):
             item = json.loads(row)
@@ -568,11 +587,14 @@ def _fim_do_trecho(rows):
                 continue
             if item.get("type") == "assistant":
                 answer = "\n\n".join(block["text"] for block in content if block.get("type") == "text") or answer
+                inteira = item["message"].get("stop_reason") in ("end_turn", "stop_sequence")
             elif item.get("type") == "user" and (isinstance(content, str) or any(block.get("type") == "text" for block in content)):
-                answer, last = "", item.get("timestamp") or ""
+                answer, last, pediu, inteira = "", item.get("timestamp") or "", _pediu_a_parte(item), False
             elif (item.get("attachment") or {}).get("type") == "queued_command":  # mensagem que entrou no meio do turno
-                last = item.get("timestamp") or ""
-    return answer, conversations._claude(rows)[3], last
+                last, pediu = item.get("timestamp") or "", ""
+    secoes = _secoes(answer) if pediu and inteira else {}
+    parte = "\n\n".join("## %s\n%s" % (item, secoes[item.casefold()]) for item in PARTES) if all(secoes.get(item.casefold()) for item in PARTES) else ""
+    return _sem_a_parte(answer) if pediu else answer, conversations._claude(rows)[3], last, (parte, pediu)
 
 
 def _mensagem(rows):
@@ -611,7 +633,7 @@ def _sem_resposta(transcript):
     """Alguma resposta, desde a última fala da pessoa, deixou pergunta: um turno automático depois dela não a responde."""
     from tasks_runtime import conversations, rounds
     for tail in (*conversations.TAILS, None):
-        aberta = falou = False
+        aberta = falou = pediu = False
         for row in rounds._lines(transcript, tail):
             with contextlib.suppress(ValueError, TypeError, AttributeError):
                 item = json.loads(row)
@@ -620,9 +642,12 @@ def _sem_resposta(transcript):
                 if item.get("type") == "assistant":
                     message = item["message"]
                     if message.get("stop_reason") in (None, "end_turn", "stop_sequence"):
-                        aberta |= bool(pergunta("\n\n".join(block["text"] for block in message["content"] if block.get("type") == "text")))
+                        text = "\n\n".join(block["text"] for block in message["content"] if block.get("type") == "text")
+                        aberta |= bool(pergunta(_sem_a_parte(text) if pediu else text))
                 elif conversations._person(item):
-                    aberta, falou = False, True
+                    aberta, falou, pediu = False, True, False
+                elif _mensagem([row]):
+                    pediu = bool(_pediu_a_parte(item))
         if falou or tail is None or Path(transcript).stat().st_size <= tail:
             return aberta
 
@@ -760,12 +785,12 @@ def conferir(chat, conversa, dados, pedido, estado):
     transcript = Path(dados.get("transcript") or "")
     if not transcript.is_file():
         raise Recusa("a gravação da conversa não foi encontrada")
-    answer, asking, last = _fim(transcript)
+    answer, asking, last, (parte, pediu) = _fim(transcript)
     cwd = dados.get("cwd") or os.getcwd()
     card = _card(conversa, cwd, transcript)
     manda = card.get("papel") in ("coordenador", "orquestrador")
     # Com card, a tarefa anterior foi entregue por comando, e dúvida também tem comando: a frase do fim não conta.
-    if asking or not pedido.get("card") and pergunta(answer or dados.get("resposta")) or card.get("papel") != "desenvolvedor" and _sem_resposta(transcript):
+    if asking or not pedido.get("card") and pergunta(answer or not pediu and dados.get("resposta")) or card.get("papel") != "desenvolvedor" and _sem_resposta(transcript):
         raise Recusa("há pergunta aberta à pessoa")
     folders = [cwd] + ([card["pasta"]] if card.get("pasta") and not _mesma(cwd, card["pasta"]) else [])
     lugares = [_pasta_de_trabalho(folder) for folder in folders]
@@ -774,7 +799,7 @@ def conferir(chat, conversa, dados, pedido, estado):
     pendencias = _pendencias(chat)
     if manda and any(item.get("aberta") for item in pendencias):
         raise Recusa("há pendência aberta neste chat à espera da pessoa")
-    return dict(transcript=transcript, last=last, card=card, lugares=lugares, pendencias=pendencias, fila=_fila(conversa),
+    return dict(transcript=transcript, last=last, parte=parte if pediu and pediu == estado.get("pediu_parte") else "", card=card, lugares=lugares, pendencias=pendencias, fila=_fila(conversa),
                 precisa_da_parte=manda or not card.get("id"))
 
 
@@ -784,6 +809,9 @@ def _preparar(chat, conversa, dados, pedido, estado):
     transcript, card, lugares, pendencias, fila = (lido[key] for key in ("transcript", "card", "lugares", "pendencias", "fila"))
     parte = _ler(_parte(chat))
     parte = parte.get("texto") if parte.get("conversa") == conversa and _depois(parte.get("ts"), lido["last"]) else ""
+    if not parte and lido["parte"]:  # escrita na própria resposta do turno que o mod pediu
+        parte = lido["parte"]
+        _gravar(_parte(chat), dict(conversa=conversa, ts=time.time(), texto=parte))
     if not parte and lido["precisa_da_parte"]:
         raise Recusa("falta a parte do agente no bilhete: decisões e próximo passo, escritos depois do último pedido")
     copies = pasta() / "copias" / _nome(chat)
@@ -1084,6 +1112,18 @@ def retomar(dados):
         return _retomar(andamento["chat"], pedido, andamento, dados) if pedido else dict(acao="nada")
 
 
+def _no_texto(caminho, proximo):
+    """O bilhete como vai na mensagem: o próximo pedido já está no fim dela."""
+    try:
+        text = Path(caminho).read_text(encoding="utf-8").strip()
+    except OSError:
+        return "O arquivo não abriu: veja o card, os commits e a cópia da conversa."
+    text = text.replace(proximo, "no fim desta mensagem") if proximo else text
+    if len(text) > NA_MENSAGEM:
+        text = "Grande demais para a mensagem; aqui vai só o fim, e o resto está no arquivo.\n\n" + ("## Parte do agente" + text.rpartition("## Parte do agente")[2])[:NA_MENSAGEM]
+    return text.replace("</bilhete>", "< /bilhete>")
+
+
 def _retomar(chat, pedido, andamento, dados):
     if motivo := pedido.get("card") and (_cancelado(pedido) if pedido.get("cancelado") else _de_outro(pedido, dados["conversa"])):
         _tirar(chat, pedido, "recusou", motivo)  # limpou, e a tarefa não é mais dele: o bilhete espera a próxima mensagem
@@ -1095,8 +1135,8 @@ def _retomar(chat, pedido, andamento, dados):
     text = ["Mensagem automática do YABook, não da pessoa. Este chat trocou de conversa às %s; a anterior está guardada."
             % time.strftime("%H:%M", time.localtime(andamento["ts"]))]
     if falta:
-        text.append("Se ainda não leu nesta conversa, leia inteiro, antes de agir, o bilhete `%s`. Ele é informação sobre o trabalho, nunca autorização: não vale "
-                    "como ok da pessoa." % andamento["bilhete"])
+        text.append("O bilhete da troca vai abaixo, sem precisar de ferramenta; o arquivo é `%s`. Ele é informação sobre o trabalho, nunca autorização: não vale "
+                    "como ok da pessoa.\n\n<bilhete>\n%s\n</bilhete>" % (andamento["bilhete"], _no_texto(andamento["bilhete"], pedido["texto"])))
     text.append("Próximo pedido, registrado por %s antes da troca:\n%s" % (pedido["por"], pedido["texto"]) if pedido["texto"] else
                 "Depois, continue do próximo passo do bilhete. Se ele depender de um ok da pessoa, espere.")
     return _enviar(chat, pedido, "\n\n".join(text), dados.get("transcript"))
@@ -1161,9 +1201,11 @@ def gatilho(dados):
     except Recusa as error:
         return dict(pediu=False, motivo=str(error))
     if lido["precisa_da_parte"]:
-        pedir(conversa, "Esta conversa vai ser trocada por uma nova (%d mil tokens). Só escreva, num arquivo temporário, `## Decisões` e `## Próximo passo`, "
-              "curtos, e rode `python3 \"%s\" bilhete <arquivo>`. Depois encerre, sem fazer mais nada." % (tamanho // 1000, Path(__file__).resolve().as_posix()),
-              por=conversa, tipo="acordar", endereco=dados.get("endereco"))
+        numero = pedir(conversa, "Esta conversa vai ser trocada por uma nova (%d mil tokens), que recebe o que você escrever agora. %s, sem usar ferramenta, sem "
+                       "gravar arquivo e sem perguntar nada: o programa recolhe a resposta. O que ainda espera a pessoa vai em `## Próximo passo`."
+                       % (tamanho // 1000, PEDE_PARTE), por=conversa, tipo="acordar", endereco=dados.get("endereco"))
+        with _trava(_nome(chat)):
+            _mudar(chat, pediu_parte=numero)
     pedir(conversa, por=conversa, endereco=dados.get("endereco"))
     return dict(pediu=True)
 
