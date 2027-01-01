@@ -918,12 +918,20 @@ class SozinhaTest(TrocaBase):
             type="tool_use", id="t1", name="AskUserQuestion", input=dict(questions=[dict(question="Qual?")]))])))
         self.result(True)  # recusada por programa: ninguém respondeu
 
-    def result(self, error):
-        self.add(dict(type="user", timestamp=stamp(), message=dict(content=[dict(type="tool_result", tool_use_id="t1", is_error=error, content="x")])))
+    def result(self, error, told="x"):
+        self.add(dict(type="user", timestamp=stamp(), toolUseResult=told, message=dict(content=[
+            dict(type="tool_result", tool_use_id="t1", is_error=error, content="x")])))
 
     def test_screen_of_question_holds_over_the_line_and_its_answer_is_of_the_person(self):
         self.screen(); self.reply("Sigo sem."); self.assertFalse(self.trigger()); self.assertEqual(self.reasons(), ["pergunta"])
-        self.screen(); self.result(False); self.reply("Feito."); self.assertTrue(self.trigger())
+        asked = [dict(question="Qual?")]
+        for told in ("No response after 60s. Proceed using your best judgment.", None, dict(questions=asked), dict(questions=asked, answers={}), dict(answers={"Qual?": "azul"}),
+                     dict(questions=asked, answers={"Qual?": ""}), dict(questions=[*asked, dict(question="Quando?")], answers={"Qual?": "azul"}),
+                     dict(questions=asked, answers={"Qual?": "azul"}, afkTimeoutMs=60_000), dict(questions="?", answers=["azul"])):
+            with self.subTest(told):  # ninguém respondeu, nem com a conversa seguindo; só a mensagem da pessoa fecha
+                self.screen(); self.result(False, told); self.reply("Feito."); self.assertFalse(self.trigger())
+                self.says("Azul.", self.HUMAN); self.reply("Feito."); self.assertTrue(self.trigger())
+        self.screen(); self.result(False, dict(questions=asked, answers={"Qual?": "azul"})); self.reply("Feito."); self.assertTrue(self.trigger())
 
     def test_text_that_looks_like_a_question_holds_and_is_counted_apart(self):
         holds = dict(
@@ -943,6 +951,19 @@ class SozinhaTest(TrocaBase):
         self.size(300_000, "Qual?", "Esperando você"); self.trigger()
         self.size(300_000, "Qual?"); self.trigger(ajudantes=1)
         self.assertEqual(self.reasons()[len(holds):], ["linha_pessoa", "ajudante"])  # outro motivo também segurava
+
+    def test_question_written_before_a_tool_holds(self):
+        self.size(300_000); self.reply("Apago a tabela antiga?", "", stop_reason="tool_use"); self.reply("Feito.")
+        self.assertFalse(self.trigger()); self.assertEqual(self.reasons(), ["so_texto"])
+        self.says("Pode", self.HUMAN); self.reply("Feito."); self.assertTrue(self.trigger())
+
+    def test_message_in_the_middle_of_the_turn_needs_a_new_line(self):
+        for origin in (self.HUMAN, self.PEER):
+            self.size(300_000)
+            self.add(dict(type="attachment", timestamp=stamp(), attachment=dict(
+                type="queued_command", commandMode="prompt", origin=origin, prompt="Mude a cor")))
+            self.assertFalse(self.trigger()); self.assertEqual(self.reasons()[-1], "linha_ausente")
+            self.reply("Feito."); self.assertTrue(self.trigger())
 
     def test_program_refusals_win_over_the_line(self):
         self.size(300_000)

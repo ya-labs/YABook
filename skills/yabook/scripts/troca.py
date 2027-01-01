@@ -606,7 +606,7 @@ def _trecho(rows):
     found = dict(resposta="", aberta="", texto=False, linha="linha_ausente", ultimo=0, pessoa=0, agente=0, pediu="", inteira=False)
     telas = set()  # perguntas por ferramenta ainda sem resposta
     for row in rows:
-        with contextlib.suppress(ValueError, TypeError, AttributeError):
+        with contextlib.suppress(ValueError, TypeError, AttributeError, KeyError):
             item = json.loads(row)
             content = (item.get("message") or {}).get("content")
             if item.get("isSidechain") or item.get("isMeta"):
@@ -621,21 +621,27 @@ def _trecho(rows):
                     found["linha"] = _situacao(text)[1]
                     if found["linha"] == "linha_pessoa" or found["pediu"] and _espera(text) == "sim":
                         found["aberta"] = "linha_pessoa" if found["linha"] == "linha_pessoa" else "bilhete_sim"
-                if text and stop != "tool_use" and not found["pediu"]:  # no turno do bilhete valem as linhas
+                if text and not found["pediu"]:  # no turno do bilhete valem as linhas
                     found["texto"] |= espera_a_pessoa(text)
             elif (origem := _origem(item)) is not None:
                 hora = _segundos(item.get("timestamp"))
-                found.update(ultimo=hora, inteira=False, pediu=_pediu(item) if origem == "programa" else "")
-                if item.get("type") == "user":
-                    found.update(resposta="", linha="linha_ausente")
+                found.update(ultimo=hora, inteira=False, resposta="", linha="linha_ausente", pediu=_pediu(item) if origem == "programa" else "")
                 if origem in ("pessoa", "agente"):
                     found[origem] = hora
                 if origem == "pessoa":
                     found.update(aberta="", texto=False)
                     telas.clear()
-            elif isinstance(content, list):  # recusada por programa, a ferramenta volta com erro: ninguém respondeu
+            elif isinstance(content, list) and _respondida(item.get("toolUseResult")):
                 telas -= {block.get("tool_use_id") for block in content if block.get("type") == "tool_result" and not block.get("is_error")}
     return dict(found, aberta="pergunta" if telas else found["aberta"])
+
+
+def _respondida(result):
+    """A pessoa respondeu a todas as perguntas da tela? Recusa, prazo vencido e formato desconhecido: não, e só mensagem dela fecha."""
+    if not isinstance(result, dict) or set(result) - {"questions", "answers", "annotations"}:
+        return False
+    asked, answers = result.get("questions"), result.get("answers")
+    return bool(asked) and all(answers[item["question"]].strip() for item in asked)  # outra forma dá erro, que `_trecho` ignora
 
 
 def _pediu(item):
