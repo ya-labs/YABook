@@ -24,3 +24,4 @@ jobs:
           git config --global user.name "YABook CI"
           git config --global user.email "ci@yabook.invalid"
       - run: python .github/scripts/parte_da_suite.py 4 6 2>&1 | tee saida.txt | grep -aE "PARTE|servidor usa|^Ran|arquivos:"
+      - run: echo "ARVORE $(git status --porcelain | xargs)"

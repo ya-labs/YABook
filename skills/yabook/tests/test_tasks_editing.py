@@ -1,3 +1,4 @@
+import compileall
 import http.client
 import json
 import os
@@ -321,6 +322,8 @@ class MemoryTest(unittest.TestCase):
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
             config.write_text(json.dumps(dict(tasks=dict(root=str(root), machine="trabalho", port=port))))
+            # Como no uso normal: sem isto, o servidor compila os módulos novos e a medida inclui essa memória.
+            compileall.compile_dir(SCRIPT.parent, quiet=1)
             before = {str(p.relative_to(SCRIPT.parent)) for p in SCRIPT.parent.rglob("*.pyc")}
             process = subprocess.Popen([sys.executable, str(SCRIPT), "--config", str(config), "board", "--serve"],
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
