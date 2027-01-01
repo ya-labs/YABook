@@ -638,7 +638,7 @@ def _trecho(rows):
                     if found["linha"] == "linha_pessoa" or found["pediu"] and _espera(text) == "sim":
                         found["aberta"] = "linha_pessoa" if found["linha"] == "linha_pessoa" else "bilhete_sim"
                 if text and not found["pediu"]:  # no turno do bilhete valem as linhas
-                    found["texto"] |= espera_a_pessoa(text)
+                    found["texto"] |= espera_a_pessoa(text, final=stop != "tool_use")
             elif (origem := _origem(item)) is not None:
                 hora = _segundos(item.get("timestamp"))
                 found.update(ultimo=hora, inteira=False, resposta="", linha="linha_ausente", pediu=_pediu(item) if origem == "programa" else "")
@@ -665,10 +665,13 @@ def _pediu(item):
     return found[1] if found and PEDE_PARTE in text else ""
 
 
-def espera_a_pessoa(texto):
-    """A resposta deixou algo para a pessoa? Só segura a limpeza, e na dúvida, sim: a caixa de decisões tem outro critério."""
+def espera_a_pessoa(texto, final=True):
+    """A resposta deixou algo para a pessoa? Só segura a limpeza, e na dúvida, sim: a caixa de decisões tem outro critério.
+    Antes de ferramenta (`final=False`), só o "?" conta: "vou confirmar" e "aguardando o CI" ali são narração."""
     from tasks_runtime import decisions
     limpo = decisions.FIELD.sub("\n", FORA.sub(" ", sem_situacao(texto or "")))  # "Você decide: nada" não pede; o campo preenchido é com `decision`
+    if not final:
+        return "?" in limpo
     campo = (decisions.decision(texto or "") or {}).get("texto") or ""
     nada = re.match(r"nad[ao]\b|nenhum", campo.strip(" •"), re.I) and len(campo) < 80
     return "?" in limpo or bool(PEDE.search(limpo) or campo and not nada)

@@ -1001,6 +1001,17 @@ class SozinhaTest(TrocaBase):
         self.assertFalse(self.trigger()); self.assertEqual(self.reasons(), ["so_texto"])
         self.says("Pode", self.HUMAN); self.reply("Feito."); self.assertTrue(self.trigger())
 
+    def test_narration_before_a_tool_holds_only_with_a_question_mark(self):
+        for text in ("Vou confirmar se os testes passam.", "Aguardando o CI terminar.", "Esperando os checks do GitHub.",
+                     "Preciso decidir onde fica a trava; leio o arquivo.", "A busca me diz onde fica a chave.", "Rodo `SELECT ?` agora.",
+                     "> Quem aprova?\n\nLeio a regra.", "Abro https://exemplo.invalid/a?b=1 agora."):
+            with self.subTest(text):
+                self.size(300_000); self.reply(text, "", stop_reason="tool_use"); self.reply("Feito."); self.assertTrue(self.trigger())
+                if "?" not in text:  # na resposta final, o filtro largo continua
+                    self.size(300_000, text); self.assertFalse(self.trigger())
+        self.size(300_000); self.reply("Posso apagar a tabela antiga? Enquanto isso, rodo os testes.", "", stop_reason="tool_use"); self.reply("Feito.")
+        self.assertFalse(self.trigger()); self.assertEqual(self.reasons()[-1], "so_texto")
+
     def test_message_in_the_middle_of_the_turn_needs_a_new_line(self):
         for origin in (self.HUMAN, self.PEER):
             self.size(300_000)
