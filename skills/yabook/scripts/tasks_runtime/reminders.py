@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 
 from .events import _machine
+from .precommit_hook import find_terms
 
 KINDS = ("maquina", "tarefa", "epico", "agente", "conversa")
 ANY_MACHINE = "qualquer"
@@ -122,6 +123,8 @@ def create(root, machine, text, target, *, due=None, task=None, origin="pedido",
         raise ValueError("Lembrete com mais de %d caracteres; resuma e use a tarefa para os detalhes" % MAX_TEXT)
     if origin not in ORIGINS:
         raise ValueError("Origem inválida; use agente ou pedido")
+    if store is not None and find_terms("%s\n%s" % (text, target or ""), store.terms):
+        raise ValueError("Lembrete com termo confidencial; reescreva")
     due = parse_due(due) if due else None
     destination = parse_target(target, store)
     if task and store is not None:

@@ -20,6 +20,7 @@ from pathlib import Path
 
 from . import init as task_init
 from .commands import Tasks
+from .precommit_hook import find_terms
 from .store import atomic_write
 
 LIMIT = 50  # ações por lote
@@ -220,9 +221,13 @@ def apply(actions, *, store, config_path, execute):
     state = _journal(journal_path).get(key, {}).get("acoes", {})
     done_column = next(column["id"] for column in store.columns() if column["papel"] == "concluido")
 
+    def shown(action):
+        """O pedido em poucas palavras; o que cita termo restrito não é repetido."""
+        return "texto omitido" if find_terms(json.dumps(action, ensure_ascii=False), store.terms) else describe(action)
+
     def refused(number, action, reason):
         return dict(ok=False, gravadas=0, linhas=["Nada gravado.", _line(
-            number, "recusada", "%s [%s]" % (reason, describe(action) if isinstance(action, dict) else ""))])
+            number, "recusada", "%s [%s]" % (reason, shown(action) if isinstance(action, dict) else ""))])
 
     with tempfile.TemporaryDirectory(prefix="yabook-lote-") as temporary:
         folder, commands = Path(temporary), []
@@ -257,7 +262,7 @@ def apply(actions, *, store, config_path, execute):
 
         lines, written, doubtful = [], 0, False
         for index, action in enumerate(actions):
-            number, label = index + 1, describe(action)
+            number, label = index + 1, shown(action)
             if status := state.get(str(index)):
                 doubtful = doubtful or status != "feito"
                 lines.append(_line(number, "já aplicada" if status == "feito" else "incerta (confira no card)", label))
