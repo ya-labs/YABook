@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from . import agents, authors, conversations, decisions, events, helper_queue, interruptions, participations, rounds, tree, waiting
-from .company import WORK_MACHINE, Company as _Company, Fixed, clean
+from .company import WORK_MACHINE, Company as _Company, Fixed, clean, require_terms
 from .precommit_hook import unread as terms_unread
 from .store import slug
 
@@ -38,6 +38,7 @@ def confidential(read):
     """O ponto único por onde sai tudo da tela Agentes: confere todo texto, antes da resposta e do que é guardado."""
     @functools.wraps(read)
     def reader(store, cfg, *args, **kwargs):
+        require_terms(store, cfg)
         value, hit = clean(company_of(store, cfg), read(store, cfg, *args, **kwargs))
         if hit:
             raise KeyError("Conteúdo da empresa")

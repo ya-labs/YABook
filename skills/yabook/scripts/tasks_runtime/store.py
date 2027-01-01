@@ -14,7 +14,7 @@ from pathlib import Path
 from background import read_many
 from memory_runtime.file_lock import file_lock
 from . import fmt, materials, substeps
-from .precommit_hook import find_terms, first_terms
+from .precommit_hook import find_terms
 
 FORMAT = 1
 TIPOS = ("demanda", "projeto", "especificacao", "issue", "tarefa", "pergunta")
@@ -317,7 +317,10 @@ class TaskStore:
         _refuse_real_base(self.root)
         if not is_data_repo(self.root):
             raise ValueError("Repositório de dados do YABook Tasks não encontrado em " + str(self.root))
-        self.terms = first_terms(terms) if isinstance(terms, (str, Path)) else terms
+        self.terms = terms
+        if isinstance(terms, (str, Path)):
+            from .terms_reading import first
+            self.terms = first(terms)
 
         self._parsed, self._shared = {}, {}
         self._reading, self._sharing = threading.Lock(), threading.Lock()

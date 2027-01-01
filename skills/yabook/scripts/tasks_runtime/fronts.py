@@ -18,7 +18,7 @@ from pathlib import Path
 from chat_title import is_emoji
 from . import agents, events, subjects, team, tree
 from .choice import finished
-from .precommit_hook import find_terms
+from .precommit_hook import find_terms, hides
 from .store import atomic_write, now, slug
 
 DIRECTORY = "frentes"
@@ -879,7 +879,7 @@ def cover(store, docs=None):
     found, said = [], purposes(docs)
     for item in listing(store):
         text = next((said[name] for name in names(item) if name in said), None)
-        if text and find_terms(text, store.terms):
+        if text and hides(text, store.terms):
             text = None
         found.append(dict(face(item), id=item["id"], pausada=bool(item["pausada"]), **({"para_que": text} if text else {})))
     return sorted(found, key=lambda item: item["numero"] or 0)

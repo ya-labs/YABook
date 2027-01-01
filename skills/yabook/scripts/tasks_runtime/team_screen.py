@@ -123,6 +123,7 @@ def reading(store, cfg):
     """{catalogo: "lido", "ausente" ou "falhou", cargos, pessoas: {agente: {cargo, frente}}, maquinas: {agente: [máquina]},
     aqui: [máquina deste PC], nomes_maquinas: {máquina: nome para a tela}, donos: {frente: agente do coordenador}}."""
     from . import agents_screen  # pesada: o servidor só a carrega quando alguém pede uma tela dela
+    agents_screen.require_terms(store, cfg)
     company = agents_screen.company_of(store, cfg)
     clean = lambda value: agents_screen.clean(company, value)[0]
     try:

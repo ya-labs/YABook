@@ -17,7 +17,6 @@ import os
 import re
 import subprocess
 import sys
-import time
 
 
 def load_terms(path):
@@ -31,31 +30,37 @@ def load_terms(path):
 
 
 UNREAD = ("\0lista não lida",)  # no lugar dos termos: a lista existe na configuração e não deu para confiar na leitura
-STABLE = 5  # segundos que um arquivo mais curto precisa ficar igual para valer: quem grava pode estar no meio
+
+
+class TermsUnread(ValueError):
+    """Sem a lista, não dá para saber se o texto pode ser gravado ou mostrado."""
+
+    def __init__(self):
+        super().__init__("A lista de termos restritos deste PC não pôde ser lida. Salve o arquivo em UTF-8, com um termo por "
+                         "linha, ou tire `tasks.terms` da configuração")
 
 
 def unread(terms):
     return terms is None or UNREAD[0] in terms
 
 
-def first_terms(path):
-    """Os termos ao abrir o Tasks. Sem o arquivo, None; ilegível ou esvaziado agora há pouco, UNREAD."""
-    try:
-        terms = load_terms(path)
-        return UNREAD if terms == [] and abs(time.time() - os.path.getmtime(path)) < STABLE else terms
-    except (OSError, ValueError):
-        return UNREAD
-
-
 def find_terms(text, terms):
-    """Termos presentes como palavra inteira, sem diferenciar maiúsculas."""
-    if terms and UNREAD[0] in terms:  # sem a lista, todo texto é suspeito
-        return ["lista de termos restritos não lida"] if text.strip() else []
+    """Termos presentes como palavra inteira, sem diferenciar maiúsculas. Para gravar: com a lista ilegível, TermsUnread."""
+    if terms and UNREAD[0] in terms and text.strip():
+        raise TermsUnread()
     found = []
     for term in terms or ():
         if re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", text, re.IGNORECASE) and term not in found:
             found.append(term)
     return found
+
+
+def hides(text, terms):
+    """Para mostrar: o texto cita um termo, ou a lista não foi lida e ele é suspeito."""
+    try:
+        return bool(find_terms(text, terms))
+    except TermsUnread:
+        return True
 
 
 def _git(*args):

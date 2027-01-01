@@ -416,7 +416,7 @@
     no.append(raiz);
     const troca = criarTroca(raiz);
 
-    let entregas = null, erro = false, recusada = false, atual = null, modo = "", nadaNovo = false, aviso = null, mostradas = [], cena = null, figuraDe = "", tentativa = 0, grande = null, pedida = null, parada = null, alturaFixa = {};
+    let entregas = null, erro = false, motivoErro = "", recusada = false, atual = null, modo = "", nadaNovo = false, aviso = null, mostradas = [], cena = null, figuraDe = "", tentativa = 0, grande = null, pedida = null, parada = null, alturaFixa = {};
     let parcial = false, desde = 0;  // `parcial`: o servidor ainda confere parte da lista. `desde`: quando começou a última leitura inteira.
     let visivel = false, relogio = 0, pedido = 0, naLista = false, apertou = false, filtro = "tudo", tocou = false, mexeu = 0;
     const chegadas = new Map(), conhecidas = new Set(), vistas = new Set(), enviando = new Set(), tirados = new Set();
@@ -450,7 +450,7 @@
       let lidas = null, recusou = false, falta = false;
       // O número no endereço separa os pedidos: o navegador faria o segundo esperar o primeiro, preso, terminar.
       const prazo = new Promise((fim, desistir) => setTimeout(desistir, PRAZO));
-      try { ({ entregas: lidas, parcial: falta } = await Promise.race([chatRequest("/api/mostras?vez=" + vez), prazo])); } catch (falha) { recusou = Boolean(falha); }
+      try { ({ entregas: lidas, parcial: falta } = await Promise.race([chatRequest("/api/mostras?vez=" + vez), prazo])); } catch (falha) { recusou = Boolean(falha); motivoErro = falha && !(falha instanceof TypeError) ? falha.message : ""; }
       if (vez !== pedido || !visivel) return;
       const comFoco = raiz.contains(doc().activeElement), leu = Array.isArray(lidas), calada = recusou && !recusada;
       recusada = recusou;
@@ -690,7 +690,7 @@
       patchChildren(velha, h("div", {}, velha.hidden ? null : [h("span", {}, "Mapa desatualizado: a leitura falhou."), acao("reler", "Tentar de novo", " discreto")]));
       corpo.hidden = parado || Boolean(entregas && !atual);
       vazio.hidden = !corpo.hidden;
-      if (!vazio.hidden) patchChildren(vazio, h("div", {}, desenho("mapa"), h("h3", {}, parado ? "O Mapa não foi lido" : "Nada por aqui ainda"), parado ? acao("reler", "Tentar de novo") : h("p", {}, "As telas, imagens e textos que os agentes mostrarem aparecem aqui.")));
+      if (!vazio.hidden) patchChildren(vazio, h("div", {}, desenho("mapa"), h("h3", {}, parado ? "O Mapa não foi lido" : "Nada por aqui ainda"), parado ? [motivoErro ? h("p", {}, motivoErro) : null, acao("reler", "Tentar de novo")] : h("p", {}, "As telas, imagens e textos que os agentes mostrarem aparecem aqui.")));
       if (!entregas && !erro) { if (!figura.querySelector(".mp-osso")) ossos(); return; }
       if (corpo.hidden) { aviso = null; return desenharAviso(); }
       marcarVisto();

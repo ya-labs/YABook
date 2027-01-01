@@ -95,7 +95,7 @@ class Board:
         self.steady, self._terms = steady.Steady(store.root), threading.Lock()
         self._slots, self._guard, self._turns, self._writes = {}, threading.Lock(), itertools.count(), 0
         self._shorter = None  # (termos, desde quando) da leitura que tira algum termo
-        if isinstance(self.cfg.get("terms"), str) and not store.terms:
+        if self.cfg.get("terms") and not store.terms:
             store.terms = None  # ligar com a lista vazia também é dúvida: só a leitura repetida libera
             self.fresh_terms()
 
@@ -104,32 +104,12 @@ class Board:
         return json.dumps([self.cfg.get("machine"), sorted(self.store.terms or []), str(self.cfg.get("placar_duelos")), self.cfg.get("decisoes_gravadas")])
 
     def fresh_terms(self):
-        """Termo novo na lista vale já, sem religar o Tasks: relê o arquivo e descarta o guardado.
-
-        Na dúvida, protege: sem leitura boa, valem os termos anteriores, e sem eles tudo conta como restrito. Termo que
-        saiu do arquivo só deixa de valer quando a mesma leitura se repete por `STABLE` segundos."""
-        path = self.cfg.get("terms")
-        if not isinstance(path, str):
+        """Termo novo na lista vale já, sem religar o Tasks: relê o arquivo e descarta o guardado."""
+        if not self.cfg.get("terms"):
             return
-        from . import precommit_hook
+        from . import terms_reading  # só para quem tem a lista: o servidor fica leve
         with self._terms:  # quem chega junto espera o guardado sair, para não receber o que o termo novo esconde
-            try:
-                terms = precommit_hook.load_terms(path)
-            except (OSError, ValueError):
-                terms = None
-            unknown = precommit_hook.unread(self.store.terms)
-            kept = [] if unknown else self.store.terms
-            if terms is None:
-                self._shorter, terms = None, precommit_hook.UNREAD if unknown else kept
-            elif set(kept) - set(terms) or unknown and not terms:
-                if self._shorter is None or self._shorter[0] != terms:
-                    self._shorter = terms, time.monotonic()
-                if time.monotonic() - self._shorter[1] < precommit_hook.STABLE:
-                    terms = precommit_hook.UNREAD if unknown and not terms else [*kept, *(term for term in terms if term not in kept)]
-                else:
-                    self._shorter = None
-            else:
-                self._shorter = None
+            terms, self._shorter = terms_reading.again(self.cfg["terms"], self.store.terms, self._shorter)
             if terms != self.store.terms:
                 self.store.terms = terms
                 self.screens.restamp(self.stamp())
@@ -872,6 +852,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
             self.board.steady.wait()
+            self.board.fresh_terms()  # o primeiro pedido depois da mudança na lista pode ser uma gravação
             try:
                 status, result = self.writer(self.board, urlparse(self.path).path, body)
             finally:

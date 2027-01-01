@@ -132,6 +132,60 @@ class TextoRestrito(unittest.TestCase):
                 self.assertEqual(store.terms, [TERMO])
                 self.assertFalse(Company({}, store.terms, "casa").text("qualquer texto"))
 
+    def grava(self, caminho, corpo):
+        pedido = urllib.request.Request(self.b.url + caminho.lstrip("/"), data=json.dumps(corpo).encode(), headers={
+            "X-YABook-Token": self.b.servidor.RequestHandlerClass.token, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(pedido, timeout=20) as resposta:
+                return resposta.status, resposta.read().decode()
+        except urllib.error.HTTPError as erro:
+            return erro.code, erro.read().decode()
+
+    def salvar(self, texto):
+        card = self.b.base.get(self.b.id["espera"])
+        return self.grava("/api/salvar", dict(tarefas=[dict(id=self.b.id["espera"], revision=card["revision"], campos=dict(proximo_passo=texto))]))
+
+    def test_gravacao_como_primeiro_pedido_ja_usa_a_lista_nova(self):
+        self.lista.write_text("outro\n%s\nnovatermo\n" % TERMO, encoding="utf-8")
+        codigo, saida = self.grava("/api/plano/contas", dict(acao="adicionar", conta="Conta novatermo"))
+        self.assertEqual(codigo, 400, saida)
+        self.lista.write_text("outro\n%s\nnovatermo\nmaisum\n" % TERMO, encoding="utf-8")
+        codigo, saida = self.salvar("Ver maisum")
+        self.assertEqual(codigo, 422, saida)
+        self.assertFalse([path for path in self.dados.rglob("*") if path.is_file() and b"maisum" in path.read_bytes()])
+
+    def test_gravacao_libera_o_termo_retirado_depois_da_espera(self):
+        with patch("tasks_runtime.terms_reading.STABLE", 0.5):
+            self.lista.write_text("outro\n", encoding="utf-8")
+            self.assertEqual(self.salvar("Ver " + TERMO)[0], 422)  # a recusa já começa a contar
+            time.sleep(0.6)
+            codigo, saida = self.salvar("Ver " + TERMO)
+        self.assertEqual(codigo, 200, saida)
+
+    def test_lista_ruim_diz_o_motivo_ao_gravar_e_ao_mostrar(self):
+        motivo = "não pôde ser lida"
+        self.b.base.terms = None
+        self.lista.write_bytes("ação\n".encode("cp1252"))
+        for codigo, saida in (self.salvar("Texto comum"), self.grava("/api/plano/contas", dict(acao="adicionar", conta="Conta comum"))):
+            self.assertEqual(codigo, 400)
+            self.assertIn(motivo, saida)
+            self.assertNotIn("termo confidencial", saida.lower())
+        for caminho in ("/api/tela-agentes", "/api/tela-agentes/esperas", "/api/equipe", "/api/mostras"):
+            codigo, saida = self.rota(caminho)
+            self.assertEqual((codigo, motivo in json.dumps(saida, ensure_ascii=False)), (400, True), (caminho, saida))
+        self.assertEqual(self.rota("/api/estado")[0], 200)
+        for args in (("lembrete", "add", "--texto", "Ver o frete", "--destino", "maquina:casa"), ("uso", "conta", "--conta", "Conta comum", "--id", "abc"),
+                     ("edit", self.b.id["espera"], "--proximo-passo", "Ligar")):
+            codigo, saida = self.comando(*args)
+            self.assertEqual(codigo, 1)
+            self.assertIn(motivo, saida)
+            self.assertNotIn("termo confidencial", saida.lower())
+
+    def test_configuracao_vazia_e_sem_lista(self):
+        store = TaskStore(self.dados, "")
+        server.Board(store, dict(machine="casa", terms=""))
+        self.assertIsNone(store.terms)
+
     # Decisões
     def test_decisao_de_card_bloqueado_nao_sai_pela_rota(self):
         espera, vitrine = self.b.id["espera"], self.b.id["vitrine"]

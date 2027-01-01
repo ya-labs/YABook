@@ -7,11 +7,17 @@ import re
 from pathlib import Path
 
 from . import tree
-from .precommit_hook import find_terms
+from .precommit_hook import UNREAD, TermsUnread, hides
 
 WORK_MACHINE = "trabalho"
 BLOCKED = "bloqueado"
 STAMP = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?")  # data não é texto: um código de quatro dígitos casaria com o ano
+
+
+def require_terms(store, cfg):
+    """Tela que esconderia tudo por causa da lista ilegível responde com o motivo, e não vazia."""
+    if cfg.get("machine") != WORK_MACHINE and UNREAD[0] in (store.terms or ()):
+        raise TermsUnread()
 
 
 def local_base(cfg):
@@ -56,7 +62,7 @@ def blocked_cards(store, cfg):
 @functools.lru_cache(maxsize=4096)
 def _cites(text, terms):
     """Os mesmos títulos são conferidos a cada leitura do quadro; a resposta só muda com o texto ou com os termos."""
-    return bool(find_terms(text, terms))
+    return hides(text, terms)
 
 
 class Company:

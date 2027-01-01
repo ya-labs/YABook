@@ -31,7 +31,7 @@ PARTS = {
                "__init__", "accounts", "agents", "batch", "calibration", "capture", "choice", "commands", "company", "conversations",
                "dependencies", "description", "epic_context", "estimate", "events", "flow", "fmt", "general_docs",
                "gitea", "helper_card", "helper_queue", "helper_request", "indicators", "init", "lote", "materials", "merge_check", "metrics", "model_usage", "participations", "pc_situation", "precommit_hook",
-               "remote", "rounds", "sheet", "shown", "store", "subjects", "substeps", "sync_data", "sync_worker", "terms_check", "tokens",
+               "remote", "rounds", "sheet", "shown", "store", "subjects", "substeps", "sync_data", "sync_worker", "terms_check", "terms_reading", "tokens",
                "tree", "verdict", "work_queue", "working"))),
     "fluxo-git": ("diff_runtime/", "yabook_diff.py", "yabook_entregar.py", "yabook_worktree.py",
                   *("tasks_runtime/%s.py" % name for name in ("issue_cost", "issue_new", "issueflow", "mirror"))),

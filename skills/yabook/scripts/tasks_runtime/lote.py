@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import init as task_init
 from .commands import Tasks
-from .precommit_hook import find_terms
+from .precommit_hook import hides
 from .store import atomic_write
 
 LIMIT = 50  # ações por lote
@@ -223,7 +223,7 @@ def apply(actions, *, store, config_path, execute):
 
     def shown(action):
         """O pedido em poucas palavras; o que cita termo restrito não é repetido."""
-        return "texto omitido" if find_terms(json.dumps(action, ensure_ascii=False), store.terms) else describe(action)
+        return "texto omitido" if hides(json.dumps(action, ensure_ascii=False), store.terms) else describe(action)
 
     def refused(number, action, reason):
         return dict(ok=False, gravadas=0, linhas=["Nada gravado.", _line(

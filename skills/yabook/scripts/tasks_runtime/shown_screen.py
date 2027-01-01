@@ -23,7 +23,7 @@ from urllib.parse import unquote
 from chat_title import plain_title
 
 from . import shown, tree
-from .company import Company
+from .company import Company, require_terms
 from .precommit_hook import unread as terms_unread
 
 PORT_WAIT = 0.3
@@ -518,6 +518,7 @@ def _person(item, people):
 
 
 def overview(store, cfg, port=None, key=b""):
+    require_terms(store, cfg)
     pending, barred = [], []
     items = visible(store, cfg, port, _people(store), pending=pending, barred=barred)
     if barred:
