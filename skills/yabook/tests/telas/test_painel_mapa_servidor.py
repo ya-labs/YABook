@@ -7,7 +7,6 @@ import os
 import socket
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from http.server import ThreadingHTTPServer
@@ -18,7 +17,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 from exemplo import Exemplo
 from mostras import TELA, esquema
 from navegador import Navegador
-from tasks_runtime import shown, shown_screen
+from tasks_runtime import server, shown, shown_screen
 from test_mostras import ATTACK
 from test_painel_mapa import Pagina
 
@@ -74,7 +73,7 @@ class PainelMapaServidorTest(unittest.TestCase):
 
     def test_desenho_tela_pagina_e_marcas(self):
         previa = ThreadingHTTPServer(("127.0.0.1", 0), Pagina)
-        threading.Thread(target=previa.serve_forever, daemon=True).start()
+        server.start_background(previa)
         self.addCleanup(previa.server_close)
         self.addCleanup(previa.shutdown)
         porta = previa.server_address[1]
@@ -83,7 +82,7 @@ class PainelMapaServidorTest(unittest.TestCase):
         self.gravar(3, "tela", "http://127.0.0.1:%d/previa" % porta, "Uma prévia", 3, alvo="pagina|%d" % porta, porta=porta)
         self.gravar(4, "desenho", self.pasta / "apagado.svg", "Um que sumiu", 4)
         previa6 = Servidor6(("::1", 0), Pagina)  # a política da página não deixa embutir este endereço
-        threading.Thread(target=previa6.serve_forever, daemon=True).start()
+        server.start_background(previa6)
         self.addCleanup(previa6.server_close)
         self.addCleanup(previa6.shutdown)
         porta6 = previa6.server_address[1]
@@ -138,7 +137,7 @@ class PainelMapaServidorTest(unittest.TestCase):
                 pedidos.append(rota.path)
                 super().do_GET()
         vizinho = ThreadingHTTPServer(("127.0.0.1", 0), Vizinho)
-        threading.Thread(target=vizinho.serve_forever, daemon=True).start()
+        server.start_background(vizinho)
         self.addCleanup(vizinho.server_close)
         self.addCleanup(vizinho.shutdown)
         # Tudo é tentado depois de um clique da pessoa, que libera mais coisas no navegador.
@@ -184,7 +183,7 @@ class PainelMapaServidorTest(unittest.TestCase):
                 politica = "<meta http-equiv='Content-Security-Policy' content='frame-src %s'>" % base.rstrip("/")
                 rota.wfile.write((politica + "<script>window.barrados = []; document.addEventListener('securitypolicyviolation', (e) => barrados.push(e.blockedURI.replace(/[/]$/, '')))</script>" + (extensao if rota.path == "/extensao" else agente)).encode())
         fora = ThreadingHTTPServer(("127.0.0.1", 0), Fora)
-        threading.Thread(target=fora.serve_forever, daemon=True).start()
+        server.start_background(fora)
         self.addCleanup(fora.server_close)
         self.addCleanup(fora.shutdown)
         self.web.abrir("http://127.0.0.1:%d/extensao" % fora.server_address[1])

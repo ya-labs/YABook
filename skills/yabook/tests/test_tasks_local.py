@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 import urllib.request
 from pathlib import Path
@@ -72,7 +71,7 @@ class LocalTest(unittest.TestCase):
         synced = self.cli("sync")
         self.assertEqual((synced["estado"], synced["pushed"]), ("só neste PC", False))
         board = server.make_server(TaskStore(self.root), saved, 0)
-        threading.Thread(target=board.serve_forever, daemon=True).start()
+        server.start_background(board)
         self.addCleanup(board.server_close)
         self.addCleanup(board.shutdown)
         page = urllib.request.urlopen("http://127.0.0.1:%d/" % board.server_address[1]).read().decode()

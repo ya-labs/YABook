@@ -2,7 +2,6 @@
 import json
 import os
 import tempfile
-import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -10,6 +9,7 @@ from pathlib import Path
 from exemplo import Exemplo
 from mostras import Mostras, esquema
 from navegador import Navegador
+from tasks_runtime import server
 
 OBRA = """(() => { const o = document.querySelector(".mp-foco .mp-obra"), p = document.querySelector(".mp-foco .mp-palco"), m = new DOMMatrix(getComputedStyle(o).transform);
   return { escala: o.offsetWidth / %d, x: Math.round(m.e), y: Math.round(m.f), largura: o.offsetWidth, W: p.clientWidth, H: p.clientHeight }; })()"""
@@ -511,7 +511,7 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
 
     def test_pagina_deste_pc_abre_pelo_endereco_dela_e_a_de_fora_nao(self):
         servidor = ThreadingHTTPServer(("127.0.0.1", 0), Pagina)
-        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        server.start_background(servidor)
         self.addCleanup(servidor.server_close)
         self.addCleanup(servidor.shutdown)
         fonte = "http://127.0.0.1:%d/previa" % servidor.server_address[1]
@@ -1063,7 +1063,7 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
 
             log_message = Pagina.log_message
         servidor = ThreadingHTTPServer(("127.0.0.1", 0), Previa)
-        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        server.start_background(servidor)
         self.addCleanup(servidor.server_close)
         self.addCleanup(servidor.shutdown)
         self.ampliar(None, fonte="http://127.0.0.1:%d/um" % servidor.server_address[1])
@@ -1088,7 +1088,7 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
                 pedidos.append(rota.path)
                 super().do_GET()
         servidor = ThreadingHTTPServer(("127.0.0.1", 0), Vizinho)
-        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        server.start_background(servidor)
         self.addCleanup(servidor.server_close)
         self.addCleanup(servidor.shutdown)
         return "http://127.0.0.1:%d" % servidor.server_address[1], pedidos
@@ -1151,7 +1151,7 @@ Um parágrafo com **força**, `código` e um [site](https://exemplo.com/a).
                 rota.end_headers()
                 rota.wfile.write(b"<script>if (innerWidth > 1300) location.replace('https://exemplo.com/')</script>")
         servidor = ThreadingHTTPServer(("127.0.0.1", 0), Previa)
-        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        server.start_background(servidor)
         self.addCleanup(servidor.server_close)
         self.addCleanup(servidor.shutdown)
         self.mostras.por("p", "design", 2, "tela", "Horta", fonte="http://127.0.0.1:%d/" % servidor.server_address[1])

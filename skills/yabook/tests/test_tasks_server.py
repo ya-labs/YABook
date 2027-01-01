@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -15,6 +16,24 @@ import yabook_tasks
 from tasks_runtime import events, server
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
+
+
+class StartBackgroundTest(unittest.TestCase):
+    def test_it_does_not_wait_the_default_half_second_to_stop(self):
+        used = []
+
+        class Site(ThreadingHTTPServer):
+            def serve_forever(self, poll_interval=0.5):  # o padrão da biblioteca
+                used.append(poll_interval)
+                super().serve_forever(poll_interval)
+        site = Site(("127.0.0.1", 0), BaseHTTPRequestHandler)
+        self.addCleanup(site.server_close)
+        thread = server.start_background(site)
+        site.shutdown()
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(used), 1)
+        self.assertLessEqual(used[0], 0.1)  # confere o intervalo, não o relógio
 
 
 class ServerTest(unittest.TestCase):

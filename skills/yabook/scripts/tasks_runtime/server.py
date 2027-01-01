@@ -1006,6 +1006,7 @@ def serve(store, cfg=None, port=None, writer=None, schedule_sync=None, config=No
 
 
 def start_background(server):
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    """Só para testes: olha o pedido de parada a cada 0,01 s, e não a cada 0,5 s como o padrão."""
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     return thread
