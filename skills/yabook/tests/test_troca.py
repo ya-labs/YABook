@@ -37,7 +37,7 @@ class TrocaBase(Base):
         apart = patch.object(hook, "spawn_background")
         apart.start(); self.addCleanup(apart.stop)
         env = patch.dict(os.environ); env.start(); self.addCleanup(env.stop)
-        for name in [name for name in os.environ if name.startswith("CLAUDE")] + [troca.AMBIENTE]:
+        for name in [name for name in os.environ if name.startswith("CLAUDE")] + [troca.AMBIENTE, "YABOOK_FILA_ENSAIO"]:
             os.environ.pop(name, None)
         os.environ["CLAUDECODE"] = "1"  # é por ela que o hook sabe que roda no Claude Code
         self.root = Path(self.tmp.name, "dados")
@@ -405,6 +405,17 @@ class ConferenciaTest(TrocaBase):
                     stream.write(b"{}\n")
         with patch.object(troca.os, "fsync", grow):
             self.refused("não ficou igual|mudou durante", espera=True)
+
+    def test_only_a_request_with_a_card_of_the_queue_skips_the_question(self):
+        import fila
+        self.on()
+        self.write([self.person("Pode?"), self.answer("**Você decide:** apago a tabela ou guardo?"),
+                    self.person("<task-notification>fim</task-notification>", origin=dict(kind="task-notification")), self.answer("Os testes passaram.")])
+        with patch.object(troca, "_card", return_value=dict(id="demanda-1001", papel="desenvolvedor")):
+            self.refused("pergunta aberta")
+            with patch.dict(os.environ, YABOOK_FILA_ENSAIO="1"), patch.object(fila, "de_outro", return_value=""):
+                self.ask(card="demanda-1001")
+                self.assertEqual(self.check()["acao"], "limpar")
 
     def test_coordinator_and_chat_without_card_need_the_part_of_the_agent(self):
         self.on()
@@ -838,6 +849,44 @@ class SozinhaTest(TrocaBase):
         (self.repo / "a.txt").write_text("x"); self.git("add", "a.txt")
         self.assertFalse(self.trigger("frio"))
         self.assertEqual(self.box(), [])
+
+    def test_any_form_of_question_to_the_person_holds_and_plain_text_does_not(self):
+        holds = dict(
+            lista="Qual caminho você prefere?\n\n1. Apagar a tabela\n2. Guardar", depois="Apago a tabela antiga? Se sim, faço agora.",
+            aguardo="Posso apagar a tabela antiga?\n\nAguardo seu ok.", negrito="**Posso apagar a tabela antiga?**",
+            sem_sinal="Preciso do seu ok para apagar a tabela antiga.", so_aguardo="Está pronto.\n\nAguardo sua confirmação.",
+            escolha="Há dois caminhos: apagar ou guardar. Escolha um.", condicao="Se concordar, apago a tabela.", diga="Me diga qual das duas fica.",
+            citacao_antes="> O cliente pediu azul\n\nUso azul?\n\nSão duas telas.", campo="**Espera você:** liberar a tabela.")
+        free = dict(
+            simples="Feito. Os testes passaram.", codigo="Rodei `SELECT ?` e pronto.", bloco="Ficou assim:\n\n```sql\nSELECT * WHERE id = ?\n```\nPassou.",
+            citacao="A regra antiga dizia:\n\n> Quem aprova?\n\nEla saiu.", endereco="Veja https://exemplo.invalid/a?b=1 e [a página](https://exemplo.invalid/?c=2).",
+            nada="Feito.\n\n**Você decide:** nada")
+        for text, hold in [*((text, True) for text in holds.values()), *((text, False) for text in free.values())]:
+            with self.subTest(text):
+                troca.esvaziar("antiga")
+                with troca._trava(troca._nome("antiga")):
+                    troca._mudar("antiga", automaticos=[])
+                self.size(300_000, text)
+                self.assertEqual(self.trigger("frio"), not hold)
+
+    def test_question_holds_through_automatic_turns_until_the_person_speaks(self):
+        self.size(300_000, "Qual você prefere?\n\n- azul\n- verde")
+        self.add(self.person("<task-notification>fim</task-notification>", origin=dict(kind="task-notification"), timestamp=stamp()))
+        self.reply("Os testes passaram.", usage=dict(input_tokens=300_000, cache_read_input_tokens=0, cache_creation_input_tokens=0))
+        self.assertFalse(self.trigger("frio"))
+        self.add(self.person("Azul.", timestamp=stamp()))
+        self.reply("Feito.", usage=dict(input_tokens=300_000, cache_read_input_tokens=0, cache_creation_input_tokens=0))
+        self.assertTrue(self.trigger("frio"))
+
+    def test_note_loses_only_the_line_of_the_next_request_and_never_closes_early(self):
+        note = Path(self.tmp.name, "nota.md")
+        rest = "## Pendências da pessoa\n\nNenhuma.\n\n## Parte do agente\n\nA trava antiga a usar.\n- **Próximo pedido:** a (registrado por x)"
+        note.write_text("# Bilhete\n\n- **Card:** a\n- **Próximo pedido:** a (registrado por antiga)\n\n" + rest, encoding="utf-8")
+        self.assertEqual(troca._no_texto(note, "a"), "# Bilhete\n\n- **Card:** a\n- **Próximo pedido:** no fim desta mensagem (registrado por antiga)\n\n" + rest)
+        for close in ("</bilhete>", "</BILHETE>", "</bilhete >", "< / Bilhete\n>", "</bilhete\t>"):
+            with self.subTest(close):
+                note.write_text("x %s y" % close, encoding="utf-8")
+                self.assertNotRegex(troca._no_texto(note, ""), r"(?i)</\s*bilhete")
 
     def test_off_works_at_any_point_and_keeps_the_link(self):
         import fila

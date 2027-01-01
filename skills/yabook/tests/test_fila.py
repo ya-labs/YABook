@@ -21,6 +21,7 @@ from test_troca import PARTE, TrocaBase, stamp
 class FilaBase(TrocaBase):
     def setUp(self):
         super().setUp()
+        os.environ["YABOOK_FILA_ENSAIO"] = "1"  # a fila ainda não foi liberada: só os testes a abrem
         self.tasks = Tasks(self.store, self.cfg["tasks"])
         self.boss = agents.create(self.store, "claude", "casa", "coord", None)
         fronts.define(self.store, "+Vendas", agent=agents.reference(self.boss), cares="pedidos")
@@ -107,6 +108,41 @@ class FilaBase(TrocaBase):
         """O desenvolvedor pega a primeira tarefa e a entrega."""
         self.cli(chat, "proxima")
         return self.cli(chat, "entregar", self.n(self.cards[0]), "--texto", "Pronto.")
+
+
+class TrancadaTest(FilaBase):
+    """Sem a variável do ensaio a fila não roda, nem com a chave e os avisos que um ensaio deixou."""
+    def test_every_command_but_off_and_state_refuses(self):
+        del os.environ["YABOOK_FILA_ENSAIO"]
+        number = self.n(self.cards[0])
+        for args in (("ligar", "+Vendas"), ("avisos",), ("limpar",), ("distribuir",), ("proxima",), ("entregar", number, "--texto", "x"), ("soltar", number),
+                     ("responder", number, "--texto", "x"), ("evento", "comecou", "--card", number)):
+            with self.subTest(args[0]):
+                self.assertEqual(self.cli("dev1", *args, code=2).strip(), "YABook: A fila ainda não foi liberada.")
+        self.assertFalse(fila.pasta().exists()); self.assertIsNone(self.owner(self.cards[0]))
+        self.cli("coord", "estado"); self.cli("coord", "desligar")
+
+    def test_left_on_by_a_trial_nothing_runs_and_the_chat_still_cleans(self):
+        self.turn_on(); self.cli("dev1", "proxima"); self.doubt("dev1", self.cards[0]); self.mod("coord")
+        troca.pedir("dev1", "Faça", por="coord", trocar=True, card=self.cards[1])
+        face = [dict(papel=papel, nome="+Vendas") for papel in ("coordenador", "desenvolvedor")]
+        self.assertTrue(all(map(fila.linhas, face))); self.assertTrue(fila.pendencias("coord"))
+        del os.environ["YABOOK_FILA_ENSAIO"]
+        before = {path: path.read_bytes() for path in fila.pasta().rglob("*.json")}
+        self.assertEqual([fila.ligadas(), *map(fila.linhas, face), fila.pendencias("coord")], [{}, "", "", []])
+        for chat in ("coord", "dev1"):
+            self.rotina(chat)
+        event = dict(session_id="dev1", transcript_path=str(self.transcript), last_assistant_message="Azul ou verde?",
+                     tool_input=dict(questions=[dict(question="Azul ou verde?", options=[])]))
+        self.write([self.automatic(), self.answer("Azul ou verde?")])
+        self.assertEqual(fila.recusar(event), ""); fila.terminou(event)
+        fila.comecar("dev1", self.cards[1]); self.assertNotEqual(self.role(self.cards[1]), "ativo")
+        self.assertEqual(self.mod("dev1"), ("avisar", fila.TRANCADA))  # o pedido da fila que ficou na caixa
+        self.assertEqual({path: path.read_bytes() for path in fila.pasta().rglob("*.json")}, before)
+        self.write([self.person("Oi"), self.answer("Feito.")])
+        troca.guardar_parte(PARTE, "dev1"); troca.pedir("dev1", por="dev1")
+        self.assertEqual(self.mod("dev1", "dev1b")[0], "enviar")
+        self.assertEqual(fila.desligar(), 0); self.assertFalse((fila.pasta() / "ligada.json").exists())
 
 
 class ProximaTest(FilaBase):

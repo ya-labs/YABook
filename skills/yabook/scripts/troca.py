@@ -91,6 +91,19 @@ MARCA = "yabook-pedido"
 PARTES = ("Decisões", "Próximo passo")
 PEDE_PARTE = "Responda só com duas seções curtas, `## Decisões` e `## Próximo passo`"
 NA_MENSAGEM = 16_000  # caracteres do bilhete que vão no texto da retomada; maior que isto, só a parte do agente
+FORA = re.compile(r"^[ \t]*(```+|~~~+).*?^[ \t]*\1[ \t]*$|`[^`\n]+`|^[ \t]*>[^\n]*$|(?<=\])\([^)\n]*\)|https?://[^\s)>]+", re.M | re.S)  # código, citação e endereço
+# Pedido de ok, confirmação, escolha ou espera sem "?". Largo de propósito: só segura a limpeza, e segurar à toa não perde nada.
+PEDE = re.compile(r"""\b(?:
+    (?:seu|sua|teu|tua)\s+(?:\w+\s+)?(?:ok|aval|autoriza\w+|aprova\w+|confirma\w+|resposta|decis\w+|escolha|permiss\w+|retorno|sinal|libera\w+|prefer\w+|opini\w+)
+  | (?:um|de|do|com|dê|dá|d[ao]r|o)\s+ok | ok\s+(?:da\s+pessoa|para|pra)
+  | aguard(?:o|ando|amos) | no\s+aguardo | esper(?:o|ando) | à\s+espera | espera\s+(?:você|a\s+pessoa|por\s+você)
+  | confirm(?:a|e|ar|em) | escolh(?:a|e|er) | decid(?:a|e|ir) | (?:você|se)\s+prefer\w+
+  | (?:me|nos)\s+(?:dig[ae]|diz|avis[ae]|fal[ae]|respond[ae]|mand[ae]|indi(?:ca|que)|inform[ae]|dê|dá|pass[ae]|envi[ae]|cont[ae]|mostr[ae])
+  | (?:diga|avise|responda|informe|indique|autorize|aprove|libere)
+  | (?:só|se|quando|caso|assim\s+que)\s+(?:você\s+)?(?:quiser|preferir|concordar|aprovar|autorizar|confirmar|topar|liberar|puder|mandar|decidir|escolher)
+  | (?:depende|falta|preciso|precisa|cabe)\s+(?:só\s+)?(?:de|a|que)?\s*você | preciso\s+(?:saber|de\s+(?:um|uma|autoriza\w+|aprova\w+|permiss\w+|resposta))
+  | let\s+me\s+know | your\s+(?:ok|approval|confirmation|answer|call|go-ahead) | waiting\s+(?:for|on)\s+you | please\s+(?:confirm|choose|approve)
+)\b""", re.I | re.X)
 PR = re.compile(r"https?://[^/\s]+/[\w.-]+/[\w.-]+/pulls?/\d+")
 
 
@@ -629,6 +642,13 @@ def pergunta(texto):
     return "" if "?" not in found and re.match(r"nad[ao]\b|nenhum", found.strip(" •"), re.I) and len(found) < 80 else found
 
 
+def espera_a_pessoa(texto):
+    """A resposta deixou algo para a pessoa? Só para decidir a limpeza, e na dúvida, sim: a caixa de decisões tem outro critério."""
+    from tasks_runtime import decisions
+    limpo = decisions.FIELD.sub("\n", FORA.sub(" ", texto or ""))  # o campo preenchido é com `pergunta`; "Você decide: nada" não pede
+    return "?" in limpo or bool(PEDE.search(limpo) or pergunta(texto))
+
+
 def _sem_resposta(transcript):
     """Alguma resposta, desde a última fala da pessoa, deixou pergunta: um turno automático depois dela não a responde."""
     from tasks_runtime import conversations, rounds
@@ -641,9 +661,9 @@ def _sem_resposta(transcript):
                     continue
                 if item.get("type") == "assistant":
                     message = item["message"]
-                    if message.get("stop_reason") in (None, "end_turn", "stop_sequence"):
+                    if message.get("stop_reason") != "tool_use":
                         text = "\n\n".join(block["text"] for block in message["content"] if block.get("type") == "text")
-                        aberta |= bool(pergunta(_sem_a_parte(text) if pediu else text))
+                        aberta |= espera_a_pessoa(_sem_a_parte(text) if pediu else text)
                 elif conversations._person(item):
                     aberta, falou, pediu = False, True, False
                 elif _mensagem([row]):
@@ -789,8 +809,8 @@ def conferir(chat, conversa, dados, pedido, estado):
     cwd = dados.get("cwd") or os.getcwd()
     card = _card(conversa, cwd, transcript)
     manda = card.get("papel") in ("coordenador", "orquestrador")
-    # Com card, a tarefa anterior foi entregue por comando, e dúvida também tem comando: a frase do fim não conta.
-    if asking or not pedido.get("card") and pergunta(answer or not pediu and dados.get("resposta")) or card.get("papel") != "desenvolvedor" and _sem_resposta(transcript):
+    # Pedido com card é da fila: a tarefa anterior foi entregue por comando, e dúvida também tem comando. O cargo não dispensa.
+    if asking or not pedido.get("card") and (espera_a_pessoa(answer or not pediu and dados.get("resposta")) or _sem_resposta(transcript)):
         raise Recusa("há pergunta aberta à pessoa")
     folders = [cwd] + ([card["pasta"]] if card.get("pasta") and not _mesma(cwd, card["pasta"]) else [])
     lugares = [_pasta_de_trabalho(folder) for folder in folders]
@@ -1000,7 +1020,7 @@ def _de_outro(pedido, conversa):
     if pedido.get("card"):
         with contextlib.suppress(Exception):
             import fila
-            return fila.de_outro(conversa, pedido["card"])
+            return fila.de_outro(conversa, pedido["card"]) if fila.liberada() else fila.TRANCADA
     return ""
 
 
@@ -1118,10 +1138,13 @@ def _no_texto(caminho, proximo):
         text = Path(caminho).read_text(encoding="utf-8").strip()
     except OSError:
         return "O arquivo não abriu: veja o card, os commits e a cópia da conversa."
-    text = text.replace(proximo, "no fim desta mensagem") if proximo else text
+    linha = "\n- **Próximo pedido:** "
+    inicio = text.find(linha + proximo) if proximo else -1
+    if 0 <= inicio < text.find("\n## Pendências da pessoa"):  # só a linha dos fatos: as mesmas palavras no resto do bilhete ficam
+        text = text[:inicio] + linha + "no fim desta mensagem" + text[inicio + len(linha + proximo):]
     if len(text) > NA_MENSAGEM:
         text = "Grande demais para a mensagem; aqui vai só o fim, e o resto está no arquivo.\n\n" + ("## Parte do agente" + text.rpartition("## Parte do agente")[2])[:NA_MENSAGEM]
-    return text.replace("</bilhete>", "< /bilhete>")
+    return re.sub(r"<\s*/(?=\s*bilhete\b)", "< /", text, flags=re.I)
 
 
 def _retomar(chat, pedido, andamento, dados):

@@ -123,37 +123,12 @@ Cada plano é um arquivo em `frentes/planos/`. Dois PCs que criam plano sem se f
 repetem o número; a sincronização deixa o mais antigo e renumera o outro.
 `frente excluir` descarta os planos 2 em diante e apaga o título do plano 1. A resposta diz o que saiu; `frente restaurar +Tasks` traz a frente e os planos de volta.
 
-## Fila com troca de conversa
+## Troca de conversa
 
-Desligada por padrão. `fila.py ligar +Vendas` liga a fila e a troca de conversa nos
-chats da frente; `fila.py desligar` desliga tudo. Ligada, o desenvolvedor entrega com
-um comando, a conversa se limpa e a próxima tarefa do plano chega; o coordenador só é
-acordado por dúvida, conflito, tela para aprovar e resumo. Vale o campo gravado,
-nunca uma palavra do texto. Os comandos chegam na ficha de cada cargo.
-
-Ninguém lê o chat do desenvolvedor: com card da fila, a ferramenta de pergunta é
-recusada ali, com o comando da dúvida pronto, e a resposta que termina em pergunta
-escrita vai ao coordenador na hora. Nada disso vale quando a pessoa escreveu naquele
-chat. Um chat abre no máximo 6 turnos automáticos por hora sem mensagem dela nem
-tarefa nova.
-
-A troca de conversa também anda sozinha, sem fila nem frente: `troca.py ligar` no
-chat liga só a dele, e `fila.py desligar` desliga tudo.
-
-`YABook assume coordenador do +Vendas` num chat novo tira a frente do coordenador
-anterior e traz o estado dela, sem acordar o chat antigo. Com a fila desligada, a
-frente que já tem coordenador é recusada como sempre.
-
-| Pedido | Serviço |
-| --- | --- |
-| Limpar os chats dos desenvolvedores | `fila.py limpar +Vendas`; mostra quem limpou e por que os outros não |
-| Quem foi acordado, quando e por quê | `fila.py avisos +Vendas` |
-| Dar tarefa a quem está livre | `fila.py distribuir +Vendas` |
-| Tirar o card de um chat que sumiu | `fila.py soltar @n` |
-| Andamento sem acordar ninguém | `fila.py evento comecou\|pr_aberto\|testes_ok\|juntado --card @n` |
-
-`juntado` conclui o card quando o Git daqui mostra a entrega na base; com `merge`
-esmagado, informe `--commit <sha> --base <branch>`.
+Desligada por padrão. `troca.py ligar` liga só a do chat: a conversa grande e parada
+deixa um bilhete, se limpa e continua na nova. Com pergunta em aberto à pessoa, ela
+não se limpa. `troca.py desligar` desliga; um chat abre no máximo 6 turnos automáticos
+por hora sem mensagem da pessoa.
 
 ## Dois papéis
 

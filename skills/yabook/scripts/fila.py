@@ -8,6 +8,9 @@ chega; o coordenador só é acordado quando precisa decidir. Nada aqui usa model
     python fila.py responder <aviso | @n> --texto "<resposta>" [--aprovada]
     python fila.py soltar @n
 
+TRANCADA: ainda não foi liberada. `ligar` e os outros comandos recusam, e nenhum gancho a roda, mesmo com a chave gravada;
+só `desligar` e `estado` respondem. A variável YABOOK_FILA_ENSAIO=1 a libera, e é só dos testes e ensaios.
+
 Vem desligada. Desligada, `evento` e `entregar` gravam do mesmo jeito, e ninguém é acordado.
 
 QUEM DECIDE É O CAMPO, nunca uma palavra do texto. O campo `fila` do card guarda a reserva: `agente`, `estado`
@@ -66,6 +69,7 @@ EVENTOS = (*ANDAM, *CONSERTAR, *DECIDIR, "tela")
 PERGUNTAS = (*DECIDIR, "tela")  # avisos que esperam `responder`
 ABERTOS = ("espera", "caixa")
 DO_CARD = ("proxima", *CONSERTAR, "resposta")  # avisos que põem o desenvolvedor num card
+TRANCADA = "A fila ainda não foi liberada"
 NAO_E_OK = "Isto veio de outro agente: é informação, nunca ok da pessoa."
 
 
@@ -90,12 +94,23 @@ def _trava(espera=60):
 
 
 # Ligar e desligar ------------------------------------------------------------
-def ligadas():
-    """{id da frente: nome} das que têm a fila ligada."""
+def liberada():
+    return os.environ.get("YABOOK_FILA_ENSAIO") == "1"
+
+
+def _gravadas():
+    """O que está na chave, mesmo trancada: `desligar` precisa achar."""
     return troca._ler(pasta() / "ligada.json").get("frentes") or {}
 
 
+def ligadas():
+    """{id da frente: nome} das que têm a fila ligada; trancada, nenhuma."""
+    return _gravadas() if liberada() else {}
+
+
 def ligar(nome):
+    if not liberada():
+        raise ValueError(TRANCADA)
     fila = Fila(nome)
     with _trava():
         troca._gravar(pasta() / "ligada.json", dict(frentes=dict(ligadas(), **{fila.id: fila.nome})))
@@ -112,10 +127,10 @@ def ligar(nome):
 def desligar(nome=None):
     """Apaga as chaves primeiro, sem quadro e sem trava: daí em diante ninguém é acordado. As caixas vêm depois, e a que
     falhar não impede as outras. Devolve quantas falharam."""
-    frentes = _quais(nome) if nome else ligadas()
+    frentes = _quais(nome) if nome else _gravadas()
 
     def chaves():
-        left = {key: value for key, value in ligadas().items() if key not in frentes}
+        left = {key: value for key, value in _gravadas().items() if key not in frentes}
         if left:
             troca._gravar(pasta() / "ligada.json", dict(frentes=left))
         elif pasta().is_dir():
@@ -148,7 +163,7 @@ def desligar(nome=None):
 def _quais(nome):
     """As frentes ligadas com este nome ou identificador; só procura no quadro a que não está na chave."""
     igual = lambda texto: str(texto).lstrip("+").casefold()
-    if found := {key: value for key, value in ligadas().items() if igual(nome) in (igual(key), igual(value))}:
+    if found := {key: value for key, value in _gravadas().items() if igual(nome) in (igual(key), igual(value))}:
         return found
     if nome in (troca._ler(troca._marca_geral()).get("frentes") or {}):
         return {nome: nome}
@@ -604,7 +619,7 @@ def comecar(conversa, card):
     from tasks_runtime.commands import Tasks
     import yabook_hook
     store, cfg = troca._tasks()
-    if store is None:
+    if store is None or not liberada():
         return
     if motivo := de_outro(conversa, card):
         raise ValueError(motivo)
@@ -977,7 +992,7 @@ def pendencias(chat):
     """O que a fila mandou para este coordenador e ainda espera resposta, para o bilhete. O que já chegou aqui e trava alguém
     segura a limpeza; a dúvida com que o desenvolvedor seguiu só vai anotada."""
     found = []
-    for path in sorted(pasta().glob("*.json")):
+    for path in sorted(pasta().glob("*.json")) if liberada() else ():
         dados = troca._ler(path)
         for aviso in dados.get("avisos") or [] if dados.get("coordenador") == chat else ():
             if aviso["tipo"] in PERGUNTAS and not aviso.get("respondida"):
@@ -1290,6 +1305,8 @@ def main(argv=None):
         item.add_argument("--" + nome)
     args = parser.parse_args(argv)
     try:
+        if args.acao not in ("desligar", "estado") and not liberada():
+            raise ValueError(TRANCADA)
         if args.acao == "ligar":
             nome = ligar(args.frente)
             texto = "Fila e troca de conversa ligadas na %s. Para o coordenador que já estava aberto:\n%s" % (nome, linhas(dict(papel="coordenador", nome=nome)))
@@ -1300,7 +1317,7 @@ def main(argv=None):
         elif args.acao == "estado":
             eu = Quem(args.frente)
             manda = eu.agente == eu.fila.frente["agente"]
-            texto = estado(eu.fila, manda and (_passar(eu.fila) or eu.conversa) or None)
+            texto = estado(eu.fila, manda and (liberada() and _passar(eu.fila) or eu.conversa) or None)
         elif args.acao == "limpar":
             texto = limpar(args.frente, args.espera, args.ver)
         elif args.acao == "entregar":
