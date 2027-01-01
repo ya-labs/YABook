@@ -137,7 +137,8 @@ class DesligadoTest(TrocaBase):
         self.on()
         self.ask()
         troca.mudar_chave(False, chat="antiga")
-        self.assertFalse(troca._ler(troca._marca_geral())["chats"]["antiga"])  # fica gravado: ligar a frente depois não o liga junto
+        self.assertFalse(troca._marca_geral().exists())  # nenhum ligado: o mod e o hook não rodam nada
+        self.assertTrue(troca._desligado("antiga"))  # fica gravado à parte: ligar a frente depois não o liga junto
         self.assertEqual((self.box(), self.now()["etapa"]), ([], "recusou"))
         self.assertEqual(self.check(), dict(acao="nada"))
 
@@ -149,6 +150,18 @@ class DesligadoTest(TrocaBase):
         self.assertFalse(troca.situacao(dict(conversa="de-outra-frente"))["ligado"])
         troca.mudar_chave(False, chat="antiga")
         self.assertFalse(troca.situacao(dict(conversa="antiga"))["ligado"])
+
+    def test_off_by_the_chat_before_the_front_is_on_stays_off(self):
+        agent = agents.create(self.store, "claude", "casa", "antiga", None)
+        fronts.define(self.store, "Rel", agent=agents.reference(agent), machine="casa")
+        troca.mudar_chave(True, chat="antiga"); troca.mudar_chave(False, chat="antiga")
+        self.assertFalse(troca._marca_geral().exists())
+        troca.mudar_chave(True, frente=troca._frente("+Rel"))
+        self.assertFalse(troca.situacao(dict(conversa="antiga"))["ligado"])
+        troca.mudar_chave(False, frente=troca._frente("+Rel"))
+        self.assertFalse(troca._marca_geral().exists())
+        troca.mudar_chave(True, chat="antiga")
+        self.assertTrue(troca.situacao(dict(conversa="antiga"))["ligado"])
 
     def off_on_purpose(self, address):
         agent = agents.create(self.store, "claude", "casa", "antiga", None)
@@ -1134,7 +1147,7 @@ class SozinhaTest(TrocaBase):
 
     def test_key_turned_off_without_the_box_sends_nothing(self):
         self.size(300_000); self.assertTrue(self.trigger())
-        troca._gravar(troca._marca_geral(), dict(chats=dict(antiga=False), frentes={}))
+        troca._gravar_chaves(dict(antiga=False), {})
         self.assertEqual((troca.proximo(self.facts())["acao"], self.box()), ("avisar", []))
 
 

@@ -171,6 +171,27 @@ def _marca_geral():
     return pasta() / "ligado.json"
 
 
+def _marca_fora():
+    return pasta() / "desligado.json"
+
+
+def _chaves():
+    """(chats ligados ou desligados de propósito, frentes ligadas). O desligado fica à parte: `ligado.json` só existe com algo ligado."""
+    data = _ler(_marca_geral())
+    return dict(data.get("chats") or {}, **_ler(_marca_fora())), dict(data.get("frentes") or {})
+
+
+def _gravar_chaves(chats, frentes):
+    """Com a trava geral."""
+    ligados = {chat: True for chat, valor in chats.items() if valor}
+    fora = {chat: False for chat, valor in chats.items() if not valor}
+    for path, data, fica in ((_marca_fora(), fora, fora), (_marca_geral(), dict(chats=ligados, frentes=frentes), ligados or frentes)):
+        if fica:
+            _gravar(path, data)
+        else:
+            path.unlink(missing_ok=True)
+
+
 def _caixa(chat):
     return pasta() / "pedidos" / _nome(chat)
 
@@ -336,38 +357,36 @@ def _agente(store, conversa):
 
 
 def ligado(chat, conversa):
-    data = _ler(_marca_geral())
-    chats = data.get("chats") or {}
+    chats, frentes = _chaves()
     own = chats.get(chat)
     if own is None and not _indice(conversa).exists():  # ligado pela conversa, antes de o chat dizer o endereço
         own = chats.get(conversa)
-    if own is not None or not data.get("frentes"):
+    if own is not None or not frentes:
         return bool(own)
     try:
         from tasks_runtime import fronts, team
         store, _ = _tasks()
         agent = _agente(store, conversa) if store else None
-        return bool(agent) and team.own_front(agent, fronts.listing(store)) in data["frentes"]
+        return bool(agent) and team.own_front(agent, fronts.listing(store)) in frentes
     except Exception:  # na dúvida, desligado
         return False
 
 
 def _desligado(chat):
     """Desligado de propósito, e não só por ninguém ter ligado."""
-    return (_ler(_marca_geral()).get("chats") or {}).get(chat) is False
+    return _chaves()[0].get(chat) is False
 
 
 def _passar_chave(chat, conversa):
     """A chave posta pela conversa passa ao endereço do chat, ligada ou desligada: a conversa muda no próximo /clear."""
     if chat == conversa or _indice(conversa).exists():
         return
-    if conversa in (_ler(_marca_geral()).get("chats") or {}):
+    if conversa in _chaves()[0]:
         with _trava("geral"):
-            data = _ler(_marca_geral())
-            if conversa in (data.get("chats") or {}):
-                own = data["chats"].pop(conversa)
-                data["chats"].setdefault(chat, own)
-                _gravar(_marca_geral(), data)
+            chats, frentes = _chaves()
+            if conversa in chats:
+                chats.setdefault(chat, chats.pop(conversa))
+                _gravar_chaves(chats, frentes)
     if _desligado(chat):  # para quem o ligar de fora pela conversa achar o endereço
         _gravar(_indice(conversa), dict(chat=chat))
 
@@ -375,18 +394,14 @@ def _passar_chave(chat, conversa):
 def mudar_chave(valor, chat=None, frente=None):
     """Liga ou desliga um chat ou uma frente. O chat desligado de propósito vence a frente ligada."""
     with _trava("geral"):
-        data = _ler(_marca_geral())
-        chats, frentes = dict(data.get("chats") or {}), dict(data.get("frentes") or {})
+        chats, frentes = _chaves()
         if frente:
             frentes.pop(frente, None)
             if valor:
                 frentes[frente] = time.time()
         else:
             chats[chat] = valor
-        if frentes or chats:  # o desligado de propósito fica gravado: ligar a frente depois não o liga junto
-            _gravar(_marca_geral(), dict(chats=chats, frentes=frentes))
-        else:
-            _marca_geral().unlink(missing_ok=True)
+        _gravar_chaves(chats, frentes)
     if chat:
         with _trava(_nome(chat)):
             if valor:
