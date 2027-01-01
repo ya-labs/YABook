@@ -880,12 +880,29 @@ class NinguemEsperaEmSilencioTest(FilaBase):
         self.event("dev1", "tela", self.cards[0], "--imagem", str(self.image), "--pergunta", "Bom?")
         self.mod("coord")
         said = self.cli("coord", "responder", self.n(self.cards[0]), "--texto", "Aumente o botão")
-        self.assertIn("a próxima de $2", said)
+        self.assertIn("no começo da fila de $2", said)
         self.rotina("coord"); self.rotina("dev1")
         new = fronts.find(self.store, "+Vendas")["cards"][0]["tarefa"]
         self.assertEqual((self.owner(new), troca.pedidos("dev1")), (self.devs["dev1"], []))  # chega depois da entrega em andamento
         self.assertNotIn(self.n(new) + " ", self.cli("dev2", "proxima"))
         self.assertIn("A próxima é " + self.n(new), self.cli("dev1", "entregar", self.n(self.cards[0]), "--texto", "Pronto."))
+
+    def test_screen_adjustment_does_not_take_the_place_of_the_task_on_its_way(self):
+        self.turn_on(); self.cli("dev1", "proxima")
+        self.event("dev1", "tela", self.cards[0], "--imagem", str(self.image), "--pergunta", "Bom?")
+        self.mod("coord")
+        self.cli("dev1", "entregar", self.n(self.cards[0]), "--texto", "Pronto.")
+        self.cli("coord", "responder", self.n(self.cards[0]), "--texto", "Aumente o botão")
+        new = fronts.find(self.store, "+Vendas")["cards"][0]["tarefa"]
+        self.assertEqual(self.owner(new), self.devs["dev1"])
+        self.assertIn(self.n(self.cards[1]) + " Dois", self.mod("dev1", "dev1-b")[1])
+        self.doubt("dev1-b", self.cards[1])  # parado numa dúvida, o card de agora continua sendo este
+        for _ in range(3):
+            self.rotina("dev1-b"); self.rotina("coord"); self.later(400)
+        self.assertEqual(troca.pedidos("dev1"), [])
+        self.cli("coord", "responder", self.n(self.cards[1]), "--texto", "Use A"); self.mod("dev1-b")
+        self.assertIn("A próxima é " + self.n(new), self.cli("dev1-b", "entregar", self.n(self.cards[1]), "--texto", "Pronto."))
+        self.assertEqual(len(troca.pedidos("dev1")), 1)
 
     def test_delivery_lists_what_git_does_not_have(self):
         self.turn_on(); self.cli("dev1", "proxima")

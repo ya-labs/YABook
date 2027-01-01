@@ -1,6 +1,7 @@
 {
   "hooks": {
-    "PreToolUse": [{"matcher": "Agent|Task|mcp__.*__start_session", "hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/modelo_sombra.py", "--hook"], "timeout": 5}]}],
+    "PreToolUse": [{"matcher": "Agent|Task|mcp__.*__start_session", "hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/modelo_sombra.py", "--hook"], "timeout": 5}]},
+                   {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 20}]}],
     "SubagentStart": [{"hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/yabook_direto.py", "subagente"], "timeout": 15}, {"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/modelo_sombra.py", "--andamento"], "async": true, "timeout": 30}]}],
     "PostToolUse": [{"matcher": "Agent|Task|TaskStop|SendMessage", "hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/modelo_sombra.py", "--andamento"], "async": true, "timeout": 30}]}],
     "SubagentStop": [{"hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/modelo_sombra.py", "--fim"], "async": true, "timeout": 60}]}],

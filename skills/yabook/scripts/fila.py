@@ -362,6 +362,9 @@ class Fila:
                 for other in dados["avisos"]):
             aviso["motivo"] = "uma tela por vez: espera a resposta da anterior"
             return
+        if aviso["tipo"] == "proxima" and (outro := self.fazendo(aviso["para"], aviso["card_do_turno"])):
+            aviso.update(motivo="espera ele entregar " + outro, ts=time.time())  # a troca tiraria a conversa do card em andamento
+            return
         try:
             conversa = self.conversa(dados, aviso["para"])
             troca.pedir(conversa, aviso["texto"], tipo=aviso["pedido"], trocar=True, numero=_pedido(aviso), card=aviso.get("card_do_turno"),
@@ -439,13 +442,20 @@ class Fila:
             "|".join(item["chave"] for item in dados["entregues"]))
         dados.update(entregues=[], vazia=vazia)
 
+    def fazendo(self, agente, menos=None):
+        """O card que este agente já começou e não entregou, mesmo parado numa dúvida; vazio sem nenhum."""
+        leitura = self.leitura()
+        return next((_numero(data) for data in self.reservados() if data["id"] != menos and _reserva(data)["agente"] == agente
+                     and leitura.role(data) == "ativo"), "")
+
     def garantir(self, dados):
-        """Card reservado que não começou e não tem aviso é queda entre as duas gravações. O ajuste de tela espera o dono
-        entregar o que está fazendo."""
-        leitura, reservados = self.leitura(), self.reservados()
-        fazendo = {_reserva(data)["agente"] for data in reservados if leitura.role(data) == "ativo"}
-        for data in reservados:
-            if leitura.role(data) in ("entrada", "pronto") and not leitura.reason(data) and _reserva(data)["agente"] not in fazendo:
+        """Card reservado que não começou e não tem aviso é queda entre as duas gravações. Uma tarefa por vez: quem tem outra
+        em andamento ou a caminho recebe esta quando entregar."""
+        leitura = self.leitura()
+        for data in self.reservados():
+            agente = _reserva(data)["agente"]
+            if leitura.role(data) in ("entrada", "pronto") and not leitura.reason(data) and not self.fazendo(agente) and not any(
+                    aviso["para"] == agente and aviso["tipo"] in DO_CARD and aviso["estado"] in ABERTOS for aviso in dados["avisos"]):
                 self.chamar(dados, data)
 
     def sumidos(self, dados):
@@ -856,7 +866,7 @@ def responder(ref, texto, aprovada=False, nome=None, imagem=None):
             saida, dono = "Virou %s, no começo da fila." % _numero(novo), _reserva(data).get("agente")
             if dono in fila.desenvolvedores() and not _reserva(novo):  # é a mesma branch: dois nela se atropelam
                 fila.marcar(novo, "reservado", dono, "Reservado para %s, que fez a tela." % _curto(dono))
-                saida = "Virou %s, a próxima de %s, que fez a tela." % (_numero(novo), _curto(dono))
+                saida = "Virou %s, no começo da fila de %s, que fez a tela." % (_numero(novo), _curto(dono))
                 fila.garantir(dados) if fila.ligada else None
         else:
             if aviso.get("pergunta") and aviso["tipo"] != "tela" and not fila.store.get(aviso["pergunta"])["data"].get("resposta"):
