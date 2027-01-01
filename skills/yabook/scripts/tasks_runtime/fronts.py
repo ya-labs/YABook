@@ -18,7 +18,7 @@ from pathlib import Path
 from chat_title import is_emoji
 from . import agents, events, subjects, team, tree
 from .choice import finished
-from .precommit_hook import find_terms
+from .precommit_hook import find_terms, hides
 from .store import atomic_write, now, slug
 
 DIRECTORY = "frentes"
@@ -196,7 +196,7 @@ def working(store, now=None, hours=24):
         if not front:
             continue
         entry = found.setdefault(front["id"], dict(nome=front["nome"], cards={}))["cards"]
-        entry.setdefault(card["id"], dict(numero=card.get("numero"), titulo=card.get("titulo"), agentes=[]))["agentes"].append(agents.reference(data))
+        entry.setdefault(card["id"], dict(id=card["id"], numero=card.get("numero"), titulo=card.get("titulo"), agentes=[]))["agentes"].append(agents.reference(data))
     return {key: dict(value, cards=sorted(value["cards"].values(), key=lambda card: card["numero"] or 0)) for key, value in found.items()}
 
 
@@ -879,7 +879,7 @@ def cover(store, docs=None):
     found, said = [], purposes(docs)
     for item in listing(store):
         text = next((said[name] for name in names(item) if name in said), None)
-        if text and find_terms(text, store.terms):
+        if text and hides(text, store.terms):
             text = None
         found.append(dict(face(item), id=item["id"], pausada=bool(item["pausada"]), **({"para_que": text} if text else {})))
     return sorted(found, key=lambda item: item["numero"] or 0)

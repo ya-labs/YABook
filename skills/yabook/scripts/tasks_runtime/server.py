@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import agents, events, freed_memory, materials, notes, rounds, saved_filters, screen_cache, sheet, steady, subjects, team_screen, tree
+from . import agents, company, events, freed_memory, materials, notes, rounds, saved_filters, screen_cache, sheet, steady, subjects, team_screen, tree
 from .commands import Tasks, today
 try:
     from . import front_owner, fronts
@@ -94,6 +94,9 @@ class Board:
         self.screens = screen_cache.ScreenCache(store.root / "local" / "telas", self.stamp())
         self.steady, self._terms = steady.Steady(store.root), threading.Lock()
         self._slots, self._guard, self._turns, self._writes = {}, threading.Lock(), itertools.count(), 0
+        self._shorter = None  # (termos, desde quando) da leitura que tira algum termo
+        if not store.terms:
+            self.fresh_terms()
 
     def stamp(self):
         """Só o que muda o conteúdo: o resto da configuração não descarta o guardado."""
@@ -101,13 +104,12 @@ class Board:
 
     def fresh_terms(self):
         """Termo novo na lista vale já, sem religar o Tasks: relê o arquivo e descarta o guardado."""
-        path = self.cfg.get("terms")
-        if not isinstance(path, str):
+        if not self.cfg.get("terms"):
             return
-        from .precommit_hook import load_terms
+        from . import terms_reading  # só para quem tem a lista: o servidor fica leve
         with self._terms:  # quem chega junto espera o guardado sair, para não receber o que o termo novo esconde
-            terms = load_terms(path)
-            if terms is not None and terms != self.store.terms:
+            terms, self._shorter = terms_reading.again(self.cfg["terms"], self.store.terms, self._shorter)
+            if terms != self.store.terms:
                 self.store.terms = terms
                 self.screens.restamp(self.stamp())
                 self.steady.forget()
@@ -150,7 +152,14 @@ class Board:
                     pass
             return "%s %s %s %s" % (self.fingerprint(), rounds.signature(store), duels.signature(cfg), marked)
         read = self.reading(name)  # a releitura por trás também espera a junção: senão ficaria marcada como falha
-        return self.screens.get(name, lambda: self.steady.read(mark), lambda: self.steady.read(read), wait)
+        value = self.screens.get(name, lambda: self.steady.read(mark), lambda: self.steady.read(read), wait)
+        if value and name in ("decisoes", "agentes-esperas"):  # a leitura guardada pode ser de antes do bloqueio
+            hidden = company.blocked_cards(store, cfg)
+            if name == "decisoes":
+                from . import decisions
+                return decisions.visible(value, hidden)
+            return dict(value, esperas=[item for item in value.get("esperas", ()) if (item.get("card") or {}).get("id") not in hidden])
+        return value
 
     def tests(self):
         """A tela Testes: o placar guardado com os textos do Docs, lidos a cada pedido."""
@@ -188,35 +197,13 @@ class Board:
 
     # Leitura ----------------------------------------------------------------
     def base(self):
-        value = self.cfg.get("confidential")
-        return Path(value).expanduser() if value and Path(value).expanduser().is_dir() else None
+        return company.local_base(self.cfg)
 
     def _ref_path(self, target):
-        base = self.base()
-        if base is None:
-            return None
-        base = base.resolve()
-        targets = [Path(target)]
-        # Algumas referências incluem o nome da própria pasta da base.
-        if targets[0].parts and targets[0].parts[0] == base.name:
-            targets.append(Path(*targets[0].parts[1:]))
-        for relative in targets:
-            candidate = base / relative
-            for path in (candidate, candidate.with_name(candidate.name + ".md")):
-                resolved = path.resolve()
-                if base not in resolved.parents:
-                    continue  # inclusive links simbólicos e o fallback com .md
-                if resolved.is_file():
-                    return resolved
-        return None
+        return company.ref_path(self.base(), target)
 
     def confidential_state(self, data):
-        refs = [r.split(":", 1)[1] for r in data.get("refs", []) if r.startswith("confidencial:")]
-        base = self.base()
-        local = base is not None and (base / "tarefas" / (data["id"] + ".md")).is_file()
-        if local or (refs and all(self._ref_path(r) for r in refs)):
-            return "disponivel"
-        return "bloqueado" if refs else None
+        return company.confidential_state(self.base(), data)
 
     def state(self):
         tasks, roles = self.store.view(), self.tasks.roles()
@@ -339,7 +326,6 @@ class Board:
 
     def map_hidden(self, tasks, planned):
         """O que o Mapa não mostra, pela regra da tela Agentes."""
-        from . import company
         return company.hidden(self.store, self.cfg, tasks, planned)
 
     def docs(self):
@@ -636,10 +622,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.held[0]
             finally:
                 self.held = None
-        try:
-            self.board.fresh_terms()  # antes do guardado: na junção, a resposta sai sem passar pela rota
-        except (OSError, ValueError):  # lista ilegível: nada guardado sai, e a rota que filtra mostra o erro
-            self.board.steady.forget()
+        self.board.fresh_terms()  # antes do guardado: na junção, a resposta sai sem passar pela rota
         # o acesso entra na chave: a resposta de quem tem o token não sai para quem não tem; arquivo baixado não fica guardado
         key = None if path in FILES else (self.path, self._valid_token())
         self._send(*self.board.steady.read(build, key, lambda answer: answer[0] != HTTPStatus.OK))
@@ -868,6 +851,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
             self.board.steady.wait()
+            self.board.fresh_terms()  # o primeiro pedido depois da mudança na lista pode ser uma gravação
             try:
                 status, result = self.writer(self.board, urlparse(self.path).path, body)
             finally:

@@ -7,7 +7,7 @@
   const RELER = 15000;  // leitura mais nova que isto serve de novo
   const RELOGIO = 45000;  // sem aviso nenhum, relê neste passo, como a tela Agentes
   const COORDENADOR = "Coordenador", ORQUESTRADOR = "Orquestrador", DESENVOLVEDOR = "Desenvolvedor";
-  const ui = { no: null, time: null, papeis: null, lendo: null, denovo: false, relogio: 0, em: 0, falhou: false, aberto: null, origem: "", rolagem: 0, tudo: false, apontado: null };
+  const ui = { no: null, time: null, papeis: null, lendo: null, denovo: false, relogio: 0, em: 0, falhou: false, motivo: "", aberto: null, origem: "", rolagem: 0, tudo: false, apontado: null };
 
   // Desenhos dos cargos, em 24 por 24, pela primeira palavra do nome.
   const DESENHOS = {
@@ -55,6 +55,8 @@
       if (time.status === "fulfilled") ui.time = time.value;
       if (papeis.status === "fulfilled") ui.papeis = papeis.value;
       Object.assign(ui, { lendo: null, em: Date.now(), falhou: time.status === "rejected" || papeis.status === "rejected" });
+      const recusa = papeis.reason || time.reason;  // sem rede, o texto é do navegador e não ajuda
+      ui.motivo = recusa && !(recusa instanceof TypeError) ? recusa.message : "";
       retryLater("equipe", !ui.falhou && time.value.atualizando, () => { if (naTela()) ler(); });
       if (!naTela()) return;
       marcar(ui.denovo && !ui.falhou ? RELER : RELOGIO);
@@ -169,7 +171,7 @@
   const aviso = (chave, titulo, ...resto) => h("div", { class: "eq-aviso", "data-chave": chave }, h("h2", {}, titulo), resto);
   function principal(equipe) {
     if (equipe) return equipe.vazia ? aviso("vazia", "Sua equipe ainda está vazia", h("p", {}, "Para criar o primeiro coordenador, escreva num chat: ", h("code", {}, "YABook assume coordenador do +Nome"))) : lista(equipe);
-    if (ui.falhou) return aviso("erro", "Não consegui ler a equipe", cargos().length ? h("p", {}, "Os cargos e os documentos continuam abrindo ao lado.") : null,
+    if (ui.falhou) return aviso("erro", "Não consegui ler a equipe", ui.motivo ? h("p", {}, ui.motivo) : null, cargos().length ? h("p", {}, "Os cargos e os documentos continuam abrindo ao lado.") : null,
       h("button", { type: "button", class: "eq-acao", "data-acao": "tentar" }, "Tentar de novo"));
     return h("div", { class: "eq-lendo", role: "status" }, h("h2", { class: "eq-titulo" }, "Lendo a equipe…"), h("div", { class: "eq-grade", "aria-hidden": "true" }, Array.from({ length: 8 }, () => h("div", { class: "eq-osso" }))));
   }

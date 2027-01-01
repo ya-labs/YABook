@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import agents, events, fronts, team, tree
 from .company import Company
-from .precommit_hook import find_terms
+from .precommit_hook import hides
 from .store import atomic_write
 
 FIELD = "frente_dona"
@@ -64,7 +64,7 @@ def of_origin(store, origin):
     data = _agent(store, origin)
     items = fronts.listing(store) if data else []
     front = _names(store, items).get(team.own_front(data, items)) if data else None
-    return None if front and find_terms(front, store.terms) else front  # o termo recusaria o card inteiro
+    return None if front and hides(front, store.terms) else front  # o termo recusaria o card inteiro
 
 
 def sign(store, cards, tasks, machine, plans):
@@ -130,7 +130,7 @@ def fill(store, apply=False):
             provider, conversation, moment = creators[data["id"]]
             agent = chats.get((provider, conversation))
             front, rule = names.get(_front_then(agent, items, moment)) if agent else None, "conversa"
-        if not front or find_terms(front, store.terms):
+        if not front or hides(front, store.terms):
             rules["nada"] += 1
             continue
         chosen[data["id"]] = front
@@ -149,7 +149,7 @@ def fill(store, apply=False):
                     # Sem o `save`, que recalcula estimativa e datas de espera: aqui só entra a dona.
                     data = dict(task["data"], **{FIELD: front})
                     text = store.render(data, task["body"])
-                    store.refuse_terms(data, text)
+                    store.refuse_terms(data, text, store.render(task["data"], task["body"]))
                     atomic_write(store.path(identifier), text)
                     saved += 1
         except (KeyError, ValueError):  # card removido, ilegível ou com termo restrito

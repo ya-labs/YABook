@@ -14,7 +14,7 @@ from pathlib import Path
 from background import read_many
 from memory_runtime.file_lock import file_lock
 from . import fmt, materials, substeps
-from .precommit_hook import find_terms, load_terms
+from .precommit_hook import find_terms, unread
 
 FORMAT = 1
 TIPOS = ("demanda", "projeto", "especificacao", "issue", "tarefa", "pergunta")
@@ -26,6 +26,9 @@ CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
 ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "assuntos_secundarios", "frente_dona", "fora_do_plano", "tipo_trabalho", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
          "cobertura_estimativa", "reestimativas", "rodada", "pessoal", "subetapas", "entrega", "conversas",
          "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_em", "aguardando_pergunta", "interrompido", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "documentos_desligados", "criada", "atualizada")
+# Datas, ids e escolhas de lista: mudar só isto não grava texto.
+NOT_TEXT = {"coluna", "ordem", "nivel", "tipo", "pai", "frente_dona", "prazo", "criada", "atualizada", "aguardando_desde", "aguardando_em",
+            "tipo_trabalho", "indicador", "cobertura_estimativa", "fatores_estimativa", "dependencias", "motivo_conclusao"}
 REF_PREFIXES = ("confidencial", "yabook", "github")
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 _ISSUE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+#\d+")
@@ -317,7 +320,10 @@ class TaskStore:
         _refuse_real_base(self.root)
         if not is_data_repo(self.root):
             raise ValueError("Repositório de dados do YABook Tasks não encontrado em " + str(self.root))
-        self.terms = load_terms(terms) if isinstance(terms, (str, Path)) else terms
+        self.terms = terms
+        if isinstance(terms, (str, Path)):
+            from .terms_reading import first
+            self.terms = first(terms)
 
         self._parsed, self._shared = {}, {}
         self._reading, self._sharing = threading.Lock(), threading.Lock()
@@ -622,8 +628,10 @@ class TaskStore:
     def render(self, data, body=""):
         return fmt.join_frontmatter(data, body, ORDER)
 
-    def refuse_terms(self, data, text):
-        """Recusa o card que cita termo confidencial, no arquivo pronto (`text`) ou em algum campo."""
+    def refuse_terms(self, data, text, current=None):
+        """Recusa o card que cita termo confidencial, no arquivo pronto (`text`) ou em algum campo.
+
+        Com a lista ilegível, passa só a mudança sem texto novo em relação a `current`, o arquivo de antes."""
         def values(value):
             if isinstance(value, dict):
                 for item in value.values():
@@ -634,6 +642,11 @@ class TaskStore:
             elif isinstance(value, str):
                 yield value
 
+        if current and self.terms and unread(self.terms):
+            (old, before), after = fmt.split_frontmatter(current), fmt.split_frontmatter(text)[1]
+            free = lambda card: set(values({key: value for key, value in card.items() if key not in NOT_TEXT}))
+            if free(data) <= free(old) and set(after.splitlines()) <= set(before.splitlines()):
+                return
         hits = find_terms("\n".join((text, *values(data))), self.terms)
         if hits:
             raise ValueError("Texto com termo confidencial (%s); mova para o complemento confidencial"
@@ -692,7 +705,7 @@ class TaskStore:
             validate_title(data, previous)
             self.validate(data)
             text = self.render(data, body)
-            self.refuse_terms(data, text)
+            self.refuse_terms(data, text, current)
             from .calibration import record_estimate
             record_estimate(self, data, previous, stamp)
             # A revisão devolvida é a do arquivo relido, que só tem \n.

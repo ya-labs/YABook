@@ -28,7 +28,7 @@ import uuid
 from pathlib import Path
 
 from . import events, helper_card, verdict
-from .precommit_hook import find_terms
+from .precommit_hook import hides
 from .store import atomic_write
 
 DIRECTORY = "participacoes"
@@ -123,7 +123,7 @@ def _decide(store, title, folder, turn, before, known):
     except (OSError, ValueError, TypeError):  # sem decisão: a participação é gravada mesmo assim
         found = dict(tarefa=None, origem_card=None, size=None)
     pulls = {name: seen for name, seen in zip(helper_card.names(signals["prs"]), (signals["prs"] or {}).values())
-             if not (store.terms and find_terms(name, store.terms))}
+             if not (store.terms and hides(name, store.terms))}
     return dict(found, pr=list(pulls) or None, pr_visto_em=list(pulls.values()) or None, frente=_front(store, found["tarefa"]))
 
 
@@ -173,13 +173,13 @@ def build(store, tool_use_id, session, agent_type, parent, opening, measured, en
     if end:
         end = datetime.datetime.fromisoformat(end).astimezone().isoformat(timespec="milliseconds")
     # nome de agente próprio de um projeto pode ter termo restrito, que pararia a sincronização inteira
-    shown, role = None if store.terms and find_terms(agent_type or "", store.terms) else agent_type, ROLES.get(agent_type, NO_ROLE)
+    shown, role = None if store.terms and hides(agent_type or "", store.terms) else agent_type, ROLES.get(agent_type, NO_ROLE)
     reviews = _reviews(agent_type, opening)
     reviewed = dict(dict.fromkeys(VERDICT), commit_revisado=helper_card.commit(measured.get("pedido")) if reviews else None)
     if reviews and (found := verdict.read((measured.get("entregas") or {}).values(), measured.get("titulo") or "",
                                           measured.get("pedido") or "", measured.get("repositorio"), measured.get("repositorios") or {})):
         reviewed = dict(found, origem_resultado="hook", resultado_lido=measured.get("lido"))
-        if store.terms and find_terms(reviewed["pr_revisado"] or "", store.terms):  # sem o nome do repositório, fica o número
+        if store.terms and hides(reviewed["pr_revisado"] or "", store.terms):  # sem o nome do repositório, fica o número
             reviewed["pr_revisado"] = "#" + reviewed["pr_revisado"].rpartition("#")[2]
     return dict(
         **{field: (decided or {}).get(field) for field in (*DECIDED, "pr", "pr_visto_em")}, card_do_chat=opening.get("tarefa"), motivo=None, prova_do_motivo=None,

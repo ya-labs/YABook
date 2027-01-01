@@ -23,16 +23,44 @@ def load_terms(path):
     if not path or not os.path.isfile(path):
         return None
     with open(path, encoding="utf-8-sig") as stream:  # editores do Windows gravam o BOM antes do primeiro termo
-        return [line.strip() for line in stream if line.strip() and not line.lstrip().startswith("#")]
+        text = stream.read()
+    if "\0" in text:  # UTF-16 sem BOM
+        raise ValueError("A lista de termos restritos não está em UTF-8")
+    return [line.strip() for line in text.split("\n") if line.strip() and not line.lstrip().startswith("#")]
+
+
+UNREAD = ("\0lista não lida",)  # no lugar dos termos: a lista existe na configuração e não deu para confiar na leitura
+
+
+class TermsUnread(ValueError):
+    """Sem a lista, não dá para saber se o texto pode ser gravado ou mostrado."""
+
+    def __init__(self):
+        super().__init__("A lista de termos restritos deste PC não pôde ser lida. Salve o arquivo em UTF-8, com um termo por "
+                         "linha, ou tire `tasks.terms` da configuração")
+
+
+def unread(terms):
+    return terms is None or UNREAD[0] in terms
 
 
 def find_terms(text, terms):
-    """Termos presentes como palavra inteira, sem diferenciar maiúsculas."""
+    """Termos presentes como palavra inteira, sem diferenciar maiúsculas. Para gravar: com a lista ilegível, TermsUnread."""
+    if terms and UNREAD[0] in terms and text.strip():
+        raise TermsUnread()
     found = []
     for term in terms or ():
         if re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", text, re.IGNORECASE) and term not in found:
             found.append(term)
     return found
+
+
+def hides(text, terms):
+    """Para mostrar: o texto cita um termo, ou a lista não foi lida e ele é suspeito."""
+    try:
+        return bool(find_terms(text, terms))
+    except TermsUnread:
+        return True
 
 
 def _git(*args):
@@ -54,7 +82,11 @@ def staged_hits(terms, git=_git):
 
 
 def main():
-    terms = load_terms(_git("config", "--get", "yabook.terms").strip())
+    try:
+        terms = load_terms(_git("config", "--get", "yabook.terms").strip())
+    except (OSError, ValueError):
+        print("YABook Tasks: commit bloqueado; a lista de termos proibidos não pôde ser lida. Salve-a em UTF-8.", file=sys.stderr)
+        return 1
     if terms is None:
         print("YABook Tasks: lista de termos proibidos ausente nesta máquina; commit sem verificação.", file=sys.stderr)
         return 0
