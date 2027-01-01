@@ -62,6 +62,26 @@ class InitTest(unittest.TestCase):
         plan = init.init_plan(config, root=root, machine=name, **options)
         return plan, init.init_apply(plan, plan["approval_hash"], config)
 
+    def test_terms_list_must_be_ready_before_anything_is_configured(self):
+        terms, (config, root) = self.base / "termos.txt", self.machine("trabalho")
+        for name, content in (("ausente", None), ("vazia", b""), ("só comentário", b"# nada\n"), ("ansi", "ação\n".encode("cp1252"))):
+            with self.subTest(name):
+                terms.unlink(missing_ok=True)
+                if content is not None:
+                    terms.write_bytes(content)
+                for options in ({}, dict(local_only=True)) if content is None else ({},):
+                    with self.assertRaisesRegex(ValueError, "Nada foi configurado"):
+                        init.init_plan(config, root=root, machine="trabalho", terms=terms, **options)
+                    terms.write_text("segredo\n", encoding="utf-8")
+                    plan = init.init_plan(config, root=root, machine="trabalho", terms=terms, **options)
+                    terms.unlink() if content is None else terms.write_bytes(content)  # estragou entre a prévia e a aplicação
+                    with self.assertRaisesRegex(ValueError, "Nada foi configurado"):
+                        init.init_apply(plan, plan["approval_hash"], config)
+                self.assertEqual((config.exists(), root.exists(), self.github.private), (False, False, {}))
+        terms.write_text("segredo\n", encoding="utf-8")
+        self.init("trabalho", terms=terms, local_only=True)
+        self.assertEqual(json.loads(config.read_text(encoding="utf-8"))["tasks"]["terms"], str(terms.resolve()))
+
     def test_first_machine_creates_and_second_connects(self):
         terms = self.base / "termos.txt"
         terms.write_text("Segredo\n", encoding="utf-8")

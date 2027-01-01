@@ -149,7 +149,7 @@ def fill(store, apply=False):
                     # Sem o `save`, que recalcula estimativa e datas de espera: aqui só entra a dona.
                     data = dict(task["data"], **{FIELD: front})
                     text = store.render(data, task["body"])
-                    store.refuse_terms(data, text)
+                    store.refuse_terms(data, text, store.render(task["data"], task["body"]))
                     atomic_write(store.path(identifier), text)
                     saved += 1
         except (KeyError, ValueError):  # card removido, ilegível ou com termo restrito

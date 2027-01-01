@@ -181,6 +181,33 @@ class TextoRestrito(unittest.TestCase):
             self.assertIn(motivo, saida)
             self.assertNotIn("termo confidencial", saida.lower())
 
+    def test_comando_recusa_texto_com_a_lista_ausente_ou_vazia(self):
+        espera, antigo = self.b.id["espera"], time.time() - 3600
+        for nome in ("ausente", "vazia"):
+            with self.subTest(nome):
+                self.lista.unlink(missing_ok=True)
+                if nome == "vazia":
+                    self.lista.write_bytes(b"")
+                    os.utime(self.lista, (antigo, antigo))
+                antes = {path: path.read_bytes() for path in (self.dados / "tarefas").iterdir()}
+                for args in (("lembrete", "add", "--texto", "Ver o frete", "--destino", "maquina:casa"), ("uso", "conta", "--conta", "Conta comum", "--id", "abc"),
+                             ("edit", espera, "--proximo-passo", "Ligar"), ("edit", espera, "--append", "Liguei"), ("log", espera, "1", "Liguei")):
+                    codigo, saida = self.comando(*args)
+                    self.assertEqual(codigo, 1, args)
+                    self.assertIn("não pôde ser lida", saida)
+                self.assertEqual((reminders.state(self.dados), {path: path.read_bytes() for path in (self.dados / "tarefas").iterdir()}), ({}, antes))
+
+    def test_comando_sem_texto_novo_funciona_com_a_lista_ruim(self):
+        espera = self.b.id["espera"]
+        lembrete = reminders.create(self.dados, "casa", "Ver o frete", "maquina:casa", store=self.b.base)["id"]
+        self.lista.unlink()
+        for args in (("show", espera), ("lembrete", "list"), ("lembrete", "concluir", lembrete), ("start", self.b.id["caixa"]),
+                     ("edit", espera, "--coluna", "pronto"), ("edit", espera, "--prazo", "2030-01-02"), ("edit", espera, "--unset", "aguardando"),
+                     ("log", espera, "1"), ("plano",), ("validate",)):
+            codigo, saida = self.comando(*args)
+            self.assertEqual(codigo, 0, (args, saida))
+        self.assertEqual((self.b.card("espera")["coluna"], self.b.card("espera")["prazo"]), ("pronto", "2030-01-02"))
+
     def test_configuracao_vazia_e_sem_lista(self):
         store = TaskStore(self.dados, "")
         server.Board(store, dict(machine="casa", terms=""))

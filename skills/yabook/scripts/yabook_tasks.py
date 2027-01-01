@@ -103,7 +103,7 @@ def build_parser():
     plan.add_argument("--root", help="Pasta local do repositório de dados")
     plan.add_argument("--machine", help="Nome desta máquina nos arquivos por máquina")
     plan.add_argument("--confidential", help="Pasta da base confidencial local")
-    plan.add_argument("--terms", help="Arquivo local de termos proibidos")
+    plan.add_argument("--terms", help="Arquivo local de termos proibidos; precisa existir, em UTF-8, com ao menos um termo")
     plan.add_argument("--local", action="store_true", help="Quadro só neste PC, sem conta nem repositório no GitHub")
     plan.add_argument("--output", required=True)
     apply = sub.add_parser("init-apply", help="Aplica o plano aprovado (do task init)")

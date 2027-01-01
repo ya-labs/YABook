@@ -1,5 +1,4 @@
 """Leitura da lista de termos restritos que, na dúvida, protege. Só é carregada quando há lista na configuração."""
-import os
 import time
 
 from . import precommit_hook
@@ -9,10 +8,9 @@ STABLE = 5  # segundos que um arquivo mais curto precisa ficar igual para valer:
 
 
 def first(path):
-    """Os termos ao abrir o Tasks. Sem o arquivo, None; ilegível ou esvaziado agora há pouco, UNREAD."""
+    """Os termos ao abrir o Tasks. Configuração vazia é sem lista; arquivo ausente, vazio ou ilegível, UNREAD."""
     try:
-        terms = precommit_hook.load_terms(path)
-        return UNREAD if terms == [] and abs(time.time() - os.path.getmtime(path)) < STABLE else terms
+        return (precommit_hook.load_terms(path) or UNREAD) if str(path) else None
     except (OSError, ValueError):
         return UNREAD
 
