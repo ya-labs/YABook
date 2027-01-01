@@ -877,11 +877,42 @@ class SozinhaTest(TrocaBase):
                 self.says("Pode", self.HUMAN); self.reply("Feito.")
                 self.assertTrue(self.trigger())
 
-    def test_note_that_was_right_is_asked_again_after_any_message(self):
+    def test_note_that_was_right_is_asked_again_only_after_the_person(self):
         self.asked(); self.reply(PARTE)
         self.assertIn("segundo plano", self.check(rodando=["x"])["motivo"])
-        self.says("fim", self.NOTICE); self.reply("Feito."); self.assertFalse(self.trigger())
-        self.says("Siga", self.PEER); self.reply("Feito."); self.assertTrue(self.trigger())
+        for origin in (self.NOTICE, self.PEER):
+            self.says("Siga", origin); self.reply("Feito."); self.assertFalse(self.trigger())
+        self.says("Siga", self.HUMAN); self.reply("Feito."); self.assertTrue(self.trigger())
+
+    def test_twelve_hours_of_refusals_open_one_turn(self):
+        """Recado e commit a cada 10 minutos, e a troca recusada sempre, pela causa que for."""
+        def na_hora(found):
+            self.assertEqual(found["acao"], "limpar", found)
+            return troca.cancelar(dict(self.facts(), id=found["id"], motivo="a limpeza foi recusada"))
+        for name, broken in dict(na_hora=None, copia=troca.Recusa("copia", "não ficou igual", de_novo=True), erro=RuntimeError("quebrou")).items():
+            with self.subTest(name):
+                self.size(300_000); (troca.pasta() / "motivos.jsonl").unlink(missing_ok=True)
+                now, real, turns = [time.time()], troca._copiar, 0
+                later = lambda seconds=0: datetime.datetime.fromtimestamp(now[0] + seconds, datetime.timezone.utc).isoformat()
+                with patch.object(time, "time", lambda: now[0]), patch.dict(globals(), stamp=later), patch.object(
+                        troca, "_copiar", side_effect=broken or real):
+                    for _ in range(72):
+                        now[0] += 600
+                        self.says("Siga", self.PEER); self.reply("Feito."); troca.etapa("antiga", "commit")
+                        for reason in ("etapa", "frio"):
+                            self.trigger(reason)
+                            for _ in range(10):
+                                if not self.box():
+                                    break
+                                now[0] += 1
+                                found = troca.proximo(self.facts())
+                                if found["acao"] == "enviar":
+                                    turns += 1
+                                    self.says(found["texto"], self.MOD); troca.comecou(dict(conversa="antiga", id=found["id"])); self.reply(PARTE)
+                                elif not broken:
+                                    na_hora(found)
+                self.assertEqual((turns, self.box()), (1, []))
+                self.assertIn(name, self.reasons())
 
     def test_yes_in_the_note_from_a_file_holds_by_the_state(self):
         self.size(300_000); troca.guardar_parte(PARTE.replace(": não", ": sim"), "antiga")

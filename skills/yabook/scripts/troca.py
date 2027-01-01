@@ -28,7 +28,7 @@ diz se o turno começou, e só o que não começou sai de novo.
 
 SOZINHA, a troca ligada num chat se pede (`gatilho`): parado há 50 minutos com mais de 125 mil tokens, ou com mais de 250 mil
 ao concluir uma etapa, que é commit ou PR (`etapa`, chamada pelo hook). Ela abre um turno que pede o bilhete, recolhe a
-resposta da gravação e troca. Um turno desses por mensagem; se o bilhete veio errado, só outra mensagem da pessoa o repete.
+resposta da gravação e troca. Um turno desses por mensagem da pessoa: se não terminou em troca, seja qual for a causa, só outra mensagem dela o repete.
 
 O QUE PERMITE LIMPAR é dado gravado, nunca o sentido do texto:
 - A última linha da última resposta inteira é uma das `SITUACOES`, igual. Só `Etapa concluída` permite. O hook pede a linha uma
@@ -107,7 +107,6 @@ LINHAS = ("YABook: termine toda resposta final com uma destas linhas, sozinha no
           "`Etapa concluída` (acabou, sem nada pendente).")
 NA_PESSOA = ("pergunta", "linha_pessoa", "bilhete_sim", "pendencia", "so_texto")  # motivos que deixam o chat esperando a pessoa
 OCUPADO = ("segundo_plano", "ajudante", "sem_resposta_completa", "arquivos", "linha_trabalhando")  # os que o deixam trabalhando
-BILHETE_ERRADO = ("sem_bilhete", "sem_linha", "bilhete_sim", "linha_pessoa", "linha_agente", "linha_trabalhando", "linha_ausente", "linha_diferente")
 # Código, com ou sem fim, e citação até o fim do parágrafo.
 CITADO = r"^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*(?:(```+|~~~+).*?(?:^[ \t]*\1[`~]*[ \t]*$|\Z)|>[^\n]*(?:\n(?![ \t]*$)[^\n]*)*)"
 LINHA = re.compile(CITADO + r"|<!--.*?(?:-->|\Z)", re.M | re.S)
@@ -592,7 +591,7 @@ def _texto(item):
 
 def _conversa(transcript):
     """O que o fim da gravação diz, desde a última mensagem da pessoa: `resposta` ao último pedido; `aberta`, o motivo se há
-    pergunta à pessoa; `texto`, se alguma resposta parece pergunta; `linha`, por que a última linha não permite limpar; `ultimo`, `pessoa` e `agente`, a hora da última mensagem de qualquer um, da pessoa e de outro agente
+    pergunta à pessoa; `texto`, se alguma resposta parece pergunta; `linha`, por que a última linha não permite limpar; `ultimo` e `pessoa`, a hora da última mensagem de qualquer um e da pessoa
     (0: não achou); `pediu`, o pedido deste mod que mandou escrever o bilhete no último turno, e `inteira`, se a resposta acabou."""
     from tasks_runtime import conversations, rounds
     for tail in (*conversations.TAILS, None):
@@ -603,7 +602,7 @@ def _conversa(transcript):
 
 def _trecho(rows):
     from tasks_runtime import conversations
-    found = dict(resposta="", aberta="", texto=False, linha="linha_ausente", ultimo=0, pessoa=0, agente=0, pediu="", inteira=False)
+    found = dict(resposta="", aberta="", texto=False, linha="linha_ausente", ultimo=0, pessoa=0, pediu="", inteira=False)
     telas = set()  # perguntas por ferramenta ainda sem resposta
     for row in rows:
         with contextlib.suppress(ValueError, TypeError, AttributeError, KeyError):
@@ -626,10 +625,8 @@ def _trecho(rows):
             elif (origem := _origem(item)) is not None:
                 hora = _segundos(item.get("timestamp"))
                 found.update(ultimo=hora, inteira=False, resposta="", linha="linha_ausente", pediu=_pediu(item) if origem == "programa" else "")
-                if origem in ("pessoa", "agente"):
-                    found[origem] = hora
                 if origem == "pessoa":
-                    found.update(aberta="", texto=False)
+                    found.update(pessoa=hora, aberta="", texto=False)
                     telas.clear()
             elif isinstance(content, list) and _respondida(item.get("toolUseResult")):
                 telas -= {block.get("tool_use_id") for block in content if block.get("type") == "tool_result" and not block.get("is_error")}
@@ -1012,8 +1009,6 @@ def proximo(dados):
         known = isinstance(error, Recusa)
         _segurar(error.codigo if known else "erro", dados, pedido.get("gatilho"))
         with _trava(_nome(chat)):
-            if known and error.codigo in BILHETE_ERRADO:
-                _mudar(chat, bilhete=dict(_estado(chat).get("bilhete") or {}, errado=True))
             return _devolver(chat, pedido, str(error) if known else "erro na conferência: %s: %s" % (
                 type(error).__name__, str(error)[:160]), known and error.de_novo)
     with contextlib.suppress(OSError):
@@ -1226,9 +1221,8 @@ def gatilho(dados):
     estado = _estado(chat)
     try:
         fim = conferir(chat, conversa, dados, estado)["fim"]
-        bilhete = estado.get("bilhete") or {}
-        if (fim["pessoa"] if bilhete.get("errado") else max(fim["pessoa"], fim["agente"])) <= bilhete.get("ts", -1):
-            raise Recusa("ja_pedido", "o bilhete já foi pedido depois da última mensagem")
+        if fim["pessoa"] <= (estado.get("bilhete") or {}).get("ts", -1):
+            raise Recusa("ja_pedido", "o bilhete já foi pedido depois da última mensagem da pessoa")
         texto = ("Esta conversa vai ser trocada por uma nova (%d mil tokens), que recebe o que você escrever agora. %s, depois a linha exata "
                  "`%snão`, ou `%ssim` se algo ainda depende de resposta ou ok da pessoa, e no fim a linha de sempre, que com `não` é `%s`. Não use ferramenta, não grave arquivo e não pergunte "
                  "nada: o programa recolhe a resposta." % (tamanho // 1000, PEDE_PARTE, ESPERA, ESPERA, CONCLUIDA))
