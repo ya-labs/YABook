@@ -31,23 +31,23 @@ def once(scripts, root, folder, trace=None):
     finally:
         p.terminate(); p.wait(5); p.stdout.close()
 
-before = None
+import os, shutil
+def clean(tree):
+    for cache in list(tree.rglob("__pycache__")): shutil.rmtree(cache)
 for commit in sys.argv[2:]:
     with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp); tree = tmp / "codigo"; tree.mkdir(); root = tmp / "dados"
+        tmp = Path(tmp); tree = tmp / "codigo"; tree.mkdir(); root = tmp / "dados"; n = int(sys.argv[1])
         subprocess.run("git archive %s skills/yabook | tar -x -C %s" % (commit, tree), shell=True, check=True)
         scripts = tree / "skills/yabook/scripts"
-        try:
-            subprocess.run([sys.executable, "-c", PREPARE, str(scripts), str(root)], check=True)
-            once(scripts, root, tmp)  # compila os módulos
-            rows = [once(scripts, root, tmp) for _ in range(int(sys.argv[1]))]
-            once(scripts, root, tmp, tmp / "imports.txt")
-        except Exception as error:
-            print("MED", commit, "falhou", repr(error)[:200], flush=True); continue
-        loaded = {line.rsplit("|", 1)[1].strip() for line in (tmp / "imports.txt").read_text().splitlines() if line.count("|") == 2}
-        rss, anon, file = zip(*rows)
-        print("MED", sys.version.split()[0], commit, "rss min/med/max %d/%d/%d" % (min(rss), st.median(rss), max(rss)),
-              "anon %d file %d" % (st.median(anon), st.median(file)), "acima %d/%d" % (sum(x >= 40960 for x in rss), len(rss)),
-              "modulos %d" % len(loaded), flush=True)
-        if before is not None: print("MOD", commit, "entrou", sorted(loaded - before), "saiu", sorted(before - loaded), flush=True)
-        before = loaded
+        subprocess.run([sys.executable, "-c", PREPARE, str(scripts), str(root)], check=True)
+        def show(name, rows):
+            rss, anon, file = zip(*rows)
+            print("FRIO", sys.version.split()[0], commit, name, "min/med/max %d/%d/%d" % (min(rss), st.median(rss), max(rss)),
+                  "anon %d file %d" % (st.median(anon), st.median(file)), "acima %d/%d" % (sum(x >= 40960 for x in rss), len(rss)), flush=True)
+        cold = []
+        for _ in range(n): clean(tree); cold.append(once(scripts, root, tmp))
+        show("sem-compilado", cold)
+        once(scripts, root, tmp); show("compilado", [once(scripts, root, tmp) for _ in range(n)])
+        load = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(os.cpu_count() * 2)]
+        show("compilado-ocupado", [once(scripts, root, tmp) for _ in range(n)])
+        [p.kill() for p in load]
