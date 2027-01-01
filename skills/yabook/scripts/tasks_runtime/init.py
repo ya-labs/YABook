@@ -8,6 +8,7 @@ import socket
 from pathlib import Path
 
 from . import processes, remote
+from .precommit_hook import load_terms
 from .store import is_data_repo, local_only as is_local, scaffold
 
 
@@ -101,13 +102,24 @@ def _local_folder(root):
     return "reuse"
 
 
+def _require_terms(path):
+    """Com a lista ausente, vazia ou ilegível, o Tasks recusa gravar texto: a instalação não pode nascer assim."""
+    try:
+        ready = not path or load_terms(path)
+    except (OSError, ValueError):
+        ready = False
+    if not ready:
+        raise ValueError("A lista de termos restritos não existe, está vazia ou não pôde ser lida. Salve o arquivo em UTF-8, com um termo "
+                         "por linha, e rode o task init de novo; sem lista, tire --terms e `tasks.terms` da configuração. Nada foi configurado")
+
+
 def _plan(cfg, root, machine, confidential, terms, **fields):
     confidential = _resolve(confidential or cfg.get("confidential"))
     terms = _resolve(terms or cfg.get("terms"))
+    _require_terms(terms)
     warnings = [w for w in (
         None if terms else "Sem lista de termos proibidos: o pre-commit apenas avisa nesta máquina.",
         None if not confidential or Path(confidential).is_dir() else "Base confidencial não existe nesta máquina.",
-        None if not terms or Path(terms).is_file() else "Lista de termos ainda não existe; crie o arquivo antes do primeiro commit.",
     ) if w]
     plan = dict(fields, root=root, machine=machine_name(machine or cfg.get("machine")), confidential=confidential,
                 terms=terms, warnings=warnings)
@@ -232,6 +244,7 @@ def init_apply(plan, approval_hash, config_path):
     expected.pop("approval_hash", None)
     if digest(expected) != approval_hash or plan.get("approval_hash") != approval_hash:
         raise ValueError("Plano alterado; refazer task init")
+    _require_terms(plan["terms"])  # o arquivo pode ter mudado depois da prévia
     _requirements()
     if plan.get("local_only"):
         return _apply_local(plan, config_path)

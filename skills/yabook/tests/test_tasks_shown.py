@@ -1132,7 +1132,10 @@ class CompanyTest(ScreenTest):
         self.assertEqual(len(self.listing()), 1)
         self.terms.unlink()
         self.store.terms = None
-        self.assertTrue(self.hidden())  # a lista de termos não pôde ser lida
+        status, _, data = self.request("/api/mostras")  # a lista de termos não pôde ser lida: sai o motivo, e não um Mapa vazio
+        self.assertEqual((status, "não pôde ser lida" in json.loads(data)["error"]), (400, True))
+        for item in self.items():
+            self.assertEqual(self.content(item["id"])[0], 404)
 
     def test_work_machine_shows_everything(self):
         self.cfg["machine"] = "trabalho"

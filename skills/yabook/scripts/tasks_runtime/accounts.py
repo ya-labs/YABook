@@ -25,6 +25,7 @@ from pathlib import Path
 
 from . import tokens
 from .events import _append, _machine
+from .precommit_hook import find_terms
 from .store import atomic_write, slug
 
 DIRECTORY = "plano"
@@ -824,6 +825,8 @@ def name_account(store, machine, name, identity=None, reserve=None):
     name = " ".join((name or "").split())
     if not name or len(name) > MAX_NAME:
         raise ValueError("Informe --conta com até %d caracteres" % MAX_NAME)
+    if find_terms("\n".join((name, slug(name, limit=MAX_NAME), identity or "")), store.terms):
+        raise ValueError("Nome ou identificador da conta com termo confidencial; reescreva")
     with store.lock():
         book = Book(store, machine)
         known = {title.casefold(): key for key, title in {**DEFAULT_ACCOUNTS, **book.accounts}.items()}
