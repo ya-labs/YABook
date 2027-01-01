@@ -321,6 +321,7 @@ class MemoryTest(unittest.TestCase):
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
             config.write_text(json.dumps(dict(tasks=dict(root=str(root), machine="trabalho", port=port))))
+            before = {str(p.relative_to(SCRIPT.parent)) for p in SCRIPT.parent.rglob("*.pyc")}
             process = subprocess.Popen([sys.executable, str(SCRIPT), "--config", str(config), "board", "--serve"],
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
             try:
@@ -334,6 +335,8 @@ class MemoryTest(unittest.TestCase):
                 time.sleep(0.2)
                 rss = next(int(line.split()[1]) for line in Path("/proc/%d/status" % process.pid).read_text().splitlines()
                            if line.startswith("VmRSS"))
+                after = {str(p.relative_to(SCRIPT.parent)) for p in SCRIPT.parent.rglob("*.pyc")}
+                print("PARTE rss %d faltavam %s" % (rss, sorted(after - before)), flush=True)
                 self.assertLess(rss, 40 * 1024, "servidor usa %d kB" % rss)
             finally:
                 process.terminate()
