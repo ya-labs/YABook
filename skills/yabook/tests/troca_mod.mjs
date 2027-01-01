@@ -174,6 +174,17 @@ async function abrir(ambiente = { HOME: '/h' }, muda = {}) {
   await noite(60)
   assert.equal(vezes(), 2)
 }
+{ // ligada depois da última resposta, e a pessoa saiu do chat: a pausa também conta
+  const m = await abrir(undefined, { mudou: 1 })
+  m.resposta.situacao = { ligado: false }; m.mudou = 2
+  const minuto = async n => { m.agora += n * 60_000; m.relogios.find(r => r.ms === 60_000).f(); await m.espera() }
+  await minuto(1)
+  await m.evento('prompt.submit', { text: 'oi' }); await m.evento('turn.start', { text: 'oi' })
+  await m.evento('classic.Stop', { background_tasks: [], session_crons: [] }); await m.evento('turn.complete'); await m.espera()
+  m.resposta.situacao = { ligado: true, sinal: 's' }; m.mudou = 3
+  await minuto(1); assert.equal(m.dados('gatilho'), undefined)
+  await minuto(50); assert.equal(m.dados('gatilho')?.motivo, 'frio')
+}
 { // pedido de permissão aberto: vai no sinal de vida desde quando
   const m = await abrir()
   await m.evento('session.state', { status: 'waiting', waitingFor: 'permission prompt' })

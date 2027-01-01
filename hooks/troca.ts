@@ -23,7 +23,7 @@ let vigiando = false
 let estado = 'idle'
 let esperando = 0 // desde quando um pedido de permissão ou pergunta espera a pessoa
 let aberto = 0 // quando este processo abriu o chat
-let mexeu = 0 // última mensagem ou resposta
+let mexeu = 0 // última mensagem ou resposta, com a função ligada ou não
 let mensagens = 0 // as que chegaram ao chat, de qualquer origem menos deste mod
 let rodando: readonly unknown[] | undefined // undefined: não dá para saber
 let agendadas: readonly unknown[] | undefined
@@ -279,7 +279,7 @@ export const register: Register = on => {
     parou = false
     naoAntes = 0
     avisado = ''
-    if (sinal) mexeu = await $.clock.now()
+    mexeu = await $.clock.now() // mesmo desligado: quem liga e sai do chat também chega à pausa
     return next(e)
   })
 
@@ -311,7 +311,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const saida = await next(e)
     if (e.agentId !== undefined || !marca) return saida
-    if (sinal) mexeu = await $.clock.now()
+    mexeu = await $.clock.now() // mesmo desligado: quem liga e sai do chat também chega à pausa
     if (medir) {
       medir = false
       const conversa = await $.session.id()
