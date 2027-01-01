@@ -5,11 +5,11 @@ import { spawnSync } from 'node:child_process'
 let vez = 0
 async function abrir(ambiente = { HOME: '/h' }, muda = {}) {
   const { register } = await import(`./troca.mjs?${vez++}`) // o estado do mod é do arquivo: cada caso usa um novo
-  const m = { ambiente, hooks: {}, relogios: [], agora: 1e6, conversa: 'antiga', mudou: 1, rascunho: '', limpou: 0, passos: [], enviados: [], visto: '', noPasso: {}, resposta: {}, turnos: 0, gravacao: 'x', pasta: '/', ...muda }
+  const m = { ambiente, hooks: {}, relogios: [], agora: 1e6, conversa: 'antiga', mudou: 1, rascunho: '', limpou: 0, etapa: false, passos: [], enviados: [], visto: '', noPasso: {}, resposta: {}, turnos: 0, gravacao: 'x', pasta: '/', ...muda }
   const $ = {
     plugin: { root: '/p' },
     env: { get: async n => ambiente[n], set: async (n, v) => { ambiente[n] = v; return {} } },
-    fs: { exists: async c => { m.visto ||= c; return true }, stat: async () => ({ mtimeMs: m.mudou }) },
+    fs: { exists: async c => { m.visto ||= c; return c.endsWith('.etapa') ? m.etapa : true }, stat: async () => ({ mtimeMs: m.mudou }) },
     clock: { now: async () => m.agora, every: (ms, f) => { const r = { ms, f }; m.relogios.push(r); return { cancel() { m.relogios.splice(m.relogios.indexOf(r), 1) } } }, after: (ms, f) => void f() },
     session: { id: async () => m.conversa, turns: async () => m.turnos, info: async () => ({ transcriptPath: m.gravacao }), cwd: async () => m.pasta, usage: async () => ({ context: { tokens: 1 } }) },
     agent: { list: async () => [] },
@@ -132,5 +132,44 @@ async function abrir(ambiente = { HOME: '/h' }, muda = {}) {
 { // a mesma pasta que o Python usa
   assert.equal((await abrir({ HOME: '/c/Users/a', USERPROFILE: 'C:/Users/a' })).visto, 'C:/Users/a/.config/yabook/troca/ligado.json')
   assert.equal((await abrir()).visto, '/h/.config/yabook/troca/ligado.json')
+}
+// Passam os minutos; `vezes` conta as conferências de cada gatilho.
+const parou = async m => { await m.evento('classic.Stop', { background_tasks: [], session_crons: [] }); await m.evento('turn.complete'); await m.espera() }
+const minuto = async (m, n) => { m.agora += n * 60_000; m.relogios.find(r => r.ms === 60_000).f(); await m.espera() }
+const vezes = (m, motivo) => m.passos.filter(p => p[0] === 'gatilho' && p[1].motivo === motivo).length
+{ // 50 minutos parado confere o tamanho uma vez; depois de 60, nada
+  const m = await abrir()
+  await parou(m)
+  await minuto(m, 49); assert.equal(vezes(m, 'frio'), 0)
+  await minuto(m, 2); await minuto(m, 1); assert.equal(vezes(m, 'frio'), 1)
+  await m.evento('prompt.submit', { text: 'x' }); await parou(m)
+  await minuto(m, 61); assert.equal(vezes(m, 'frio'), 1)
+  assert.equal(vezes(m, 'etapa'), 0)
+  m.etapa = true; await parou(m); assert.equal(vezes(m, 'etapa'), 1) // a marca do commit ou do PR
+}
+{ // uma noite de 12 horas com a troca recusada sempre: o turno que o gatilho abre não arma outro; mensagem de alguém arma
+  const m = await abrir()
+  m.resposta.proximo = { acao: 'nada' }
+  const noite = async minutos => {
+    for (let i = 0; i < minutos; i++) {
+      const antes = vezes(m, 'frio')
+      await minuto(m, 1)
+      if (vezes(m, 'frio') === antes) continue
+      const text = 'The yabook plugin sent a message:\n<yabook-pedido id="x">\nescreva o bilhete\n</yabook-pedido>'
+      await m.evento('prompt.submit', { text, origin: { kind: 'plugin', name: 'yabook' } }); await m.evento('turn.start', { text }); await parou(m)
+    }
+  }
+  await m.evento('prompt.submit', { text: 'oi', origin: { kind: 'human' } }); await parou(m)
+  await noite(12 * 60); assert.equal(vezes(m, 'frio'), 1)
+  await m.evento('prompt.submit', { text: 'bom dia', origin: { kind: 'human' } }); await parou(m)
+  await noite(60); assert.equal(vezes(m, 'frio'), 2)
+}
+{ // ligada depois da última resposta, e a pessoa saiu do chat: a pausa também conta
+  const m = await abrir()
+  m.resposta.situacao = { ligado: false }; m.mudou = 2
+  await minuto(m, 1); await m.evento('prompt.submit', { text: 'oi' }); await parou(m)
+  m.resposta.situacao = { ligado: true, sinal: 's' }; m.mudou = 3
+  await minuto(m, 1); assert.equal(vezes(m, 'frio'), 0)
+  await minuto(m, 50); assert.equal(vezes(m, 'frio'), 1)
 }
 process.exit(0)

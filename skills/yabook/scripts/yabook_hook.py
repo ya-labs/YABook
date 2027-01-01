@@ -24,7 +24,7 @@ import troca
 from diff_runtime import capture as diff_capture
 from background import launch, run_apart
 from memory_runtime.core import Vault, project_scope, read_json, write_json
-from notices import own_prompt
+from notices import own_prompt, sem_situacao
 import recados
 from session_state import SessionState
 
@@ -558,7 +558,8 @@ STEP_COMMAND = re.compile(r"^(?:[$/]yabook(?::yabook)?[:,]?\s+)?((?:do|dev|bypas
 
 def next_step(message):
     """Texto da última Próxima etapa da resposta; é o que um `go` da pessoa executa."""
-    found = list(NEXT_STEP.finditer(message or ""))
+    message = sem_situacao(message or "")
+    found = list(NEXT_STEP.finditer(message))
     if not found:
         return None
     rest = message[found[-1].end():].strip()
@@ -1048,6 +1049,7 @@ PR_CREATE = re.compile(r"\b(?:gh\s+pr|tea\s+(?:pr|pulls?))\s+create\b")
 PR_MERGE = re.compile(r"\b(?:gh\s+pr|tea\s+(?:pr|pulls?))\s+merge\s+(?:--(?:auto|squash|merge|rebase|admin|delete-branch)\s+)*"
                       r"(?:\S*/pull/)?(\d+)")
 PR_URL = re.compile(r"https?://[^/\s]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls?/\d+")
+STAGE = re.compile(r"\bgit\b[^;&|\n]*\s(commit)\b|\b(?:gh\s+pr|tea\s+(?:pr|pulls?))\s+(?:create|merge)\b")
 AUTO_MERGE_WAIT = 1800  # segundos que o segundo plano espera os checks de um `gh pr merge --auto`
 
 
@@ -2418,6 +2420,15 @@ def left_by_chat(event):
     return dict(dict(deixada=False, passagem=("", None), outras=[]), **found)
 
 
+def with_line(event, output, after):
+    """Com a troca de conversa ligada no chat, pede a linha que diz a situação no fim de cada resposta (#1327)."""
+    with contextlib.suppress(Exception):
+        text, delivered = ("", None) if by_subagent(event) or output.get("decision") else troca.pede_linha(event)
+        if text and len((output.get("hookSpecificOutput") or {}).get("additionalContext") or "") + len(text) < PROMPT_LIMIT:
+            return with_text(output, text, event["hook_event_name"]), [*after, delivered]
+    return output, after
+
+
 def respond(event, age):
     """Saída do evento e o que fazer depois de entregá-la."""
     name = event.get("hook_event_name")
@@ -2436,7 +2447,7 @@ def respond(event, age):
     if name == "SessionStart":
         if event.get("source") == "clear" and not by_subagent(event):
             contexto_aviso.nasceu_limpa(event, config(), config_path().parent / "contexto")
-        return open_conversation(event, time.monotonic() + OPENING_LIMIT + left)
+        return with_line(event, *open_conversation(event, time.monotonic() + OPENING_LIMIT + left))
     held = recados.segurar(event, config())
     if held:  # mensagem de outro chat marcada para guardar: o turno não abre
         return held, []
@@ -2447,6 +2458,7 @@ def respond(event, age):
     chat = left_by_chat(event)
     if chat["deixada"]:  # turno de uma conversa que o chat já trocou: ninguém o lê, e a fila espera a nova
         return output, after
+    output, after = with_line(event, output, after)
     built = (output.get("hookSpecificOutput") or {}).get("additionalContext") or ""
     line, spent = chat["passagem"]
     if spent and len(built) + len(line) < PROMPT_LIMIT:
@@ -2642,6 +2654,9 @@ def run(event, ready=None):
             missing = capture_diff(event, state, root, "after")
             session.save(state)
         track_task_origin(command, state)
+        if command and not by_subagent(event) and (stage := STAGE.search(command)) and not failed(event.get("tool_response")):
+            with contextlib.suppress(Exception):  # etapa concluída: no fim da resposta, a troca de conversa confere o tamanho (#1327)
+                troca.etapa(event.get("session_id"), stage[1] or "pr")
         tasks_work(event, path.stem, command)
         subagent = by_subagent(event)
         activated = "" if subagent else tasks_started(event, path.stem)
