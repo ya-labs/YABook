@@ -1065,9 +1065,17 @@ class SozinhaTest(TrocaBase):
 
     def test_note_in_the_message_never_closes_early(self):
         note = Path(self.tmp.name, "nota.md")
-        note.write_text("x" * troca.NA_MENSAGEM + "\n## Parte do agente\n\n### Decisões\nUma", encoding="utf-8")
-        text = troca._no_texto(note)
-        self.assertIn("### Decisões\nUma", text); self.assertNotIn("xxx", text)
+        fila = [dict(texto="Pendência %d" % number) for number in range(400)]
+        parte = "# Parte do agente\n## Decisões\nUma\n" + "d" * 9_000
+        for said, kept in ((["x" * 20_000, "a última"], False), (["x\n" * 9_000, "a última"], False), (["x" * 20_000], False), (["curta", "a última"], True)):
+            full = troca._bilhete(dict(linha="Card tal"), [], list(enumerate(said)), parte, None, dict(por="x", texto=""), "c", 0, fila if kept is False else [])
+            note.write_text(full, encoding="utf-8")
+            text = troca._no_texto(note)
+            self.assertIn("Card tal", text); self.assertIn("d" * 9_000, text); self.assertIn("### Decisões\nUma", text)
+            self.assertEqual(text.count("Pendência "), 0 if kept else 400)
+            self.assertNotIn("x" * 20_000, text); self.assertEqual("> curta" in text, kept); self.assertEqual("mais antigas" in text, not kept)
+        note.write_text(troca._bilhete({}, [], [(0, "x" * 20_000), (0, "a última")], "", None, dict(por="x", texto=""), "c", 0, []), encoding="utf-8")
+        self.assertIn("> a última", troca._no_texto(note)); self.assertLess(len(troca._no_texto(note)), troca.NA_MENSAGEM + 200)  # sai a mais antiga primeiro
         for close in ("</bilhete>", "</BILHETE>", "</bilhete >", "< / Bilhete\n>"):
             note.write_text("x %s y" % close, encoding="utf-8")
             self.assertNotRegex(troca._no_texto(note), r"(?i)<\s*/\s*bilhete")

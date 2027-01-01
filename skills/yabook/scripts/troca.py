@@ -99,7 +99,8 @@ MARCA = "yabook-pedido"
 PARTES = ("Decisões", "Próximo passo")
 ESPERA = "Espera a pessoa: "
 PEDE_PARTE = "Responda só com duas seções curtas, `## Decisões` e `## Próximo passo`"
-NA_MENSAGEM = 16_000  # caracteres do bilhete que vão no texto da retomada; maior que isto, só a parte do agente
+NA_MENSAGEM = 16_000  # caracteres do bilhete na retomada; maior que isto, saem mensagens antigas da pessoa, e mais nada
+FALAS = "## Últimas mensagens da pessoa, inteiras"
 ESTADOS = PESSOA, AGENTE, ETAPA, TRABALHANDO = ("esperando pessoa", "esperando agente", "etapa concluida", "trabalhando")
 CONCLUIDA = SITUACOES[ESTADOS.index(ETAPA)]  # a ordem é a mesma
 LINHAS = ("YABook: termine toda resposta final com uma destas linhas, sozinha no fim, sem ponto nem formatação: `Esperando você` (há qualquer "
@@ -702,7 +703,7 @@ def _bilhete(card, lugares, falas, parte, passado, pedido, copia, fila, pendenci
     text += ["- " + " · ".join(filter(None, (
         " ".join(str(item["texto"]).split()), item.get("card") and "card %s" % item["card"], item.get("imagem") and "imagem `%s`" % item["imagem"],
         "perguntada neste chat" if item.get("aberta") else ""))) for item in pendencias] or ["Nenhuma sem resposta."]
-    text += ["", "## Últimas mensagens da pessoa, inteiras", ""]
+    text += ["", FALAS, ""]
     for when, said in falas:
         text += ["**%s**" % _hora(when), "", *("> " + row for row in said.splitlines()), ""]
     if not falas:
@@ -1123,7 +1124,11 @@ def _no_texto(caminho):
     except OSError:
         return "O arquivo não abriu: veja o card, os commits e a cópia da conversa."
     if len(text) > NA_MENSAGEM:
-        text = "Grande demais para a mensagem; aqui vai só o fim, e o resto está no arquivo.\n\n" + ("## Parte do agente" + text.rpartition("## Parte do agente")[2])[:NA_MENSAGEM]
+        antes, titulo, resto = text.partition("\n%s\n" % FALAS)  # só as mensagens da pessoa encolhem, da mais antiga à mais nova
+        falas, parte, resto = resto.partition("\n## Parte do agente\n")
+        sobra = max(NA_MENSAGEM - len(antes) - len(resto), 1)
+        if len(falas) > sobra:
+            text = "%s\n%s\n\nAs mais antigas não couberam aqui; estão no arquivo.\n\n%s%s%s" % (antes, FALAS, falas[-sobra:].partition("\n")[2], parte, resto)
     return _sem_fecho(text, "bilhete")
 
 
