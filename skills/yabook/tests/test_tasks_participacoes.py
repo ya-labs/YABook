@@ -1007,7 +1007,8 @@ class ParticipacoesTest(unittest.TestCase):
         inteiro = path.read_text(encoding="utf-8")
         path.write_text(inteiro[:inteiro.index("pull/41") + 6], encoding="utf-8")  # a linha do resultado ainda sendo escrita
         self.terminar("a2")
-        self.assertEqual([(row["origem_card"], row["entrada"]) for row in self.gravadas()][1], ("nenhum", 10))
+        # Cada mês tem o seu arquivo, e as duas linhas podem cair em meses diferentes: a ordem não diz qual veio antes.
+        self.assertCountEqual([(row["origem_card"], row["entrada"]) for row in self.gravadas()], [("titulo", None), ("nenhum", 10)])
 
     def test_ajudante_de_ajudante_decide_o_proprio_card(self):
         um = self.card_da("o/app#40", "PR aberto: https://github.com/o/app/pull/41")
