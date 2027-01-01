@@ -108,12 +108,22 @@ class TextoRestrito(unittest.TestCase):
         with patch.object(server.time, "monotonic", return_value=agora + 60):
             self.board.fresh_terms()
         self.assertEqual(self.b.base.terms, ["novo"])
-        self.lista.write_text("", encoding="utf-8")
-        self.board.fresh_terms()
-        self.assertEqual(self.b.base.terms, ["novo"])
-        with patch.object(server.time, "monotonic", return_value=agora + 120):
-            self.board.fresh_terms()
-        self.assertEqual(self.b.base.terms, [])
+
+    def test_lista_vazia_nunca_libera(self):
+        agora = time.monotonic()
+        for nome, dado in (("vazia", b""), ("só comentário", b"# nada\n")):
+            with self.subTest(nome):
+                self.lista.write_bytes(dado)
+                for passou in (0, 60, 3600):
+                    with patch.object(server.time, "monotonic", return_value=agora + passou):
+                        self.board.fresh_terms()
+                    self.assertEqual(self.b.base.terms, ["outro", TERMO])
+                board = server.Board(TaskStore(self.dados, str(self.lista)), dict(self.b.cfg))
+                for passou in (0, 60, 3600):  # ligado já com ela assim, não há termo anterior: a recusa diz o motivo
+                    with patch.object(server.time, "monotonic", return_value=agora + passou):
+                        board.fresh_terms()
+                    with self.assertRaisesRegex(ValueError, "não pôde ser lida"):
+                        board.tasks.add("tarefa", "Ver o frete", coluna="backlog")
 
     def test_quadro_que_liga_com_lista_ruim_esconde(self):
         from tasks_runtime.company import Company

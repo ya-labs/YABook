@@ -95,8 +95,7 @@ class Board:
         self.steady, self._terms = steady.Steady(store.root), threading.Lock()
         self._slots, self._guard, self._turns, self._writes = {}, threading.Lock(), itertools.count(), 0
         self._shorter = None  # (termos, desde quando) da leitura que tira algum termo
-        if self.cfg.get("terms") and not store.terms:
-            store.terms = None  # ligar com a lista vazia também é dúvida: só a leitura repetida libera
+        if not store.terms:
             self.fresh_terms()
 
     def stamp(self):

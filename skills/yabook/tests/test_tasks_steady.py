@@ -142,7 +142,7 @@ class MergeReadingTest(unittest.TestCase):
     def test_a_new_hidden_term_leaves_every_kept_answer(self):
         """Com a junção aberta, o primeiro pedido depois do termo novo já sai como num servidor que nasceu com ele."""
         board, listed, term = self.handler.board, self.home.parent / "termos.txt", "loja-beta"
-        listed.write_text("", encoding="utf-8")
+        listed.write_text("outra\n", encoding="utf-8")
         board.cfg["terms"], board.store.terms = str(listed), []
         project = self.home.parent / ".claude" / "projects" / "p"
         project.mkdir(parents=True)
@@ -173,12 +173,12 @@ class MergeReadingTest(unittest.TestCase):
             self.assertEqual(board.steady.served, served + len(paths))  # todas saem do guardado
             for path in paths:  # cada rota como a primeira pedida depois do termo novo
                 with self.subTest(path):
-                    listed.write_text("", encoding="utf-8")
-                    with patch("tasks_runtime.terms_reading.STABLE", 0):  # a lista esvaziada vale já, sem repetir a leitura
+                    listed.write_text("outra\n", encoding="utf-8")
+                    with patch("tasks_runtime.terms_reading.STABLE", 0):  # o termo retirado deixa de valer já, sem repetir a leitura
                         self.get(path)
                     self.assertIn((path, True), board.steady._kept)
                     served = board.steady.served
-                    listed.write_text(term, encoding="utf-8")
+                    listed.write_text("outra\n" + term, encoding="utf-8")
                     status, answer = self.get(path)
                     self.assertEqual(board.steady.served, served)
                     if path in hides:
