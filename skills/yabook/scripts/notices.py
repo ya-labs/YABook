@@ -26,3 +26,11 @@ def own_prompt(prompt):
     texto do editor e do navegador (#750). Mensagem só de avisos fica vazia."""
     own = re.sub(r"^(?:" + HOST_NOTICE + r")+\s*", "", prompt or "", flags=re.S)
     return HOST_CONTEXT.sub("", AUTOMATIC.sub("", own)).strip()
+
+# A última linha de cada resposta num chat com a troca de conversa ligada (#1327). Não faz parte do que foi dito à pessoa.
+SITUACOES = ("Esperando você", "Esperando agente", "Etapa concluída", "Trabalhando")
+SITUACAO = re.compile(r"(?:\A|\n)(?:%s)\s*\Z" % "|".join(SITUACOES))
+
+
+def sem_situacao(texto):
+    return SITUACAO.sub("", texto)
