@@ -20,7 +20,7 @@ from memory_runtime.secrets_filter import KEY, KNOWN, MARK, Filter
 import yabook_docs
 from . import doc_links, epic_context, general_docs, materials, subjects, tree
 from .front_plan import _folders
-from .precommit_hook import find_terms
+from .precommit_hook import hides
 from .store import slug
 
 TEXT = materials.TEXT_EXTENSIONS
@@ -120,7 +120,7 @@ def secret(name, raw, terms=()):
         text.count("\n", 0, position) else ""
     if found := next(filter(None, (pattern.search(text) for pattern in KNOWN)), None):
         return "tem token ou chave" + line(found.start()), True
-    reasons = ["tem termo confidencial cadastrado"] if find_terms(text, terms) else []
+    reasons = ["tem termo confidencial cadastrado"] if hides(text, terms) else []
     table = Path(name).suffix.lower() not in TEXT - {".csv"}  # em tabela, o valor fica em outra célula
     if found := (ANY if table else GUESS).search(text):
         reasons.append("parece ter senha ou token" + line(found.start()))

@@ -33,6 +33,7 @@ from . import decisions, plan, reminders, routines, tree, waiting
 from .commands import CLOSED
 from .company import Company, clean
 from .materials import SAO_PAULO
+from .precommit_hook import unread as terms_unread
 try:
     from . import front_owner, fronts
 except ImportError:  # plugins separados: sem a parte de Agentes
@@ -114,7 +115,7 @@ class _Reading:
 
     def check(self):
         """Sem os cards ou a lista de termos, não dá para saber o que é da empresa: nada sai."""
-        if self.tasks is None or self.company.hide and self.cfg.get("terms") and self.store.terms is None:
+        if self.tasks is None or self.company.hide and self.cfg.get("terms") and terms_unread(self.store.terms):
             raise ValueError("sem como conferir o que é da empresa")
 
     def hidden(self, source, card, *texts):

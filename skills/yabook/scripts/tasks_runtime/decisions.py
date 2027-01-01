@@ -659,9 +659,17 @@ def _waiting(store, index, app, files, since, owners):
                    chat=dict(agente="claude", conversa=conversation))
 
 
+def visible(data, hidden):
+    """A leitura sem o que é dos cards em `hidden`: tela, menu, painel e aviso contam a mesma lista."""
+    fronts_ = {key: dict(value, cards=[card for card in value["cards"] if card.get("id") not in hidden]) for key, value in data.get("andando", {}).items()}
+    return dict(data, andando={key: value for key, value in fronts_.items() if value["cards"]},
+                **{name: [item for item in data[name] if item["tarefa"] not in hidden] for name in ("decisoes", "talvez_resolvidas") if name in data})
+
+
 def overview(store, cfg, now=None, wait=True, entregas=True):
     from chat_title import plain_title
     from . import waiting
+    from .company import blocked_cards
     now = now or datetime.datetime.now().astimezone()
     index = tree.index_of(store.view())
     found, seen, kept, texts = [], {}, {}, []  # texts: os registros do aplicativo, como app_chats leu
@@ -732,9 +740,10 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
         kept[same] = dict(item, prazo=item.get("prazo") or task.get("prazo"), marca=DISCARDED if dropped else entry.get("marca"), frente=front, equipe=team, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo"))
         found.append(kept[same])
     found.sort(key=lambda item: str(item["em"] or ""), reverse=True)
-    return dict(decisoes=[item for item in found if "mensagem_em" not in item],
+    data = dict(decisoes=[item for item in found if "mensagem_em" not in item],
                 talvez_resolvidas=[item for item in found if "mensagem_em" in item and item["marca"] not in ("resolvida", DISCARDED)],
                 andando=fronts.working(store, now) if fronts else {}, conferindo=bool(pending))
+    return visible(data, blocked_cards(store, cfg))
 
 
 def answer(store, cfg, items, key):

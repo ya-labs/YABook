@@ -13,7 +13,7 @@ from pathlib import Path
 
 from yabook_docs import FENCE, blank
 from . import card_docs
-from .precommit_hook import find_terms
+from .precommit_hook import hides
 try:
     from . import fronts
 except ImportError:  # plugins separados: sem a parte de Agentes, as áreas saem sem cor
@@ -356,7 +356,7 @@ def _fronts(store, root, restricted):
         if restricted.match(item["id"], item["nome"]):
             continue
         text = next((said[name] for name in fronts.names(item) if said.get(name)), "")
-        hidden = restricted.match(text) or find_terms(text, store.terms)
+        hidden = restricted.match(text) or hides(text, store.terms)
         found.append((item, dict(fronts.face(item), id=item["id"], **({"frase": _short(text, MAX_SUMMARY)} if text and not hidden else {}))))
     return found
 
