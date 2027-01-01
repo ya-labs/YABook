@@ -648,7 +648,9 @@ def entregar(card, texto, repo=".", mensagem=None):
         chave = "%s|%s" % (data["id"], _reserva(data)["em"])
         if chave not in dados.setdefault("contadas", []):
             dados["contadas"] = [*dados["contadas"], chave][-GUARDADOS:]
-            dados["entregues"].append(dict(card=_numero(data), titulo=data["titulo"], chave=chave))
+            # entregue de novo depois de um ajuste: no resumo, o card conta uma vez
+            dados["entregues"] = [item for item in dados["entregues"] if item["card"] != _numero(data)] + [
+                dict(card=_numero(data), titulo=data["titulo"], chave=chave)]
         proxima, aviso = fila.dar(dados, eu.agente) if fila.ligada else (None, None)
         if fila.ligada:
             fila.resumir(dados, not proxima)

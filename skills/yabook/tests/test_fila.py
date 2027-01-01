@@ -702,6 +702,19 @@ class UmaVezTest(FilaBase):
         texts = [item["texto"] for item in troca.pedidos("dev1") if "ajuste" in item["texto"]]
         self.assertIn("Falta o teste", texts[0]); self.assertIn("Nome errado", texts[0])
 
+    def test_card_delivered_again_counts_once_in_the_summary(self):
+        self.turn_on(); self.first()
+        self.event("coord", "revisao_pediu", self.cards[0], "--texto", "Falta o teste")
+        self.cli("dev1", "entregar", self.n(self.cards[1]), "--texto", "Pronto."); self.mod("dev1")
+        self.cli("dev1", "entregar", self.n(self.cards[0]), "--texto", "Com o teste.")
+        done = [item["card"] for item in fila.Fila("+Vendas").ler()["entregues"]]
+        self.assertEqual(sorted(done), sorted(self.n(card) for card in self.cards[:2]))
+
+    def test_question_tool_goes_through_the_hook_only_in_claude(self):
+        root = Path(fila.__file__).resolve().parents[3]
+        has = lambda name: "AskUserQuestion" in (root / "hooks" / name).read_text(encoding="utf-8")
+        self.assertEqual([has(name) for name in ("claude.json", "hooks.json", "codex.json")], [True, False, False])
+
     def test_order_of_a_card_that_changed_is_closed_before_and_inside_the_box(self):
         self.turn_on(); self.first()
         self.event("coord", "revisao_pediu", self.cards[0], "--texto", "Falta o teste")
