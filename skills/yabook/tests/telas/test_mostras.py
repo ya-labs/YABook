@@ -7,7 +7,6 @@ import json
 import os
 import sys
 import tempfile
-import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -60,7 +59,7 @@ class MostrasTest(unittest.TestCase):
         self.other = ThreadingHTTPServer(("127.0.0.1", 0), Other)
         self.board.handle_error = lambda *_: None  # o navegador fecha com pedidos do quadro em andamento
         for item in (self.board, self.other):
-            threading.Thread(target=item.serve_forever, daemon=True).start()
+            server.start_background(item)
             self.addCleanup(item.server_close)
             self.addCleanup(item.shutdown)
         self.url, self.away = ("http://127.0.0.1:%d" % item.server_address[1] for item in (self.board, self.other))
@@ -101,7 +100,7 @@ class MostrasTest(unittest.TestCase):
 
     def test_frames_only_from_the_board_and_this_computer(self):
         away = ThreadingHTTPServer(("127.0.0.2", 0), self.other.RequestHandlerClass)  # faz as vezes de um endereço da rede
-        threading.Thread(target=away.serve_forever, daemon=True).start()
+        server.start_background(away)
         self.addCleanup(away.server_close)
         self.addCleanup(away.shutdown)
         outside = "http://127.0.0.2:%d" % away.server_address[1]

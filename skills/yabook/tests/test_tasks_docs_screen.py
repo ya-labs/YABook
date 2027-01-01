@@ -5,7 +5,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -477,8 +476,7 @@ class DocsScreenTest(unittest.TestCase):
 
     def test_routes_need_the_page_token_and_the_local_host(self):
         site = server.make_server(self.store, self.cfg, port=0)
-        thread = threading.Thread(target=site.serve_forever, daemon=True)
-        thread.start()
+        thread = server.start_background(site)
         self.addCleanup(lambda: (site.shutdown(), site.server_close(), thread.join()))
         port, token = site.server_address[1], site.RequestHandlerClass.token
 

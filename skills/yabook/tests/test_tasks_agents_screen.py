@@ -5,7 +5,6 @@ import json
 import os
 import sys
 import tempfile
-import threading
 import unittest
 import urllib.error
 import urllib.request
@@ -786,7 +785,7 @@ class AgentsScreenTest(unittest.TestCase):
 
     def test_the_routes_need_the_page_token(self):
         board = server.make_server(self.store, self.cfg, port=0)
-        threading.Thread(target=board.serve_forever, daemon=True).start()
+        server.start_background(board)
         self.addCleanup(board.server_close)
         self.addCleanup(board.shutdown)
         base = "http://127.0.0.1:%d/api/tela-agentes" % board.server_address[1]

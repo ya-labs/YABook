@@ -4,7 +4,6 @@ import io
 import json
 import os
 import sys
-import threading
 import unittest
 import urllib.error
 import urllib.request
@@ -304,7 +303,7 @@ class RecordedTest(unittest.TestCase):
         self.say("Terminei minha parte.", kind="peer")
         self.say("Recebi.", kind=None)
         srv = server.make_server(self.store, self.cfg, port=0)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        server.start_background(srv)
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
 
