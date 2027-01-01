@@ -239,7 +239,7 @@ class HookTest(unittest.TestCase):
         # PostToolUse liga o ajudante ao card pela resposta do Agent, em segundo plano (@1369).
         self.assertEqual(list(extra["hooks"]), ["PreToolUse", "SubagentStart", "PostToolUse", "SubagentStop", "UserPromptSubmit",
                                                 "SessionEnd", "PostToolUseFailure", "Notification", "StopFailure"])
-        self.assertEqual([group["matcher"] for group in extra["hooks"]["PreToolUse"]], ["Agent|Task|mcp__.*__start_session"])
+        self.assertEqual([group["matcher"] for group in extra["hooks"]["PreToolUse"]], ["Agent|Task|mcp__.*__start_session", "AskUserQuestion"])
         shared = json.loads((ROOT / "hooks/codex.json").read_text(encoding="utf-8"))
         self.assertNotIn("PostToolUseFailure", shared["hooks"])  # o Codex lê só este arquivo
         self.assertNotIn("SubagentStart", shared["hooks"])

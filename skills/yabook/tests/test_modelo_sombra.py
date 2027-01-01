@@ -40,11 +40,12 @@ class ModeloSombraTest(unittest.TestCase):
         return [json.loads(item) for item in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
     def test_hook_registrado_so_para_quem_abre_agente(self):
-        [grupo] = json.loads((ROOT / "hooks/claude.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        grupos = json.loads((ROOT / "hooks/claude.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        [grupo] = [item for item in grupos if "modelo_sombra.py" in " ".join(item["hooks"][0]["args"])]
         filtro = re.compile("^(%s)$" % grupo["matcher"])
         for nome in ("Agent", "Task", "mcp__ccd_session__start_session"):
             self.assertTrue(filtro.match(nome), nome)
-        for nome in ("Bash", "Edit", "mcp__ccd_session__dismiss_task"):
+        for nome in ("Bash", "Edit", "AskUserQuestion", "mcp__ccd_session__dismiss_task"):
             self.assertFalse(filtro.match(nome), nome)
         self.assertIn("modelo_sombra.py", " ".join(grupo["hooks"][0]["args"]))
 
