@@ -7,6 +7,7 @@ Uma tela que abre sem dado nenhum não prova nada: o teste pede que `Base` ganhe
 """
 import base64
 import json
+import re
 import sys
 import time
 import unittest
@@ -30,9 +31,13 @@ VOLTOU = "2. a aba voltou"
 PARTE = "3. uma parte falhou"
 SERVIDOR = "4. o número passou do prazo (o servidor diz)"
 RELOGIO = "4. o número passou do prazo (a tela parada)"
-# (tela, ponto): motivo. O ponto continua sendo conferido; se passar, a exceção deixou de valer e o teste reprova.
+LIGACAO = "4. o número passou do prazo (os avisos do servidor se perderam)"
+VALIDADE = "4. nenhuma leitura conferida"
+# (tela, ponto): (motivo, a falha inteira que se espera). O ponto continua sendo conferido: outra falha reprova, e nenhuma também,
+# porque aí a exceção deixou de valer.
 EXCECOES = {
-    ("prazos", CONTINUOU): "defeito conhecido: o Calendário para na terceira tentativa, como test_calendario pede, e só volta com a aba, um clique ou uma mudança no quadro",
+    ("prazos", CONTINUOU): ("defeito conhecido: o Calendário para na terceira tentativa, como test_calendario pede, e só volta com a aba, um clique ou uma mudança no quadro",
+                            "desistiu de tentar: /api/calendario"),
 }
 
 # Relógio que se adianta, timers curtos, aba que se esconde e pedidos que caem, atrasam ou voltam marcados.
@@ -239,6 +244,9 @@ class LeituraDasTelasTest(unittest.TestCase):
 
     def continuou(self, tela, rotas, antes):
         """O servidor demora a voltar: a tela não desiste."""
+        if self.web.js("ERRO.hora(Date.now()) >= '23:57'"):  # a virada do dia zera a conta de tentativas do Calendário: passa antes
+            self.voltar(5)
+            self.quieta(tela)
         self.web.js("ERRO.cai = %s; ERRO.pausa = true; ERRO.pressa = 200; 0" % json.dumps(rotas))
         self.pedidas(rotas, self.voltar(), 6, False, "desistiu de tentar")
         self.web.js("ERRO.cai = []; ERRO.pausa = false; 0")
@@ -294,6 +302,7 @@ class LeituraDasTelasTest(unittest.TestCase):
     def servidor(self, tela, rotas, antes):
         for rota in [rota for rota in rotas if rota in self.web.js("ERRO.vence")]:
             self.com_hora.add(rota)
+            self.validade.add(tela)
             self.quieta(tela)
             self.web.js("ERRO.velha = [%s]; 0" % json.dumps(rota))
             self.pedidas([rota], self.voltar(), 1, True, "não releu")
@@ -313,14 +322,24 @@ class LeituraDasTelasTest(unittest.TestCase):
         except AssertionError:
             if not self.web.js("ERRO.linhas().some((linha) => %s.some((hora) => linha.includes(hora)) && /lid[oa]/i.test(linha))" % json.dumps(horas)):
                 raise
+        self.validade.update([tela] if guardadas else [])
+
+    def ligacao(self, tela, rotas, antes):
+        """O que só muda na tela quando o servidor avisa: a ligação caiu, um aviso se perdeu, e ela voltou."""
+        self.quieta(tela)
+        avisadas = self.web.js("%s.filter((rota) => !KEPT.test(rota))" % json.dumps(rotas))
+        desde = self.web.js("ERRO.fonte.onerror(new Event('error')), ERRO.adianta += 3600000, ERRO.pedidos.length")
+        self.web.js("ERRO.fonte.dispatchEvent(new MessageEvent('pronto', { data: '' })); 0")
+        self.pedidas(avisadas, desde, 1, True, "a ligação com o servidor voltou e ela não releu o que pode ter mudado", 4)
+        self.validade.update([tela] if avisadas else [])
 
     # Conferência ----------------------------------------------------------------
     def conferir(self, tela, ponto, faz, *dados):
         """Devolve se a página ficou boa para o ponto seguinte."""
-        motivo, passou = EXCECOES.get((tela, ponto)), False
+        (motivo, falha), passou = EXCECOES.get((tela, ponto), ("", "")), False
         with self.subTest(ERRO, tela=tela, ponto=ponto):
             if motivo:
-                with self.assertRaises(AssertionError, msg="a exceção deixou de valer, tire do teste: " + motivo):
+                with self.assertRaisesRegex(AssertionError, "^%s$" % re.escape(falha), msg="a exceção deixou de valer, tire do teste: " + motivo):
                     faz(tela, *dados)
             else:
                 faz(tela, *dados)
@@ -328,13 +347,14 @@ class LeituraDasTelasTest(unittest.TestCase):
         return passou
 
     def test_toda_tela_do_menu(self):
+        self.inteira("quadro")  # parte do menu só aparece com o quadro lido
         telas = self.web.js("menuOrder()")
         self.assertIn("equipe", telas, "o menu está sem a tela que depende do catálogo")
         self.assertEqual([chave for chave in EXCECOES if chave[0] not in telas], [], "exceção de tela que não está no menu")
-        self.com_texto, self.com_hora, leituras = set(), set(), self.leituras(telas)
+        self.com_texto, self.com_hora, self.validade, leituras = set(), set(), set(), self.leituras(telas)
         for tela in telas:
             rotas, boa = leituras[tela], False
-            for ponto, faz in ((FALHOU, self.falhou), (CONTINUOU, self.continuou), (VOLTOU, self.voltou), (PARTE, self.parte), (SERVIDOR, self.servidor), (RELOGIO, self.relogio), (PRIMEIRA, self.primeira)):
+            for ponto, faz in ((FALHOU, self.falhou), (CONTINUOU, self.continuou), (VOLTOU, self.voltou), (PARTE, self.parte), (SERVIDOR, self.servidor), (RELOGIO, self.relogio), (LIGACAO, self.ligacao), (PRIMEIRA, self.primeira)):
                 if not boa and ponto != PRIMEIRA:
                     antes = None
                     with self.subTest(ERRO, tela=tela, ponto="abrir com tudo lido"):
@@ -342,9 +362,98 @@ class LeituraDasTelasTest(unittest.TestCase):
                     if not antes:
                         break
                 boa = self.conferir(tela, ponto, faz, rotas, antes)
+            self.conferir(tela, VALIDADE, lambda tela: self.assertIn(tela, self.validade, "o ponto 4 não conferiu leitura nenhuma desta tela"))
         # Sem isto, um formato novo das respostas deixaria os pontos 3 e 4 passarem sem conferir nada.
         self.assertGreater(len(self.com_texto), len(telas) / 2, "em quase nenhuma tela o texto novo aparece")
         self.assertGreater(len(self.com_hora), 3, "quase nenhuma leitura traz a hora dela")
+
+    # Casos de uma tela só -------------------------------------------------------
+    def sem_hora_sem_dado(self):
+        """A coluna aberta com a leitura falhando diz que falhou e não promete dado que não mostra."""
+        coluna = "document.querySelector('.chat-mensagens')?.innerText || ''"
+        self.web.esperar("/não (foi possível|respondeu)/.test(%s)" % coluna, "a coluna dizer que a leitura falhou, em vez de ficar em Carregando", 4)
+        self.assertEqual(self.web.js("ERRO.linhas().filter((linha) => linha.includes('Você está vendo os dados lidos'))"), [])
+        self.web.js("ERRO.cai = []; 0")
+        self.web.esperar("!/não (foi possível|respondeu)|Carregando/.test(%s)" % coluna, "a leitura da coluna voltar sozinha")
+
+    def test_conversa_reaberta_com_a_leitura_falhando(self):
+        self.inteira("conversas")
+        self.web.esperar("document.querySelector('.chat-mensagens .chat-pessoa')", "as mensagens")
+        self.web.js("document.querySelector('.chat-coluna [aria-label=\"Fechar a coluna\"]').click(); 0")
+        self.web.esperar("!document.querySelector('.chat-coluna')", "a coluna fechar")
+        self.web.js("ERRO.cai = ['/api/conversas/mensagens']; document.querySelector('.chat-aba').click(); 0")
+        self.sem_hora_sem_dado()
+
+    def ver_conversa(self):
+        self.web.js("[...document.querySelectorAll('.fila-botoes button')].find((botao) => botao.textContent === 'Ver conversa').click(); 0")
+        self.web.esperar("document.querySelector('#painel .chat-mensagens')", "o painel da conversa")
+
+    def fechar_painel(self):
+        self.web.js("closePanel(); 0")
+        self.web.esperar("document.getElementById('painel').hidden", "o painel fechar")
+
+    def test_conversa_da_fila_reaberta_com_a_leitura_falhando(self):
+        self.inteira("fila")
+        self.ver_conversa()
+        self.pedidas(["/api/conversas/mensagens"], 0, 1, True, "não leu")
+        self.fechar_painel()
+        self.web.js("ERRO.cai = ['/api/conversas/mensagens']; 0")
+        self.ver_conversa()
+        self.sem_hora_sem_dado()
+        self.fechar_painel()
+
+    def test_falha_da_conversa_da_fila_nao_aparece_em_outra_tela(self):
+        self.inteira("fila")
+        self.ver_conversa()
+        self.pedidas(["/api/conversas/mensagens"], 0, 1, True, "não leu")
+        self.quieta("fila")
+        desde = self.web.js("ERRO.cai = ['/api/conversas/mensagens'], ERRO.avisar(), ERRO.pedidos.length")
+        self.pedidas(["/api/conversas/mensagens"], desde, 2, False, "não releu")
+        self.avisou()
+        self.fechar_painel()
+        self.sem_aviso()
+        self.web.js("location.hash = 'quadro'; 0")
+        self.quieta("quadro")
+        desde = self.web.js("ERRO.pedidos.length")
+        time.sleep(1)  # 40 s da página: passa da maior espera entre tentativas
+        self.assertEqual(self.web.js("[document.getElementById('leitura-falhou')?.textContent || '', ERRO.quantos(['/api/conversas/mensagens'], %d)[0]]" % desde), ["", 0])
+
+    def test_nova_tentativa_do_quadro_espera_a_edicao(self):
+        self.inteira("quadro")
+        desde = self.web.js("ERRO.cai = ['/api/estado'], ERRO.pausa = true, ERRO.pedidos.length")
+        self.voltar()
+        self.pedidas(["/api/estado"], desde, 2, False, "não releu")
+        self.web.js("startEditing(); 0")
+        self.web.esperar("document.querySelector('#conteudo .card[draggable]')", "o modo Editar")
+        self.quieta("quadro")
+        desde = self.web.js("window.cartao = document.querySelector('#conteudo .card'), ERRO.cai = [], ERRO.pedidos.length")
+        time.sleep(1)
+        self.web.js("ERRO.esconder(true), ERRO.esconder(false); 0")
+        time.sleep(.3)
+        self.assertEqual(self.web.js("[cartao.isConnected, app.editando]"), [True, True], "o Quadro foi trocado durante a edição")
+        self.web.js("discardDraft(); 0")
+        self.pedidas(["/api/estado"], desde, 1, True, "saiu da edição e não releu")
+        self.sem_aviso()
+
+    def test_quadro_nunca_lido_tenta_de_novo_mesmo_com_rascunho(self):
+        self.abrir("quadro", cai=["/api/estado"], pressa=40)
+        self.avisou()
+        self.web.js("app.editando = true; ERRO.cai = []; 0")
+        self.web.esperar("document.querySelector('#conteudo .card')", "o quadro abrir")
+
+    def test_agentes_nao_tenta_com_a_aba_escondida_e_rele_na_volta(self):
+        rotas = ["/api/tela-agentes", "/api/tela-agentes/esperas", "/api/uso"]
+        for presa in ([], ["/api/tela-agentes/conversas"]):  # com uma leitura que não termina, a volta não recomeça a fila de pedidos
+            with self.subTest(presa=presa):
+                self.inteira("agentes")
+                self.web.js("ERRO.cai = %s; ERRO.presa = %s; ERRO.pausa = true; 0" % (json.dumps(rotas), json.dumps(presa)))
+                self.pedidas(rotas, self.voltar(), 2, False, "não tentou de novo")
+                desde = self.web.js("ERRO.esconder(true), ERRO.pedidos.length")
+                time.sleep(1)
+                self.assertEqual(self.web.js("ERRO.quantos(%s, %d)" % (json.dumps(rotas), desde)), [0, 0, 0], "pediu com a aba escondida")
+                desde = self.web.js("ERRO.cai = [], ERRO.pedidos.length")
+                self.web.js("ERRO.esconder(false); 0")
+                self.pedidas(rotas, desde, 1, True, "não releu na volta", 1)
 
 
 if __name__ == "__main__":

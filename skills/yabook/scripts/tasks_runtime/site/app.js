@@ -46,7 +46,7 @@ const REFRESH_GAP = 8000, BACKGROUND_GAP = 30000;  // avisos seguidos de gravaç
 const screens = new Map();  // caminho -> { data, text, mark, at, pending, started, error }
 let screenReads = new Set();  // o que a tela atual pediu
 let generation = 0;  // sobe a cada estado lido e a cada gravação desta página
-const readings = {};  // chave -> { view, at, error, again, what }: a última leitura de quem guarda o próprio dado
+const readings = {};  // chave -> { view, at, error, again, what, gone }: a última leitura de quem guarda o próprio dado
 
 // Depois de gravar, a tela mostra o que ficou: nada guardado vale, nem o lido durante a gravação.
 function forgetScreens() {
@@ -120,7 +120,7 @@ function readDone(key, view, error, again, what = "") {
 // O conteúdo guardado continua na tela, mas quem olha precisa saber que ele não pôde ser conferido.
 function warnStale() {
   const view = currentView();
-  const failed = [...[...screenReads].map((path) => screens.get(path)).filter((entry) => entry?.at), ...Object.values(readings).filter((entry) => (!entry.view || entry.view === view) && (entry.at || (entry.what && VIEWS[view].semEstado)))]
+  const failed = [...[...screenReads].map((path) => screens.get(path)).filter((entry) => entry?.at), ...Object.values(readings).filter((entry) => !entry.gone?.() && (!entry.view || entry.view === view) && (entry.at || (entry.what && VIEWS[view].semEstado)))]
     .filter((entry) => entry.error).sort((a, b) => (a.at || 0) - (b.at || 0))[0];  // a hora é a do dado mais velho
   let warning = document.getElementById("leitura-falhou");
   if (!failed) return warning?.remove();
@@ -2710,10 +2710,10 @@ function drawChats() {
     }));
   state.list.scrollTop = scroll;
   const shown = open.map((key) => visible.find((chat) => chatKey(chat) === key)).filter(Boolean);
-  for (const key of state.views.keys()) if (!shown.some((chat) => chatKey(chat) === key)) state.views.delete(key);
+  for (const [key, view] of state.views) if (!shown.some((chat) => chatKey(chat) === key)) { state.views.delete(key); forgetChat(view); }
   for (const chat of shown) {
     const key = chatKey(chat);
-    if (!state.views.has(key)) state.views.set(key, createChatColumn(key));
+    if (!state.views.has(key)) state.views.set(key, createChatColumn(key, "conversas"));
     drawChatHead(state.views.get(key), chat, read);
   }
   const nodes = shown.map((chat) => state.views.get(chatKey(chat)).node);
@@ -2728,11 +2728,11 @@ function drawChats() {
   if (focused) [...state.node.querySelectorAll("[data-focus]")].find((node) => node.dataset.focus === focused)?.focus({ preventScroll: true });
 }
 
-function createChatColumn(key) {
+function createChatColumn(key, tela) {
   const head = h("header", { class: "chat-cabecalho" });
   const body = h("div", { class: "chat-mensagens markdown", tabindex: "0", role: "region", "aria-label": "Últimas mensagens e respostas" },
     h("p", { class: "vazio" }, "Carregando…"));
-  return { key, head, body, node: h("article", { class: "chat-coluna" }, head, body), chat: null, loaded: "", expanded: new Set() };
+  return { key, tela, head, body, node: h("article", { class: "chat-coluna" }, head, body), chat: null, loaded: "", expanded: new Set() };
 }
 
 function drawChatHead(view, chat, read) {
@@ -2752,20 +2752,36 @@ function drawChatHead(view, chat, read) {
     h("button", { class: "botao-icone discreto", type: "button", "aria-label": "Fechar a coluna", "data-dica": "Fechar a coluna", onclick: () => toggleChat(key) }, icon("fechar")));
 }
 
+// A leitura é da coluna, e não da conversa: reaberta, ela ainda não mostrou nada. Na Fila, a coluna fica no painel, que ao fechar só se esconde.
+let chatColumns = 0;
+function chatClosed(view) {
+  const panel = document.getElementById("painel");
+  return view.tela === "fila" ? !view.body.isConnected || panel.hidden || panel.classList.contains("fechando") : app.chats.views.get(view.key) !== view;
+}
+
+function forgetChat(view) {
+  if (!readings[view.reading]) return;
+  retryLater("leitura:" + view.reading, false);
+  delete readings[view.reading];
+  warnStale();
+}
+
 async function loadChatMessages(view) {
-  const key = "mensagens:" + view.key;
-  let data;
+  view.reading ||= "mensagens:" + (++chatColumns);
+  let data, failure;
   try {
     data = await chatRequest(`/api/conversas/mensagens?agente=${encodeURIComponent(view.chat.agente)}&conversa=${encodeURIComponent(view.chat.conversa)}`);
-    readDone(key, currentView());
-  } catch (error) {
-    readDone(key, currentView(), error, () => {
-      if (view.body.isConnected) return loadChatMessages(view);
-      delete readings[key];  // a coluna foi fechada
-      warnStale();
-    });
-    if (readings[key].at) return;  // as mensagens já lidas continuam na tela
-    data = { disponivel: false, turnos: [], motivo: error.message };
+  } catch (error) { failure = error; }
+  if (chatClosed(view)) return forgetChat(view);
+  const gone = () => chatClosed(view);
+  (readings[view.reading] ||= {}).gone = gone;
+  readDone(view.reading, view.tela, failure, () => {
+    if (gone()) return forgetChat(view);
+    if (view.tela === "fila" || currentView() === view.tela) return loadChatMessages(view);  // Conversas relê ao ser aberta de novo
+  });
+  if (failure) {
+    if (readings[view.reading].at) return;  // as mensagens já lidas continuam na tela
+    data = { disponivel: false, turnos: [], motivo: "Não foi possível ler as mensagens: " + failureText(failure) };
   }
   const working = view.chat.estado === "trabalhando", mark = JSON.stringify([data, working]);
   if (mark === view.loaded) return;
@@ -2892,6 +2908,7 @@ function closePanel(restoreFocus = true) {
   panel.setAttribute("aria-busy", "false");
   panel.classList.remove("aberto");
   panel.classList.add("fechando");
+  warnStale();
   document.getElementById("painel-borda")?.remove();
   app.cardLargura = undefined;
   markOpened();
@@ -3980,8 +3997,14 @@ function loadTeam() {
 }
 
 // Tela com leitura guardada: desenha o que veio e, se o servidor ainda relê ou falhou, busca de novo com espera crescente.
+// Com a aba escondida, a tentativa espera a volta (`teamBack`).
+const teamWaiting = new Map();
 async function screenRead(path, arrive, failed = () => {}) {
-  const again = () => { if (currentView() === "agentes") screenRead(path, arrive, failed).catch(() => {}); };
+  const again = () => {
+    if (currentView() !== "agentes") return;
+    if (document.hidden) teamWaiting.set(path, again);
+    else screenRead(path, arrive, failed).catch(() => {});
+  };
   let data;
   try {
     data = await chatRequest(path);
@@ -4004,11 +4027,14 @@ function teamAgain() {
 function teamBack() {
   document.documentElement.classList.toggle("dormindo", document.hidden);  // a luz dos agentes para com a aba escondida
   if (document.hidden) return;
+  const waiting = [...teamWaiting.values()];
+  teamWaiting.clear();
   if (currentView() === "mapa") {  // o Mapa relê na hora e rearma a releitura
     if (app.mapaEquipe) app.mapaEquipe.em = 0;
     return render();
   }
   if (currentView() !== "agentes") return;
+  if (app.equipe?.andando) for (const again of waiting) again();  // a leitura em andamento não recomeça, e estas já tinham falhado nela
   if (app.equipe) app.equipe.em = 0;
   teamAgain();
 }
@@ -6325,7 +6351,7 @@ function drawQueue() {
     (nodes.find((node) => node.dataset.focus === focused) || (target && nodes.find((node) => node.dataset.focus.endsWith(":" + target) && !node.dataset.focus.startsWith("card:"))))?.focus({ preventScroll: true });
   }
   const chat = state.chat;
-  if (chat?.body.isConnected && !document.getElementById("painel").hidden) {
+  if (chat && !chatClosed(chat)) {
     chat.chat.estado = data.trabalhos.find((job) => job.id === chat.key)?.situacao === "rodando" ? "trabalhando" : "terminou";
     loadChatMessages(chat);
   }
@@ -6333,7 +6359,7 @@ function drawQueue() {
 
 function openQueueChat(job) {
   if (!leaveCard()) return;
-  const view = createChatColumn(job.id);
+  const view = createChatColumn(job.id, "fila");
   view.chat = { agente: job.agente || "claude", conversa: job.conversa, estado: job.situacao === "rodando" ? "trabalhando" : "terminou" };
   app.fila.chat = view;
   showPanel(h("h2", {}, "Conversa: " + (job.titulo || job.id)), h("div", { class: "fila-conversa" }, view.body));
@@ -7412,7 +7438,8 @@ async function readState() {
     importLocalBoardFilters();
   } catch (error) {
     if (request !== app.refreshRequest) return app.refreshing;
-    readDone("estado", null, error, refresh, "Falha ao ler as tarefas");
+    // Durante a edição o Quadro não é trocado: o aviso fica, e sair dela relê. Nunca lido, ele ainda precisa abrir.
+    readDone("estado", null, error, () => { if (!app.editando || !app.estado) refresh(); }, "Falha ao ler as tarefas");
     if (!app.estado) return VIEWS[currentView()].semEstado && !SNAPSHOT ? undefined : stateFailed();
     generation += 1;  // o resto da tela não espera o quadro: o que ela lê por conta própria continua em dia
     await redrawKept();
@@ -7472,7 +7499,17 @@ function listen() {
   const source = new EventSource("/api/stream");
   const refreshDecisions = () => loadDecisions().then(() => { if (currentView() === "perguntas") render(); });
   Promise.resolve(app.refreshing).then(() => currentView() === "agentes" && app.equipe?.tudo).then(refreshDecisions);
-  source.addEventListener("pronto", () => { connection("vivo", "Atualização automática ativa"); });
+  // O servidor não repete o aviso que se perdeu com a ligação caída: na volta, a tela relê tudo o que depende deles.
+  let lost = false;
+  source.addEventListener("pronto", () => {
+    connection("vivo", "Atualização automática ativa");
+    if (!lost) return;
+    lost = false;
+    if (app.editando) readOpenForm(); else changedOutside();
+    chatsChanged();
+    if (currentView() !== "fila") queueChanged();
+    if ([...decisionAlert.buttons].some((button) => button.offsetParent)) loadDecisionAlert();
+  });
   source.addEventListener("sync", (event) => {
     const labels = { local: "Salvo neste PC", sincronizando: "Sincronizando",
       sincronizado: "Sincronizado", revisao: "Sincronização requer revisão" };
@@ -7512,7 +7549,7 @@ function listen() {
   source.addEventListener("fila", queueChanged);
   source.addEventListener("testes", () => { if (currentView() === "testes") render(); });
   source.addEventListener("mudou", changedOutside);
-  source.onerror = () => { connection("offline", "Servidor indisponível; tentando reconectar"); };
+  source.onerror = () => { lost = true; connection("offline", "Servidor indisponível; tentando reconectar"); };
 }
 
 // O botão Voltar do navegador também troca de tela: o card aberto não fica por cima dela.
