@@ -71,7 +71,9 @@ O CI recusa a seção ausente ou vazia.
 
 Antes do PR, rode só os testes da parte alterada, com
 `python .github/scripts/testar.py`. Ele escolhe pelos arquivos da branch, espera
-e resume; termina com 3 quando não conhece o teste de algum. A suíte inteira roda
+e resume; termina com 3 quando não conhece o teste de algum. Para um teste só, troque
+`python -m unittest` por `python .github/scripts/testar.py unittest`, com os mesmos
+argumentos: ele respeita o limite de processos do PC. A suíte inteira roda
 no CI, em seis partes, em todo PR para a `dev`, antes do merge, todo dia na `dev` e na release.
 
 PR para a `dev` entra por merge commit, inclusive o de issue individual. Squash só na

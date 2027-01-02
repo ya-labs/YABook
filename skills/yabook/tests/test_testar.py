@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -14,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / ".github" / "scripts"))
 import testar
+import vagas
 
 T = "skills/yabook/tests/"
 CASE = "import os, pathlib, subprocess, sys, time, unittest\nclass A(unittest.TestCase):\n"
@@ -35,7 +37,10 @@ class TestarTest(unittest.TestCase):
         temp.mkdir()
         self.write("test_0_isolamento.py", "")
         for item in (patch.dict(os.environ, YABOOK_CONFIG=str(self.config)),
-                     patch.object(testar.tempfile, "gettempdir", return_value=str(temp))):
+                     patch.object(testar.tempfile, "gettempdir", return_value=str(temp)),
+                     patch.object(vagas, "FOLDER", Path(folder.name) / "vagas"),
+                     patch.object(vagas, "free_memory", return_value=2 ** 40),
+                     patch.object(vagas.os, "cpu_count", return_value=12)):
             item.start()
             self.addCleanup(item.stop)
 
@@ -81,7 +86,7 @@ class TestarTest(unittest.TestCase):
                 told.append(output.getvalue())
             return real(runner, name, *rest)
 
-        with contextlib.redirect_stdout(io.StringIO()) as output, patch.object(testar, "workers", return_value=1), \
+        with contextlib.redirect_stdout(io.StringIO()) as output, patch.object(testar, "JOBS", 1), \
                 patch.object(testar.Runner, "run", autospec=True, side_effect=run):
             self.assertEqual(testar.main([bad, late], self.root), testar.FAILED)
         line = next(line for line in told[0].splitlines() if line.startswith("Falhou agora: test_a,"))
@@ -226,11 +231,222 @@ class TestarTest(unittest.TestCase):
         self.assertEqual(list(found), ["test_a.A.test_x"])
         self.assertIn("um", found["test_a.A.test_x"])
 
-    def test_little_memory_means_one_at_a_time(self):
-        for free, expected in ((0, 1), (2 ** 40, min(testar.JOBS, os.cpu_count() or 1))):
-            with patch.object(testar, "free_memory", return_value=free):
-                self.assertEqual(testar.workers(), expected)
-        self.assertNotEqual(testar.free_memory(), 0)
+    def test_the_total_follows_the_cores_and_the_free_memory(self):
+        self.assertEqual(vagas.room(), (0, vagas.TOTAL))
+        for free in (0, None):  # sem memória livre, ou sem saber dela: um por vez
+            with patch.object(vagas, "free_memory", return_value=free):
+                self.assertEqual(vagas.room(), (0, 1))
+        with patch.object(vagas.os, "cpu_count", return_value=4):
+            self.assertEqual(vagas.room(), (0, 2))
+
+    def test_a_process_that_just_started_already_counts_its_memory(self):
+        with patch.object(vagas, "free_memory", return_value=2 * vagas.MEMORY_PER_JOB):
+            slots = [vagas.enter(self.fail, 0) for _ in range(2)]
+            self.assertEqual(vagas.room(), (2, 2))
+            with patch.object(vagas, "FRESH", 0):
+                self.assertEqual(vagas.room(), (2, 4))
+        for slot in slots:
+            slot.release()
+
+    def test_a_full_pc_queues_shows_the_position_and_starts_after_the_ceiling(self):
+        slots = [vagas.enter(self.fail) for _ in range(vagas.TOTAL)]
+        self.assertIsNone(vagas.extra())
+        told, started = [], time.monotonic()
+        late = vagas.enter(told.append, 1.2)
+        self.assertTrue(1.2 <= time.monotonic() - started < 6)
+        self.assertEqual(len(told), 1)
+        self.assertIn("posição 1; 6 processo(s) em uso, limite de 6", told[0])
+        self.assertEqual((vagas.room()[0], vagas.alive("fila")), (vagas.TOTAL + 1, []))
+        for slot in (*slots, late):
+            slot.release()
+        self.assertEqual(vagas.alive("vaga"), [])
+
+    def test_the_queue_is_in_order_and_who_waits_comes_before_an_extra(self):
+        slots, order = [vagas.enter(self.fail) for _ in range(vagas.TOTAL)], []
+
+        def wait(name):
+            slot = vagas.enter(lambda text: None, 20)
+            order.append(name)
+            slots.append(slot)
+
+        threads = []
+        for number, name in enumerate("ab"):
+            threads.append(threading.Thread(target=wait, args=(name,)))
+            threads[-1].start()
+            while len(vagas.alive("fila")) <= number:
+                time.sleep(0.02)
+        for number, thread in enumerate(threads):
+            slots.pop(0).release()
+            self.assertIsNone(vagas.extra())
+            thread.join(20)
+            self.assertEqual(order, ["a", "b"][:number + 1])
+        for slot in slots:
+            slot.release()
+
+    def test_extras_leave_a_third_for_who_arrives(self):
+        slots = [vagas.enter(self.fail)]
+        while slot := vagas.extra():
+            slots.append(slot)
+        self.assertEqual(len(slots), 4)
+        for slot in slots:
+            slot.release()
+
+    def test_no_slot_opens_beside_a_timing_test(self):
+        name = self.write("test_a.py", CASE + "    def test(self): pass\n")
+        seen = []
+        real = testar.Runner.first
+
+        def first(runner, *job):
+            seen.append((len(vagas.alive("sozinho")), vagas.extra()))
+            return real(runner, *job)
+
+        with patch.object(testar, "ALONE", {"test_a"}), patch.object(testar.Runner, "first", first):
+            self.assertEqual(self.run_it(name)[0], 0)
+        self.assertEqual(seen, [(1, None)])
+        self.assertEqual(vagas.alive("sozinho") + vagas.alive("vaga"), [])
+
+    def test_killing_a_run_frees_its_slot_and_stops_its_tests(self):
+        code = ("import subprocess, sys, time; sys.path.insert(0, sys.argv[1]); import vagas; from pathlib import Path\n"
+                "vagas.FOLDER = Path(sys.argv[2]); slot = vagas.enter(print)\n"
+                "vagas.tie(subprocess.Popen([sys.executable, '-c', 'import sys, time, pathlib; time.sleep(4); "
+                "pathlib.Path(sys.argv[1]).write_text(str())', sys.argv[3]]))\n"
+                "print('pronto', flush=True); time.sleep(60)")
+        left = self.root / "sobrou"
+        run = subprocess.Popen([sys.executable, "-c", code, str(ROOT / ".github/scripts"), str(vagas.FOLDER), str(left)],
+                               stdout=subprocess.PIPE, text=True)
+        self.addCleanup(run.stdout.close)
+        self.assertEqual(run.stdout.readline(), "pronto\n")
+        self.assertEqual(len(vagas.alive("vaga")), 1)
+        run.kill()
+        run.wait()
+        self.assertEqual(vagas.alive("vaga"), [])
+        self.assertEqual(list(vagas.FOLDER.glob("vaga-*")), [])
+        if os.name == "nt":
+            time.sleep(5)
+            self.assertFalse(left.exists())
+
+    def test_without_the_lock_it_runs_one_at_a_time(self):
+        names = [self.write("test_%s.py" % name, CASE + "    def test(self): pass\n") for name in "ab"]
+        vagas.FOLDER.write_text("não é pasta", encoding="utf-8")
+        with patch.object(testar.Runner, "work", autospec=True, side_effect=testar.Runner.work) as work:
+            code, output = self.run_it(*names)
+        self.assertEqual((code, work.call_count), (0, 1), output)
+        self.assertIn("um processo por vez", output)
+
+    def lots(self, body, *args):
+        name = self.write("test_a.py", CASE + body)
+        with patch.object(testar, "SPLIT", {"test_a"}), patch.object(testar, "BY_LOT", 2):
+            return self.run_it(*(args or [name]))
+
+    def test_a_measured_file_runs_in_lots_with_the_same_tests(self):
+        body = "".join("    def test_%d(self): pass\n" % n for n in range(8)) + "    @unittest.skip('x')\n    def test_z(self): pass\n"
+        code, output = self.lots(body)
+        self.assertEqual(code, 0, output)
+        self.assertIn("9 testes em", output)
+        self.assertIn("1 pulado(s)", output)
+        folder = Path(output.split("Registro completo: ")[1].splitlines()[0])
+        found = [json.loads(line) for path in folder.glob("*.jsonl") for line in path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(list(folder.glob("*.jsonl"))), 4)
+        self.assertEqual(sorted(found), [["test_a.A.test_%d" % n, "ok"] for n in range(8)] + [["test_a.A.test_z", "pulado"]])
+
+    def test_a_full_pc_keeps_the_measured_file_whole(self):
+        slots = [vagas.enter(self.fail) for _ in range(3)]
+        code, output = self.lots("".join("    def test_%d(self): pass\n" % n for n in range(8)))
+        folder = Path(output.split("Registro completo: ")[1].splitlines()[0])
+        self.assertEqual((code, [path.name for path in folder.iterdir()]), (0, ["test_a.log"]))
+        for slot in slots:
+            slot.release()
+
+    def test_a_dead_lot_fails_and_names_what_is_missing_even_if_it_would_pass_later(self):
+        code, output = self.lots("    def test_0(self):\n        if not os.path.exists('marca'):\n"
+                                 "            open('marca', 'w').close()\n            os._exit(0)\n"
+                                 + "".join("    def test_%d(self): pass\n" % n for n in range(1, 4)))
+        self.assertEqual(code, testar.FAILED, output)
+        for name in ("test_0", "test_2"):
+            self.assertIn("FALHOU: test_a.A.%s\n" % name, output)
+        self.assertNotIn("test_a.A.test_1", output)
+
+    def test_a_lot_that_dies_after_a_failed_subtest_is_not_taken_as_good(self):
+        code, output = self.lots("    def test_0(self):\n        with self.subTest(): self.fail('x')\n        os._exit(0)\n"
+                                 + "".join("    def test_%d(self): pass\n" % n for n in (1, 3)) + "    def test_9(self): pass\n")
+        self.assertEqual(code, testar.FAILED, output)
+        self.assertNotIn("0 falha(s)", output)
+
+    def test_a_skip_or_an_error_of_the_class_covers_its_tests(self):
+        results = self.config.with_name("r.jsonl")
+        results.write_text('["setUpClass (test_a.A)", "pulado"]\n["test_a.B.test", "ok"]\n', encoding="utf-8")
+        self.assertEqual(testar.absent(["test_a.A.test", "test_a.AB.test", "test_a.B.test"], results), ["test_a.AB.test"])
+
+    def test_split_files_have_no_class_setup(self):
+        for name in testar.SPLIT:
+            self.assertNotRegex((ROOT / T / (name + ".py")).read_text(encoding="utf-8"), r"setUp(Class|Module)|load_tests")
+
+    def like_unittest(self, folder, *args):
+        here = os.getcwd()
+        os.chdir(self.root / folder)
+        try:
+            with contextlib.redirect_stderr(io.StringIO()) as output, patch.object(testar, "direct", return_value=77):
+                code = testar.main(["unittest", *args], self.root)
+        finally:
+            os.chdir(here)
+        return code, output.getvalue()
+
+    def test_unittest_mode_takes_every_address_from_the_three_folders(self):
+        self.write("test_a.py", CASE + "    def test_1(self): pass\n    def test_2(self): pass\n")
+        self.write("test_b.py", CASE + "    def test_1(self): pass\n")
+        self.assertIn("Ran 3 tests", self.like_unittest(T)[1])
+        for folder, prefix, start in (("", "skills.yabook.tests.", T), ("skills/yabook", "tests.", "tests"), (T, "", ".")):
+            for args, ran in (((prefix + "test_a",), 2), ((prefix + "test_a.A",), 2), ((prefix + "test_a.A.test_1", "-v"), 1),
+                              ((prefix.replace(".", "/") + "test_a.py",), 2), ((prefix + "test_a", prefix + "test_b"), 3),
+                              (("discover", "-s", start, "-p", "test_a*.py"), 2), (("discover", "-s", start), 3)):
+                with self.subTest(folder=folder, args=args):
+                    code, output = self.like_unittest(folder, *args)
+                    self.assertEqual(code, 0, output)
+                    self.assertRegex(output, r"Ran %d tests? in [\d.]+s\n\nOK\n$" % ran)
+
+    def test_unittest_mode_shows_the_whole_error_and_never_forgives(self):
+        long = "'\\n'.join('linha %d' % n for n in range(50))"
+        self.write("test_a.py", CASE + UNSTABLE + "    def test_z(self): raise OSError(%s)\n" % long
+                   + "    @unittest.skip('x')\n    def test_s(self): pass\n")
+        code, output = self.like_unittest(T, "test_a")
+        self.assertEqual(code, 1)
+        self.assertIn("só na primeira", output)
+        self.assertIn("\n".join("linha %d" % n for n in range(50)), output)
+        self.assertRegex(output, r"Ran 3 tests in [\d.]+s\n\nFAILED \(failures=1, errors=1, skipped=1\)\n$")
+
+    def test_unittest_mode_fails_when_a_lot_dies(self):
+        self.write("test_a.py", CASE + "    def test_0(self): os._exit(0)\n    def test_1(self): pass\n"
+                   + "    def test_2(self): pass\n    def test_3(self): pass\n")
+        with patch.object(testar, "SPLIT", {"test_a"}), patch.object(testar, "BY_LOT", 2):
+            code, output = self.like_unittest(T, "test_a")
+        self.assertEqual(code, 1)
+        self.assertRegex(output, r"FAILED \(errors=2\)\n$")
+
+    def test_what_unittest_mode_does_not_know_goes_straight_to_unittest(self):
+        self.write("test_a.py", CASE + "    def test(self): pass\n")
+        for args in (("-k", "x", "test_a"), ("test_a", "-f"), ("nao_existe",), ("discover", "-s", ".."), ("discover", "-t", ".")):
+            self.assertEqual(self.like_unittest(T, *args)[0], 77, args)
+        with patch.object(testar, "log_folder", side_effect=OSError("disco cheio")):
+            code, output = self.like_unittest(T, "test_a")
+        self.assertEqual(code, 77)
+        self.assertIn("disco cheio", output)
+
+    def test_direct_unittest_keeps_the_output_and_the_code(self):
+        folder = self.root / T
+        self.write("test_a.py", CASE + "    def test_x(self): self.fail('ação')\n    def test_y(self): pass\n")
+        env = dict(os.environ, HOME=str(self.root), USERPROFILE=str(self.root), PYTHONIOENCODING="utf-8")
+        for pattern, code, end in (("test_x", 1, "FAILED (failures=1)"), ("test_y", 0, "OK")):
+            result = subprocess.run([sys.executable, str(ROOT / ".github/scripts/testar.py"), "unittest", "-k", pattern, "test_a"],
+                                    cwd=folder, env=env, capture_output=True, encoding="utf-8")
+            self.assertEqual((result.returncode, result.stdout), (code, ""), result.stderr)
+            self.assertTrue(result.stderr.rstrip().endswith(end), result.stderr)
+
+    def test_only_old_logs_are_removed(self):
+        folders = [testar.log_folder() for _ in range(25)]
+        old = time.time() - testar.KEEP - 60
+        os.utime(folders[0], (old, old))
+        testar.log_folder()
+        self.assertEqual([folder.exists() for folder in folders], [False] + [True] * 24)
 
     def test_timing_tests_exist_and_run_after_the_others(self):
         for name in testar.ALONE - {testar.escolha.SCREENS}:
