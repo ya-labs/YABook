@@ -24,7 +24,7 @@ MARKETPLACE = "yabook-partes"
 BASE = "base"
 # Módulos por parte, relativos a CODE; pasta termina com barra. O resto do Tasks sem dono vai para a base, com aviso.
 PARTS = {
-    BASE: ("background.py", "chat_title.py", "notices.py", "repo_identity.py", "stdio_utf8.py", "yabook_estado.py", "yabook_tasks.py",
+    BASE: ("background.py", "chat_title.py", "modelo_sombra.py", "notices.py", "repo_identity.py", "stdio_utf8.py", "yabook_estado.py", "yabook_tasks.py",
            "memory_runtime/__init__.py", "memory_runtime/file_lock.py", "memory_runtime/padroes.py",
            "memory_runtime/secrets_filter.py",
            *("tasks_runtime/%s.py" % name for name in (
@@ -33,7 +33,7 @@ PARTS = {
                "gitea", "helper_card", "helper_queue", "helper_request", "indicators", "init", "lote", "materials", "merge_check", "metrics", "model_usage", "participations", "pc_situation", "precommit_hook",
                "remote", "rounds", "sheet", "shown", "store", "subjects", "substeps", "sync_data", "sync_worker", "terms_check", "terms_reading", "tokens",
                "tree", "verdict", "work_queue", "working"))),
-    "fluxo-git": ("diff_runtime/", "yabook_diff.py", "yabook_entregar.py", "yabook_worktree.py",
+    "fluxo-git": ("diff_runtime/", "aviso_entrega.py", "revisao_pr.py", "yabook_diff.py", "yabook_entregar.py", "yabook_worktree.py",
                   *("tasks_runtime/%s.py" % name for name in ("issue_cost", "issue_new", "issueflow", "mirror"))),
     "agentes": tuple("tasks_runtime/%s.py" % name for name in ("delivery", "front_choice", "front_owner", "front_queue", "front_runner", "fronts", "role_sheet", "team")),
     "tasks": ("friction.py", "yabook_metricas.py", "yabook_observador.py", "yabook_plan_retro.py", "tasks_runtime/site/",
