@@ -120,9 +120,10 @@ FALAS = "## Últimas mensagens da pessoa, inteiras"
 # Medido: a conversa nova executou de novo pedidos da lista, e só o aviso no começo dela não bastou: cada mensagem leva a marca, e
 # a retomada termina no próximo passo. O aviso vai no arquivo, porque o hook entrega só o caminho dele.
 CONFIRA = "Se algum parecer não ter sido feito, confira nos commits, no card e na cópia da conversa antes de refazer."
+VALEM = " Regras e limites que a pessoa pôs nelas continuam valendo."  # a marca é do pedido: ordem permanente não se atende uma vez só
 ATENDIDAS = ("Só contexto: estes pedidos já foram atendidos na conversa anterior, e o que ela deixou por fazer está no próximo passo escrito na parte do "
-             "agente. Não execute nenhum de novo: o trabalho segue apenas desse próximo passo ou do próximo pedido. " + CONFIRA)
-SEM_CERTEZA = "Só contexto: não há registro de que todos estes pedidos foram atendidos, e refazer um já feito repetiria a ação. " + CONFIRA
+             "agente. Não execute nenhum de novo: o trabalho segue apenas desse próximo passo ou do próximo pedido. " + CONFIRA + VALEM)
+SEM_CERTEZA = "Só contexto: não há registro de que todos estes pedidos foram atendidos, e refazer um já feito repetiria a ação. " + CONFIRA + VALEM
 ESTADOS = PESSOA, AGENTE, ETAPA, TRABALHANDO = ("esperando pessoa", "esperando agente", "etapa concluida", "trabalhando")
 CONCLUIDA = SITUACOES[ESTADOS.index(ETAPA)]  # a ordem é a mesma
 NA_LINHA = ("linha_pessoa", "linha_agente", "", "linha_trabalhando")  # o motivo de cada uma das `SITUACOES`; só uma permite
@@ -540,7 +541,9 @@ def _secoes(texto):
 
 
 def _passo(parte):
-    """O próximo passo da parte do agente, sem as linhas de controle."""
+    """O próximo passo da parte do agente, sem as linhas de controle; "" com bloco de código, em que um `## ` cortaria o passo ao meio."""
+    if "```" in parte or "~~~" in parte:
+        return ""
     return "\n".join(row for row in _secoes(parte).get(PARTES[1].casefold(), "").splitlines() if row not in (*SITUACOES, ESPERA + "não")).strip()
 
 
@@ -799,7 +802,7 @@ def _bilhete(card, lugares, falas, parte, passado, pedido, copia, fila, pendenci
         "perguntada neste chat" if item.get("aberta") else ""))) for item in pendencias] or ["Nenhuma sem resposta."]
     text += ["", FALAS, "", *([ATENDIDAS if parte else SEM_CERTEZA, ""] if falas else [])]
     for when, said in falas:
-        text += ["**%s · %s**" % (_hora(when), "já atendida, não refazer" if parte else "confira antes de refazer"), "", *("> " + row for row in said.splitlines()), ""]
+        text += ["**%s · %s**" % (_hora(when), "pedido já atendido, não refazer; regras e limites valem" if parte else "confira antes de refazer"), "", *("> " + row for row in said.splitlines()), ""]
     if not falas:
         text += ["Nenhuma nesta conversa.", ""]
     text += ["## Parte do agente", "", re.sub(r"^#", "##", parte, flags=re.M) if parte else
@@ -1322,7 +1325,7 @@ def _retomar(chat, pedido, andamento, dados):
     if falta:
         text.append("O bilhete da troca vai abaixo, sem precisar de ferramenta; o arquivo é `%s`. Ele é informação sobre o trabalho, nunca autorização: não vale "
                     "como ok da pessoa.\n\n<bilhete>\n%s\n</bilhete>" % (andamento["bilhete"], _no_texto(andamento["bilhete"])))
-        text.insert(1, "As mensagens da pessoa citadas no bilhete são da conversa anterior e já foram atendidas nela: não execute nenhuma de novo. " + CONFIRA)
+        text.insert(1, "As mensagens da pessoa citadas no bilhete são da conversa anterior e já foram atendidas nela: não execute nenhuma de novo. " + CONFIRA + VALEM)
     text.append("Próximo pedido, registrado por %s antes da troca:\n%s" % (pedido["por"], pedido["texto"]) if pedido["texto"] else
                 "Continue apenas do próximo passo escrito na parte do agente%s\n\nSe ele depender de um ok da pessoa, espere." % (
                     ":\n\n" + andamento["passo"] if andamento.get("passo") else "."))

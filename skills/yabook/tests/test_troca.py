@@ -1113,7 +1113,9 @@ class SozinhaTest(TrocaBase):
                     for text in (note.read_text(encoding="utf-8"), troca._no_texto(note)):
                         self.assertEqual((text.count(said), text.count(other)), (1, 0))
                         self.assertLess(text.index(troca.FALAS), text.index(said)); self.assertLess(text.index(said), text.index("> Faça o commit"))
-                        self.assertRegex(text, r"· %s\*\*\n\n> Faça o commit" % ("já atendida, não refazer" if parte else "confira antes de refazer"))
+                        self.assertRegex(text, r"· %s\*\*\n\n> Faça o commit" % ("pedido já atendido, não refazer; regras e limites valem" if parte else "confira antes de refazer"))
+        for said in (troca.ATENDIDAS, troca.SEM_CERTEZA):
+            self.assertIn("Regras e limites que a pessoa pôs nelas continuam valendo.", said)
         self.assertIn("já foram atendidos", troca.ATENDIDAS); self.assertNotIn("já foram atendidos", troca.SEM_CERTEZA)
         self.assertIn("antes de refazer", troca.ATENDIDAS); self.assertIn("antes de refazer", troca.SEM_CERTEZA)
         self.assertNotIn("Só contexto", troca._bilhete({}, [], [], PARTE, None, dict(por="x", texto=""), "c", 0, []))
@@ -1125,10 +1127,17 @@ class SozinhaTest(TrocaBase):
                 found = self.check(); self.assertEqual(found["acao"], "limpar", found)
                 sent = troca.retomar(dict(id=found["id"], conversa="nova", transcript=str(self.transcript)))["texto"]
                 start, _, end = sent.partition("<bilhete>"); end = end.partition("</bilhete>")[2]
-                self.assertIn("não execute nenhuma de novo", start); self.assertIn(troca.CONFIRA, start)
+                self.assertIn("não execute nenhuma de novo", start); self.assertIn(troca.CONFIRA + troca.VALEM, start)
                 step = troca._secoes(PARTE)["próximo passo"].splitlines()[0]
                 self.assertEqual((step in end, "Revise o texto" in end), (not texto, bool(texto))); self.assertNotIn("Espera a pessoa", end)
                 self.doCleanups(); self.setUp()
+
+    def test_step_with_a_code_block_is_left_to_the_note(self):
+        parte = "## Decisões\n\nUsar X.\n\n## Próximo passo\n\nRode:\n%s\n\nEspera a pessoa: não"
+        self.assertEqual(troca._passo(parte % "o teste"), "Rode:\no teste")
+        for cerca in ("```", "~~~"):
+            with self.subTest(cerca):
+                self.assertEqual(troca._passo(parte % (cerca + "\n## Título\n" + cerca + "\ne publique")), "")
 
     def test_note_in_the_message_never_closes_early(self):
         note = Path(self.tmp.name, "nota.md")
