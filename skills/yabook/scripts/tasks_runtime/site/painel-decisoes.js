@@ -104,7 +104,7 @@
     // Em cima, quem fala; no cartão, só a pergunta. A resposta e o aviso usam o mesmo lugar dela: trocar um pelo outro não move nada.
     function cartao(grupo, i, { length }) {
       const { saiu, fora, itens: [item, ...outras] } = grupo, copia = saiu ? "" : estadoDe(item).copia, passou = saiu || copia, prazo = prazoDe(item), recomenda = Boolean(item.recomendacao);
-      const aviso = saiu ? "Já não espera por você." : copia === "ok" ? colar(item) : copia ? "Não copiou. Abra a decisão e copie a resposta." : "";
+      const aviso = saiu ? "Já não espera por você." : copia === "ok" ? colar(item) : copia ? "Não copiou. Abra e copie." : "";
       const mais = outras.length && !passou ? outras.length : 0;
       return h("div", { class: ["dc-item", recomenda && "responde", passou && "passou", tocada === item.chave && "ve", !fora && i === length - 1 && "ultima"].filter(Boolean).join(" "), "data-chave": item.chave },
         h("button", { type: "button", class: "dc-alvo", "data-a": "abrir", "data-k": item.chave, "data-foco": "a" + item.chave,

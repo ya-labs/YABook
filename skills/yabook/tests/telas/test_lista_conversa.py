@@ -33,6 +33,16 @@ VAZA = """(() => { const caixa = (no) => no.getBoundingClientRect(), painel = ca
     for (const p of item.querySelectorAll('.dc-fala p')) if (caixa(p).height > 43) fora.push('alto ' + item.dataset.chave); }
   return fora; })()"""
 CAIXAS = "[...document.querySelectorAll('.dc-item, .dc-outros')].slice(0, %d).map((no) => { const r = no.getBoundingClientRect(), fala = (no.querySelector('.dc-fala') || no.firstChild).getBoundingClientRect(); return [no.dataset.chave, r.left, r.top, r.height, fala.left, fala.top, fala.width].join(); })"
+# O menor contraste do texto `no` com o que está atrás dele, em todas as cores de frente e paletas, no claro e no escuro.
+CONTRASTE = """((no) => { const tela = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), raiz = document.documentElement, dono = no.closest('.coord'), ruins = [];
+  const pintar = (cor) => { tela.fillStyle = cor; tela.fillRect(0, 0, 1, 1); return tela.getImageData(0, 0, 1, 1).data; };
+  const luz = (cor) => [.2126, .7152, .0722].reduce((soma, peso, n) => { const v = cor[n] / 255; return soma + peso * (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); }, 0);
+  for (const tema of ['light', 'dark']) for (const [paleta] of PALETTES) for (const cor of ['azul', 'verde', 'laranja', 'roxo', 'marrom', 'amarelo', 'vermelho', 'preto', 'branco', 'rosa', 'ciano', 'cinza', 'limao']) {
+    raiz.dataset.theme = tema; raiz.dataset.palette = paleta; dono.dataset.cor = cor;
+    const pais = []; for (let pai = no; pai; pai = pai.parentElement) pais.unshift(getComputedStyle(pai).backgroundColor);
+    pais.forEach(pintar); const fundo = luz(tela.getImageData(0, 0, 1, 1).data), texto = luz(pintar(getComputedStyle(no).color)), valor = (Math.max(fundo, texto) + .05) / (Math.min(fundo, texto) + .05);
+    if (valor < 4.5) ruins.push([tema, paleta, cor, +valor.toFixed(2)].join(' ')); }
+  return ruins; })(document.querySelector("%s"))"""
 UM = "document.querySelector('.dc-item[data-chave=%s] %s')"
 
 
@@ -199,6 +209,36 @@ class ListaConversaTest(unittest.TestCase):
         self.abrir(400, 800, dados="window.reler([...['preto', 'branco', 'cinza', null].map((cor, n) => ({ ...window.fazer(1), chave: 'n' + n, frente: { ...window.fazer(1).frente, nome: '+N' + n, cor } })), window.fazer(4)])")
         letra = "[...document.querySelectorAll('.dc-quem b')].map((no) => [getComputedStyle(no).fontWeight, getComputedStyle(no).color === getComputedStyle(document.body).color])"
         self.assertEqual(self.web.js(letra), [["700", True]] * 4 + [["500", False]])
+
+    def test_nome_colorido_se_le_com_o_mouse_em_cima_e_marcado_no_trocar(self):
+        self.abrir(400, 800, dados="window.reler([1, 2, 3].map((n) => window.fazer(n)))")
+        self.web.js("document.head.append(Object.assign(document.createElement('style'), { textContent: '* { transition: none !important }' })); 0")
+        nome = ".dc-item[data-chave=e1] .dc-quem b"
+        with self.subTest("parado"):
+            self.assertEqual(self.web.js(CONTRASTE % nome), [])
+        self.apontar(".dc-item[data-chave=e1] .dc-alvo")
+        with self.subTest("com o mouse em cima"):
+            self.assertTrue(self.web.js("document.querySelector('.dc-item[data-chave=e1]').matches(':hover')"))
+            self.assertEqual(self.web.js(CONTRASTE % nome), [])
+        self.web.clicar(".dc-item[data-chave=e1] .dc-alvo")
+        self.web.clicar(".dc-trocar")
+        self.web.js("new Promise((fim) => setTimeout(fim, 300))")
+        for estado, onde in (("marcado", "[aria-checked=true]"), ("com o mouse em cima", "[aria-checked=false]"), ("marcado e com o mouse em cima", "[aria-checked=true]")):
+            alvo = ".pn-troca button%s .coord" % onde
+            if "mouse" in estado:
+                self.apontar(alvo)
+            with self.subTest("Trocar, " + estado):
+                self.assertEqual(self.web.js(CONTRASTE % alvo), [])
+
+    def test_aviso_de_copia_que_falhou_nao_move_os_cartoes(self):
+        for largura in (340, 400, 740):
+            with self.subTest(largura=largura):
+                self.abrir(largura, 800, dados="window.reler([1, 2, 4, 5].map((n) => ({ ...window.fazer(n), texto: 'Posso?', campos: { pergunta: 'Posso?', recomendacao: 'Sim.' }, recomendacao: 'Sim.' })))")
+                antes = self.web.js(CAIXAS % 9)
+                self.web.js("window.semCopia = true")
+                self.web.clicar(".dc-item[data-chave=e1] .dc-bt")
+                self.web.ver("Não copiou", ".dc-item[data-chave=e1]")
+                self.assertEqual(self.web.js(CAIXAS % 9), antes)
 
     def test_trocar_nao_diz_so_conversa(self):
         self.abrir(400, 800, dados="window.reler([{ ...window.fazer(1), nome: '%56 · Conversa' }, { ...window.fazer(2), nome: 'Conversa sem nome' }, { ...window.fazer(7), nome: 'Conversa do mês' }])")
