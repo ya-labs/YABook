@@ -6,10 +6,10 @@
   const { soma, hoje: relogio, dm, maiuscula, acertar, nadaLido, comProblema, itensDe, daRotina, abrirItem } = window.Calendario.pecas;
   let agora = "";  // o dia do desenho em curso: uma conta só, e a mesma em toda a tela
   const hoje = () => agora || relogio();
-  const DIAS = 7, LINHAS = 2, SO_ATRASADAS = 4, TENTATIVAS = 3, NO_POR = 6, ADIANTADA = 10000;
+  const DIAS = 7, LINHAS = 2, SO_ATRASADAS = 4, NO_POR = 6, ADIANTADA = 10000;
   const FALHA = "O Tasks não respondeu. Elas continuam guardadas.";
   const SINAIS = { rodou: ["check", "rodou"], rodou_atrasada: ["check", "rodou atrasada"], falhou: ["fechar", "falhou"], sem_registro: ["ajuda", "sem registro"], aguardando: [null, "aguardando registro"], desligada: ["pausa", "desligada"] };
-  const ui = { no: null, dia: "", dados: null, falhou: false, lendo: null, leitura: null, tentativas: 0, todas: false, nova: "", itens: new Map(), por: null, inicio: "", quando: 0, envio: null, texto: "", avisos: 0, lida: -1 };
+  const ui = { no: null, dia: "", dados: null, falhou: false, lendo: null, leitura: null, todas: false, nova: "", itens: new Map(), por: null, inicio: "", quando: 0, envio: null, texto: "", avisos: 0, lida: -1 };
 
   const abaAberta = () => currentView() === "semana" && weekTab() === "hoje";
   const dias = () => Array.from({ length: DIAS }, (_, n) => soma(hoje(), n));
@@ -21,10 +21,9 @@
   // Leitura -----------------------------------------------------------------
   // Sobe a cada gravação desta página, a cada estado lido e a cada aviso de mudança: a leitura que começou antes não vale mais.
   const versao = () => generation + ui.avisos;
-  function ler(porTras = false) {
+  function ler() {
     if (document.hidden) return Promise.resolve();
     if (ui.lendo?.versao === versao() && ui.inicio === hoje()) return ui.leitura;  // já em curso, e nada mudou depois dela
-    if (!porTras) ui.tentativas = 0;
     const inicio = ui.inicio = hoje(), vez = ui.lendo = { versao: versao() };  // a resposta de um pedido antigo não passa por cima da nova
     ui.versao = vez.versao;
     let igual = false;
@@ -38,11 +37,11 @@
     }, () => { if (!velha()) ui.falhou = true; }).then(() => {
       if (vez !== ui.lendo) return;
       ui.lendo = null;
-      if (vez.versao !== versao()) return abaAberta() ? ler(true) : undefined;  // gravaram durante a leitura
+      if (vez.versao !== versao()) return abaAberta() ? ler() : undefined;  // gravaram durante a leitura
       const falta = ui.falhou || !ui.dados || ["prazos", "lembretes", "rotinas"].some((nome) => !ui.dados.fontes[nome].lido);
-      retryLater("hoje", falta && ui.tentativas < TENTATIVAS, () => { if (abaAberta()) { ui.tentativas += 1; ler(true); } });
+      retryLater("hoje", falta, () => { if (abaAberta()) ler(); });  // com a aba escondida, `ler` não pede; a volta relê
       if (!abaAberta() || !ui.no) return;
-      if (inicio !== hoje()) ler(true);  // o dia virou durante a leitura
+      if (inicio !== hoje()) ler();  // o dia virou durante a leitura
       if (!igual) desenhar();
     });
   }
@@ -53,7 +52,7 @@
   }
   // A virada do dia e qualquer mudança nos dados pedem outra leitura.
   function conferir() {
-    if (ui.inicio !== hoje() || ui.versao !== versao()) ler(true);
+    if (ui.inicio !== hoje() || ui.versao !== versao()) ler();
   }
   // A leitura de ontem não serve: as contas do dia seriam as do dia errado.
   const lida = () => (ui.dados?.hoje === hoje() ? ui.dados : null);
@@ -284,7 +283,7 @@
     caixa.style.top = Math.max(12, Math.min(r.bottom + 6, innerHeight - caixa.offsetHeight - 12)) + "px";
     origem.setAttribute("aria-expanded", "true");
     campo.focus();
-    ler(true).then(() => { if (ui.por === caixa && !caixa.inert && !caixa.querySelector(".op:focus")) arrumar(); });  // card criado depois que a aba abriu
+    ler().then(() => { if (ui.por === caixa && !caixa.inert && !caixa.querySelector(".op:focus")) arrumar(); });  // card criado depois que a aba abriu
   }
 
   // Volta ao que era: o card que já existia fica de novo sem data; o criado aqui vai para Arquivado, sem apagar. Se alguém mexeu depois, nada muda.
@@ -350,7 +349,7 @@
     document.addEventListener("keydown", teclar, true);
     document.addEventListener("pointerdown", (event) => { if (ui.por && !ui.por.contains(event.target) && !event.target.closest("[data-acao=por]")) fecharPor(); });
     document.getElementById("conteudo").addEventListener("scroll", () => { if (ui.no.isConnected) { verNome(); continuar(); } });
-    document.addEventListener("visibilitychange", () => { if (!document.hidden && abaAberta()) ler(true); });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && abaAberta()) ler(); });
     new ResizeObserver(() => { if (ui.no.isConnected) { verNome(); continuar(); } else { ui.balao.hidden = true; fecharPor(); } }).observe(ui.no);
     setInterval(() => { if (!abaAberta() || document.hidden || ui.inicio === hoje()) return; conferir(); desenhar(); }, 2000);
   }
