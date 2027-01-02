@@ -1179,6 +1179,316 @@ class SozinhaTest(TrocaBase):
         self.assertEqual((troca.proximo(self.facts())["acao"], self.box()), ("avisar", []))
 
 
+class CoordenadorTest(TrocaBase):
+    """`limpar %n`: o coordenador pede a limpeza do chat de um desenvolvedor da frente dele."""
+    HUMAN, PEER, MOD = SozinhaTest.HUMAN, SozinhaTest.PEER, SozinhaTest.MOD
+    add, says, reply, usage, turn, reasons = (getattr(SozinhaTest, name) for name in ("add", "says", "reply", "usage", "turn", "reasons"))
+
+    def setUp(self):
+        super().setUp()
+        self.coord, self.dev, self.fora = (agents.create(self.store, "claude", "casa", name, None) for name in ("coord", "antiga", "fora"))
+        self.front = fronts.define(self.store, "Relatórios", agent=agents.reference(self.coord), developer=agents.reference(self.dev), machine="casa")
+        fronts.define(self.store, "Vendas", agent=agents.reference(self.fora), machine="casa")
+        capture.set_active(self.store, self.key("antiga"), "demanda-1001", self.cfg["tasks"])
+        self.column("testes")
+        troca.mudar_chave(True, chat="antiga")
+        troca.situacao(dict(conversa="antiga"))
+        self.fresh()
+
+    def fresh(self, text="Feito.", line=""):
+        """O chat foi ligado depois da última resposta: ela não tem a linha."""
+        self.write([self.person("Primeiro pedido", origin=self.HUMAN), self.answer(text, line)])
+
+    def column(self, name):
+        Tasks(self.store, self.cfg["tasks"]).edit("demanda-1001", dict(coluna=name))
+
+    def clean(self, who="coord", dev=None, **extra):
+        return troca.limpar("%%%d" % (dev or self.dev)["numero"], who, **dict(dict(espera=0), **extra))
+
+    def refused(self, text, **extra):
+        """Recusado no comando, sem nada na caixa."""
+        code, said = self.clean(**extra)
+        self.assertEqual((code, self.box()), (2, []), said)
+        self.assertRegex(said, text); self.assertNotIn("\n", said)
+
+    def held(self, text, code, **change):
+        """Recusado na conferência, sem turno e sem limpeza."""
+        asked, said = self.clean(); self.assertEqual(asked, 0, said)
+        found = self.check(**change)
+        self.assertEqual(found["acao"], "avisar", found); self.assertRegex(found["motivo"], text)
+        self.assertEqual((self.reasons()[-1], self.box()), (code, []))
+        self.assertRegex(self.clean(so_ver=True)[1], "não limpou: .*" + text)
+
+    def test_whole_path_asks_the_note_once_and_clears(self):
+        self.assertIn("ainda não limpou", self.clean()[1])
+        text = self.turn()
+        self.assertIn(troca.PEDE_PARTE, text); self.assertIn(troca.TAREFA_CONFERIDA, text); self.assertIn("não é da pessoa", text.casefold())
+        self.assertIn("escrevendo o bilhete", self.clean(so_ver=True)[1])
+        self.reply(PARTE)
+        found = self.check(); self.assertEqual(found["acao"], "limpar", found)
+        sent = troca.retomar(dict(id=found["id"], conversa="nova", transcript=str(self.transcript)))
+        troca.comecou(dict(conversa="nova", id=sent["id"]))
+        self.assertRegex(self.clean(so_ver=True)[1], r"^%\d+ limpou, às")
+        self.assertEqual(len(troca._estado("antiga")["automaticos"]), 2)
+
+    def test_only_the_coordinator_of_the_front_asks(self):
+        for who in ("fora", "antiga", "sem-numero", None):
+            with self.subTest(who):
+                self.refused("próprio chat|só o coordenador", who=who)
+        self.assertIn("próprio chat", self.clean(dev=self.coord)[1])
+        self.assertIn("a dele é a Vendas", self.clean(dev=self.fora)[1])
+        loose = agents.create(self.store, "claude", "casa", "solto", None)
+        self.assertIn("não está em nenhuma", self.clean(dev=loose)[1])
+        loose["equipe"] = dict(cargo="desenhista", frente=self.front["id"]); agents.save(self.store, loose)
+        self.assertIn("não é desenvolvedor", self.clean(dev=loose)[1])
+        loose["equipe"]["cargo"] = "desenvolvedor"; agents.save(self.store, loose)
+        self.assertIn("desligada", self.clean(dev=loose)[1])  # passou do cargo
+        self.assertFalse(list((troca.pasta() / "pedidos").glob("*/*.json")))
+        self.assertEqual(troca.limpar("antiga", "coord", 0)[0], 2)
+
+    def test_off_refuses_says_how_to_turn_on_and_does_not_turn_on(self):
+        troca.mudar_chave(False, chat="antiga")
+        self.refused(r"desligada.*troca\.py ligar --para %\d+.*--frente")
+        self.assertFalse(troca.ligado("antiga", "antiga"))
+        troca.mudar_chave(None, chat="antiga"); troca._gravar_chaves({}, {self.front["id"]: 1})
+        self.assertEqual(self.clean()[0], 0)
+
+    def test_only_with_the_card_delivered(self):
+        for column in ("backlog", "pronto", "andamento"):
+            self.column(column); self.refused("não foi entregue: @?.*1.* está em ")
+        for column in ("testes", "concluido", "arquivado"):
+            with self.subTest(column):
+                self.column(column); self.assertEqual(self.clean()[0], 0)
+                troca._tirar("antiga", troca.pedidos("antiga")[0], "recusou")
+        self.column("andamento")
+        capture.set_without_task(self.store, self.key("antiga"))
+        self.assertEqual(self.clean()[0], 0)
+
+    def test_without_a_choice_the_last_card_of_the_developer_counts(self):
+        self.column("andamento")
+        Path(capture._session_file(self.store, self.key("antiga"))).unlink()
+        self.assertEqual(self.clean()[0], 0)
+        troca._tirar("antiga", troca.pedidos("antiga")[0], "recusou")
+        agents.update(self.store, self.dev["numero"], front="demanda-1001")
+        self.refused("não foi entregue")
+
+    def test_card_taken_after_the_request_holds(self):
+        self.clean(); self.column("andamento")
+        self.assertIn("não foi entregue", self.check()["motivo"]); self.assertEqual((self.box(), self.reasons()), ([], ["card"]))
+
+    def test_every_check_still_holds(self):
+        (self.repo / "a.txt").write_text("a", encoding="utf-8"); self.git("add", "a.txt")
+        self.held("sem commit", "arquivos")
+        self.git("rm", "-qf", "a.txt")
+        self.held("segundo plano", "segundo_plano", rodando=["x"])
+        self.held("ajudante", "ajudante", ajudantes=1)
+        self.clean()
+        for last in (False, False, True):
+            found = self.check(caixa="rascunho"); self.assertEqual(found["espera"], not last, found)
+        self.assertEqual(self.reasons()[-1], "rascunho")
+        troca.guardar_pendencias([dict(texto="Qual cor?", aberta=True)], "antiga")
+        self.held("pendência", "pendencia")
+        troca.guardar_pendencias([], "antiga")
+        self.old(minutes=1); self.held("troca há pouco", "intervalo")
+
+    def test_open_question_holds_even_asked_by_the_coordinator(self):
+        self.fresh("Prefere azul ou verde?"); self.held("pergunta aberta", "so_texto")
+        self.fresh("Escolha a cor.", "Esperando você"); self.held("pergunta aberta.*Esperando você", "linha_pessoa")
+        self.says("Registre", self.PEER); self.reply("Feito.")  # o coordenador não responde pela pessoa
+        self.held("pergunta aberta", "linha_pessoa")
+
+    def test_another_state_never_opens_the_turn(self):
+        for line, code in (("Esperando agente", "linha_agente"), ("Trabalhando", "linha_trabalhando"), ("**Etapa concluída**", "linha_diferente")):
+            with self.subTest(line):
+                self.fresh(line=line); self.held("Etapa concluída" + (".*" + line if code != "linha_diferente" else ""), code)
+
+    def test_missing_line_opens_a_turn_only_where_it_was_never_asked_and_the_answer_ended(self):
+        with troca._trava("teste"):
+            troca._mudar("antiga", avisada="antiga")
+        self.held("não termina com a linha", "linha_ausente")
+        with troca._trava("teste"):
+            troca._mudar("antiga", avisada="")
+        self.says("Siga", self.PEER)  # ainda sem resposta
+        self.held("não termina com a linha", "linha_ausente")
+        troca.guardar_parte(PARTE, "antiga"); self.fresh(); self.clean()  # nem a parte escrita à mão dispensa a linha
+        self.assertEqual(troca.proximo(self.facts())["acao"], "enviar")
+
+    def test_turn_answered_with_something_open_neither_clears_nor_repeats(self):
+        yes = PARTE.replace(": não", ": sim")
+        for text, line, code in ((yes, "Etapa concluída", "bilhete_sim"), (PARTE, "Esperando você", "linha_pessoa"), (PARTE, "", "linha_ausente"),
+                                 (PARTE.rpartition("\n\n")[0], "Etapa concluída", "sem_linha")):
+            with self.subTest(code):
+                self.fresh()
+                with troca._trava("teste"):
+                    troca._mudar("antiga", bilhete={}, estado=None)
+                self.clean(); self.turn(); self.reply(text, line)
+                self.assertEqual((self.check()["acao"], self.reasons()[-1], self.box()), ("avisar", code, []))
+                for _ in range(2):  # pedir de novo não abre outro turno, nem com recado no meio
+                    self.clean(); self.assertEqual(self.check()["acao"], "avisar")
+                    self.says("Siga", self.PEER); self.reply("Feito.")
+                self.says("Está tudo certo", self.HUMAN); self.reply("Feito.")
+                self.clean(); self.assertEqual(troca.proximo(self.facts())["acao"], "enviar")
+                shutil.rmtree(troca._caixa("antiga"))
+
+    def reopened(self, **change):
+        """O mod não sabe o que ficou rodando nem o que está agendado."""
+        return self.facts(rodando=None, agendadas=None, **change)
+
+    def test_reopened_chat_clears_with_one_turn_and_checks_again(self):
+        for line in ("", troca.CONCLUIDA):
+            self.fresh(line=line); troca.guardar_parte(PARTE, "antiga")  # nem com o bilhete pronto limpa sem saber o que roda
+            self.clean(); sent = troca.proximo(self.reopened())
+            self.assertEqual(sent["acao"], "enviar", sent)
+            self.says(sent["texto"], self.MOD); troca.comecou(dict(conversa="antiga", id=sent["id"])); self.reply(PARTE)
+            for change, code in ((dict(rodando=["x"]), "segundo_plano"), (dict(agendadas=["x"]), "agendada"), (dict(ajudantes=1), "ajudante"),
+                                 (dict(rodando=None), "sem_resposta_completa")):  # o último: reaberto de novo, sem repetir o turno
+                found = self.check(**change); self.assertEqual((found["acao"], self.reasons()[-1]), ("avisar", code), found)
+                self.clean()
+            self.assertEqual(self.check()["acao"], "limpar")
+            shutil.rmtree(troca._caixa("antiga"))
+            with troca._trava("teste"):
+                troca._mudar("antiga", bilhete={}, estado=None)
+            troca._parte("antiga").unlink(missing_ok=True)
+
+    def test_reopened_chat_with_something_open_refuses_without_a_turn(self):
+        (self.repo / "a.txt").write_text("a", encoding="utf-8"); self.git("add", "a.txt")
+        self.held("sem commit", "arquivos", rodando=None); self.git("rm", "-qf", "a.txt")
+        self.fresh("Prefere azul ou verde?"); self.held("pergunta aberta", "so_texto", rodando=None)
+        self.fresh("Escolha.", "Esperando você"); self.held("pergunta aberta", "linha_pessoa", rodando=None)
+
+    def test_reopened_chat_with_a_task_without_end_in_the_recording_refuses(self):
+        def notice(number, status="\n<status>completed</status>"):
+            return "<task-notification>\n<task-id>%s</task-id>%s\n</task-notification>" % (number, status)
+        starts = (dict(backgroundTaskId="t1"), dict(status="async_launched", agentId="t1"), dict(status="remote_launched", taskId="t1"), dict(taskId="t1", timeoutMs=0))
+        ends = (self.person(notice("t1"), origin=self.HUMAN | dict(kind="task-notification")), dict(type="queue-operation", operation="enqueue", content=notice("t1")),
+                dict(type="attachment", attachment=dict(type="queued_command", prompt=notice("t1"))),
+                dict(type="user", message=dict(content=[dict(type="tool_result")]), toolUseResult=dict(task_id="t1", task_type="local_bash", message="ok")))
+        not_ends = (None, self.person(notice("t2")), self.person(notice("t1", "")), self.person(notice("t1"), origin=self.HUMAN), self.answer(notice("t1")))
+        for index, start in enumerate(starts):
+            for end, closed in [(ends[index], True), *((row, False) for row in not_ends)]:
+                with self.subTest(start=start, end=end):
+                    self.fresh(); rows = [json.loads(row) for row in self.transcript.read_text(encoding="utf-8").splitlines()]
+                    self.write([dict(type="user", message=dict(content=[dict(type="tool_result")]), toolUseResult=start), *filter(None, [end]), *rows])
+                    self.assertEqual(troca._sem_fim(self.transcript), set() if closed else {"t1"})
+        self.held("sem fim", "segundo_plano", rodando=None)
+
+    def test_reopened_chat_opens_no_turn_by_itself(self):
+        row = self.answer("Feito."); row["message"]["usage"] = self.usage(300_000)
+        self.write([self.person("Primeiro pedido", origin=self.HUMAN), row])
+        for reason in ("frio", "etapa"):
+            self.assertFalse(troca.gatilho(self.reopened(motivo=reason))["pediu"])
+        self.assertEqual((self.box(), self.reasons()[-1]), ([], "sem_resposta_completa"))
+        self.ask(); self.assertTrue(troca.proximo(self.reopened())["espera"])  # nem com o pedido do próprio chat
+
+    def test_right_note_kept_by_a_refusal_needs_no_other_turn(self):
+        self.clean(); self.turn(); self.reply(PARTE)
+        self.assertIn("segundo plano", self.check(rodando=["x"])["motivo"])
+        self.clean(); self.assertEqual(self.check()["acao"], "limpar")
+
+    def test_note_turn_refused_by_the_host_goes_again_before_the_swap(self):
+        self.clean(); sent = troca.proximo(self.facts())
+        troca.cancelar(dict(self.facts(), id=sent["id"], motivo="recusada"))
+        self.assertEqual(troca.proximo(self.facts())["id"], sent["id"])
+
+    def test_turn_counts_in_the_limit_of_six_an_hour(self):
+        with troca._trava("teste"):
+            troca._mudar("antiga", automaticos=[time.time()] * 6)
+        self.clean(); self.assertEqual(self.check()["motivo"], troca.LIMITE)
+        self.assertIn("turnos automáticos", self.clean(so_ver=True)[1])
+
+    def test_person_who_writes_after_the_request_holds_it(self):
+        self.clean(); self.says("Mais uma coisa", self.HUMAN); self.reply("Feito.")
+        self.assertIn("a pessoa escreveu", self.check()["motivo"])
+        self.clean(); self.turn(); self.reply(PARTE); self.says("E outra", self.HUMAN); self.reply(PARTE)
+        self.assertIn("a pessoa escreveu", self.check()["motivo"]); self.assertEqual(self.box(), [])
+
+    def test_another_coordinator_in_the_middle_drops_the_request(self):
+        self.clean(); self.turn(); self.reply(PARTE)
+        novo = agents.create(self.store, "claude", "casa", "novo", None)
+        fronts.define(self.store, "Relatórios", agent=agents.reference(novo), machine="casa")
+        self.assertIn("só o coordenador", self.check()["motivo"])
+        self.assertEqual((self.box(), self.reasons()[-1]), ([], "coordenador"))
+
+    def test_busy_waits_closed_says_so(self):
+        self.assertIn("ocupado", self.clean()[1]); self.assertEqual(self.check(estado="running")["acao"], "nada")
+        self.assertEqual(len(self.box()), 1)
+        vivo = Path(str(troca._sinal("antiga")) + ".vivo")
+        os.utime(vivo, (1, 1)); self.assertIn("fechou", self.clean(so_ver=True)[1])
+        troca._esvaziar("antiga"); self.refused("fechado ou sem o programa")
+        vivo.unlink(); self.refused("fechado ou sem o programa")
+
+    def test_repeating_and_looking_create_nothing(self):
+        self.assertIn("nenhum pedido", self.clean(so_ver=True)[1]); self.assertEqual(self.box(), [])
+        self.clean(); first = self.box(); self.assertIn("ainda não", self.clean()[1]); self.clean(so_ver=True)
+        self.assertEqual((len(first), self.box()), (1, first))
+
+    def test_note_says_the_task_was_checked_only_when_it_was(self):
+        self.assertIn("qual tarefa fazer agora, é `sim`", troca.TAREFA_CONFERIDA)
+        session = Path(capture._session_file(self.store, self.key("antiga")))
+        Tasks(self.store, self.cfg["tasks"]).add("demanda", "Épico", demanda="1002", coluna="andamento", nivel="epico")
+        for name, state in (("nada", {}), ("sem tarefa", dict(ativa="demanda-1001", sem_tarefa="x")), ("épico", dict(epico="demanda-1002"))):
+            with self.subTest(name):
+                session.write_text(json.dumps(state), encoding="utf-8"); self.fresh(); self.clean()
+                sent = troca.proximo(self.facts()); self.assertEqual(sent["acao"], "enviar", sent)
+                self.assertNotIn("conferiu no Tasks", sent["texto"])
+                shutil.rmtree(troca._caixa("antiga"))
+                with troca._trava("teste"):
+                    troca._mudar("antiga", bilhete={}, estado=None)
+
+    def test_last_card_without_a_choice_is_the_one_checked_and_written(self):
+        Path(capture._session_file(self.store, self.key("antiga"))).unlink()
+        agents.update(self.store, self.dev["numero"], front="demanda-1001")
+        Tasks(self.store, self.cfg["tasks"]).edit("demanda-1001", dict(issue=["org/repo#1001"]))
+        place = Path(self.tmp.name, "do-card")
+        self.git("checkout", "-q", "-b", "outra"); self.git("worktree", "add", "-q", str(place), "1001-relatorio")
+        (place / "a.txt").write_text("a", encoding="utf-8"); subprocess.run(["git", "add", "a.txt"], cwd=place, check=True)
+        self.held("sem commit em .*do-card", "arquivos")
+        subprocess.run(["git", "rm", "-qf", "a.txt"], cwd=place, check=True)
+        self.clean(); self.turn(); self.reply(PARTE); found = self.check()
+        self.assertEqual(found["acao"], "limpar", found)
+        self.assertIn("Trocar o relatório", Path(troca._ler(troca._andamento(found["id"]))["bilhete"]).read_text(encoding="utf-8"))
+
+    def test_note_asked_by_the_coordinator_serves_no_other_request(self):
+        self.clean(); self.turn(); self.reply(PARTE)
+        for kept in (False, True):  # na resposta e, depois de uma recusa, já guardada
+            with self.subTest(kept):
+                troca.pedir("antiga", por="fora", trocar=True)
+                self.assertEqual((self.check()["acao"], self.reasons()[-1], self.box()), ("avisar", "sem_bilhete", []))
+                self.clean()
+                if not kept:
+                    with patch.object(troca, "_copiar", side_effect=troca.Recusa("copia", "sem espaço")):
+                        self.assertIn("sem espaço", self.check()["motivo"])
+                    self.assertTrue(troca._parte("antiga").is_file())
+        self.assertEqual(self.check()["acao"], "limpar")
+
+    def test_task_without_end_holds_even_when_the_host_says_nothing_runs(self):
+        rows = self.transcript.read_text(encoding="utf-8")
+        self.write([dict(type="user", message=dict(content=[dict(type="tool_result")]), toolUseResult=dict(backgroundTaskId="t1"))])
+        with self.transcript.open("a", encoding="utf-8") as stream:
+            stream.write(rows)
+        self.held("sem fim", "segundo_plano")
+
+    def test_note_turn_expires_with_the_request(self):
+        self.clean(); sent = troca.proximo(self.facts())
+        troca.cancelar(dict(self.facts(), id=sent["id"], motivo="recusada"))
+        with patch.object(troca, "VALIDADE", -1):
+            self.assertEqual([self.check() for _ in range(2)], [dict(acao="avisar", motivo=troca.VENCIDO)] * 2)
+        self.assertEqual(self.box(), [])
+        self.clean(); self.turn()  # nenhum turno foi gasto
+
+    def test_pending_request_of_another_origin_is_not_taken_as_his(self):
+        other = troca.pedir("antiga", por="fora")
+        code, said = self.clean()
+        self.assertEqual((code, self.box()), (2, [other])); self.assertIn("já há outro pedido de troca", said)
+        self.assertIn("nenhum pedido", self.clean(so_ver=True)[1])
+
+    def test_command_waits_and_answers_in_one_line(self):
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "coord"
+        with patch("sys.stdout", new_callable=io.StringIO) as out, patch.object(time, "sleep", side_effect=lambda _: self.check(rodando=["x"])):
+            self.assertEqual(troca.main(["limpar", "%%%d" % self.dev["numero"], "--espera", "30"]), 2)
+        self.assertRegex(out.getvalue(), r"^YABook: %\d+ não limpou: há 1 tarefa\(s\) em segundo plano\.\n$")
+
+
 class ModTest(TrocaBase):
     def test_steps_and_paths_the_mod_uses_exist(self):
         source = (ROOT / "hooks/troca.ts").read_text(encoding="utf-8")
