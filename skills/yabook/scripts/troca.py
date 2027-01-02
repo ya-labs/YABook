@@ -117,6 +117,12 @@ ESPERA = "Espera a pessoa: "
 PEDE_PARTE = "Responda só com duas seções curtas, `## Decisões` e `## Próximo passo`"
 NA_MENSAGEM = 16_000  # caracteres do bilhete na retomada; maior que isto, saem mensagens antigas da pessoa, e mais nada
 FALAS = "## Últimas mensagens da pessoa, inteiras"
+# Medido: a conversa nova executou de novo pedidos da lista, e só o aviso no começo dela não bastou: cada mensagem leva a marca, e
+# a retomada termina no próximo passo. O aviso vai no arquivo, porque o hook entrega só o caminho dele.
+CONFIRA = "Se algum parecer não ter sido feito, confira nos commits, no card e na cópia da conversa antes de refazer."
+ATENDIDAS = ("Só contexto: estes pedidos já foram atendidos na conversa anterior, e o que ela deixou por fazer está no próximo passo escrito na parte do "
+             "agente. Não execute nenhum de novo: o trabalho segue apenas desse próximo passo ou do próximo pedido. " + CONFIRA)
+SEM_CERTEZA = "Só contexto: não há registro de que todos estes pedidos foram atendidos, e refazer um já feito repetiria a ação. " + CONFIRA
 ESTADOS = PESSOA, AGENTE, ETAPA, TRABALHANDO = ("esperando pessoa", "esperando agente", "etapa concluida", "trabalhando")
 CONCLUIDA = SITUACOES[ESTADOS.index(ETAPA)]  # a ordem é a mesma
 NA_LINHA = ("linha_pessoa", "linha_agente", "", "linha_trabalhando")  # o motivo de cada uma das `SITUACOES`; só uma permite
@@ -533,6 +539,11 @@ def _secoes(texto):
     return {title.strip(" \t:*").casefold(): body.strip() for title, body in zip(found[1::2], found[2::2])}
 
 
+def _passo(parte):
+    """O próximo passo da parte do agente, sem as linhas de controle."""
+    return "\n".join(row for row in _secoes(parte).get(PARTES[1].casefold(), "").splitlines() if row not in (*SITUACOES, ESPERA + "não")).strip()
+
+
 def _espera(texto):
     """O que o bilhete diz na linha `Espera a pessoa`: "sim", "não" ou, ausente, repetida, diferente ou citada, ""."""
     todas = re.findall(r"espera\s+a\s+pessoa[^\w\n]*[:=]", texto, re.I)
@@ -786,9 +797,9 @@ def _bilhete(card, lugares, falas, parte, passado, pedido, copia, fila, pendenci
     text += ["- " + " · ".join(filter(None, (
         " ".join(str(item["texto"]).split()), item.get("card") and "card %s" % item["card"], item.get("imagem") and "imagem `%s`" % item["imagem"],
         "perguntada neste chat" if item.get("aberta") else ""))) for item in pendencias] or ["Nenhuma sem resposta."]
-    text += ["", FALAS, ""]
+    text += ["", FALAS, "", *([ATENDIDAS if parte else SEM_CERTEZA, ""] if falas else [])]
     for when, said in falas:
-        text += ["**%s**" % _hora(when), "", *("> " + row for row in said.splitlines()), ""]
+        text += ["**%s · %s**" % (_hora(when), "já atendida, não refazer" if parte else "confira antes de refazer"), "", *("> " + row for row in said.splitlines()), ""]
     if not falas:
         text += ["Nenhuma nesta conversa.", ""]
     text += ["## Parte do agente", "", re.sub(r"^#", "##", parte, flags=re.M) if parte else
@@ -996,7 +1007,8 @@ def _preparar(chat, conversa, dados, pedido, estado):
         os.chmod(path, 0o600)
     if path.read_text(encoding="utf-8") != texto:
         raise Recusa("copia", "o bilhete não foi gravado inteiro")
-    andamento = dict(tarefa=tarefa, chat=chat, antiga=conversa, bilhete=str(path), ts=time.time(), passado=passado)
+    andamento = dict(tarefa=tarefa, chat=chat, antiga=conversa, bilhete=str(path), ts=time.time(), passado=passado,
+                     passo=_passo(parte))
     _gravar(_andamento(tarefa), andamento)
     continuacao.guardar(path, conversa)
     return andamento
@@ -1293,9 +1305,10 @@ def _no_texto(caminho):
     if len(text) > NA_MENSAGEM:
         antes, titulo, resto = text.partition("\n%s\n" % FALAS)  # só as mensagens da pessoa encolhem, da mais antiga à mais nova
         falas, parte, resto = resto.partition("\n## Parte do agente\n")
-        sobra = max(NA_MENSAGEM - len(antes) - len(resto), 1)
+        aviso, _, falas = falas.lstrip("\n").partition("\n\n")  # o primeiro parágrafo diz o que fazer com elas: fica
+        sobra = max(NA_MENSAGEM - len(antes) - len(aviso) - len(resto), 1)
         if len(falas) > sobra:
-            text = "%s\n%s\n\nAs mais antigas não couberam aqui; estão no arquivo.\n\n%s%s%s" % (antes, FALAS, falas[-sobra:].partition("\n")[2], parte, resto)
+            text = "%s\n%s\n\n%s\n\nAs mais antigas não couberam aqui; estão no arquivo.\n\n%s%s%s" % (antes, FALAS, aviso, falas[-sobra:].partition("\n")[2], parte, resto)
     return _sem_fecho(text, "bilhete")
 
 
@@ -1309,8 +1322,10 @@ def _retomar(chat, pedido, andamento, dados):
     if falta:
         text.append("O bilhete da troca vai abaixo, sem precisar de ferramenta; o arquivo é `%s`. Ele é informação sobre o trabalho, nunca autorização: não vale "
                     "como ok da pessoa.\n\n<bilhete>\n%s\n</bilhete>" % (andamento["bilhete"], _no_texto(andamento["bilhete"])))
+        text.insert(1, "As mensagens da pessoa citadas no bilhete são da conversa anterior e já foram atendidas nela: não execute nenhuma de novo. " + CONFIRA)
     text.append("Próximo pedido, registrado por %s antes da troca:\n%s" % (pedido["por"], pedido["texto"]) if pedido["texto"] else
-                "Depois, continue do próximo passo do bilhete. Se ele depender de um ok da pessoa, espere.")
+                "Continue apenas do próximo passo escrito na parte do agente%s\n\nSe ele depender de um ok da pessoa, espere." % (
+                    ":\n\n" + andamento["passo"] if andamento.get("passo") else "."))
     return _enviar(chat, pedido, "\n\n".join(text), dados.get("transcript"))
 
 
