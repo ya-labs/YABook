@@ -35,7 +35,8 @@ outra mensagem dela o repete. A conferência roda de novo na hora de enviá-lo.
 O COORDENADOR pede com `limpar` a troca do chat de um desenvolvedor da frente dele, com a tarefa entregue. Cargo, frente e card são
 lidos no pedido e de novo na conferência, que é a mesma da limpeza sozinha: o pedido nunca vale como ok da pessoa, e cai se ela
 escrever no chat depois dele. Falta o bilhete: abre o mesmo turno, também uma vez por mensagem da pessoa. Só esse turno pode
-nascer sem a linha de situação, e só no chat a que ela ainda não foi pedida. O mod renova `<sinal>.vivo` a cada minuto: sem isso, o
+nascer sem a linha de situação, e só no chat a que ela ainda não foi pedida. Também só ele nasce no chat reaberto, em que não se
+sabe o que ficou rodando, se a gravação não mostra tarefa em segundo plano sem fim; no fim dele já se sabe. O mod renova `<sinal>.vivo` a cada minuto: sem isso, o
 chat está fechado ou sem o programa, e o comando recusa.
 
 O QUE PERMITE LIMPAR é dado gravado, nunca o sentido do texto:
@@ -100,6 +101,7 @@ HISTORICO = 30
 HORA = 3_600
 TURNOS = 6  # automáticos por hora num chat; mais que isso sem ninguém ler é repetição
 LIMITE = "este chat já abriu %d turnos automáticos na última hora sem mensagem da pessoa; escreva nele para continuar já" % TURNOS
+NAO_SABE = "não dá para saber se há algo em segundo plano"
 VIVO = 150  # segundos sem sinal do mod até dar o chat por fechado
 SEGUROU = 500  # linhas guardadas em motivos.jsonl
 TAREFA = re.compile(r"[0-9a-f]{16}")
@@ -813,7 +815,29 @@ def _faxina(chat):
 
 
 # Conferência -----------------------------------------------------------------
-def _conferir_chat(chat, conversa, dados, estado):
+def _sem_fim(transcript):
+    """As tarefas em segundo plano que a gravação inteira mostra iniciadas e sem fim: só ela sabe disso no chat reaberto."""
+    abertas = set()
+    with open(transcript, encoding="utf-8", errors="replace") as stream:
+        for row in stream:
+            with contextlib.suppress(ValueError, TypeError, AttributeError):
+                if not any(mark in row for mark in ("backgroundTaskId", "_launched", "timeoutMs", "task_type", "<task-notification>")):
+                    continue
+                item = json.loads(row)
+                result = item.get("toolUseResult")
+                if isinstance(result, dict):
+                    if result.get("task_type"):  # TaskStop
+                        abertas.discard(result.get("task_id"))
+                    elif result.get("backgroundTaskId") or result.get("status") in ("async_launched", "remote_launched") or "timeoutMs" in result and result.get("taskId"):
+                        abertas.add(result.get("backgroundTaskId") or result.get("agentId") or result.get("taskId"))
+                extra = item.get("attachment") or {}
+                text = item.get("content") if item.get("type") == "queue-operation" else extra.get("prompt") or _texto(item)
+                if item.get("type") != "assistant" and (item.get("origin") or extra.get("origin") or {}).get("kind") != "human" and text.lstrip().startswith("<task-notification>") and "<status>" in text:
+                    abertas -= set(re.findall(r"<task-id>([^<]+)</task-id>", text))
+    return abertas
+
+
+def _conferir_chat(chat, conversa, dados, estado, pedido=None):
     """O que dá para recusar sem ler a conversa nem o Git."""
     if not ligado(chat, conversa):
         raise Recusa("desligada", DESLIGADA)
@@ -823,9 +847,9 @@ def _conferir_chat(chat, conversa, dados, estado):
         raise Recusa("nasceu_grande", estado["parado"])
     if (left := INTERVALO - (time.time() - (estado.get("ultima") or 0))) > 0:
         raise Recusa("intervalo", "houve uma troca há pouco; a próxima pode sair em %d min" % (left // 60 + 1))
-    if not isinstance(dados.get("rodando"), list):
-        raise Recusa("sem_resposta_completa", "não dá para saber se há algo em segundo plano")
-    if dados["rodando"]:
+    if not isinstance(dados.get("rodando"), list) and not (pedido or {}).get("coordenador"):
+        raise Recusa("sem_resposta_completa", NAO_SABE)
+    if dados.get("rodando"):
         raise Recusa("segundo_plano", "há %d tarefa(s) em segundo plano" % len(dados["rodando"]))
     if dados.get("agendadas"):
         raise Recusa("agendada", "há %d tarefa(s) agendada(s) nesta conversa, e a troca as deixaria para trás" % len(dados["agendadas"]))
@@ -879,7 +903,7 @@ def conferir(chat, conversa, dados, estado, pedido=None):
 
 
 def _conferir(chat, conversa, dados, estado, atual, pedido):
-    _conferir_chat(chat, conversa, dados, estado)
+    _conferir_chat(chat, conversa, dados, estado, pedido)
     if coordenador := (pedido or {}).get("coordenador"):
         _permitido(coordenador, conversa)
     transcript = Path(dados.get("transcript") or "")
@@ -896,6 +920,11 @@ def _conferir(chat, conversa, dados, estado, atual, pedido):
         raise Recusa("pessoa_escreveu", "a pessoa escreveu no chat depois do pedido")
     if fim["linha"] and not (fim["linha"] == "linha_ausente" and estado.get("avisada") != conversa and _pode_pedir(fim, estado, pedido)):
         raise Recusa(fim["linha"], "a última resposta não termina com a linha `%s`%s" % (CONCLUIDA, dita))
+    if not isinstance(dados.get("rodando"), list):  # só o pedido do coordenador chega aqui: daqui só sai o turno do bilhete
+        if not _pode_pedir(fim, estado, pedido):
+            raise Recusa("sem_resposta_completa", NAO_SABE)
+        if abertas := _sem_fim(transcript):
+            raise Recusa("segundo_plano", "a gravação mostra %d tarefa(s) em segundo plano iniciada(s) e sem fim" % len(abertas))
     pendencias = _pendencias(chat)
     if any(item.get("aberta") for item in pendencias):
         raise Recusa("pendencia", "há pendência aberta neste chat à espera da pessoa")
@@ -929,7 +958,7 @@ def _parte_do_agente(chat, conversa, fim, estado):
 def _preparar(chat, conversa, dados, pedido, estado):
     """Confere tudo e grava cópia, bilhete e andamento; devolve o andamento, ou None se antes é preciso pedir o bilhete."""
     lido = conferir(chat, conversa, dados, estado, pedido)
-    if lido["fim"]["linha"]:
+    if lido["fim"]["linha"] or not isinstance(dados.get("rodando"), list):
         return None
     transcript, card, lugares, pendencias, fila = (lido[key] for key in ("transcript", "card", "lugares", "pendencias", "fila"))
     try:
@@ -1069,7 +1098,7 @@ def proximo(dados):
             falta = "depois do Stop, só com uma mensagem nova"
             _anotar(chat, pedido, "espera", falta)
             return dict(acao="avisar", espera=True, ate_mensagem=True, motivo=falta)
-        if pedido["tipo"] == "trocar" and dados.get("rodando") is None and not limpou:
+        if pedido["tipo"] == "trocar" and dados.get("rodando") is None and not limpou and not pedido.get("coordenador"):
             falta = "só depois de uma resposta completa dá para saber se há algo em segundo plano"
             if not any(item["pedido"] == pedido["id"] and item["motivo"] == falta for item in _estado(chat).get("historico") or []):
                 _anotar(chat, pedido, "espera", falta)  # uma vez, e não a cada tentativa

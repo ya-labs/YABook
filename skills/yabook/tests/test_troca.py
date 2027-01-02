@@ -1330,6 +1330,56 @@ class CoordenadorTest(TrocaBase):
                 self.clean(); self.assertEqual(troca.proximo(self.facts())["acao"], "enviar")
                 shutil.rmtree(troca._caixa("antiga"))
 
+    def reopened(self, **change):
+        """O mod não sabe o que ficou rodando nem o que está agendado."""
+        return self.facts(rodando=None, agendadas=None, **change)
+
+    def test_reopened_chat_clears_with_one_turn_and_checks_again(self):
+        for line in ("", troca.CONCLUIDA):
+            self.fresh(line=line); troca.guardar_parte(PARTE, "antiga")  # nem com o bilhete pronto limpa sem saber o que roda
+            self.clean(); sent = troca.proximo(self.reopened())
+            self.assertEqual(sent["acao"], "enviar", sent)
+            self.says(sent["texto"], self.MOD); troca.comecou(dict(conversa="antiga", id=sent["id"])); self.reply(PARTE)
+            for change, code in ((dict(rodando=["x"]), "segundo_plano"), (dict(agendadas=["x"]), "agendada"), (dict(ajudantes=1), "ajudante"),
+                                 (dict(rodando=None), "sem_resposta_completa")):  # o último: reaberto de novo, sem repetir o turno
+                found = self.check(**change); self.assertEqual((found["acao"], self.reasons()[-1]), ("avisar", code), found)
+                self.clean()
+            self.assertEqual(self.check()["acao"], "limpar")
+            shutil.rmtree(troca._caixa("antiga"))
+            with troca._trava("teste"):
+                troca._mudar("antiga", bilhete={}, estado=None)
+            troca._parte("antiga").unlink(missing_ok=True)
+
+    def test_reopened_chat_with_something_open_refuses_without_a_turn(self):
+        (self.repo / "a.txt").write_text("a", encoding="utf-8"); self.git("add", "a.txt")
+        self.held("sem commit", "arquivos", rodando=None); self.git("rm", "-qf", "a.txt")
+        self.fresh("Prefere azul ou verde?"); self.held("pergunta aberta", "so_texto", rodando=None)
+        self.fresh("Escolha.", "Esperando você"); self.held("pergunta aberta", "linha_pessoa", rodando=None)
+
+    def test_reopened_chat_with_a_task_without_end_in_the_recording_refuses(self):
+        def notice(number, status="\n<status>completed</status>"):
+            return "<task-notification>\n<task-id>%s</task-id>%s\n</task-notification>" % (number, status)
+        starts = (dict(backgroundTaskId="t1"), dict(status="async_launched", agentId="t1"), dict(status="remote_launched", taskId="t1"), dict(taskId="t1", timeoutMs=0))
+        ends = (self.person(notice("t1"), origin=self.HUMAN | dict(kind="task-notification")), dict(type="queue-operation", operation="enqueue", content=notice("t1")),
+                dict(type="attachment", attachment=dict(type="queued_command", prompt=notice("t1"))),
+                dict(type="user", message=dict(content=[dict(type="tool_result")]), toolUseResult=dict(task_id="t1", task_type="local_bash", message="ok")))
+        not_ends = (None, self.person(notice("t2")), self.person(notice("t1", "")), self.person(notice("t1"), origin=self.HUMAN), self.answer(notice("t1")))
+        for index, start in enumerate(starts):
+            for end, closed in [(ends[index], True), *((row, False) for row in not_ends)]:
+                with self.subTest(start=start, end=end):
+                    self.fresh(); rows = [json.loads(row) for row in self.transcript.read_text(encoding="utf-8").splitlines()]
+                    self.write([dict(type="user", message=dict(content=[dict(type="tool_result")]), toolUseResult=start), *filter(None, [end]), *rows])
+                    self.assertEqual(troca._sem_fim(self.transcript), set() if closed else {"t1"})
+        self.held("sem fim", "segundo_plano", rodando=None)
+
+    def test_reopened_chat_opens_no_turn_by_itself(self):
+        row = self.answer("Feito."); row["message"]["usage"] = self.usage(300_000)
+        self.write([self.person("Primeiro pedido", origin=self.HUMAN), row])
+        for reason in ("frio", "etapa"):
+            self.assertFalse(troca.gatilho(self.reopened(motivo=reason))["pediu"])
+        self.assertEqual((self.box(), self.reasons()[-1]), ([], "sem_resposta_completa"))
+        self.ask(); self.assertTrue(troca.proximo(self.reopened())["espera"])  # nem com o pedido do próprio chat
+
     def test_right_note_kept_by_a_refusal_needs_no_other_turn(self):
         self.clean(); self.turn(); self.reply(PARTE)
         self.assertIn("segundo plano", self.check(rodando=["x"])["motivo"])
