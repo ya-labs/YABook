@@ -496,20 +496,53 @@ class CalendarioTest(unittest.TestCase):
         time.sleep(1)
         self.assertGreater(len(self.pedidos), antes)
 
-    def test_decisoes_que_falham_param_depois_de_tres_tentativas(self):
-        self.mudar = lambda dados: dados["fontes"]["decisoes"].update(atualizando=True, falhou=True)
+    def test_leitura_que_falha_continua_tentando_ate_voltar(self):
+        def decisoes(dados):  # a releitura que falha na hora não vem como `atualizando`; a que ainda corre, sim
+            dados["fontes"]["decisoes"].update(atualizando=len(self.pedidos) % 2 == 0, falhou=True)
+        for caso, mudar, falhar, aviso in (("só as decisões", decisoes, False, "As decisões não foram atualizadas; são da leitura anterior."),
+                                           ("tudo", lambda dados: None, True, "O Tasks não respondeu. Tente de novo.")):
+            with self.subTest(caso):
+                self.tamanho_e_tema(1366, 630, "dark")
+                self.mudar, self.falhar = lambda dados: None, False
+                self.abrir()
+                self.web.seguir_tentativas("calendario", ".cl-aviso .botao")
+                self.mudar, self.falhar = mudar, falhar
+                self.visivel(True)
+                self.web.ver(aviso, ".cl-aviso")
+                self.web.js("TENTA.olhar = true; document.getElementById('conteudo').scrollTop = 120; window.no = document.querySelector('.cl-mi'); no.focus({ preventScroll: true }); 0")
+                rolagem = self.web.js("document.getElementById('conteudo').scrollTop")
+                self.assertGreater(rolagem, 0)
+                self.web.esperar("TENTA.esperas.length >= 8", "a oitava tentativa")
+                self.assertEqual(self.web.js("TENTA.esperas.slice(0, 8)"), [2000, 4000, 8000, 16000, 30000, 30000, 30000, 30000])
+                self.web.ver("Tentar de novo", ".cl-aviso .botao")
+                self.assertFalse(self.web.js("TENTA.sumiu"), "o aviso saiu da tela durante as tentativas")
+                self.assertEqual(self.web.js("[document.activeElement === no, document.getElementById('conteudo').scrollTop]"), [True, rolagem])
+                self.web.js("TENTA.olhar = false; window.topo = no.getBoundingClientRect().top; 0")
+                self.mudar, self.falhar = lambda dados: None, False
+                self.web.esperar("!document.querySelector('.cl-aviso')", "o aviso sair sozinho")
+                # o aviso fica acima: sem ele a rolagem diminui, e o que a pessoa vê continua no lugar
+                self.web.esperar("document.activeElement === no && Math.abs(no.getBoundingClientRect().top - topo) < 2", "o que a pessoa via ficar no lugar")
+        self.web.erros.clear()
+
+    def test_nova_tentativa_nao_pede_com_a_aba_escondida_nem_em_outra_tela(self):
         self.abrir()
-        self.apressar()
-        self.visivel(True)
-        time.sleep(.3)
-        antes = len(self.pedidos)
-        time.sleep(6)
-        self.assertLessEqual(len(self.pedidos) - antes, 3)
-        self.web.ver("As decisões não foram atualizadas; são da leitura anterior.", ".cl-aviso")
-        parou = len(self.pedidos)
-        self.web.clicar(".cl-aviso .botao", "Tentar de novo")
-        time.sleep(.3)
-        self.assertGreater(len(self.pedidos), parou)
+        self.web.seguir_tentativas("calendario", ".cl-aviso .botao")
+        self.falhar = True
+        for sair, voltar in ((lambda: self.visivel(False), lambda: self.visivel(True)),
+                             (lambda: self.web.js("location.hash = 'quadro'; 0"), lambda: self.web.js("location.hash = 'prazos'; 0"))):
+            self.visivel(True)
+            self.web.js("TENTA.pressa = 20; TENTA.n = TENTA.esperas.length; 0")
+            self.web.esperar("TENTA.esperas.length > TENTA.n && retries.calendario.wait === 30000 && !document.querySelector('.cl-osso')", "a maior espera")
+            sair()
+            self.web.esperar("document.hidden || document.querySelector('.quadro .card')", "sair da tela")
+            self.web.js("TENTA.antes = TENTA.pedidos; 0")
+            time.sleep(2)  # passa da maior espera, apressada: 1,5 s
+            self.assertEqual(self.web.js("TENTA.pedidos - TENTA.antes"), 0)
+            voltar()
+            self.web.esperar("TENTA.pedidos > TENTA.antes", "a volta reler")
+        self.falhar = False
+        self.web.esperar("document.querySelector('.cl-mi') && !document.querySelector('.cl-aviso')", "o aviso sair sozinho")
+        self.web.erros.clear()
 
     def test_a_meia_noite_vira_o_dia_com_a_tela_parada(self):
         for outro in (False, True):
@@ -613,17 +646,15 @@ class CalendarioTest(unittest.TestCase):
             self.web.esperar("document.querySelector('.cl-mi')", "a leitura voltar sozinha")
         self.web.erros.clear()
 
-    def test_falha_do_periodo_aberto_para_em_tres_e_a_mudanca_no_quadro_tenta_de_novo(self):
+    def test_a_mudanca_no_quadro_tenta_de_novo_sem_esperar_a_vez(self):
         self.abrir()
-        self.apressar()
+        self.web.seguir_tentativas("calendario", ".cl-aviso .botao")
         self.falhar = True
-        self.pedidos.clear()
         self.visivel(True)
-        time.sleep(5)
-        self.assertEqual(len(self.pedidos), 4)  # a da volta e três sozinhas
+        self.web.esperar("TENTA.esperas.includes(30000)", "a maior espera")
+        self.web.js("TENTA.pressa = 1; TENTA.n = TENTA.esperas.length; 0")
+        self.web.esperar("TENTA.esperas.length > TENTA.n", "a espera sem pressa")  # daqui, a próxima tentativa só vem em 30 s
         self.falhar = False
-        time.sleep(1)
-        self.assertEqual(len(self.pedidos), 4)
         self.base.tarefas().edit(self.base.id["pessoal"], dict(proximo_passo="Medir a parede"))
         self.web.esperar("!document.querySelector('.cl-aviso')", "o aviso sair com a mudança no quadro")
         self.web.erros.clear()

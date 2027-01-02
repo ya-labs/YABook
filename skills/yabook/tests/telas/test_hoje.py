@@ -390,6 +390,34 @@ class HojeTest(Tela):
         self.web.esperar("document.querySelectorAll('.hj-tarefa').length === 5", "a leitura voltar")
         self.web.erros.clear()  # o navegador registra a resposta com erro
 
+    def test_leitura_que_falha_continua_tentando_ate_voltar(self):
+        self.abrir(1366, 500)
+        self.web.seguir_tentativas("hoje", ".hj-recado .botao")
+        self.falhar = True
+        visivel = "Object.defineProperty(document, 'hidden', { get: () => %s, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); 0"
+        self.web.js(visivel % "false")
+        self.web.ver("Não foi possível atualizar.", ".hj-recado")
+        self.web.js("TENTA.olhar = true; document.getElementById('conteudo').scrollTop = 80; window.no = document.querySelector('.hj-tarefa'); no.focus({ preventScroll: true }); 0")
+        rolagem = self.web.js("document.getElementById('conteudo').scrollTop")
+        self.assertGreater(rolagem, 0)
+        self.web.esperar("TENTA.esperas.length >= 8", "a oitava tentativa")
+        self.assertEqual(self.web.js("TENTA.esperas.slice(0, 8)"), [2000, 4000, 8000, 16000, 30000, 30000, 30000, 30000])
+        self.web.ver("Tentar de novo", ".hj-recado .botao")
+        self.assertFalse(self.web.js("TENTA.sumiu"), "o aviso saiu da tela durante as tentativas")
+        self.assertEqual(self.web.js("[document.activeElement === no, document.getElementById('conteudo').scrollTop]"), [True, rolagem])
+        for sair, voltar in ((visivel % "true", visivel % "false"), ("location.hash = 'quadro'; 0", "location.hash = 'semana'; 0")):
+            self.web.js("TENTA.olhar = false; TENTA.pressa = 20; 0")
+            self.web.js(sair)
+            self.web.esperar("document.hidden || document.querySelector('.quadro .card')", "sair da aba")
+            self.web.js("TENTA.antes = TENTA.pedidos; 0")
+            time.sleep(2)  # passa da maior espera, apressada: 1,5 s
+            self.assertEqual(self.web.js("TENTA.pedidos - TENTA.antes"), 0)
+            self.web.js(voltar)
+            self.web.esperar("TENTA.pedidos > TENTA.antes && document.querySelector('.hj-recado')", "a volta reler")
+        self.falhar = False
+        self.web.esperar("!document.querySelector('.hj-recado')", "o aviso sair sozinho")
+        self.web.erros.clear()
+
     def test_sem_uma_das_leituras_o_dia_sem_nada_nao_e_livre(self):
         def mudar(dados):
             dados["fontes"]["lembretes"]["lido"], dados["lembretes"] = False, []
@@ -464,6 +492,7 @@ class HojeTest(Tela):
         self.extras = MAIS_ATRASADAS
         self.abrir(1366, 630)
         aviso = "document.querySelector('.hj-continua')"
+        self.web.esperar(aviso + ".textContent", "o aviso, medido depois do desenho")
         self.assertRegex(self.web.js(aviso + ".textContent"), r"^Mais \d tarefas?$")
         escondidas = self.web.js("(() => { const pe = %s.getBoundingClientRect().top + 12; return [...document.querySelectorAll('.hj-tarefa')].filter((no) => no.getBoundingClientRect().bottom > pe + 8).length; })()" % aviso)
         self.assertEqual(self.web.js(aviso + ".textContent").split()[1], str(escondidas))
