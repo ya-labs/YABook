@@ -311,7 +311,7 @@
     const agora = [dados?.agora, alto?.agora].filter(Boolean).sort()[0] || "", as = agora && (agora.slice(0, 10) === hoje() ? "" : "em " + dm(agora) + " ") + "às " + shortHour(agora.slice(11));
     const semLer = dados ? Object.keys(FONTES).filter((nome) => !dados.fontes[nome].lido && !lendo(dados.fontes[nome]) && !(nome === "frentes" && semAgentes())).map((nome) => FONTES[nome]) : [];
     const ocultos = dados ? Object.values(dados.fontes).reduce((total, fonte) => total + (fonte.ocultos || 0), 0) : 0;
-    const recado = falhou || altoFalhou && dados && alto ? `${FALHA} O que está na tela foi lido ${as}.` : [dados, alto].some((lida) => lida?.fontes.decisoes.falhou) ? "As decisões não foram atualizadas; são da leitura anterior." : semLer.length ? `Sem leitura: ${semLer.join(", ").replace(/, ([^,]*)$/, " e $1")}. ${FALHA}` : "";
+    const recado = falhou || altoFalhou && dados && alto ? `${FALHA} O que está na tela foi lido ${as}.` : [dados, alto].some((lida) => lida?.fontes.decisoes.falhou) ? `As decisões não foram atualizadas; são da leitura anterior.${[dados, alto].map((lida) => lida?.fontes.decisoes).filter((fonte) => fonte?.falhou && fonte.lido_em).map((fonte) => fonte.lido_em).sort().slice(0, 1).map((lido) => ` Lidas ${when(lido)}.`).join("")}` : semLer.length ? `Sem leitura: ${semLer.join(", ").replace(/, ([^,]*)$/, " e $1")}. ${FALHA}` : "";
     return [barra(base, filtros), dados ? null : h("p", { class: "sr-only", role: "status" }, "Lendo o calendário…"),
       recado ? h("div", { class: "cl-aviso", role: "status" }, icon("alerta"), h("span", {}, recado), botao("tentar", "Tentar de novo")) : null,
       topo(alto, filtros, altoFalhou), mes(dados, itens),
@@ -428,6 +428,7 @@
     document.addEventListener("keydown", teclar);
     window.addEventListener("decisoes:marcadas", () => { if (naTela()) desenhar(); });
     document.addEventListener("visibilitychange", () => { if (!document.hidden && naTela()) { ler(); desenhar(); } });
+    document.addEventListener("yabook:ligacao", () => { if (naTela()) ler(undefined, true); });
     new ResizeObserver(medir).observe(ui.no);
     BAIXA.addEventListener("change", () => { if (naTela()) desenhar(); });
     setInterval(() => { if (naTela() && ui.dia && ui.dia !== hoje()) { conferir(); desenhar(); } }, 2000);

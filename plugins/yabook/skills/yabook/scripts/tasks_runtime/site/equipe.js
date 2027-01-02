@@ -55,6 +55,7 @@
       if (time.status === "fulfilled") ui.time = time.value;
       if (papeis.status === "fulfilled") ui.papeis = papeis.value;
       Object.assign(ui, { lendo: null, em: Date.now(), falhou: time.status === "rejected" || papeis.status === "rejected" });
+      if (!ui.falhou) ui.boa = time.value.lido_em || new Date().toISOString();
       const recusa = papeis.reason || time.reason;  // sem rede, o texto é do navegador e não ajuda
       ui.motivo = recusa && !(recusa instanceof TypeError) ? recusa.message : "";
       retryLater("equipe", !ui.falhou && time.value.atualizando, () => { if (naTela()) ler(); });
@@ -158,7 +159,7 @@
   function lista(equipe) {
     const chefes = quem(equipe, COORDENADOR).length, total = equipe.chefes.reduce((soma, chefe) => soma + chefe.equipe.length, 0), vagos = cargos().filter((item) => falta(equipe, item)).length;
     const conta = (numero, texto) => h("span", {}, h("b", {}, numero), " ", texto);
-    return h("div", { class: "eq-lista" }, ui.falhou || ui.time.falhou ? h("p", { class: "eq-velha", role: "status" }, "Não consegui atualizar a equipe. ", h("button", { type: "button", class: "eq-link", "data-acao": "tentar" }, "Tentar de novo")) : null,
+    return h("div", { class: "eq-lista" }, ui.falhou || ui.time.falhou ? h("p", { class: "eq-velha", role: "status" }, `Não consegui atualizar a equipe. ${ui.boa ? `Lida ${when(ui.boa)}. ` : ""}`, h("button", { type: "button", class: "eq-link", "data-acao": "tentar" }, "Tentar de novo")) : null,
       h("div", { class: "eq-topo" }, h("p", { class: "eq-conta", "aria-live": "polite" }, conta(chefes, chefes === 1 ? "coordenador" : "coordenadores"), conta(total, "na equipe deles"),
         ui.papeis.catalogo === "lido" ? conta(vagos, vagos === 1 ? "cargo falta" : "cargos faltam") : null), seletor(equipe)),
       equipe.semMaquina ? h("p", { class: "eq-fora" }, equipe.semMaquina === 1 ? "1 agente sem máquina registrada ficou de fora." : `${equipe.semMaquina} agentes sem máquina registrada ficaram de fora.`) : null,
