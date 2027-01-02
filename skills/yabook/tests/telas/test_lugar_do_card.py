@@ -126,7 +126,7 @@ class LugarDoCardTest(unittest.TestCase):
 
     def test_sem_painel_ou_com_eles_desligados_abre_como_antes(self):
         self.carregar(agentes="")
-        self.assertEqual(self.do_quadro()["card"], [980, 1920])
+        self.assertEqual(self.do_quadro()["card"], [1052, 1920])
         self.web.js("setPref('paineis', 'nao')")
         self.web.abrir("about:blank")
         self.web.abrir(self.base.url)
@@ -177,9 +177,9 @@ class LugarDoCardTest(unittest.TestCase):
     def test_mudar_a_largura_com_o_mouse_as_setas_e_voltar_ao_padrao(self):
         self.carregar()
         self.da_lista()
-        self.assertEqual((self.largura(), self.guardada()), (940, None))
-        self.puxar(-240)
-        self.assertEqual((self.largura(), self.guardada()), (700, "700"))
+        self.assertEqual((self.largura(), self.guardada()), (620, None))  # para antes do botão dos painéis
+        self.puxar(80)
+        self.assertEqual((self.largura(), self.guardada()), (700, "700"))  # a largura escolhida vale: o card passa para baixo do botão
         self.web.js("document.getElementById('painel-borda').focus()")
         self.web.tecla("ArrowRight")
         self.web.tecla("ArrowLeft", shift=True)
@@ -193,11 +193,11 @@ class LugarDoCardTest(unittest.TestCase):
         for vez in (1, 2):
             self.web._mouse("mousePressed", x, 300, button="left", clickCount=vez)
             self.web._mouse("mouseReleased", x, 300, button="left", clickCount=vez)
-        self.assertEqual((self.largura(), self.guardada()), (940, None))
+        self.assertEqual((self.largura(), self.guardada()), (620, None))
         # Agentes na esquerda: a borda solta é a da esquerda, e puxar para lá alarga.
         self.web.js("Paineis.mesa.definirModo('agentes', 'esq')")
         self.puxar(-60)
-        self.assertEqual((self.largura(), self.guardada()), (1000, "1000"))
+        self.assertEqual((self.largura(), self.guardada()), (928, "928"))
 
     def test_a_falta_de_espaco_nao_muda_o_que_a_pessoa_escolheu(self):
         self.carregar((1366, 630), largura=900)
@@ -293,8 +293,8 @@ class LugarDoCardTest(unittest.TestCase):
         self.puxar(120)
         self.assertEqual((self.largura(), self.guardada("folha"), self.guardada()), (620, "620", None))
         self.da_lista()
-        self.assertEqual(self.largura(), 940)
-        self.puxar(-140)
+        self.assertEqual(self.largura(), 620)
+        self.puxar(180)
         self.assertEqual((self.largura(), self.guardada("folha"), self.guardada()), (800, "620", "800"))
         self.detalhes()
         self.assertEqual(self.largura(), 620)
@@ -320,7 +320,7 @@ class LugarDoCardTest(unittest.TestCase):
                     self.assertEqual(self.web.js(ALVO % (solta + ponto + .5)), "painel-borda")
                     self.assertEqual(self.web.js(ALVO % (direita - (2 if lado == "dir" else 1) - ponto)), "painel", "a barra do card")  # à esquerda, a linha de 1 px fica entre as duas
                 antes = self.largura()
-                self.arrastar(direita - 5, 60, 0, 150)
+                self.arrastar(direita - 5, 100, 0, 150)
                 self.assertGreater(self.web.js("document.getElementById('painel').scrollTop"), 50)
                 self.assertEqual(self.largura(), antes)
                 rolagem = self.web.js("document.getElementById('painel').scrollTop")
@@ -752,9 +752,9 @@ class LugarDoCardTest(unittest.TestCase):
         self.carregar()
         self.da_lista()
         self.web.clicar("#pn-agentes [data-modo=esq]")
-        self.assertGreaterEqual(self.medir()["card"][0], 980)
+        self.assertGreaterEqual(self.medir()["card"][0], 1052)
         self.web.clicar("#pn-agentes [data-fechar]")
-        self.assertEqual(self.medir()["card"], [980, 1920])
+        self.assertEqual(self.medir()["card"], [1052, 1920])
         self.web.clicar_em(700, 20)
         self.web.esperar("document.getElementById('painel').hidden && !document.getElementById('painel-borda')", "o card fechar com o clique fora")
 

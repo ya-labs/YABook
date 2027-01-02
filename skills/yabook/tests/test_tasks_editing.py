@@ -100,6 +100,61 @@ class EditingTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "já arquivada"):
             editing.save(self.store, self.cfg, dict(tarefas=[change]))
 
+    def test_create_card_from_the_board_validates_before_writing(self):
+        before = self.store.list()
+        for item, message in [(dict(titulo="  "), "título"), ({}, "título"), ("Texto", "título"), (dict(titulo="Falar com ClienteSecreto"), "confidencial"),
+                              (dict(titulo="Regar", prazo="12 de nunca"), ""), (dict(titulo="Regar", frente="inexistente"), "Frente")]:
+            # o primeiro item é bom: nem ele entra quando o outro não passa
+            with self.subTest(item=item), self.assertRaisesRegex(ValueError, message):
+                editing.save(self.store, self.cfg, dict(criar=[dict(titulo="Podar"), item]))
+        self.assertEqual(len(self.store.list()), len(before))
+        result = editing.save(self.store, self.cfg, dict(criar=[dict(titulo=" Regar  os vasos ", prazo="2027-01-12")]))
+        created = result["aplicadas"][0]
+        data = self.store.get(created["id"])["data"]
+        self.assertEqual((created["acao"], data["titulo"], str(data["prazo"]), data.get("frente_dona")), ("criada", "Regar os vasos", "2027-01-12", None))
+        self.assertIn("card criado", result["resumo"])
+        self.assertEqual(next(event for event in events.read_all(self.root) if event["acao"] == "criar" and event["tarefa"] == created["id"])["origem"], "quadro")
+
+    def test_repeated_request_returns_the_same_card_even_at_the_same_time(self):
+        import threading
+        body, results = dict(criar=[dict(titulo="Regar os vasos", pedido="0f8a1c2e-0001")]), []
+        threads = [threading.Thread(target=lambda: results.append(editing.save(self.store, self.cfg, body))) for _ in range(4)]
+        [thread.start() for thread in threads]
+        [thread.join() for thread in threads]
+        self.assertEqual(len({result["aplicadas"][0]["id"] for result in results}), 1)
+        self.assertEqual(len(results), 4)
+        cards = [item for item in self.store.list() if item["data"]["titulo"] == "Regar os vasos"]
+        self.assertEqual(len(cards), 1)
+        self.assertEqual({result["aplicadas"][0]["revision"] for result in results}, {cards[0]["revision"]})
+        self.assertNotIn("pedido", cards[0]["data"])
+        created = self.store.get(cards[0]["data"]["id"])["revision"]
+        Tasks(self.store, self.cfg).edit(cards[0]["data"]["id"], dict(titulo="Regar os vasos da varanda"))
+        again = editing.save(self.store, self.cfg, body)["aplicadas"][0]
+        self.assertEqual((again["titulo"], again["revision"]), ("Regar os vasos da varanda", created))
+        with self.assertRaises(Conflict):  # desfazer com a revisão da criação não passa por cima da edição
+            editing.save(self.store, self.cfg, dict(tarefas=[dict(id=again["id"], revision=again["revision"], arquivar="Desfeito")]))
+        Tasks(self.store, self.cfg).edit(again["id"], dict(titulo="Regar os vasos"))
+        event = next(item for item in events.read_all(self.root) if item.get("pedido"))
+        self.assertNotIn("Regar", str(event.get("titulo", "")) + event["pedido"])
+        editing.save(self.store, self.cfg, dict(criar=[dict(titulo="Regar os vasos", pedido="0f8a1c2e-0002")]))
+        self.assertEqual(len([item for item in self.store.list() if item["data"]["titulo"] == "Regar os vasos"]), 2)
+        with self.assertRaisesRegex(ValueError, "Chave"):
+            editing.save(self.store, self.cfg, dict(criar=[dict(titulo="Podar", pedido="Podar a roseira")]))
+
+    def test_slow_commit_is_a_warning_and_not_an_error(self):
+        import subprocess
+        from unittest.mock import patch
+        run = subprocess.run
+
+        def slow(command, *args, **options):
+            if "commit" in command:
+                raise subprocess.TimeoutExpired(command, 20)
+            return run(command, *args, **options)
+        with patch.object(editing.subprocess, "run", slow):
+            result = editing.save(self.store, self.cfg, dict(criar=[dict(titulo="Regar os vasos")]))
+        self.assertIn("Arquivos gravados, mas o commit falhou", result["aviso"])
+        self.assertEqual(result["aplicadas"][0]["titulo"], "Regar os vasos")
+
     def test_sheet_does_not_accept_free_activity_entries(self):
         before = self.store.get("issue-agenda")
         body = dict(apontamentos=[dict(codigo="9001", minutos=20)], tarefas=[

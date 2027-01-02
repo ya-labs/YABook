@@ -329,6 +329,16 @@ class ServerTest(unittest.TestCase):
         self.assertIn("Agenda <\\/script>", html)
         self.assertEqual(result["tarefas"], 4)
 
+    def test_request_key_stays_out_of_the_history_and_of_the_export(self):
+        from tasks_runtime import editing
+        editing.save(self.store, self.cfg, dict(criar=[dict(titulo="Regar os vasos", pedido="0f8a1c2e-7777")]))
+        status, _, body = self.request("GET", "/api/historico?limite=50")
+        html = Path(server.Board(self.store, self.cfg).export(self.base / "saida")["arquivo"]).read_text(encoding="utf-8")
+        self.assertEqual(status, 200)
+        for text in (body if isinstance(body, str) else body.decode("utf-8"), html):
+            self.assertIn("tarefa-regar-os-vasos", text)
+            self.assertNotIn("0f8a1c2e-7777", text)
+
     def test_cli_board_output(self):
         config = self.base / "cfg.json"
         config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))), encoding="utf-8")

@@ -40,7 +40,7 @@ function daysUntil(iso) {
 }
 
 // Telas com leitura própria: mostram na hora o último conteúdo e conferem por trás.
-const KEPT = /^\/api\/(ficha|semana|plano|metricas|materiais|historico|estimativa|rotinas|revisoes)(\?|$)/;
+const KEPT = /^\/api\/(ficha|semana|metricas|materiais|historico|estimativa|rotinas|revisoes)(\?|$)/;
 const KEPT_AGE = 30000;  // nem toda origem avisa que mudou
 const REFRESH_GAP = 8000, BACKGROUND_GAP = 30000;  // avisos seguidos de gravação viram uma releitura
 const screens = new Map();  // caminho -> { data, text, mark, at, pending, started, error }
@@ -172,6 +172,8 @@ function snapshotTask(id) {
 
 // Componentes compartilhados --------------------------------------------------
 const ICONS = {
+  adicionar: '<path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  adiante: '<path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
   github: '<path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/>',
   pausa: '<path d="M5.5 3.5v9M10.5 3.5v9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   conversa: '<path d="M2 3h12v8H7l-3 2.5V11H2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
@@ -2867,7 +2869,7 @@ function closePanel(restoreFocus = true) {
 // Lugar e largura do card (@1189) --------------------------------------------------
 // O card abre do lado oposto ao painel de onde veio o clique; vindo de fora dos painéis, oposto ao de Agentes. A posição
 // deles é lida na hora (`.pn`, de paineis.js). Sem CARD_MIN de espaço livre, o card cobre a borda do painel; nunca o empurra.
-const CARD_MIN = 380, CARD_MAX = 1200;
+const CARD_MIN = 380, CARD_MAX = 1200, CARD_SIDE = 600;  // CARD_SIDE: o menor card que, sem largura escolhida, ainda fica ao lado do botão dos painéis
 const CARD_WIDTH = { card: 940, folha: 500 };  // `folha`: os detalhes de um agente, o uso e os recados (`teamPanel`)
 const usualWidth = () => CARD_WIDTH[document.getElementById("painel").dataset.tipo];
 
@@ -2878,8 +2880,17 @@ function chosenCardWidth() {
   return width >= CARD_MIN && width <= CARD_MAX ? width : null;
 }
 
-// { lado, inicio, fim } do espaço do card. Sem painel à vista, o lado direito inteiro.
+// O espaço do card sem o botão de ocultar painéis, que fica parado (#1427): ao lado dele ou, se aí não cabe a largura que a pessoa escolheu ou ficaria estreito, abaixo da barra de cima.
 function panelSpace() {
+  const space = { ...freeSpace(), topo: 0 }, button = document.querySelector(".pn-olho")?.getBoundingClientRect();
+  if (!button?.width || space.fim <= button.left || space.inicio >= button.right) return space;
+  const beside = space.lado === "dir" ? { inicio: Math.max(space.inicio, button.right + 16) } : { fim: Math.min(space.fim, button.left - 16) };
+  const room = (beside.fim ?? space.fim) - (beside.inicio ?? space.inicio), chosen = app.cardLargura === undefined ? chosenCardWidth() : app.cardLargura;
+  return room >= Math.min(chosen ?? Math.min(CARD_SIDE, usualWidth() ?? CARD_MIN), space.fim - space.inicio) ? { ...space, ...beside } : { ...space, topo: button.bottom + 8 };
+}
+
+// { lado, inicio, fim } do espaço do card. Sem painel à vista, o lado direito inteiro.
+function freeSpace() {
   const total = document.documentElement.clientWidth;
   const boards = [...document.querySelectorAll(".pn:not([hidden])")];
   if (!boards.length) return { lado: "dir", inicio: 0, fim: total, sozinho: true };
@@ -2907,14 +2918,14 @@ function placePanel() {
   if (NARROW()) {  // no celular o card ocupa a tela toda
     handle?.remove();
     delete panel.dataset.lado;
-    for (const name of ["left", "right", "width", "max-width", "--painel-fora"]) panel.style.removeProperty(name);
+    for (const name of ["left", "right", "top", "width", "max-width", "--painel-fora"]) panel.style.removeProperty(name);
     return;
   }
-  const { lado, inicio, fim, sozinho } = panelSpace(), room = Math.floor(fim - inicio), card = panel.dataset.tipo in CARD_WIDTH;
+  const { lado, inicio, fim, topo, sozinho } = panelSpace(), room = Math.floor(fim - inicio), livre = freeSpace(), sobra = Math.floor(livre.fim - livre.inicio), card = panel.dataset.tipo in CARD_WIDTH;
   const width = Math.min(app.cardLargura === undefined ? chosenCardWidth() ?? usualWidth() : app.cardLargura ?? usualWidth(), room);
   panel.dataset.lado = lado;
   Object.assign(panel.style, { left: lado === "esq" ? inicio + "px" : "auto", right: lado === "dir" ? document.documentElement.clientWidth - fim + "px" : "auto",
-    width: card ? width + "px" : "", maxWidth: room + "px" });
+    top: topo ? topo + "px" : "", width: card ? width + "px" : "", maxWidth: room + "px" });
   // Encostado na janela, entra por fora dela; entre a navegação e um painel, só desliza um pouco, sem passar por cima.
   panel.style.setProperty("--painel-fora", sozinho ? "100%" : lado === "esq" ? "-24px" : "24px");
   if (!card) return handle?.remove();
@@ -2922,8 +2933,9 @@ function placePanel() {
     handle = cardHandle();
     panel.after(handle);
   }
+  handle.style.top = topo + "px";
   handle.style.left = (lado === "esq" ? inicio + width : fim - width) + "px";
-  for (const [name, value] of [["now", width], ["min", Math.min(CARD_MIN, room)], ["max", Math.min(CARD_MAX, room)]]) handle.setAttribute("aria-value" + name, Math.round(value));
+  for (const [name, value] of [["now", width], ["min", Math.min(CARD_MIN, room)], ["max", Math.min(CARD_MAX, sobra)]]) handle.setAttribute("aria-value" + name, Math.round(value));
 }
 
 // A borda do lado solto, como a dos painéis: arrastar, setas (Shift anda mais) e duplo clique para o padrão.
@@ -2934,7 +2946,7 @@ function cardHandle() {
   const sign = () => (document.getElementById("painel").dataset.lado === "esq" ? 1 : -1);
   // Encostar no limite da janela não é escolher uma largura menor: vale a que a pessoa já tinha.
   const wanted = (asked, before) => {
-    const { inicio, fim } = panelSpace(), width = Math.round(Math.max(CARD_MIN, Math.min(CARD_MAX, asked)));
+    const { inicio, fim } = freeSpace(), width = Math.round(Math.max(CARD_MIN, Math.min(CARD_MAX, asked)));
     return width >= Math.floor(fim - inicio) && (before ?? usualWidth()) >= width ? before : width;
   };
   const save = () => {
@@ -5559,7 +5571,7 @@ const VIEWS = {
   },
   prazos: {  // desenho e leitura em calendario.js
     titulo: "Calendário",
-    descricao: "O que os agentes têm agendado e o que você tem para fazer, por semana ou por mês.",
+    descricao: "O que os agentes têm agendado e o que você tem para fazer no mês.",
     icone: "prazos",
     semEstado: true,
     render: () => window.Calendario.render(),
@@ -5612,23 +5624,21 @@ const VIEWS = {
   },
   semana: {
     titulo: "Uso e atividade",
-    descricao: "Limites de uso, atividade e rotinas da semana.",
+    descricao: "Suas tarefas do dia, a atividade da semana e as rotinas.",
     icone: "semana",
-    parte: () => SNAPSHOT ? "" : pref("semana.aba", "limites"),
-    esperando: () => h("section", {}, SNAPSHOT ? null : weekTabs(pref("semana.aba", "limites")), loadingState()),
+    parte: () => SNAPSHOT ? "" : weekTab(),
+    esperando: () => !SNAPSHOT && weekTab() === "hoje" ? window.Hoje.esperando() : h("section", {}, SNAPSHOT ? null : weekTabs(weekTab()), loadingState()),
     adiante(estado) {
-      const first = app.plano || estado.hoje, ref = app.semana || estado.hoje, day = app.rotinas || estado.hoje;
-      return ["/api/plano?data=" + first, "/api/semana?data=" + ref, "/api/ficha?semana=1&data=" + ref, "/api/rotinas?data=" + day];
+      if (weekTab() !== "hoje") window.Hoje.adiantar();
+      const ref = app.semana || estado.hoje, day = app.rotinas || estado.hoje;
+      return ["/api/semana?data=" + ref, "/api/ficha?semana=1&data=" + ref, "/api/rotinas?data=" + day];
     },
     async render(estado) {
-      const tab = SNAPSHOT ? "atividade" : pref("semana.aba", "limites");  // a cópia estática só leva a atividade
+      const tab = SNAPSHOT ? "atividade" : weekTab();  // a cópia estática só leva a atividade
+      if (tab === "hoje") return window.Hoje.render();  // desenho e leitura em hoje.js
       if (tab === "rotinas") {
         const day = app.rotinas || estado.hoje;
         return h("section", { class: "rotinas" }, weekTabs("rotinas"), weekRoutines(await api("/api/rotinas?data=" + day), day));
-      }
-      if (tab !== "atividade") {
-        const first = app.plano || estado.hoje;  // período próprio: abre em hoje e não muda o da Atividade
-        return h("section", {}, weekTabs("limites"), weekLimits(await api("/api/plano?data=" + first), first));
       }
       const ref = app.semana || estado.hoje;
       const [week, sheetWeek] = await Promise.all([api("/api/semana?data=" + ref), api("/api/ficha?semana=1&data=" + ref)]);
@@ -6470,59 +6480,32 @@ function weekday(iso) {
   return ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(iso + "T12:00:00").getDay()];
 }
 
-// Semana (#927, #965): abas e limites de uso. A tela mostra e avisa; nada trava.
+// Uso e atividade (#927): as abas e as horas que elas e o Calendário mostram.
 const LONG_DAYS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
 
 function longDay(iso) {
   return LONG_DAYS[new Date(iso.slice(0, 10) + "T12:00:00").getDay()];
 }
 
+function weekTab() {
+  const saved = pref("semana.aba", "hoje");
+  return ["atividade", "rotinas"].includes(saved) ? saved : "hoje";  // quem guardou a aba Limites, que saiu, cai em Hoje
+}
+
 function weekTabs(current) {
   const tab = (key, name) => h("button", { type: "button", "data-focus": "semana-" + key, "aria-pressed": String(key === current),
     onclick: () => { setPref("semana.aba", key); render(); } }, name);
   return h("div", { class: "semana-abas", role: "group", "aria-label": "Abas de uso e atividade" },
-    tab("limites", "Limites"), tab("atividade", "Atividade"), tab("rotinas", "Rotinas"));
+    tab("hoje", "Hoje"), tab("atividade", "Atividade"), tab("rotinas", "Rotinas"));
 }
 
 function percent(value) {
   return String(value).replace(".", ",") + "%";
 }
 
-// O Codex informa quanto falta e o Claude quanto já usou: cada conta aparece como no aplicativo dela.
-function countsDown(account) {
-  return /^codex\b/i.test(account.conta);
-}
-
-function shown(account, used) {
-  return countsDown(account) ? Math.max(0, Math.round((100 - used) * 10) / 10) : used;
-}
-
 function shortHour(time) {
   const [hour, minute] = time.split(":");
   return `${Number(hour)}h${minute === "00" ? "" : minute}`;
-}
-
-function renewalText(iso, dateless) {
-  return `Renova ${longDay(iso)}` + (dateless ? "" : `, ${shortHour(iso.slice(11, 16))}`);
-}
-
-function usageWindow(account, name, data, marks) {
-  const current = isCurrent(data);
-  const expired = data.estado !== "sem_dados" && !current;
-  const renews = data.renova && Date.parse(data.renova) > Date.now() ? (marks ? renewalText(data.renova, data.sem_hora) : `Renova às ${shortHour(data.renova.slice(11, 16))}`)
-    : expired ? "Já renovou" : null;
-  return h("div", { class: "plano-janela" },
-    h("div", { class: "plano-conta-topo" }, h("span", {}, name),
-      h("span", { title: current ? (countsDown(account) ? `${percent(data.usado)} usado` : `Resta ${percent(data.resta)}`) : null },
-        current ? `${percent(shown(account, data.usado))} ${countsDown(account) ? "restante" : "usado"}` : expired ? "Sem leitura nova" : "Sem dados")),
-    h("div", { class: "plano-barra " + ((current && data.aviso) || ""), "aria-hidden": "true" },
-      current ? h("i", { style: `width:${Math.min(100, shown(account, data.usado))}%` }) : null,
-      marks ? [data.desenvolver, data.maximo].map((mark) => h("b", { style: `left:${shown(account, mark)}%` })) : null),
-    h("p", {}, renews, renews && data.lido ? " · " : null, readAt(data)));
-}
-
-function isCurrent(data) {
-  return data.estado === "atual" && Date.parse(data.renova) > Date.now();
 }
 
 // Hora da leitura. Passada meia hora ela aparece como antiga, também com a página aberta.
@@ -6536,123 +6519,6 @@ function readAt(data) {
 function clockTime(iso) {
   const moment = new Date(iso);
   return shortHour(`${moment.getHours()}:${String(moment.getMinutes()).padStart(2, "0")}`);
-}
-
-async function changeAccounts(acao, conta) {
-  app.contaErro = "";
-  try {
-    const response = await sendWrite("/api/plano/contas", { method: "POST",
-      headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify({ acao, conta }) });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || response.statusText);
-    if (acao === "adicionar") app.contaNova = "";
-    app.planoContas = result.contas;
-  } catch (error) { app.contaErro = error.message; }
-  document.querySelector(".plano-painel")?.replaceWith(accountsPanel(app.planoContas));  // os avisos vêm na atualização do quadro
-}
-
-function accountCard(account) {
-  return h("section", { class: "plano-conta" },
-    h("div", { class: "plano-conta-topo" }, h("strong", {}, account.nome),
-      h("button", { class: "link", type: "button", "aria-label": "Remover a conta " + account.nome,
-        onclick: () => { if (window.confirm(`Remover ${account.nome} da lista? Adicionar de novo com o mesmo nome traz as leituras de volta.`)) changeAccounts("remover", account.conta); } }, "Remover")),
-    usageWindow(account, "Semana", account, true), usageWindow(account, "5 horas", account.curta, false));
-}
-
-function accountsPanel(accounts) {
-  const same = new Set(accounts.map((item) => `${item.desenvolver}/${item.maximo}`)).size === 1;
-  const summary = accounts.map((item) => `${item.nome} ${isCurrent(item) ? percent(shown(item, item.usado)) + (countsDown(item) ? " restante" : " usado") : "sem dados"}`).join(" · ");
-  const marks = (item) => `${percent(shown(item, item.desenvolver))} para de desenvolver, ${percent(shown(item, item.maximo))} troca de conta`;
-  const down = accounts.find(countsDown), up = accounts.find((item) => !countsDown(item));
-  const form = h("form", { class: "plano-conta-nova", onsubmit: (event) => { event.preventDefault(); changeAccounts("adicionar", app.contaNova || ""); } },
-    h("input", { type: "text", maxlength: 40, required: true, placeholder: "Nome da conta", "aria-label": "Nome da nova conta", "data-focus": "conta-nova",
-      value: app.contaNova || "", oninput: (event) => { app.contaNova = event.target.value; } }),
-    h("button", { class: "botao", type: "submit" }, "Adicionar conta"));
-  return h("details", { class: "ficha-detalhes plano-painel", open: pref("semana.contas", "0") === "1",
-    ontoggle: (event) => setPref("semana.contas", event.currentTarget.open ? "1" : "0") },
-    h("summary", {}, icon("historico"), h("span", {}, "Contas e limites"), h("span", { class: "ficha-detalhes-meta" }, summary || "nenhuma conta")),
-    h("div", { class: "ficha-detalhes-corpo" },
-      h("div", { class: "plano-contas" }, accounts.map(accountCard)),
-      accounts.length ? h("p", { class: "plano-marcas" }, same ? "Marcas da semana: " + [up ? marks(up) : null, down ? `no Codex, restando ${marks(down)}` : null].filter(Boolean).join("; ")
-        : "Marcas da semana: a primeira para de desenvolver, a segunda troca de conta") : null,
-      form, app.contaErro ? h("p", { class: "plano-erro", role: "alert" }, app.contaErro) : null));
-}
-
-function accountWarning(account) {
-  if (!account.aviso || Date.parse(account.renova) <= Date.now()) return null;
-  const crossed = (mark) => `${account.nome} ${countsDown(account) ? "tem menos de" : "passou de"} ${percent(shown(account, mark))}${countsDown(account) ? " restantes" : ""}`;
-  return h("p", { class: "plano-aviso " + account.aviso, role: "status" }, account.aviso === "maximo"
-    ? `${crossed(account.maximo)}: use outra conta ou um agente gratuito.`
-    : `${crossed(account.desenvolver)}: só planejamento, conversa e trabalho urgente.`);
-}
-
-// O topo da tela: quanto usou, até quanto pode ir hoje e quando renova.
-function limitCard(account) {
-  const current = isCurrent(account), goal = account.meta || {}, down = countsDown(account);
-  const today = goal.primeiro ? "usar primeiro" : goal.limite === undefined ? "sem leitura para calcular"
-    : `${down ? "restar" : "até"} ${percent(shown(account, Math.round(goal.limite)))}`;
-  return h("section", { class: "limite-conta" }, h("h3", {}, account.nome),
-    h("div", { class: "limite-numeros" },
-      h("p", {}, h("strong", {}, current ? percent(shown(account, account.usado)) : "—"), h("span", {}, down ? "restante na semana" : "usado na semana")),
-      h("p", { class: "limite-hoje" }, h("strong", {}, today), h("span", {}, goal.limite_final ? `hoje de manhã; depois, ${down ? "restar" : "até"} ${percent(shown(account, goal.limite_final))}` : "hoje"))),
-    h("div", { class: "plano-barra " + ((current && account.aviso) || ""), "aria-hidden": "true" },
-      current ? h("i", { style: `width:${Math.min(100, shown(account, account.usado))}%` }) : null,
-      goal.limite === undefined ? null : h("b", { style: `left:${shown(account, goal.limite)}%`, title: "Meta de hoje" })),
-    h("p", {}, account.renova && Date.parse(account.renova) > Date.now() ? renewalText(account.renova, account.sem_hora) : account.lido ? "Já renovou; sem leitura nova" : "Sem leitura"),
-    account.lido && current ? h("p", {}, readAt(account)) : null,
-    usageWindow(account, "5 horas", account.curta, false));
-}
-
-// O próximo card de cada plano, por prioridade. É recomendação: sem dia marcado.
-function pickNow(items) {
-  const link = (card) => h("button", { class: "link", type: "button", onclick: () => openTask(card.id) }, (card.numero ? `@${card.numero} ` : "") + card.titulo);
-  return h("section", { class: "pegar-agora" }, h("h2", {}, "Pegar agora"),
-    items.length ? h("ul", {}, items.map((item) => h("li", {}, h("span", { class: "selo neutro" }, item.plano), link(item.card),
-      item.card.prioridade ? h("span", { class: "vazio" }, `P${item.card.prioridade}, ${item.card.prioridade_motivo}`) : null,
-      item.andamento.length ? h("span", { class: "vazio" }, "em andamento: ", item.andamento.map((card, index) => [index ? ", " : null,
-        h("button", { class: "link", type: "button", title: card.titulo, onclick: () => openTask(card.id) }, card.numero ? `@${card.numero}` : card.titulo)])) : null)))
-      : h("p", { class: "vazio" }, "Nenhum plano com card pronto para começar."));
-}
-
-// Meta do dia por conta: até onde ir, de hoje em diante, ou a última leitura de um dia passado.
-function dayUsage(day, today) {
-  const past = day.data < today, value = (item) => past ? item.usado : item.limite;
-  const known = day.uso.some((item) => (item.primeiro && !past) || value(item) !== undefined);
-  return [known || !day.uso.length ? null : h("span", { class: "plano-uso" }, past ? "Sem leitura neste dia" : "Uso sem dados"),
-    known ? day.uso.map((item) => {
-      const amount = (number) => percent(shown(item, number)), goal = countsDown(item) ? "restar " : "até ";
-      return h("span", { class: "plano-uso" }, h("span", {}, item.nome),
-        h("b", {}, value(item) === undefined ? (item.primeiro ? "usar primeiro" : "sem dados")
-          : past ? amount(item.usado) + (countsDown(item) ? " restante" : " usado") : goal + amount(Math.round(item.limite)) + (item.limite_final ? " de manhã" : ""),
-          item.limite_final ? h("span", {}, `${goal}${amount(item.limite_final)}${item.renova ? ` às ${shortHour(item.renova)}` : " no resto do dia"}`) : null));
-    }) : null,
-    day.uso.filter((item) => item.renova !== undefined).map((item) => h("span", { class: "plano-renova" }, `${item.nome} renova` + (item.renova ? ` às ${shortHour(item.renova)}` : "")))];
-}
-
-// Prazos do dia, dos mesmos cards da tela Calendário.
-function dueCards(day) {
-  return app.estado.tarefas.filter((task) => task.prazo === day.data && !["concluido", "arquivado"].includes(task.papel));
-}
-
-function limitDay(day, today) {
-  const due = dueCards(day);
-  return h("article", { class: "dia-card plano-card" + (day.data === today ? " hoje" : ""), "aria-label": `${longDay(day.data)}, ${fmtDate(day.data)}` },
-    h("div", { class: "dia-topo" }, h("span", {}, weekday(day.data)), h("strong", {}, day.data.slice(8, 10))),
-    day.lembretes.map((item) => h("p", { class: "plano-lembrete" }, item.hora ? h("b", {}, shortHour(item.hora) + " ") : null, item.texto)),
-    due.map((task) => h("button", { class: "link plano-prazo", type: "button", onclick: () => openTask(task.id) }, "Prazo: " + (task.numero ? `@${task.numero} ` : "") + task.titulo)),
-    h("div", { class: "plano-usos" }, dayUsage(day, today)));
-}
-
-function weekLimits(plan, ref) {
-  const done = plan.concluidos;
-  app.planoContas = plan.contas;  // o painel de contas volta a esta lista se uma alteração falhar
-  return [h("div", { class: "limites-topo" }, plan.contas.map(limitCard)),
-    plan.contas.map(accountWarning),
-    pickNow(plan.pegar),
-    dayNav("plano", ref, 7, `${fmtDate(plan.inicio)} a ${fmtDate(plan.dias[plan.dias.length - 1].data)}`),
-    h("div", { class: "plano-linha", style: `--dias:${plan.dias.length}` }, plan.dias.map((day) => limitDay(day, plan.hoje))),
-    done && h("p", { class: "plano-marcas" }, `Concluídos nos últimos ${done.dias} dias: ${done.do_plano} do plano e ${done.fora_do_plano} fora do plano. As metas são uma referência e nada trava.`),
-    accountsPanel(plan.contas)];
 }
 
 // Aba Rotinas (#926): hoje, semana e o que ainda não funciona. Só mostra e registra; nada é agendado aqui.
@@ -7131,7 +6997,7 @@ async function render(updating) {
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
-  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa" || name === "equipe";
+  filter.hidden = name === "semana" && (SNAPSHOT || weekTab() !== "hoje") || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa" || name === "equipe";
   document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : name === "documentos" ? "Buscar nos documentos" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : name === "documentos" ? "O que você quer achar? Escreva do seu jeito" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = app.estado ? effectiveState() : null;
@@ -7360,6 +7226,7 @@ async function backgroundReads() {
 
 // Aba escondida só anota que mudou e relê quando voltar.
 function changedOutside() {
+  window.Hoje?.mudou();
   if (app.editando) {
     app.pendente = true;
     if (document.hidden) app.atrasado = true;
@@ -7465,6 +7332,7 @@ function shortcutIconLegend() {
     ["seta", "Próximo passo"], ["seta", "Rodada de ajustes", "legenda-retorno"],
     ["descer", "Ir para as filhas no card aberto"],
     ["olho", "Visível no quadro"], ["olho-fechado", "Oculto no quadro"],
+    ["adicionar", "Pôr uma tarefa no dia"], ["adiante", "Abrir a tarefa"],
     ["ficha", "Prazo no card ou tempo de espera"], ["calendario", "Data ou prazo"],
   ];
   const states = [
@@ -7546,6 +7414,7 @@ document.addEventListener("keydown", (event) => {
       if (!leaveCard()) return;
       closePanel(false);
     }
+    document.querySelector(".pn-lupa:not([hidden])")?.click();  // sem largura para o campo, ele abre por cima
     filter.focus(); filter.select();
   } else if (event.key === "?") { event.preventDefault(); showShortcuts(); }
 });
@@ -8119,7 +7988,7 @@ function renderToolbar() {
     h("span", { class: "selo cor-orange" }, count ? `${count} ${count === 1 ? "alteração" : "alterações"} no rascunho` : "Modo Editar"),
     draftExitButton({ id: "descartar" }, count),
     h("button", { id: "salvar", class: "botao primario", type: "button", disabled: !count || !!app.salvando, onclick: saveDraft }, icon("salvar"), app.salvando ? "Salvando…" : "Salvar"),
-  ] : ["anotacoes", "agentes", "documentos", "mapa", "testes"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
+  ] : ["anotacoes", "agentes", "documentos", "mapa", "testes"].includes(currentView()) || currentView() === "semana" && weekTab() === "hoje" ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
   if (!app.editando && currentView() === "perguntas") {
     if (!app.avisoDecisoes) app.avisoDecisoes = decisionAlertButton("botao-icone");
     if (!bar.contains(app.avisoDecisoes)) loadDecisionAlert();

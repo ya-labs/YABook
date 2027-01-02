@@ -19,6 +19,7 @@ Exige o token da página. Sem datas, vale a semana de hoje, de segunda a domingo
   até"); vai ("Vai rodar"), marcada ("Marcada para") e desligada ("Desligada no computador").
 - `lembretes`: id, titulo curto, texto, data, hora, atrasado, destino {tipo, valor} e card {id, numero, titulo}. Só os deste PC.
 - `prazos`: id, numero, titulo, nivel, papel (da coluna), data e atrasado.
+- `sem_prazo`: ids dos cards abertos e sem data que aparecem neste PC, para a aba Hoje oferecer. Vem vazia se `prazos` não foi lido.
 - `limites`: conta, nome, janela ("semana" ou "5h"), data, hora e antiga. É "Renovação prevista para", só de conta com leitura.
 - `decisoes`: chave (abre direto na tela Decisões), titulo, origem, desde, prazo, card e equipe. Todas as que esperam a
   pessoa, seja qual for o período; só `equipe` entra no contador da tela Decisões. As das rotinas ficam na aba Rotinas.
@@ -163,6 +164,14 @@ class _Reading:
                               papel=roles.get(data.get("coluna")), data=date, atrasado=date < self.today))
         return sorted(found, key=lambda item: (item["data"], item["numero"] or 0))
 
+    def undated(self):
+        """Os abertos sem data, pela mesma barreira e sem entrar na conta dos ocultos."""
+        roles, before = {column["id"]: column["papel"] for column in self.store.columns()}, self.sources["prazos"]["ocultos"]
+        found = [data["id"] for data in self.index.values() if not data.get("prazo") and data.get("tipo") != "pergunta"
+                 and roles.get(data.get("coluna")) not in CLOSED and not self.hidden("prazos", data["id"], data["titulo"]) and not self.unsafe(data["id"])]
+        self.sources["prazos"]["ocultos"] = before
+        return found
+
     def routines(self):
         rows = [row for row in routines.listing(self.store, self.cfg, self.now)["rotinas"] if not self.hidden("rotinas", None, row["nome"])]
         for position, row in enumerate(rows, 1):
@@ -263,7 +272,7 @@ def reading(store, cfg, first=None, last=None, waiting_list=None, blocked=lambda
     read.terms = [term for term in map(_plain, read.company.terms) if term.strip()]
     result = dict(inicio=read.first, fim=read.last, hoje=read.today, agora=now.isoformat(sep=" ", timespec="minutes"), fontes=read.sources)
     result["frentes"] = read.source("frentes", read.read_fronts)
-    result["prazos"] = read.source("prazos", read.deadlines)
+    result["prazos"], result["sem_prazo"] = read.source("prazos", lambda: (read.deadlines(), read.undated()), ([], []))
     result["rotinas"], result["vezes"] = read.source("rotinas", read.routines, ([], []))
     result["lembretes"] = read.source("lembretes", read.reminders)
     result["limites"] = read.source("limites", read.limits)

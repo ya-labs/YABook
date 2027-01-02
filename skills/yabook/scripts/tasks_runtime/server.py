@@ -45,7 +45,7 @@ ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do qua
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
 PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js", "painel-mapa.css", "painel-mapa.js",
-          "documentos.css", "documentos.js", "testes.css", "testes.js", "equipe.css", "equipe.js", "calendario.css", "calendario.js", "vscode.js",
+          "documentos.css", "documentos.js", "testes.css", "testes.js", "equipe.css", "equipe.js", "calendario.css", "calendario.js", "hoje.css", "hoje.js", "vscode.js",
           "mini.css", "mini.js")
 SHELL = ("index.html", "app.css", "app.js", *PANELS, "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
@@ -442,7 +442,7 @@ class Board:
         return days
 
     def plan(self, day=None):
-        """Aba Limites da Semana (#965): contas, o próximo card de cada plano, o dia `day` (sem ele, hoje) e os sete seguintes."""
+        """Limites de uso (#965), em `/api/plano`; nenhuma tela mostra desde a #1339: contas, o próximo card de cada plano, o dia `day` (sem ele, hoje) e os sete seguintes."""
         from . import plan
         current = today().isoformat()
         return plan.week(self.store, datetime.date.fromisoformat(day or current).isoformat(), current, self.cfg.get("machine"))
@@ -460,6 +460,8 @@ class Board:
         shown = entries[-limit:]
         for entry in shown:
             entry["pendente"] = entry["id"] in pending
+            for key in ("pedido", "revisao"):  # só servem para reconhecer o envio repetido
+                entry.pop(key, None)
         return dict(total=len(entries), pendentes=len(pending), eventos=list(reversed(shown)))
 
     def reminders(self):
