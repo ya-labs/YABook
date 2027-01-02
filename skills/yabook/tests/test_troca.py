@@ -1422,6 +1422,66 @@ class CoordenadorTest(TrocaBase):
         self.clean(); first = self.box(); self.assertIn("ainda não", self.clean()[1]); self.clean(so_ver=True)
         self.assertEqual((len(first), self.box()), (1, first))
 
+    def test_note_says_the_task_was_checked_only_when_it_was(self):
+        self.assertIn("qual tarefa fazer agora, é `sim`", troca.TAREFA_CONFERIDA)
+        session = Path(capture._session_file(self.store, self.key("antiga")))
+        Tasks(self.store, self.cfg["tasks"]).add("demanda", "Épico", demanda="1002", coluna="andamento", nivel="epico")
+        for name, state in (("nada", {}), ("sem tarefa", dict(ativa="demanda-1001", sem_tarefa="x")), ("épico", dict(epico="demanda-1002"))):
+            with self.subTest(name):
+                session.write_text(json.dumps(state), encoding="utf-8"); self.fresh(); self.clean()
+                sent = troca.proximo(self.facts()); self.assertEqual(sent["acao"], "enviar", sent)
+                self.assertNotIn("conferiu no Tasks", sent["texto"])
+                shutil.rmtree(troca._caixa("antiga"))
+                with troca._trava("teste"):
+                    troca._mudar("antiga", bilhete={}, estado=None)
+
+    def test_last_card_without_a_choice_is_the_one_checked_and_written(self):
+        Path(capture._session_file(self.store, self.key("antiga"))).unlink()
+        agents.update(self.store, self.dev["numero"], front="demanda-1001")
+        Tasks(self.store, self.cfg["tasks"]).edit("demanda-1001", dict(issue=["org/repo#1001"]))
+        place = Path(self.tmp.name, "do-card")
+        self.git("checkout", "-q", "-b", "outra"); self.git("worktree", "add", "-q", str(place), "1001-relatorio")
+        (place / "a.txt").write_text("a", encoding="utf-8"); subprocess.run(["git", "add", "a.txt"], cwd=place, check=True)
+        self.held("sem commit em .*do-card", "arquivos")
+        subprocess.run(["git", "rm", "-qf", "a.txt"], cwd=place, check=True)
+        self.clean(); self.turn(); self.reply(PARTE); found = self.check()
+        self.assertEqual(found["acao"], "limpar", found)
+        self.assertIn("Trocar o relatório", Path(troca._ler(troca._andamento(found["id"]))["bilhete"]).read_text(encoding="utf-8"))
+
+    def test_note_asked_by_the_coordinator_serves_no_other_request(self):
+        self.clean(); self.turn(); self.reply(PARTE)
+        for kept in (False, True):  # na resposta e, depois de uma recusa, já guardada
+            with self.subTest(kept):
+                troca.pedir("antiga", por="fora", trocar=True)
+                self.assertEqual((self.check()["acao"], self.reasons()[-1], self.box()), ("avisar", "sem_bilhete", []))
+                self.clean()
+                if not kept:
+                    with patch.object(troca, "_copiar", side_effect=troca.Recusa("copia", "sem espaço")):
+                        self.assertIn("sem espaço", self.check()["motivo"])
+                    self.assertTrue(troca._parte("antiga").is_file())
+        self.assertEqual(self.check()["acao"], "limpar")
+
+    def test_task_without_end_holds_even_when_the_host_says_nothing_runs(self):
+        rows = self.transcript.read_text(encoding="utf-8")
+        self.write([dict(type="user", message=dict(content=[dict(type="tool_result")]), toolUseResult=dict(backgroundTaskId="t1"))])
+        with self.transcript.open("a", encoding="utf-8") as stream:
+            stream.write(rows)
+        self.held("sem fim", "segundo_plano")
+
+    def test_note_turn_expires_with_the_request(self):
+        self.clean(); sent = troca.proximo(self.facts())
+        troca.cancelar(dict(self.facts(), id=sent["id"], motivo="recusada"))
+        with patch.object(troca, "VALIDADE", -1):
+            self.assertEqual([self.check() for _ in range(2)], [dict(acao="avisar", motivo=troca.VENCIDO)] * 2)
+        self.assertEqual(self.box(), [])
+        self.clean(); self.turn()  # nenhum turno foi gasto
+
+    def test_pending_request_of_another_origin_is_not_taken_as_his(self):
+        other = troca.pedir("antiga", por="fora")
+        code, said = self.clean()
+        self.assertEqual((code, self.box()), (2, [other])); self.assertIn("já há outro pedido de troca", said)
+        self.assertIn("nenhum pedido", self.clean(so_ver=True)[1])
+
     def test_command_waits_and_answers_in_one_line(self):
         os.environ["CLAUDE_CODE_SESSION_ID"] = "coord"
         with patch("sys.stdout", new_callable=io.StringIO) as out, patch.object(time, "sleep", side_effect=lambda _: self.check(rodando=["x"])):
