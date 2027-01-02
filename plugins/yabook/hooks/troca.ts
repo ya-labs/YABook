@@ -84,6 +84,11 @@ async function vigiar($: EngineInterface) {
   }
 }
 
+// O sinal de que este chat está aberto e com o programa: quem pede de fora o lê (`_vivo`, em troca.py).
+async function pulsar($: EngineInterface) {
+  if (sinal) await $.fs.write(`${sinal}.vivo`, '1').catch(() => undefined)
+}
+
 // A cada minuto: a pausa longa de um chat com a função ligada.
 async function esfriar($: EngineInterface) {
   if (!sinal || trocando || parou || !mexeu || estado !== 'idle' || esfriou === mensagens) return
@@ -234,7 +239,7 @@ export const register: Register = on => {
       const pasta = config ? config.replace(/[\\/][^\\/]*$/, '') : `${casa}/.config/yabook`
       marca = `${pasta.replace(/^~(?=[\\/])/, casa ?? '~')}/troca/ligado.json`
       rodando = agendadas = (await $.session.turns()) === 0 ? [] : undefined
-      $.clock.every(VIGIA, () => void vigiar($).then(() => esfriar($)))
+      $.clock.every(VIGIA, () => void vigiar($).then(() => pulsar($)).then(() => esfriar($)))
       void vigiar($)
     } catch (erro) {
       $.ui.log(`YABook: troca de conversa indisponível: ${erro}`, { to: 'debug' })
@@ -316,6 +321,7 @@ export const register: Register = on => {
 
   on('session.end', async ($, e, next) => {
     const saida = await next(e)
+    if (sinal && e.reason !== 'clear') await $.fs.remove(`${sinal}.vivo`).catch(() => undefined)
     // A própria pessoa limpou: o chat continua ligado, ou desligado de propósito, na conversa nova.
     if (e.reason === 'clear' && versao !== undefined && !trocando) {
       const antiga = e.sessionId
