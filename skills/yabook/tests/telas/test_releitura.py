@@ -28,7 +28,7 @@ class ReleituraTest(unittest.TestCase):
             web.ver("Falha ao ler as tarefas")
             web.js("window.cai = false")
             web.esperar("document.getElementById('conteudo').innerText.includes('Trocar a vitrine')", "o quadro voltar sozinho", 20)
-            web.esperar("!retries.estado && !retries.lembretes", "as tentativas acabarem", 20)
+            web.esperar("!retries['leitura:estado'] && !retries.lembretes", "as tentativas acabarem", 20)
 
 
 if __name__ == "__main__":
