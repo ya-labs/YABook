@@ -442,7 +442,7 @@ class Board:
         return days
 
     def plan(self, day=None):
-        """Aba Limites da Semana (#965): contas, o próximo card de cada plano, o dia `day` (sem ele, hoje) e os sete seguintes."""
+        """Limites de uso (#965), em `/api/plano`; nenhuma tela mostra desde a #1339: contas, o próximo card de cada plano, o dia `day` (sem ele, hoje) e os sete seguintes."""
         from . import plan
         current = today().isoformat()
         return plan.week(self.store, datetime.date.fromisoformat(day or current).isoformat(), current, self.cfg.get("machine"))

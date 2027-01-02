@@ -358,7 +358,7 @@
       : [fato("Quando", maiuscula(perto(item.dia)) + (item.hora ? ", às " + shortHour(item.hora) : "")), lembrete && fato("Texto", lembrete.texto), lembrete && card && fato("Card", [card.numero && "@" + card.numero, card.titulo].filter(Boolean).join(" ")), !limite && item.sem_dona && fato("Frente", "Sem dona")];
     folha(item.k, face ? agentIcon(face, 40) : null, item.titulo, face?.nome, h("section", { class: "agt-parte" }, item.diz ? h("p", { class: "cl-dest" }, situacao(item)) : null, h("dl", { class: "cl-fatos" }, fatos),
       card?.id ? h("button", { type: "button", class: "botao primario", "data-card": card.id }, "Abrir card" + (card.numero ? " @" + card.numero : ""))
-        : rotina ? botao("rotinas", "Ver rotinas") : limite ? botao("limites", "Ver limites") : null));
+        : rotina ? botao("rotinas", "Ver rotinas") : null));
   }
 
   function abrirDia(dia) {
@@ -391,7 +391,7 @@
     setPref("semana.aba", aba);
     location.hash = "semana";
   }
-  const ACOES = { antes: () => andar(-1), depois: () => andar(1), hoje: () => irPara(null), tentar: () => { ler(); desenhar(); }, limpar: limparFiltro, rotinas: () => irUso("rotinas"), limites: () => irUso("limites"),
+  const ACOES = { antes: () => andar(-1), depois: () => andar(1), hoje: () => irPara(null), tentar: () => { ler(); desenhar(); }, limpar: limparFiltro, rotinas: () => irUso("rotinas"),
     atrasados: () => { const dados = SNAPSHOT ? daCopia() : ui.atual; folha("atrasados", null, "Atrasado", null, teamPart("", "", h("div", { class: "cl-lista" }, atrasados(dados, itensDe(dados)).filter(ui.filtros.passa).map(linha)))); } };
 
   function clicar(event) {

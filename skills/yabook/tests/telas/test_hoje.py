@@ -267,6 +267,12 @@ class HojeTest(Tela):
         self.pronta()
         self.assertEqual(len(self.textos(".hj-tarefa")), 5)
 
+    def test_quem_guardou_a_aba_limites_cai_em_hoje(self):
+        self.abrir(semana_aba="limites")
+        self.assertEqual(self.textos(".semana-abas button[aria-pressed=true]"), ["Hoje"])
+        self.assertEqual(len(self.textos(".hj-tarefa")), 5)
+        self.assertNotIn("Limites", self.web.js("document.getElementById('conteudo').textContent"))
+
     def test_busca_filtra_as_tarefas(self):
         self.abrir()
         self.web.js("searchBoard('atalhos')")
