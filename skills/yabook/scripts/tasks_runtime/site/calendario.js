@@ -10,10 +10,10 @@
     marcada: "calendario", agora: "ficha", limite: "grafico", atrasado: "alerta", hoje: "calendario", prazo: "calendario", teste: "tarefa", voce: "usuario", decisao: "pausa" };
   const FONTES = { rotinas: "rotinas", limites: "limites", prazos: "cards", lembretes: "lembretes", decisoes: "decisões", frentes: "frentes" };
   const FALHA = "O Tasks não respondeu. Tente de novo.";
-  const NO_MES = 3, NO_TOPO = 2, HOJE = 3, TENTATIVAS = 3;
+  const NO_MES = 3, NO_TOPO = 2, HOJE = 3;
   const BAIXA = matchMedia("(min-width: 1001px) and (max-height: 700px)");  // notebook: mostra menos por dia para nada sair cortado na dobra
   const ui = { no: null, ref: null, lidas: new Map(), falhas: new Set(), lendo: new Map(), atual: null, ultima: null, itens: new Map(), decisoes: new Set(), frente: null,
-    dia: "", prazos: null, estado: null, rolado: "", tentativas: 0, limitar: false };
+    dia: "", prazos: null, estado: null, rolado: "" };
 
   // Datas -------------------------------------------------------------------
   const soma = (dia, n) => new Date(Date.parse(dia + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
@@ -65,7 +65,7 @@
   // `porTras`: a tela tenta sozinha, e o aviso da falha fica até a leitura voltar.
   function ler(periodos = daTela(), porTras = false) {
     if (SNAPSHOT || document.hidden) return;
-    Object.assign(ui, { tentativas: 0, limitar: false, estado: app.estado });
+    ui.estado = app.estado;
     if (periodos.length === daTela().length) Object.assign(ui, { dia: hoje(), prazos: prazosDoQuadro() });
     for (const periodo of periodos) pedir(periodo, porTras);
   }
@@ -86,16 +86,14 @@
       desenhar();
     });
   }
-  // Pede de novo, com espera crescente, o que ainda está sendo lido. Depois de uma falha são até três vezes; daí em diante, só quando a pessoa tentar ou voltar.
+  // Pede de novo, com espera crescente, o que falhou ou ainda está sendo lido, até a leitura boa. As decisões podem falhar sem estar `atualizando`.
   function repetir() {
     const [aberto, ...alto] = daTela(), chave = (periodo) => periodo.join(" "), faltam = [aberto, ...alto].filter((periodo) => {
-      const dados = ui.lidas.get(chave(periodo)), falhou = ui.falhas.has(chave(periodo)), ontem = dados && dados.hoje < hoje();
-      if (falhou || ontem || dados?.fontes.decisoes.falhou) ui.limitar = true;
-      return falhou || ontem || dados && Object.values(dados.fontes).some((fonte) => fonte.atualizando || lendo(fonte));
+      const dados = ui.lidas.get(chave(periodo));
+      return ui.falhas.has(chave(periodo)) || dados && (dados.hoje < hoje() || Object.values(dados.fontes).some((fonte) => fonte.falhou || fonte.atualizando || lendo(fonte)));
     });
-    retryLater("calendario", faltam.length && !(ui.limitar && ui.tentativas >= TENTATIVAS), () => {
-      if (!naTela() || document.hidden) return;
-      ui.tentativas += 1;
+    retryLater("calendario", faltam.length, () => {
+      if (!naTela() || document.hidden) return;  // a volta à aba ou à tela relê
       for (const periodo of faltam) pedir(periodo, true);
     });
   }

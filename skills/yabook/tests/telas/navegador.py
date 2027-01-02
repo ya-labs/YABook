@@ -207,6 +207,22 @@ class Navegador:
                 raise AssertionError("Esperei %d s por %s" % (limite, descricao))
             time.sleep(0.05)
 
+    def seguir_tentativas(self, chave, aviso):
+        """Apressa só as novas tentativas de `chave` (app.js, `retryLater`) e guarda em `TENTA` a espera de cada uma, sem a pressa (0: a conta zerou),
+        quantas venceram, os pedidos ao Calendário e se `aviso` saiu da tela com `TENTA.olhar` ligado."""
+        self.js("""(() => {
+          const T = window.TENTA = { pressa: 100, esperas: [], venceram: 0, pedidos: 0, olhar: false, sumiu: false }, marcar = window.retryLater, pedir = window.fetch;
+          window.retryLater = (chave, falta, outra) => {
+            if (chave !== %s) return marcar(chave, falta, outra);
+            const relogio = window.setTimeout;
+            window.setTimeout = (faz, ms) => relogio(faz, ms / T.pressa);
+            try { marcar(chave, falta, () => { T.venceram += 1; outra(); }); } finally { window.setTimeout = relogio; }
+            T.esperas.push(falta ? retries[chave].wait : 0);
+          };
+          window.fetch = (alvo, ...resto) => { if (String(alvo).includes("/api/calendario")) T.pedidos += 1; return pedir(alvo, ...resto); };
+          new MutationObserver(() => { if (T.olhar && !document.querySelector(%s)) T.sumiu = true; }).observe(document.getElementById("conteudo"), { childList: true, subtree: true });
+        })()""" % (json.dumps(chave), json.dumps(aviso)))
+
     def _ponto(self, seletor, texto):
         """Meio do elemento, parado e sem nada por cima."""
         alvo = "%s%s" % (seletor, " com “%s”" % texto if texto else "")

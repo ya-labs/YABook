@@ -36,10 +36,6 @@ VALIDADE = "4. nenhuma leitura conferida"
 # (tela, ponto): (motivo, a expressão da falha inteira que se espera). O ponto continua sendo conferido: outra falha reprova, e nenhuma também,
 # porque aí a exceção deixou de valer.
 EXCECOES = {
-    ("prazos", CONTINUOU): ("defeito conhecido: o Calendário para na terceira tentativa, como test_calendario pede, e só volta com a aba, um clique ou uma mudança no quadro",
-                            "desistiu de tentar: /api/calendario"),
-    ("semana", CONTINUOU): ("defeito conhecido: a aba Hoje também para na terceira tentativa, e só volta com a aba do navegador, um clique ou uma mudança no quadro",
-                            "desistiu de tentar: /api/calendario"),
     ("semana", SERVIDOR): ("não se aplica: a hora que vem do servidor é a das decisões do Calendário, que a aba Hoje não mostra",
                            r"/api/calendario: não diz a hora da última leitura boa \(.*\); mostra: "),
 }
@@ -251,11 +247,8 @@ class LeituraDasTelasTest(unittest.TestCase):
     def continuou(self, tela, rotas, antes):
         """O servidor demora a voltar: a tela não desiste. O quadro responde: as tentativas dele fariam outras leituras recomeçar."""
         rotas = [rota for rota in rotas if rota != "/api/estado"] or rotas
-        if self.web.js("ERRO.hora(Date.now()) >= '23:57'"):  # a virada do dia zera a conta de tentativas do Calendário: passa antes
-            self.voltar(5)
-            self.quieta(tela)
         self.web.js("ERRO.cai = %s; ERRO.pausa = true; ERRO.pressa = 200; 0" % json.dumps(rotas))
-        self.pedidas(rotas, self.voltar(), 12, False, "desistiu de tentar", conta="insistiu")  # mais que as três tentativas do Calendário, feitas na volta e de novo com o quadro lido
+        self.pedidas(rotas, self.voltar(), 12, False, "desistiu de tentar", conta="insistiu")  # um limite de três, contado na volta e de novo com o quadro lido, pararia em oito
         self.web.js("ERRO.cai = []; ERRO.pausa = false; 0")
         self.sem_aviso()
         self.web.js("ERRO.pressa = 40; 0")
