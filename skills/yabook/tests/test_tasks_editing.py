@@ -100,6 +100,21 @@ class EditingTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "já arquivada"):
             editing.save(self.store, self.cfg, dict(tarefas=[change]))
 
+    def test_create_card_from_the_board_validates_before_writing(self):
+        before = self.store.list()
+        for item, message in [(dict(titulo="  "), "título"), ({}, "título"), ("Texto", "título"), (dict(titulo="Falar com ClienteSecreto"), "confidencial"),
+                              (dict(titulo="Regar", prazo="12 de nunca"), ""), (dict(titulo="Regar", frente="inexistente"), "Frente")]:
+            # o primeiro item é bom: nem ele entra quando o outro não passa
+            with self.subTest(item=item), self.assertRaisesRegex(ValueError, message):
+                editing.save(self.store, self.cfg, dict(criar=[dict(titulo="Podar"), item]))
+        self.assertEqual(len(self.store.list()), len(before))
+        result = editing.save(self.store, self.cfg, dict(criar=[dict(titulo=" Regar  os vasos ", prazo="2027-01-12")]))
+        created = result["aplicadas"][0]
+        data = self.store.get(created["id"])["data"]
+        self.assertEqual((created["acao"], data["titulo"], str(data["prazo"]), data.get("frente_dona")), ("criada", "Regar os vasos", "2027-01-12", None))
+        self.assertIn("card criado", result["resumo"])
+        self.assertEqual(next(event for event in events.read_all(self.root) if event["acao"] == "criar" and event["tarefa"] == created["id"])["origem"], "quadro")
+
     def test_sheet_does_not_accept_free_activity_entries(self):
         before = self.store.get("issue-agenda")
         body = dict(apontamentos=[dict(codigo="9001", minutos=20)], tarefas=[

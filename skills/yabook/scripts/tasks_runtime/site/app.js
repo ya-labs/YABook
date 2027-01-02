@@ -172,6 +172,8 @@ function snapshotTask(id) {
 
 // Componentes compartilhados --------------------------------------------------
 const ICONS = {
+  adicionar: '<path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  adiante: '<path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
   github: '<path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/>',
   pausa: '<path d="M5.5 3.5v9M10.5 3.5v9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   conversa: '<path d="M2 3h12v8H7l-3 2.5V11H2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
@@ -5569,7 +5571,7 @@ const VIEWS = {
   },
   prazos: {  // desenho e leitura em calendario.js
     titulo: "Calendário",
-    descricao: "O que os agentes têm agendado e o que você tem para fazer, por semana ou por mês.",
+    descricao: "O que os agentes têm agendado e o que você tem para fazer no mês.",
     icone: "prazos",
     semEstado: true,
     render: () => window.Calendario.render(),
@@ -5622,16 +5624,17 @@ const VIEWS = {
   },
   semana: {
     titulo: "Uso e atividade",
-    descricao: "Limites de uso, atividade e rotinas da semana.",
+    descricao: "Suas tarefas do dia, limites de uso, atividade e rotinas.",
     icone: "semana",
-    parte: () => SNAPSHOT ? "" : pref("semana.aba", "limites"),
-    esperando: () => h("section", {}, SNAPSHOT ? null : weekTabs(pref("semana.aba", "limites")), loadingState()),
+    parte: () => SNAPSHOT ? "" : weekTab(),
+    esperando: () => !SNAPSHOT && weekTab() === "hoje" ? window.Hoje.esperando() : h("section", {}, SNAPSHOT ? null : weekTabs(weekTab()), loadingState()),
     adiante(estado) {
       const first = app.plano || estado.hoje, ref = app.semana || estado.hoje, day = app.rotinas || estado.hoje;
       return ["/api/plano?data=" + first, "/api/semana?data=" + ref, "/api/ficha?semana=1&data=" + ref, "/api/rotinas?data=" + day];
     },
     async render(estado) {
-      const tab = SNAPSHOT ? "atividade" : pref("semana.aba", "limites");  // a cópia estática só leva a atividade
+      const tab = SNAPSHOT ? "atividade" : weekTab();  // a cópia estática só leva a atividade
+      if (tab === "hoje") return window.Hoje.render();  // desenho e leitura em hoje.js
       if (tab === "rotinas") {
         const day = app.rotinas || estado.hoje;
         return h("section", { class: "rotinas" }, weekTabs("rotinas"), weekRoutines(await api("/api/rotinas?data=" + day), day));
@@ -6487,11 +6490,15 @@ function longDay(iso) {
   return LONG_DAYS[new Date(iso.slice(0, 10) + "T12:00:00").getDay()];
 }
 
+function weekTab() {
+  return pref("semana.aba", "hoje");
+}
+
 function weekTabs(current) {
   const tab = (key, name) => h("button", { type: "button", "data-focus": "semana-" + key, "aria-pressed": String(key === current),
     onclick: () => { setPref("semana.aba", key); render(); } }, name);
   return h("div", { class: "semana-abas", role: "group", "aria-label": "Abas de uso e atividade" },
-    tab("limites", "Limites"), tab("atividade", "Atividade"), tab("rotinas", "Rotinas"));
+    tab("hoje", "Hoje"), tab("limites", "Limites"), tab("atividade", "Atividade"), tab("rotinas", "Rotinas"));
 }
 
 function percent(value) {
@@ -7141,7 +7148,7 @@ async function render(updating) {
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
-  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa" || name === "equipe";
+  filter.hidden = name === "semana" && (SNAPSHOT || weekTab() !== "hoje") || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa" || name === "equipe";
   document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : name === "documentos" ? "Buscar nos documentos" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : name === "documentos" ? "O que você quer achar? Escreva do seu jeito" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = app.estado ? effectiveState() : null;
@@ -7475,6 +7482,7 @@ function shortcutIconLegend() {
     ["seta", "Próximo passo"], ["seta", "Rodada de ajustes", "legenda-retorno"],
     ["descer", "Ir para as filhas no card aberto"],
     ["olho", "Visível no quadro"], ["olho-fechado", "Oculto no quadro"],
+    ["adicionar", "Pôr uma tarefa no dia"], ["adiante", "Abrir a tarefa"],
     ["ficha", "Prazo no card ou tempo de espera"], ["calendario", "Data ou prazo"],
   ];
   const states = [
@@ -8130,7 +8138,7 @@ function renderToolbar() {
     h("span", { class: "selo cor-orange" }, count ? `${count} ${count === 1 ? "alteração" : "alterações"} no rascunho` : "Modo Editar"),
     draftExitButton({ id: "descartar" }, count),
     h("button", { id: "salvar", class: "botao primario", type: "button", disabled: !count || !!app.salvando, onclick: saveDraft }, icon("salvar"), app.salvando ? "Salvando…" : "Salvar"),
-  ] : ["anotacoes", "agentes", "documentos", "mapa", "testes"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
+  ] : ["anotacoes", "agentes", "documentos", "mapa", "testes", "semana"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
   if (!app.editando && currentView() === "perguntas") {
     if (!app.avisoDecisoes) app.avisoDecisoes = decisionAlertButton("botao-icone");
     if (!bar.contains(app.avisoDecisoes)) loadDecisionAlert();

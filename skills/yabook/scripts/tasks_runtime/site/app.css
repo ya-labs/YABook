@@ -2059,9 +2059,13 @@ body:has(.borda-aviso:not([hidden])) .aviso-lembrete { bottom: 76px; }  /* acima
   .materiais-acoes { width: 100%; justify-content: start; }
 }
 /* Semana: abas Atividade e Planejamento (#927). */
-.semana-abas { display: flex; gap: var(--esp-4); margin-bottom: var(--esp-4); border-bottom: 1px solid var(--borda-suave); }
-.semana-abas button { padding: 8px 0; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--texto-2); font-size: 14px; cursor: pointer; }
-.semana-abas button[aria-pressed="true"] { color: var(--texto); border-bottom-color: var(--tema-marca); font-weight: 700; }
+.semana-abas { position: sticky; z-index: 3; top: 0; display: flex; flex: none; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--borda-suave); background: var(--tema-pagina); }
+.semana-abas button { position: relative; min-height: 38px; padding: 0 14px; border: 0; border-radius: 8px 8px 0 0; background: none; color: var(--texto-2); font-size: 13.5px; cursor: pointer; }
+.semana-abas button:first-child { margin-left: -14px; }
+.semana-abas button:hover { background: var(--tema-hover); color: var(--texto); }
+.semana-abas button[aria-pressed="true"] { color: var(--texto); font-weight: 650 !important; }
+.semana-abas button[aria-pressed="true"]::after { content: ""; position: absolute; right: 14px; bottom: -1px; left: 14px; height: 2px; border-radius: 2px; background: var(--tema-marca); }
+.semana-abas button:focus-visible { outline-offset: -3px; }
 .plano-painel { margin-bottom: var(--esp-3); background: var(--bg-subtle); border-radius: 8px; }
 .plano-contas { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--esp-4); }
 .plano-conta .link { color: var(--texto-2); font-size: 12px; }

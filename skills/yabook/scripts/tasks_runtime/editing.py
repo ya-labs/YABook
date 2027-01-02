@@ -9,6 +9,7 @@ Corpo de POST /api/salvar:
   tarefas: [{id, revision, campos?, unset?, registro?, arquivar?, anotacoes?, anexos?}]
   colunas: [{id, nome}]
   complementos: [{id, texto}]   # texto que vai para a base confidencial local
+  criar: [{titulo, prazo?, frente?}]   # card novo na entrada; sem `frente`, fica sem dona
 """
 import datetime
 import json
@@ -136,11 +137,13 @@ def save(store, cfg, body):
     if body.get("apontamentos"):
         raise ValueError("Lançamentos de atividades não são suportados na Ficha")
     corrections = body.get("correcoes") or []
-    if not (changes or columns or complements or corrections):
+    created = body.get("criar") or []
+    if not (changes or columns or complements or corrections or created):
         raise ValueError("Nada para salvar")
     tasks = Tasks(store, cfg, origem="quadro")
     with store.lock():
         plan = _validate(store, cfg, tasks, changes, columns, complements)
+        created = [_new_card(store, item) for item in created]
         tasks.merge_confirmed = True  # a validação acima já conferiu o PR de cada conclusão
         tasks.dependencies_confirmed = True
         by_day = {}
@@ -173,6 +176,8 @@ def save(store, cfg, body):
                                 de=before.get("coluna"), para=result["coluna"],
                                 campos=sorted(set(item["campos"]) | set(item["unset"]) - {"coluna", "ordem"}),
                                 registro=bool(item["registro"] or item["arquivar"])))
+        for item in created:
+            applied.append(dict(acao="criada", id=tasks.add("tarefa", **item)["id"], titulo=item["titulo"]))
         if plan["colunas"]:
             quadro = fmt.loads((store.root / "quadro.yml").read_text(encoding="utf-8"))
             for column in quadro["colunas"]:
@@ -194,6 +199,23 @@ def save(store, cfg, body):
         result["aviso"] = warning
     result["resumo"] = summary(store, applied, commit, event_ids)
     return result
+
+
+def _new_card(store, item):
+    """Campos do card criado pelo quadro, conferidos antes de qualquer gravação."""
+    title = " ".join(item["titulo"].split()) if isinstance(item, dict) and isinstance(item.get("titulo"), str) else ""
+    if not title:
+        raise ValueError("Informe o título do card novo")
+    validate_title(dict(titulo=title))
+    found = find_terms(title, store.terms)
+    if found:
+        raise TermsFound([dict(id=None, campo="titulo", termos=found, texto=title)])
+    front = item.get("frente") or None
+    if front:
+        from . import fronts  # só aqui: o servidor não carrega mais nada ao ligar
+        if front not in {entry["id"] for entry in fronts.listing(store)}:
+            raise ValueError("Frente não encontrada")
+    return dict(titulo=title, prazo=parse_date(item["prazo"]) if item.get("prazo") else None, frente_dona=front)
 
 
 def _validate(store, cfg, tasks, changes, columns, complements):
@@ -407,6 +429,8 @@ def summary(store, applied, commit, event_ids):
             if item["registro"]:
                 parts.append("registro acrescentado")
             lines.append("- `%s` %s: %s" % (item["id"], item["titulo"], "; ".join(parts) or "ordem ajustada"))
+        elif item["acao"] == "criada":
+            lines.append("- `%s` %s: card criado" % (item["id"], item["titulo"]))
         elif item["acao"] == "coluna":
             lines.append("- Coluna `%s` renomeada: %s → %s" % (item["id"], item["de"], item["para"]))
         elif item["acao"] == "complemento":

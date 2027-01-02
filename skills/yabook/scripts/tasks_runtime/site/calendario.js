@@ -1,4 +1,4 @@
-// Tela Calendário (#1319): o que os agentes têm agendado e o que a pessoa tem para fazer, por semana ou por mês. Só lê
+// Tela Calendário (#1319): o que os agentes têm agendado e o que a pessoa tem para fazer, por mês. Só lê
 // `/api/calendario`, ao abrir, ao trocar o período, ao voltar para a aba, na virada do dia e quando um prazo muda no quadro; o formato está em `calendar_data.py`.
 // Carrega depois do app.js e usa as funções dele. A tela só diz o que o dado diz: sem registro não é "não rodou".
 "use strict";
@@ -27,12 +27,10 @@
   const perto = (dia) => ({ "-1": "ontem", 0: "hoje", 1: "amanhã" })[distancia(hoje(), dia)] || `${weekday(dia)}, ${dm(dia)}`;
   const momento = (valor) => { const [dia, hora] = valor.split(" "); return dm(dia) + (hora ? " às " + shortHour(hora) : ""); };
 
-  const visao = () => (pref("calendario.visao", "semana") === "mes" ? "mes" : "semana");
   const referencia = () => ui.ref || hoje();
   // O mês em que a semana termina: a semana que cruza dois meses abre no seguinte.
   const mesVisto = () => soma(segunda(referencia()), 6).slice(0, 7);
   function periodo() {
-    if (visao() === "semana") return [segunda(referencia()), soma(segunda(referencia()), 6)];
     const primeiro = mesVisto() + "-01", ultimo = soma(soma(primeiro, 31).slice(0, 7) + "-01", -1);
     return [segunda(primeiro), soma(segunda(ultimo), 6)];
   }
@@ -118,8 +116,6 @@
   }
 
   // Itens: tudo o que aparece num dia, no mesmo formato ------------------------
-  const DIARIAS = ["todo-dia", "a-cada", "seg,ter,qua,qui,sex"];
-  const diaria = (rotina) => DIARIAS.includes(rotina.quando.split(" ")[0]);
   const faixa = (vez) => shortHour(vez.hora) + (vez.ate ? " às " + shortHour(vez.ate) : "");
 
   function dizVez(vez) {
@@ -143,7 +139,7 @@
     const lista = dados.vezes.filter((vez) => rotinas.has(vez.rotina)).map((vez) => {
       const rotina = rotinas.get(vez.rotina), sozinha = rotina.quem === "agente";
       return { ...dono(rotina), k: `v:${vez.rotina}:${vez.data}:${vez.hora}`, tipo: "rotina", rotina, vez, dia: vez.data, hora: vez.hora, titulo: rotina.nome, e: vez.estado, diz: dizVez(vez),
-        sozinho: sozinha, diaria: diaria(rotina), dele: ["pessoa", "pedido"].includes(rotina.quem) && !vez.rodou_em, lugar: lugarDe(rotina.onde) };
+        sozinho: sozinha, dele: ["pessoa", "pedido"].includes(rotina.quem) && !vez.rodou_em, lugar: lugarDe(rotina.onde) };
     });
     for (const limite of dados.limites) lista.push({ k: `m:${limite.conta || semId(limite.nome)}:${limite.janela}:${limite.data}:${limite.hora}`, tipo: "limite", limite, dia: limite.data, hora: limite.hora, sozinho: true, e: "limite", lugar: "",
       titulo: limite.nome + (limite.janela === "5h" ? ", 5 horas" : ""), diz: "Renovação prevista para " + (limite.hora ? shortHour(limite.hora) : dm(limite.data)) });
@@ -172,7 +168,7 @@
     return lista.sort((a, b) => (a.hora || "99").localeCompare(b.hora || "99"));
   }
 
-  // A rotina em si, sem um dia: o que o alto e a linha "Todo dia" abrem.
+  // A rotina em si, sem um dia: o que o alto abre.
   const comProblema = (rotina) => rotina.situacao === "ativa" && (rotina.ultima_falha || rotina.atrasada);
   function daRotina(rotina) {
     const falha = rotina.ultima_falha, ruim = comProblema(rotina), item = { k: "r:" + rotina.id, tipo: "rotina", rotina, frente: rotina.frente, sem_dona: rotina.sem_dona, titulo: rotina.nome || "Sem título", lugar: lugarDe(rotina.onde), hora: "",
@@ -210,11 +206,9 @@
   function escondidos(dados, itens, alto, filtros) {
     const aberto = periodo(), todos = new Map(), junta = (item) => { const chave = item.rotina ? "r:" + item.rotina.id : item.k; todos.set(chave, [...(todos.get(chave) || []), item]); };
     itens.filter((item) => contem(aberto, item.dia)).forEach(junta);
-    if (visao() === "semana") dados.rotinas.filter(todoDiaMostra).map(daRotina).forEach(junta);
     if (alto) {
       const doAlto = itensDe(alto);
       [...atrasados(alto, doAlto), ...doAlto.filter((item) => item.dia === alto.hoje)].filter((item) => item.rotina || !contem(aberto, item.dia)).forEach(junta);
-      for (const decisao of alto.decisoes) if (decisao.equipe && !decisao.prazo && !respondida(decisao) && !filtros.acha({ titulo: decisao.titulo, decisao })) junta({ k: "d:" + (decisao.chave || decisao.titulo), frente: decisao.frente, sem_dona: decisao.sem_dona, lugar: "todos", titulo: decisao.titulo, decisao });
     }
     const fora = [...todos.values()].filter((iguais) => !iguais.some(filtros.passa)), semDado = fora.filter(([item]) => filtros.semDado(item)).length;
     if (!fora.length) return "";
@@ -238,14 +232,11 @@
 
   function barra(dados, filtros) {
     const opcao = (chave, valor, atual, texto) => h("button", { type: "button", class: "contexto-opcao", ["data-" + chave]: valor, "data-focus": `cl-${chave}-${valor}`, "aria-pressed": String(valor === atual) }, texto);
-    const [inicio, fim] = periodo(), mes = visao() === "mes", frentes = dados?.frentes || [], ano = hoje().slice(0, 4), outroAno = !contem([inicio, fim], hoje()) && (inicio.slice(0, 4) !== ano || fim.slice(0, 4) !== ano);
-    const titulo = mes ? maiuscula(mesNome(mesVisto() + "-01", "long")) + " de " + mesVisto().slice(0, 4)
-      : `${Number(inicio.slice(8))}${inicio.slice(5, 7) === fim.slice(5, 7) ? "" : " " + mesNome(inicio, "short")}${outroAno && inicio.slice(0, 4) !== fim.slice(0, 4) ? " de " + inicio.slice(0, 4) : ""} a ${Number(fim.slice(8))} ${mesNome(fim, "short")}${outroAno ? " de " + fim.slice(0, 4) : ""}`;
+    const frentes = dados?.frentes || [], titulo = maiuscula(mesNome(mesVisto() + "-01", "long")) + " de " + mesVisto().slice(0, 4);
     const opcoes = [["", "Todas as frentes"], ...frentes.map((frente) => [frente.id, frente.nome]), ["-", "Sem dona"]];
     if (!opcoes.some(([valor]) => valor === filtros.frente)) opcoes.push([filtros.frente, "Frente escolhida"]);  // sem a leitura das frentes não há o nome
     return h("div", { class: "cl-barra" },
-      h("div", { class: "contexto", role: "group", "aria-label": "Visão" }, opcao("visao", "semana", visao(), "Semana"), opcao("visao", "mes", visao(), "Mês")),
-      h("div", { class: "cl-nav" }, botao("antes", "‹", { "aria-label": mes ? "Mês anterior" : "Semana anterior", title: "Anterior (←)" }), botao("depois", "›", { "aria-label": mes ? "Próximo mês" : "Próxima semana", title: "Próximo (→)" }),
+      h("div", { class: "cl-nav" }, botao("antes", "‹", { "aria-label": "Mês anterior", title: "Anterior (←)" }), botao("depois", "›", { "aria-label": "Próximo mês", title: "Próximo (→)" }),
         botao("hoje", "Hoje", { title: "Voltar para hoje (T)", disabled: !ui.ref })),
       h("h2", { class: "cl-periodo", "aria-live": "polite" }, titulo), h("span", { class: "cl-vao" }),
       filtros.ativo ? botao("limpar", "Limpar filtro") : null,
@@ -254,7 +245,7 @@
       dados?.copia ? null : h("div", { class: "contexto", role: "group", "aria-label": "Lugar" }, [["", "Todos"], ["casa", "Casa"], ["trabalho", "Trabalho"]].map(([valor, texto]) => opcao("lugar", valor, filtros.lugar, texto))));
   }
 
-  // Os três blocos do alto falam de hoje, seja qual for o período aberto.
+  // Os dois blocos do alto falam de hoje, seja qual for o período aberto.
   const osso = (altura) => h("div", { class: "cl-osso", style: `height:${altura}px` });
   const nada = (texto) => h("p", { class: "cl-nada" }, texto);
   const bloco = (nome, titulo, conta, lado, ...corpo) => h("section", { class: "cl-bloco " + nome, "data-chave": nome, "aria-label": titulo }, h("header", {}, h("h3", {}, titulo), conta ? h("span", { title: conta }, conta) : null, lado), corpo);
@@ -266,69 +257,22 @@
   };
 
   function topo(dados, filtros, falhou) {
-    if (!dados && falhou) return h("div", { class: "cl-aviso", "data-chave": "alto", role: "alert" }, icon("alerta"), h("span", {}, "Hoje, Atrasado e Precisam de você não foram lidos. " + FALHA), botao("tentar", "Tentar de novo", { "data-focus": "cl-tentar-alto" }));
-    if (!dados) return h("div", { class: "cl-topo", "aria-hidden": "true" }, osso(108), osso(108), osso(108));
+    if (!dados && falhou) return h("div", { class: "cl-aviso", "data-chave": "alto", role: "alert" }, icon("alerta"), h("span", {}, "Hoje e Atrasado não foram lidos. " + FALHA), botao("tentar", "Tentar de novo", { "data-focus": "cl-tentar-alto" }));
+    if (!dados) return h("div", { class: "cl-topo", "aria-hidden": "true" }, osso(108), osso(108));
     const itens = itensDe(dados), lido = dados.fontes, agora = dados.agora.slice(11), doDia = itens.filter((item) => item.dia === dados.hoje), noAtraso = BAIXA.matches ? 1 : NO_TOPO;
     const falta = (item) => (item.tipo === "rotina" ? FALTAM.includes(item.e) : item.tipo === "limite" ? !item.hora || item.hora > agora : item.tipo !== "decisao"), deHoje = doDia.filter(filtros.passa), faltam = deHoje.filter(falta);
     const conta = contagem(deHoje.filter((item) => item.tipo === "rotina" && item.sozinho)), atrasos = atrasados(dados, itens), atraso = atrasos.filter(filtros.passa), foraHoje = doDia.filter(falta).length - faltam.length;
-    const abertas = dados.decisoes.filter((decisao) => !respondida(decisao)), daEquipe = abertas.filter((decisao) => decisao.equipe), outras = abertas.length - daEquipe.length;
-    const minhas = daEquipe.filter((decisao) => filtros.acha({ titulo: decisao.titulo, decisao }));  // a frente e o lugar não valem aqui: a conta é a da tela Decisões
-    const semLer = (...nomes) => nomes.some((nome) => !lido[nome].lido), espera = lendo(lido.decisoes);
+    const semLer = (...nomes) => nomes.some((nome) => !lido[nome].lido);
     return h("div", { class: "cl-topo" },
       bloco("cl-hoje", "Hoje", porExtenso(dados.hoje) + (conta ? " · " + conta.replace(/(\d) /g, "$1\u00a0") : ""), faltam.length > HOJE ? mais(faltam.length - HOJE, dados.hoje, "h+") : null,
         faltam.length ? h("div", { class: "cl-tres" }, faltam.slice(0, HOJE).map((item) => h("button", { ...abre(item, "h-"), class: "cl-t" }, h("b", {}, item.titulo), situacao(item))))
           : nada(semLer("rotinas", "prazos", "lembretes") ? "Falta ler uma parte de hoje." : foraHoje ? deFora(foraHoje) : "Nada mais marcado para hoje.")),
       bloco("cl-atraso", "Atrasado", atraso.length || "", atraso.length > noAtraso ? h("button", { type: "button", class: "cl-mais", "data-acao": "atrasados", "data-focus": "cl-atrasados" }, "ver mais " + (atraso.length - noAtraso)) : null,
         atraso.length ? atraso.slice(0, noAtraso).map((item) => h("button", { ...abre(item, "a-"), class: "cl-v" }, h("b", {}, item.titulo), situacao(item)))
-          : nada(semLer("rotinas", "prazos", "lembretes") ? "Falta ler uma parte." : atrasos.length ? deFora(atrasos.length) : "Nada atrasado.")),
-      dados.copia ? null : bloco("cl-voce", "Precisam de você", minhas.length || "", h("button", { type: "button", class: "botao primario", "data-acao": "decisoes", "data-focus": "cl-decisoes" }, "Abrir Decisões"),
-        espera ? [h("p", { class: "sr-only", role: "status" }, "Lendo as decisões…"), osso(24), osso(24)] : minhas.length ? minhas.slice(0, NO_TOPO).map((decisao) => h(decisao.chave ? "button" : "div", { ...(decisao.chave ? { type: "button", "data-chave": decisao.chave, "data-decisao": decisao.chave, "data-focus": "e-" + decisao.chave } : {}), class: "cl-v", title: decisao.titulo },
-          h("b", {}, decisao.titulo), h("small", {}, decisao.prazo ? "até " + perto(decisao.prazo) : teamAgo(decisao.desde))))
-          : nada(semLer("decisoes") ? "As decisões não foram lidas." : daEquipe.length ? deFora(daEquipe.length) : outras ? `Nenhuma da equipe; ${outras} em outros chats.` : "Nenhuma decisão espera por você.")));
+          : nada(semLer("rotinas", "prazos", "lembretes") ? "Falta ler uma parte." : atrasos.length ? deFora(atrasos.length) : "Nada atrasado.")));
   }
 
-  // Semana ------------------------------------------------------------------
   const vazio = (dados, fora) => (fora ? h("p", { class: "cl-vazio" }, deFora(fora)) : dados.fontes.prazos.lido && dados.fontes.lembretes.lido ? h("p", { class: "cl-vazio" }, "Nenhum card ou lembrete") : null);
-  const aviso = () => h("small", {}, "cards e lembretes; as etapas dos planos ainda não aparecem aqui");
-  const celula = (nome, dia, titulo, ...filhos) => h("div", { class: "cl-cel " + nome, role: "group", "aria-label": `${titulo}, ${porExtenso(dia)}` }, filhos);
-
-  const todoDiaMostra = (rotina) => rotina.situacao === "ativa" && rotina.quem === "agente" && diaria(rotina);
-  const deTodoDia = (dados, filtros) => dados.rotinas.filter(todoDiaMostra).map((rotina) => {
-      const [dias, horas = ""] = rotina.quando.split(" "), [hora, ate] = dias === "a-cada" ? [] : horas.split("-");
-      return { ...daRotina(rotina), hora: hora || "", quando: dias === "a-cada" ? "a cada " + horas.replace("min", " min") : [hora ? faixa({ hora, ate }) : "", dias === "todo-dia" ? "" : "seg a sex"].filter(Boolean).join(", ") };
-    }).filter(filtros.passa).sort((a, b) => (a.hora || "99").localeCompare(b.hora || "99"));
-  function todoDia(dados, filtros) {
-    const rotinas = deTodoDia(dados, filtros);
-    return rotinas.length ? h("div", { class: "cl-todo" }, h("b", {}, "Todo dia"), h("div", { class: "cl-fila" }, rotinas.map((item) => h("button", { ...abre(item, "t-"), class: "cl-chip" }, item.quando ? h("time", {}, item.quando) : null, h("span", {}, item.titulo),
-      item.rotina.estado === "desligada" ? h("span", { class: "cl-est", "data-e": "desligada" }, icon("pausa"), NOMES.desligada) : null))), h("button", { type: "button", class: "cl-mais", "data-acao": "todoDia", "data-focus": "cl-todo-dia", hidden: true })) : null;
-  }
-
-  function semana(dados, todos, itens, filtros) {
-    const porDia = BAIXA.matches ? 1 : 2, linhas = BAIXA.matches ? 2 : 4;
-    const dias = diasDe(periodo()), agora = hoje(), grade = h("section", { class: "cl-sem", "aria-label": "Semana" });
-    grade.append(...dias.map((dia) => h("button", { type: "button", class: "cl-dia", "data-dia": dia, "data-focus": "d-" + dia, "aria-current": dia === agora ? "date" : null, "aria-label": `Abrir ${porExtenso(dia)}` },
-      h("b", {}, Number(dia.slice(8))), weekday(dia), dia === agora ? h("i", {}, "Hoje") : null)));
-    if (!dados?.copia) {
-      grade.append(h("h3", { class: "cl-faixa" }, icon("auto"), "Roda sozinho", h("small", {}, "o que começa pelo agente e os limites"), h("button", { type: "button", class: "cl-mais", "data-acao": "rotinas", "data-focus": "cl-rotinas" }, "Ver rotinas")));
-      const fixas = dados && todoDia(dados, filtros);
-      if (fixas) grade.append(fixas);
-      grade.append(...dias.map((dia) => {
-        if (!dados) return osso(62);
-        const doDia = itens.filter((item) => item.dia === dia && item.sozinho), mostra = doDia.filter((item) => !item.diaria || RUINS.includes(item.e));
-        const registradas = dia < agora ? doDia.filter((item) => item.diaria && FEITAS.includes(item.e)).length : 0;
-        return celula("cl-auto", dia, "Roda sozinho", mostra.slice(0, linhas).map(linha), mais(mostra.length - linhas, dia, "s+"),
-          registradas ? h("button", { type: "button", class: "cl-mais", "data-dia": dia, "data-focus": "g-" + dia, title: "Rotinas de todo dia" }, `${registradas} registrada${registradas > 1 ? "s" : ""}`) : null);
-      }));
-    }
-    grade.append(h("h3", { class: "cl-faixa" }, icon("editar"), "Para fazer", aviso(), dados?.copia ? null : [h("i", { class: "cl-leg", "aria-hidden": "true" }), h("small", {}, "não anda sem você")]),
-      ...dias.map((dia) => {
-        if (!dados) return osso(120);
-        const doDia = itens.filter((item) => item.dia === dia && !item.sozinho);
-        return celula("cl-fazer", dia, "Para fazer", doDia.length ? doDia.slice(0, porDia).map(cartao) : vazio(dados, todos.filter((item) => item.dia === dia && !item.sozinho).length), mais(doDia.length - porDia, dia, "f+"));
-      }));
-    return grade;
-  }
-
   // Mês ---------------------------------------------------------------------
   // Títulos que começam igual perdem o começo repetido: aparece o que diferencia. O inteiro fica na dica e no detalhe.
   function curto(titulo, titulos) {
@@ -346,7 +290,7 @@
   function mes(dados, itens) {
     const cabem = BAIXA.matches ? 2 : NO_MES;
     const agora = hoje(), visto = mesVisto(), dias = diasDe(periodo()), titulos = [...new Set(itens.filter((item) => !item.sozinho).map((item) => item.titulo))];
-    return [h("p", { class: "cl-nota" }, aviso()), h("section", { class: "cl-mes", "aria-label": "Mês" }, dias.slice(0, 7).map((dia) => h("span", { class: "cl-nome", "aria-hidden": "true" }, weekday(dia))), dias.map((dia, n) => {
+    return [h("p", { class: "cl-nota" }, h("small", {}, "cards e lembretes; as etapas dos planos ainda não aparecem aqui")), h("section", { class: "cl-mes", "aria-label": "Mês" }, dias.slice(0, 7).map((dia) => h("span", { class: "cl-nome", "aria-hidden": "true" }, weekday(dia))), dias.map((dia, n) => {
       const doDia = itens.filter((item) => item.dia === dia), rotinas = doDia.filter((item) => item.tipo === "rotina" && item.sozinho), mostra = doDia.filter((item) => !rotinas.includes(item)).sort((a, b) => Boolean(a.sozinho) - Boolean(b.sozinho));
       const ruim = RUINS.find((e) => rotinas.some((item) => item.e === e)), texto = contagem(rotinas);
       return h("div", { class: "cl-md" + (dia === agora ? " hoje" : dia < agora ? " passou" : "") + (dia.slice(0, 7) === visto ? "" : " fora") },
@@ -370,7 +314,7 @@
     const recado = falhou || altoFalhou && dados && alto ? `${FALHA} O que está na tela foi lido ${as}.` : [dados, alto].some((lida) => lida?.fontes.decisoes.falhou) ? "As decisões não foram atualizadas; são da leitura anterior." : semLer.length ? `Sem leitura: ${semLer.join(", ").replace(/, ([^,]*)$/, " e $1")}. ${FALHA}` : "";
     return [barra(base, filtros), dados ? null : h("p", { class: "sr-only", role: "status" }, "Lendo o calendário…"),
       recado ? h("div", { class: "cl-aviso", role: "status" }, icon("alerta"), h("span", {}, recado), botao("tentar", "Tentar de novo")) : null,
-      topo(alto, filtros, altoFalhou), visao() === "mes" ? mes(dados, itens) : semana(dados, todos, itens, filtros),
+      topo(alto, filtros, altoFalhou), mes(dados, itens),
       dados?.agora ? h("p", { class: "cl-pe" }, [`Lido ${as}.`, fora,
         dados.fontes.lembretes.ilegiveis ? `${dados.fontes.lembretes.ilegiveis} ${dados.fontes.lembretes.ilegiveis > 1 ? "lembretes têm data que não se lê" : "lembrete tem data que não se lê"}.` : "",
         ocultos ? `${ocultos} ${ocultos > 1 ? "itens não aparecem" : "item não aparece"} neste PC.` : ""].filter(Boolean).join(" ")) : null];
@@ -384,21 +328,10 @@
     medir();  // `selected` não vale mais depois que a pessoa mexe na lista
   }
 
-  // O que só se sabe com a tela medida: quantas rotinas cabem na linha "Todo dia", se os cartões passam da dobra e onde os dias rolam.
+  // Onde os dias rolam de lado, só se sabe com a tela medida.
   function medir() {
     if (!ui.no.clientWidth) return;
-    const fila = ui.no.querySelector(".cl-fila"), grade = ui.no.querySelector(".cl-sem, .cl-mes");
-    if (fila) {
-      const chips = [...fila.children], outras = fila.nextElementSibling, descem = () => chips.filter((no) => no.offsetTop > chips[0].offsetTop);
-      outras.hidden = true;
-      if (descem().length) { outras.hidden = false; outras.textContent = "ver mais " + chips.length; }
-      const fora = descem();
-      if (fora.length) outras.textContent = "ver mais " + fora.length;
-      for (const no of chips) no.style.visibility = fora.includes(no) ? "hidden" : "";
-    }
-    ui.no.classList.remove("apertado");
-    const ultimo = Math.max(0, ...[...ui.no.querySelectorAll(".cl-fazer > button")].map((no) => no.getBoundingClientRect().bottom + ui.no.parentElement.scrollTop));
-    ui.no.classList.toggle("apertado", BAIXA.matches && ultimo > innerHeight && grade.scrollWidth <= grade.clientWidth);
+    const grade = ui.no.querySelector(".cl-mes");
     const chave = periodo().join() + (grade?.scrollWidth > grade?.clientWidth), dia = grade?.querySelector("[aria-current=date]");
     if (grade && ui.rolado !== chave) {  // hoje à vista ao abrir o período; depois, a rolagem é da pessoa
       ui.rolado = chave;
@@ -438,7 +371,7 @@
 
   // Ações -------------------------------------------------------------------
   function irPara(dia) {
-    ui.ref = dia && segunda(dia) !== segunda(hoje()) && !(visao() === "mes" && soma(segunda(dia), 6).slice(0, 7) === soma(segunda(hoje()), 6).slice(0, 7)) ? dia : null;
+    ui.ref = dia && soma(segunda(dia), 6).slice(0, 7) !== soma(segunda(hoje()), 6).slice(0, 7) ? dia : null;
     ler(ui.atual?.hoje === hoje() ? [periodo()] : daTela());
     desenhar();
   }
@@ -453,30 +386,21 @@
     if (app.busca) searchBoard("");
     desenhar();
   }
-  const andar = (n) => irPara(visao() === "semana" ? soma(referencia(), 7 * n) : n > 0 ? soma(mesVisto() + "-01", 31).slice(0, 7) + "-01" : soma(mesVisto() + "-01", -1).slice(0, 7) + "-01");
-  function trocarVisao(nova) {
-    if (nova === visao()) return;
-    if (ui.ref) ui.ref = nova === "mes" ? segunda(ui.ref) : mesVisto() + "-01";
-    setPref("calendario.visao", nova);
-    irPara(ui.ref);
-  }
+  const andar = (n) => irPara(n > 0 ? soma(mesVisto() + "-01", 31).slice(0, 7) + "-01" : soma(mesVisto() + "-01", -1).slice(0, 7) + "-01");
   function irUso(aba) {
     setPref("semana.aba", aba);
     location.hash = "semana";
   }
-  const ACOES = { antes: () => andar(-1), depois: () => andar(1), hoje: () => irPara(null), tentar: () => { ler(); desenhar(); }, limpar: limparFiltro, rotinas: () => irUso("rotinas"), limites: () => irUso("limites"), decisoes: () => { location.hash = "perguntas"; },
-    todoDia: () => { const itens = deTodoDia(ui.lidas.get(periodo().join(" ")), ui.filtros); folha("todo-dia", null, "Todo dia", null, teamPart("", "", h("div", { class: "cl-lista" }, itens.map((item) => h("button", { ...abre(item, "y-"), class: "cl-lin" }, h("b", {}, item.titulo), h("span", { class: "cl-est" }, item.quando)))))); },
+  const ACOES = { antes: () => andar(-1), depois: () => andar(1), hoje: () => irPara(null), tentar: () => { ler(); desenhar(); }, limpar: limparFiltro, rotinas: () => irUso("rotinas"), limites: () => irUso("limites"),
     atrasados: () => { const dados = SNAPSHOT ? daCopia() : ui.atual; folha("atrasados", null, "Atrasado", null, teamPart("", "", h("div", { class: "cl-lista" }, atrasados(dados, itensDe(dados)).filter(ui.filtros.passa).map(linha)))); } };
 
   function clicar(event) {
     const alvo = event.target.closest("button");
     if (!alvo || alvo.disabled) return;
-    const { acao, item, dia, decisao, card, visao: nova, lugar } = alvo.dataset;
+    const { acao, item, dia, card, lugar } = alvo.dataset;
     if (acao) ACOES[acao]();
     else if (item) abrirItem(ui.itens.get(item));
-    else if (decisao) showDecision(decisao);
     else if (card) openTask(card);
-    else if (nova) trocarVisao(nova);
     else if (lugar !== undefined) { setPref("calendario.lugar", lugar); desenhar(); }
     else if (dia) abrirDia(dia);
   }
@@ -490,7 +414,7 @@
       if (novo < inicio || novo > fim) irPara(novo);
       ui.no.querySelector(`.cl-num[data-dia="${novo}"]`)?.focus();
     } else {
-      const faz = { ArrowLeft: () => andar(-1), ArrowRight: () => andar(1), t: () => irPara(null), s: () => trocarVisao("semana"), m: () => trocarVisao("mes") }[event.key.length === 1 ? event.key.toLowerCase() : event.key];
+      const faz = { ArrowLeft: () => andar(-1), ArrowRight: () => andar(1), t: () => irPara(null) }[event.key.length === 1 ? event.key.toLowerCase() : event.key];
       if (!faz) return;
       faz();
     }
@@ -516,5 +440,5 @@
     else conferir();
     desenhar();
     return ui.no;
-  } };
+  }, pecas: { soma, hoje, dm, maiuscula, acertar, nadaLido, prazosDoQuadro, comProblema, itensDe, abrirItem } };  // a aba Hoje (hoje.js) usa as mesmas contas
 })();
