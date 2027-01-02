@@ -12,6 +12,8 @@ import os
 import re
 from pathlib import Path
 
+from notices import sem_situacao
+
 from . import authors, conversations, recorded, rounds, tree, unpublished, work_queue, working
 from .events import _append, _machine
 from .store import atomic_write
@@ -122,6 +124,7 @@ def decision(message):
     juntos, o texto é só a pergunta e o campo serve para a recomendação; `antes` guarda o texto dos dois colados, de
     onde sai a chave, para não reabrir o que a pessoa já marcou.
     """
+    message = sem_situacao(message or "")
     asked = filled(message)
     parts = re.split(r"\n\s*\n", (message or "").strip())
     last = parts[-1].strip()

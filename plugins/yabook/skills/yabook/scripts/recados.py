@@ -14,6 +14,12 @@ um token da lista fechada. Sem token, a mensagem passa na hora; a da pessoa nunc
 A fila de cada conversa só muda com a trava dela. O que sai num turno fica reservado até o fim do hook; se o host
 cancelar o hook antes disso, a reserva volta depois de `ORFAO` segundos: melhor entregar duas vezes que perder.
 
+A fila segue o chat (#1304): a conversa atual, antes de tomar a sua, recolhe a das anteriores do mesmo chat
+(`continuacao`). O arquivo muda de dono inteiro, sem cópia, então nada sai duas vezes. A conversa que o chat já deixou
+não entrega nada, e quem espera só acorda a conversa que o registro confirmar como atual. Cada mensagem leva o endereço
+do chat que a recebeu, e outro chat não a recolhe. Se a primeira mensagem da nova for só um `[recado]`, ela passa a
+esperar pela `[junta]` da antiga.
+
 `"juntar_recados": false` na configuração do YABook desliga. Os logs só têm contagens e atrasos, nunca o texto.
 """
 import contextlib
@@ -26,6 +32,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import continuacao  # noqa: E402
 from memory_runtime.file_lock import file_lock  # noqa: E402
 
 TOKENS = {"[recado]": "recado", "[junta]": "junta"}
@@ -33,6 +40,7 @@ ESPERA = 600  # segundos até acordar a conversa com o que foi juntado
 LIMITE = 9_800  # o host corta em 10.000 caracteres o que um hook entrega; o turno mede contra o que já montou
 MINIMO = 600  # com menos espaço que isto no turno, a fila espera o próximo
 PRAZO = 7 * 86_400  # recado de conversa que não voltou some depois disto, com contagem no log
+DUVIDA = 5  # segundos relendo o registro do aplicativo antes de desistir de acordar a conversa
 ORFAO = 60  # segundos até uma reserva sem confirmação voltar para a fila
 PREFIXO = "Another Claude session sent a message:"
 # Antes da marca, só blocos <system-reminder> fechados e sem aninhamento, que o host põe, e a frase do host, que
@@ -43,7 +51,8 @@ ABERTURA = re.compile(LEMBRETES + r"(?:" + re.escape(PREFIXO) + r"[ \t]*\n)?"
 MARCA = "<cross-session-message"
 NOME = re.compile(r'\bfrom-name="([^"]*)"')
 AVISO = {"recado": "YABook: recado de {de} guardado, sem acordar a conversa; entra no próximo turno.",
-         "junta": "YABook: mensagem de {de} juntada; entra no próximo turno ou em até 10 minutos."}
+         "junta": "YABook: mensagem de {de} juntada; entra no próximo turno. Sem turno, acorda a conversa em 10 minutos, "
+                  "se o aplicativo confirmar que ela é a atual do chat; senão, continua guardada até o próximo turno."}
 
 
 def config_path():
@@ -109,14 +118,14 @@ def fila(session_id, espera=5):
 
 def _ler(path):
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+        lines = path.read_bytes().split(b"\n")
+    except FileNotFoundError:  # os outros erros sobem: o que não abriu não pode ser tratado como vazio e apagado
         return []
     items = []
     for line in lines:
         try:
             item = json.loads(line)
-        except ValueError:  # linha cortada: o resto vale
+        except ValueError:  # linha cortada, até no meio de uma letra: o resto vale
             continue
         if isinstance(item, dict) and isinstance(item.get("texto"), str):
             items.append(item)
@@ -168,7 +177,8 @@ def segurar(event, cfg=None, agora=None):
         return None
     with fila(event.get("session_id")) as path:
         with path.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(dict(id=ident(event), ts=agora or time.time(), tipo=kind, texto=prompt),
+            stream.write(json.dumps(dict(id=ident(event), ts=agora or time.time(), tipo=kind, texto=prompt,
+                                         chat=continuacao.endereco()),
                                     ensure_ascii=False) + "\n")
     podar(agora)
     nome = NOME.search(ABERTURA.match(prompt)["attrs"])
@@ -191,13 +201,58 @@ def _cabecalho(levadas, ficaram=0, sobra=None, no_arquivo=0):
 NADA = ("", lambda via="turno": None)
 
 
-def tomar(session_id, limite=LIMITE, tudo=False, agora=None):
+def _vencidas(stem, agora):
+    """Reservas de hook cancelado antes de confirmar."""
+    found = []
+    for old in pasta().glob(stem + ".*.reserva"):
+        try:
+            if agora - old.stat().st_mtime > ORFAO:
+                found.append(old)
+        except OSError:
+            pass
+    return found
+
+
+def tem_fila(session_id):
+    """Há fila ou reserva gravada desta conversa, sem abrir os arquivos."""
+    stem = raiz(session_id)
+    return (pasta() / (stem + ".jsonl")).exists() or any(pasta().glob(stem + ".*.reserva"))
+
+
+def _recolher(path, outras, agora):
+    """Passa para a conversa de `path`, já com a trava, a fila das `outras`: cada arquivo vira uma reserva vencida dela.
+    O que não der para passar, ou tiver mensagem recebida por outro chat ou fora do aplicativo, fica na origem. Mensagem
+    de antes de o endereço ser gravado passa, menos em chat que é ramo: ela pode ser do chat de origem."""
+    sem_endereco = None if continuacao.ramo() else continuacao.endereco()
+    for outra in filter(tem_fila, outras):
+        try:
+            with fila(outra, espera=1) as origem:
+                for n, parte in enumerate((origem, *_vencidas(raiz(outra), agora))):  # `n`: no mesmo instante, um cobriria o outro
+                    itens = _ler(parte)
+                    if itens and all(item.get("chat", sem_endereco) == continuacao.endereco() for item in itens):
+                        os.utime(parte, (agora - ORFAO - 1,) * 2)
+                        os.replace(parte, pasta() / ("%s.%d.%d.%s.reserva" % (path.stem, time.time_ns(), n, raiz(outra))))
+        except OSError:
+            continue
+
+
+def _tem_junta(session_id):
+    try:
+        with fila(session_id, espera=1) as path:
+            return any(item.get("tipo") == "junta" for parte in (path, *pasta().glob(path.stem + ".*.reserva"))
+                       for item in _ler(parte))
+    except OSError:
+        return False
+
+
+def tomar(session_id, limite=LIMITE, tudo=False, agora=None, outras=()):
     """Reserva o que cabe em `limite` caracteres e devolve (texto, confirmar). `confirmar()` apaga a reserva e mede;
     sem ela, a reserva volta à fila depois de ORFAO segundos. `tudo` (a espera): só toma se houver `[junta]`, nada
-    fica na fila e o que não couber vai inteiro para um arquivo citado no cabeçalho."""
+    fica na fila e o que não couber vai inteiro para um arquivo citado no cabeçalho. `outras`: conversas do mesmo chat."""
     if limite < MINIMO:
         return NADA
     with fila(session_id) as path:
+        _recolher(path, outras, agora or time.time())
         return _tomar(session_id, path, limite, tudo, agora or time.time())
 
 
@@ -205,13 +260,7 @@ def _tomar(session_id, path, limite, tudo, agora):
     """`tomar` com a trava da fila já em mãos."""
     nada = NADA
     stem = raiz(session_id)
-    partes = [path]
-    for old in pasta().glob(stem + ".*.reserva"):  # hook cancelado antes de confirmar
-        try:
-            if agora - old.stat().st_mtime > ORFAO:
-                partes.append(old)
-        except OSError:
-            pass
+    partes = [path, *_vencidas(stem, agora)]
     items = sorted((item for parte in partes for item in _ler(parte)), key=lambda item: item.get("ts", 0))
     vivos = [item for item in items if agora - item.get("ts", agora) <= PRAZO]
     if len(vivos) < len(items):
@@ -296,10 +345,16 @@ def acordar(event, espera=None, dormir=None, agora=time.time, pausa=None, procur
     `dormir` faz a espera longa; `pausa`, os intervalos curtos em que procura a própria mensagem."""
     espera, dormir, pausa = ESPERA if espera is None else espera, dormir or time.sleep, pausa or time.sleep
     nada = (0, "", lambda via="acordar": None)
-    if event.get("hook_event_name") != "UserPromptSubmit" or tipo(event.get("prompt")) != "junta" or not ligado():
+    kind = tipo(event.get("prompt"))
+    if event.get("hook_event_name") != "UserPromptSubmit" or not kind or not ligado():
         return nada
     session, own = event.get("session_id"), ident(event)
     limite = time.monotonic() + procurar
+    if kind == "recado":  # só espera se for a primeira mensagem de uma conversa nova, com `[junta]` parada na anterior
+        while continuacao.situacao(session) == "duvida" and time.monotonic() < limite:
+            pausa(0.25)
+        if not any(map(_tem_junta, continuacao.conversas(session, tem_fila, ramo=True))):
+            return nada
     while not _procurar(session, own):  # o hook que grava roda junto com este
         if time.monotonic() >= limite:
             return nada  # não foi gravada (o hook falhou e a mensagem passou) ou um turno já a entregou
@@ -314,12 +369,32 @@ def acordar(event, espera=None, dormir=None, agora=time.time, pausa=None, procur
                 return nada  # já há quem espere por esta conversa, e a tomada final dela ainda vai levar esta
         dormir(espera)
         while True:
+            limite = time.monotonic() + DUVIDA
+            while (situacao := continuacao.situacao(session)) == "duvida" and time.monotonic() < limite:
+                pausa(0.25)
+            if situacao not in ("fora", "atual"):  # fica na fila, para o próximo turno desta ou da que a continuar
+                medir(result="desistiu", motivo=situacao)
+                return nada
+            outras = continuacao.conversas(session, tem_fila, prazo=20, ramo=True)
             with fila(session) as path:
-                texto, confirmar = _tomar(session, path, LIMITE, True, agora())
-                if texto or not _reserva_recente(session, agora()):
+                if continuacao.situacao(session) != situacao:  # a pessoa limpou a conversa durante a leitura
+                    dona.close()
+                    medir(result="desistiu", motivo="mudou")
+                    return nada
+                _recolher(path, outras, agora())
+                bilhete, gasto = continuacao.passagem(session)
+                texto, confirmar = _tomar(session, path, LIMITE - len(bilhete) - 2, True, agora())
+                if texto or not any(_reserva_recente(item, agora()) for item in (session, *outras)):
                     dona.close()  # solta a `.espera` dentro da trava da fila
                     break
             dormir(ORFAO + 5)
+    if texto and bilhete:  # acordada sem nenhum pedido antes, a conversa nova ainda não leu a passagem
+
+        def ambos(via="acordar"):
+            with contextlib.suppress(OSError):  # sem a baixa, a passagem sai de novo; a mensagem não depende dela
+                gasto()
+            confirmar(via)
+        return 2, bilhete + "\n\n" + texto, ambos
     return (2, texto, confirmar) if texto else nada
 
 
@@ -331,7 +406,8 @@ def main(argv=None, stream=None, out=None):
             code, texto, confirmar = acordar(event)
             if texto:
                 print(texto, file=out or sys.stderr, flush=True)
-                confirmar("acordar")  # depois de entregar: cancelado antes, a reserva volta à fila
+                with contextlib.suppress(Exception):  # o texto só vale com o código 2: nada daqui pode trocá-lo
+                    confirmar("acordar")  # depois de entregar: cancelado antes, a reserva volta à fila
             return code
     except Exception as error:  # nunca derruba a conversa
         print("YABook recados: " + type(error).__name__, file=sys.stderr)
