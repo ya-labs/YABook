@@ -504,6 +504,7 @@
     document.addEventListener("keydown", teclar);
     window.addEventListener("decisoes:marcadas", () => { if (naTela()) desenhar(); });
     document.addEventListener("visibilitychange", () => { if (!document.hidden && naTela()) { ler(); desenhar(); } });
+    document.addEventListener("yabook:ligacao", () => { if (naTela()) ler(undefined, true); });
     new ResizeObserver(medir).observe(ui.no);
     BAIXA.addEventListener("change", () => { if (naTela()) desenhar(); });
     setInterval(() => { if (naTela() && ui.dia && ui.dia !== hoje()) { conferir(); desenhar(); } }, 2000);

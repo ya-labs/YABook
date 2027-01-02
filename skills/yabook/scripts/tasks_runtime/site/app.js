@@ -7508,6 +7508,7 @@ function listen() {
     if (app.editando) readOpenForm(); else changedOutside();
     chatsChanged();
     if (currentView() !== "fila") queueChanged();
+    document.dispatchEvent(new Event("yabook:ligacao"));  // o Calendário só relê com o quadro se um prazo mudou
     if ([...decisionAlert.buttons].some((button) => button.offsetParent)) loadDecisionAlert();
   });
   source.addEventListener("sync", (event) => {
