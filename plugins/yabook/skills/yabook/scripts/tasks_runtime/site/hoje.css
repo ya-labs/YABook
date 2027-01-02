@@ -1,0 +1,144 @@
+/* Aba Hoje de Uso e atividade (#1339); desenho e leitura em hoje.js. Carrega depois do app.css, que zera o peso das letras com
+   !important: por isso os pesos daqui também levam. */
+/* ---------- Faixa de sete dias ---------- */
+.hj { container: hoje / inline-size; }
+.conteudo > .hj { max-width: none; min-height: 100%; display: flex; flex-direction: column; }
+.hj-corpo { display: flex; flex: 1; flex-direction: column; }
+.hj-corpo :is(h2, h3, p, ul), .hj-por :is(h3, p) { margin: 0; padding: 0; list-style: none; }
+.hj :where(button) { font: inherit; letter-spacing: inherit; }
+.hj-dias { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-bottom: 20px; }
+.hj-dia { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 10px 14px 11px; border: 1px solid transparent; border-radius: 10px; background: var(--tema-coluna); color: var(--tema-texto-2); text-align: left; cursor: pointer; }
+.hj-dia:hover { background: var(--tema-hover); }
+.hj-dia b { color: var(--tema-texto); font-size: 14px; font-weight: 600 !important; white-space: nowrap; }
+.hj-dia small { font-size: 12.5px; white-space: nowrap; }
+.hj-dia.livre b { color: var(--tema-texto-2); font-weight: 500 !important; }
+.hj-dia.livre small { color: var(--tema-texto-3); }
+.hj-dia.hoje b > i { color: var(--tema-marca); font-style: normal; font-weight: 750 !important; }
+.hj-dia[aria-pressed="true"] { border-color: var(--tema-plano-fio); background: var(--tema-plano); }
+.hj-dia[aria-pressed="true"] :is(b, small) { color: var(--tema-texto); }
+
+/* ---------- Duas partes: o que é da pessoa e o que roda sozinho ---------- */
+.hj-partes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 23%); gap: 28px; flex: 1; }
+.hj-meu { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.hj-fazer { display: flex; flex: 1; flex-direction: column; }
+
+/* Mesma régua das tarefas: a palavra fica na coluna das horas. */
+.hj-tarde { display: grid; grid-template-columns: 97px minmax(0, 1fr); gap: 0 8px; padding: 6px 8px 6px 20px; border-radius: 12px; background: color-mix(in oklab, rgb(var(--c-red)) 10%, var(--tema-pagina)); }
+.hj-tarde h3 { padding-top: 16px; color: rgb(var(--c-red)); font-size: 13.5px; font-weight: 650 !important; }
+.hj-tarde ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0 8px; }
+.hj-tarde li > button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: 9px; background: none; color: var(--tema-texto); text-align: left; cursor: pointer; }
+.hj-tarde li > button:hover { background: color-mix(in oklab, rgb(var(--c-red)) 12%, transparent); }
+.hj-tarde .hj-nome { font-size: 14px; }
+.hj-sub em { color: rgb(var(--c-red)); font-style: normal; }
+.hj-mais { grid-column: 2; justify-self: start; margin: 0 10px 4px; padding: 4px 0; border: 0; background: none; color: var(--tema-texto-2); font-size: 12.5px !important; cursor: pointer; }
+.hj-mais:hover { color: var(--tema-texto); }
+
+.hj-cab { display: flex; align-items: center; gap: 10px; min-height: 36px; margin-bottom: 10px; }
+.hj-cab h2 { font-size: 18px; font-weight: 700 !important; letter-spacing: -.3px; }
+.hj-cab .conta { color: var(--tema-texto-2); font-size: 16px; }
+.hj-tit { display: flex; align-items: center; gap: 10px; } .hj-dir { display: flex; align-items: center; margin-left: auto; } .hj-dir .botao { margin-left: auto; }
+.hj-rot, .hj-passo { display: none; }
+/* As linhas crescem até 96 quando sobra altura, e nunca encolhem. */
+.hj-lista { display: flex; flex: 1; flex-direction: column; gap: 8px; }
+.hj-lista > li { display: grid; flex: 1 0 auto; max-height: 96px; }
+.hj-tarefa { display: grid; grid-template-columns: 76px 36px minmax(0, 1fr) 16px; align-items: center; gap: 14px; width: 100%; min-height: 72px; padding: 10px 16px 10px 20px; border: 1px solid var(--tema-linha); border-radius: 12px; background: var(--tema-card); color: var(--tema-texto); text-align: left; box-shadow: var(--sombra); cursor: pointer; }
+.hj-tarefa:hover { border-color: var(--tema-linha-forte); background: var(--tema-card-hover); }
+.hj-tarefa.nova { border-color: var(--tema-marca); }
+.hj-seta { color: var(--tema-texto-3); }
+.hj-hora { font-size: 17px; font-weight: 650 !important; font-variant-numeric: tabular-nums; }
+.hj-hora.sem { color: var(--tema-texto-2); font-size: 12.5px; font-weight: 400 !important; line-height: 1.3; }
+.hj-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hj-nome { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 16px; font-weight: 650 !important; line-height: 1.35; overflow-wrap: anywhere; }
+.hj-sub { color: var(--tema-texto-2); font-size: 12.5px; }
+
+/* Dia livre: uma resposta inteira, e logo abaixo o próximo dia com tarefa. */
+.hj-livre { display: flex; align-items: center; gap: 18px; padding: 26px 24px; border-radius: 12px; background: var(--tema-plano); }
+.hj-livre > .icone svg { width: 40px; height: 40px; stroke-width: 1; color: var(--tema-acento); }
+.hj-livre > .icone svg path { stroke-width: inherit; }
+.hj-livre strong { display: block; font-size: 18px; font-weight: 700 !important; letter-spacing: -.3px; }
+.hj-livre p { color: var(--tema-texto-2); font-size: 13.5px; }
+.hj-livre .botao { margin-left: auto; }
+.hj .botao.primario { background: var(--tema-plano-acao); border-color: var(--tema-plano-acao-fio, transparent); color: var(--tema-plano-acao-texto); font-weight: 600 !important; }
+.hj .botao.primario:hover { background: var(--tema-plano-acao-hover); }
+@media (min-height: 900px) { .hj-livre { padding: 44px 32px; gap: 24px; } .hj-livre > .icone svg { width: 52px; height: 52px; stroke-width: .9; } .hj-livre strong { font-size: 20px; } }
+@media (min-height: 1000px) { .hj-livre { box-sizing: border-box; min-height: 264px; padding-inline: 48px; gap: 32px; } .hj-livre > .icone svg { width: 72px; height: 72px; stroke-width: .8; } .hj-livre strong { margin-bottom: 4px; font-size: 22px; } .hj-livre p { font-size: 15px; }
+  .hj .hj-sozinho li { padding-block: 13px; } }
+/* Só atrasadas: elas ganham o corpo da tela, e o "livre" fica quieto. */
+.hj-tarde.so { padding-block: 12px; } .hj-tarde.so h3 { padding-top: 20px; } .hj-tarde.so ul { grid-template-columns: repeat(auto-fit, minmax(max(250px, 40%), 1fr)); } .hj-tarde.so li > button { padding-block: 13px; } .hj-tarde.so .hj-nome { font-size: 16px; }
+.hj .hj-livre.calmo { min-height: 0; padding: 20px 24px; gap: 18px; background: var(--tema-coluna); } .hj .hj-livre.calmo > .icone svg { width: 32px; height: 32px; stroke-width: 1.1; color: var(--tema-texto-2); } .hj .hj-livre.calmo strong { margin: 0; font-size: 16px; }
+.hj-falha { background: var(--tema-coluna); } .hj-falha > .icone svg { color: rgb(var(--c-red)); }
+.hj-depois { display: flex; flex: 1 0 auto; flex-direction: column; margin-top: 28px; }
+.hj-depois .hj-tit { gap: .3em; }
+.hj-depois h3 { color: var(--tema-texto-2); font-size: 14px; font-weight: 500 !important; }
+.hj-depois h3 b { color: var(--tema-texto); font-weight: 650 !important; }
+.hj-depois .hj-tarefa { min-height: 60px; border-color: transparent; background: var(--tema-coluna); box-shadow: none; }
+.hj-depois .hj-tarefa:hover { background: var(--tema-hover); }
+.hj-depois .hj-nome { font-size: 14.5px; font-weight: 500 !important; } .hj-depois .hj-hora:not(.sem) { font-size: 15px; font-weight: 500 !important; }
+
+/* Roda sozinho: uma superfície só, sem cartão dentro. */
+.hj-sozinho { align-self: start; padding: 14px 18px 12px; border-radius: 12px; background: var(--tema-coluna); }
+.hj-sozinho h3 { padding-bottom: 6px; color: var(--tema-texto-2); font-size: 13.5px; font-weight: 600 !important; }
+.hj-sozinho li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 9px 0; color: var(--tema-texto-2); font-size: 13px; }
+.hj-sozinho li + li { border-top: 1px solid var(--tema-linha); }
+.hj-sozinho time { font-variant-numeric: tabular-nums; }
+.hj-sozinho .n { color: var(--tema-texto); overflow-wrap: anywhere; }
+.hj-sinal { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; white-space: nowrap; }
+.hj-sinal .icone svg { width: 13px; height: 13px; }
+.hj-sozinho li:is([data-e="rodou"], [data-e="rodou_atrasada"]) .hj-sinal { color: rgb(var(--c-green)); } .hj-sozinho li:is([data-e="falhou"], [data-e="sem_registro"]) .hj-sinal { color: rgb(var(--c-red)); }
+.hj-sozinho li > p { grid-column: 2 / -1; color: var(--tema-texto-2); font-size: 12.5px; }
+
+.hj-nota { color: var(--tema-texto-2); font-size: 13px; }
+.hj-sozinho .hj-nota { padding: 6px 0; }
+.hj-recado { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 16px; border-radius: 12px; background: var(--tema-coluna); font-size: 13px; }
+.hj-recado > .icone { color: rgb(var(--c-red)); } .hj-recado .botao { margin-left: auto; }
+.hj-corpo .hj-pe { margin-top: 14px; color: var(--tema-texto-2); font-size: 12.5px; }
+
+/* Próximo passo: só quando sobra largura de verdade (janela larga, sem painel). */
+@container hoje (min-width: 1300px) {
+  .hj-tarefa { grid-template-columns: 76px 36px minmax(0, 1.25fr) minmax(0, 1fr) 16px; }
+  .hj-passo { display: block; overflow: hidden; color: var(--tema-texto-2); font-size: 13px; white-space: nowrap; text-overflow: ellipsis; }
+  .hj-cab { display: grid; grid-template-columns: minmax(0, calc((100% - 221px) * 1.25 / 2.25 + 161px)) minmax(0, 1fr); gap: 14px; }
+  .hj-dir { margin: 0; } .hj-rot { display: block; color: var(--tema-texto-3); font-size: 12.5px; }
+}
+@container hoje (max-width: 900px) {
+  .hj-partes { flex: none; grid-template-columns: minmax(0, 1fr); }
+  .hj-dias { gap: 6px; } .hj-dia { padding: 9px 10px; } .hj-dia .dds { display: none; }
+}
+/* Celular: a faixa rola de lado, e o botão de pôr desce para a linha de baixo. */
+@container hoje (max-width: 560px) {
+  .hj-dias { display: flex; overflow-x: auto; scrollbar-width: none; } .hj-dia { flex: none; min-width: 84px; }
+  .hj-tarde { grid-template-columns: minmax(0, 1fr); padding-left: 12px; } .hj-tarde h3, .hj-tarde.so h3 { padding: 8px 10px 0; } .hj-mais { grid-column: 1; } .hj-tarde ul, .hj-tarde.so ul { grid-template-columns: minmax(0, 1fr); }
+  .hj-cab, .hj-livre { flex-wrap: wrap; } .hj-livre .botao { margin-left: 0; }
+  .hj-tarefa { grid-template-columns: 52px 36px minmax(0, 1fr) 16px; gap: 10px; padding-inline: 12px; } .hj-hora { font-size: 15px; }
+}
+@media (max-height: 760px) {
+  .hj .semana-abas { margin-bottom: 12px; } .hj-dias { margin-bottom: 14px; } .hj-dia { padding-block: 7px 8px; }
+  .hj-meu { gap: 12px; } .hj-tarde { padding-block: 3px; } .hj-tarde li > button { padding-block: 6px; } .hj-tarde h3 { padding-top: 14px; }
+  .hj-cab { margin-bottom: 8px; } .hj-tarefa { min-height: 60px; padding-block: 7px; } .hj-partes { gap: 20px; }
+}
+
+/* ---------- A lista continua abaixo ---------- */
+.hj-continua { position: sticky; z-index: 2; bottom: -28px; flex: none; height: 48px; margin: -20px 0 -28px; background: linear-gradient(transparent, var(--tema-pagina) 12px); pointer-events: none; }
+.hj-continua[hidden] { display: none; }
+.hj-continua .botao { position: absolute; bottom: 5px; left: var(--meio); gap: 7px; min-height: 28px; border-color: var(--tema-linha-forte); border-radius: 15px; transform: translateX(-50%); pointer-events: auto; }
+.hj-continua .icone svg { width: 13px; height: 13px; }
+
+/* ---------- Nome inteiro ---------- */
+.hj-balao { position: fixed; z-index: 33; box-sizing: border-box; max-width: 560px; padding: 9px 12px; border: 1px solid var(--tema-linha-forte); border-radius: 10px; background: var(--tema-superficie); box-shadow: var(--sombra-elevada); color: var(--tema-texto); font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; pointer-events: none; }
+.hj-balao[hidden] { display: none; }
+
+/* ---------- Pôr uma tarefa ---------- */
+.hj-por { position: fixed; z-index: 34; box-sizing: border-box; width: min(400px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; padding: 14px; border: 1px solid var(--tema-linha-forte); border-radius: 14px; background: var(--tema-superficie); box-shadow: var(--sombra-elevada); }
+.hj-por h3 { margin: 0 2px 10px !important; font-size: 14px; font-weight: 650 !important; }
+.hj-por form { display: flex; gap: 8px; margin-bottom: 8px; }
+.hj-por input { box-sizing: border-box; min-width: 0; height: 36px; padding: 0 11px; border: 1px solid var(--tema-linha-forte); border-radius: 9px; background: var(--tema-sutil); color: var(--tema-texto); font-size: 13px; }
+.hj-por input::placeholder { color: var(--tema-texto-2); opacity: 1; }
+.hj-por input[name="t"] { flex: 1; }
+.hj-por .op { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border: 0; border-radius: 9px; background: none; color: var(--tema-texto); font-size: 13px; text-align: left; cursor: pointer; }
+.hj-por .op > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hj-novo { display: flex; align-items: center; gap: 8px; } .hj-novo[hidden] { display: none; } .hj-novo .op { flex: 1; min-width: 0; }
+.hj-novo label { display: flex; flex: none; align-items: center; gap: 8px; color: var(--tema-texto-2); font-size: 12.5px; }
+.hj-novo select { max-width: 130px; height: 32px; padding: 0 8px; border: 1px solid var(--tema-linha-forte); border-radius: 9px; background: var(--tema-sutil); color: var(--tema-texto); font: inherit; }
+.hj-por .hj-nota { padding: 4px 8px; }
+.hj-por .hj-erro { margin: 0 2px 8px; color: rgb(var(--c-red)); font-size: 12.5px; }
+.hj-por .op:is(:hover, :focus-visible) { background: var(--tema-hover); }

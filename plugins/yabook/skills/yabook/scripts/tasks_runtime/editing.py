@@ -9,9 +9,11 @@ Corpo de POST /api/salvar:
   tarefas: [{id, revision, campos?, unset?, registro?, arquivar?, anotacoes?, anexos?}]
   colunas: [{id, nome}]
   complementos: [{id, texto}]   # texto que vai para a base confidencial local
+  criar: [{titulo, prazo?, frente?, pedido?}]   # card novo na entrada; sem `frente`, fica sem dona. `pedido` é a chave do envio: repetida, devolve o card já criado
 """
 import datetime
 import json
+import re
 import subprocess
 from http import HTTPStatus
 from pathlib import Path
@@ -136,11 +138,15 @@ def save(store, cfg, body):
     if body.get("apontamentos"):
         raise ValueError("Lançamentos de atividades não são suportados na Ficha")
     corrections = body.get("correcoes") or []
-    if not (changes or columns or complements or corrections):
+    created = body.get("criar") or []
+    if not (changes or columns or complements or corrections or created):
         raise ValueError("Nada para salvar")
     tasks = Tasks(store, cfg, origem="quadro")
     with store.lock():
         plan = _validate(store, cfg, tasks, changes, columns, complements)
+        created = [_new_card(store, item) for item in created]
+        # Sob a mesma trava que grava: dois pedidos iguais ao mesmo tempo também criam um card só.
+        sent = {e["pedido"]: (e["tarefa"], e.get("revisao")) for e in events.read_all(store.root, months=2) if e.get("pedido")} if any(item["pedido"] for item in created) else {}
         tasks.merge_confirmed = True  # a validação acima já conferiu o PR de cada conclusão
         tasks.dependencies_confirmed = True
         by_day = {}
@@ -173,6 +179,15 @@ def save(store, cfg, body):
                                 de=before.get("coluna"), para=result["coluna"],
                                 campos=sorted(set(item["campos"]) | set(item["unset"]) - {"coluna", "ordem"}),
                                 registro=bool(item["registro"] or item["arquivar"])))
+        for item in created:
+            identifier, revision = sent.get(item["pedido"], (None, None))
+            if identifier and store.exists(identifier):  # a revisão é a da criação: Desfazer não passa por cima de quem editou depois
+                item["titulo"] = store.get(identifier)["data"]["titulo"]
+            else:
+                identifier, revision = (added := tasks.add("tarefa", **item))["id"], added["revision"]
+                if item["pedido"]:
+                    sent[item["pedido"]] = (identifier, revision)
+            applied.append(dict(acao="criada", id=identifier, titulo=item["titulo"], revision=revision))
         if plan["colunas"]:
             quadro = fmt.loads((store.root / "quadro.yml").read_text(encoding="utf-8"))
             for column in quadro["colunas"]:
@@ -194,6 +209,26 @@ def save(store, cfg, body):
         result["aviso"] = warning
     result["resumo"] = summary(store, applied, commit, event_ids)
     return result
+
+
+def _new_card(store, item):
+    """Campos do card criado pelo quadro, conferidos antes de qualquer gravação."""
+    title = " ".join(item["titulo"].split()) if isinstance(item, dict) and isinstance(item.get("titulo"), str) else ""
+    if not title:
+        raise ValueError("Informe o título do card novo")
+    validate_title(dict(titulo=title))
+    found = find_terms(title, store.terms)
+    if found:
+        raise TermsFound([dict(id=None, campo="titulo", termos=found, texto=title)])
+    front = item.get("frente") or None
+    if front:
+        from . import fronts  # só aqui: o servidor não carrega mais nada ao ligar
+        if front not in {entry["id"] for entry in fronts.listing(store)}:
+            raise ValueError("Frente não encontrada")
+    request = item.get("pedido")
+    if request is not None and not (isinstance(request, str) and re.fullmatch(r"[0-9a-f-]{8,64}", request)):
+        raise ValueError("Chave do pedido inválida")
+    return dict(pedido=request, titulo=title, prazo=parse_date(item["prazo"]) if item.get("prazo") else None, frente_dona=front)
 
 
 def _validate(store, cfg, tasks, changes, columns, complements):
@@ -380,6 +415,13 @@ def _write_complement(cfg, identifier, text):
 
 
 def _commit(root):
+    try:
+        return _git_commit(root)
+    except subprocess.TimeoutExpired:  # os arquivos já estão gravados: erro aqui faria a pessoa repetir o envio
+        return None, "Arquivos gravados, mas o commit falhou: o Git demorou demais para responder"
+
+
+def _git_commit(root):
     def git(*args):
         return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
     if git("rev-parse", "--is-inside-work-tree").returncode:
@@ -407,6 +449,8 @@ def summary(store, applied, commit, event_ids):
             if item["registro"]:
                 parts.append("registro acrescentado")
             lines.append("- `%s` %s: %s" % (item["id"], item["titulo"], "; ".join(parts) or "ordem ajustada"))
+        elif item["acao"] == "criada":
+            lines.append("- `%s` %s: card criado" % (item["id"], item["titulo"]))
         elif item["acao"] == "coluna":
             lines.append("- Coluna `%s` renomeada: %s → %s" % (item["id"], item["de"], item["para"]))
         elif item["acao"] == "complemento":
