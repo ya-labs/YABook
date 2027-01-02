@@ -33,11 +33,15 @@ SERVIDOR = "4. o número passou do prazo (o servidor diz)"
 RELOGIO = "4. o número passou do prazo (a tela parada)"
 LIGACAO = "4. o número passou do prazo (os avisos do servidor se perderam)"
 VALIDADE = "4. nenhuma leitura conferida"
-# (tela, ponto): (motivo, a falha inteira que se espera). O ponto continua sendo conferido: outra falha reprova, e nenhuma também,
+# (tela, ponto): (motivo, a expressão da falha inteira que se espera). O ponto continua sendo conferido: outra falha reprova, e nenhuma também,
 # porque aí a exceção deixou de valer.
 EXCECOES = {
     ("prazos", CONTINUOU): ("defeito conhecido: o Calendário para na terceira tentativa, como test_calendario pede, e só volta com a aba, um clique ou uma mudança no quadro",
                             "desistiu de tentar: /api/calendario"),
+    ("semana", CONTINUOU): ("defeito conhecido: a aba Hoje também para na terceira tentativa, e só volta com a aba do navegador, um clique ou uma mudança no quadro",
+                            "desistiu de tentar: /api/calendario"),
+    ("semana", SERVIDOR): ("não se aplica: a hora que vem do servidor é a das decisões do Calendário, que a aba Hoje não mostra",
+                           r"/api/calendario: não diz a hora da última leitura boa \(.*\); mostra: "),
 }
 
 # Relógio que se adianta, timers curtos, aba que se esconde e pedidos que caem, atrasam ou voltam marcados.
@@ -73,7 +77,7 @@ PAGINA = r"""(() => {
   window.fetch = async (alvo, opcoes = {}) => {
     const rota = new URL(alvo, location.href).pathname;
     if ((opcoes.method || "GET") !== "GET" || !rota.startsWith("/api/")) return pedir(alvo, opcoes);
-    const pedido = { rota, ok: false };
+    const pedido = { rota, alvo: String(alvo), ok: false };
     if (!E.rotas.includes(rota)) E.rotas.push(rota);
     E.pedidos.push(pedido);
     if (E.presa.includes(rota)) return new Promise(() => {});
@@ -97,6 +101,8 @@ PAGINA = r"""(() => {
   const dicas = () => [...document.querySelectorAll("#opcoes [title], #edicao [title], #conteudo button[title]")].filter((no) => no.checkVisibility()).map((no) => no.title);
   E.falhas = () => [...E.linhas(), ...dicas()].filter((linha) => !E.boas?.has(igual(linha)) && /não (foi possível|foram|consegui|deu|respondeu)|sem leitura|falh|indispon/i.test(linha));
   E.ficaram = (antes) => { const agora = new Set(E.linhas().map(igual)); return antes.filter((linha) => agora.has(igual(linha))).length; };
+  // Uma tela pode pedir a mesma rota para mais de um período: insistir é repetir o mesmo pedido.
+  E.insistiu = (rotas, desde) => rotas.map((rota) => Math.max(0, ...Object.values(Object.groupBy(E.pedidos.slice(desde).filter((pedido) => pedido.rota === rota), (pedido) => pedido.alvo)).map((iguais) => iguais.length)));
   E.quantos = (rotas, desde, ok) => rotas.map((rota) => E.pedidos.slice(desde).filter((pedido) => pedido.rota === rota && (!ok || pedido.ok)).length);
 })()"""
 QUIETA = ("window.ERRO && typeof app === 'object' && document.getElementById('conteudo').getAttribute('aria-busy') === 'false' && document.getElementById('conteudo').dataset.view === %s"
@@ -180,8 +186,8 @@ class LeituraDasTelasTest(unittest.TestCase):
         self.web.js("ERRO.esconder(false); 0")
         return antes
 
-    def pedidas(self, rotas, desde, vezes, ok, falta, limite=5):
-        conta = "ERRO.quantos(%s, %d, %s)" % (json.dumps(rotas), desde, json.dumps(ok))
+    def pedidas(self, rotas, desde, vezes, ok, falta, limite=5, conta="quantos"):
+        conta = "ERRO.%s(%s, %d, %s)" % (conta, json.dumps(rotas), desde, json.dumps(ok))
         try:
             self.web.esperar(conta + ".every((n) => n >= %d)" % vezes, falta, limite)
         except AssertionError:
@@ -243,12 +249,13 @@ class LeituraDasTelasTest(unittest.TestCase):
         self.web.js("ERRO.pausa = false; 0")
 
     def continuou(self, tela, rotas, antes):
-        """O servidor demora a voltar: a tela não desiste."""
+        """O servidor demora a voltar: a tela não desiste. O quadro responde: as tentativas dele fariam outras leituras recomeçar."""
+        rotas = [rota for rota in rotas if rota != "/api/estado"] or rotas
         if self.web.js("ERRO.hora(Date.now()) >= '23:57'"):  # a virada do dia zera a conta de tentativas do Calendário: passa antes
             self.voltar(5)
             self.quieta(tela)
         self.web.js("ERRO.cai = %s; ERRO.pausa = true; ERRO.pressa = 200; 0" % json.dumps(rotas))
-        self.pedidas(rotas, self.voltar(), 6, False, "desistiu de tentar")
+        self.pedidas(rotas, self.voltar(), 12, False, "desistiu de tentar", conta="insistiu")  # mais que as três tentativas do Calendário, feitas na volta e de novo com o quadro lido
         self.web.js("ERRO.cai = []; ERRO.pausa = false; 0")
         self.sem_aviso()
         self.web.js("ERRO.pressa = 40; 0")
@@ -339,7 +346,7 @@ class LeituraDasTelasTest(unittest.TestCase):
         (motivo, falha), passou = EXCECOES.get((tela, ponto), ("", "")), False
         with self.subTest(ERRO, tela=tela, ponto=ponto):
             if motivo:
-                with self.assertRaisesRegex(AssertionError, "^%s$" % re.escape(falha), msg="a exceção deixou de valer, tire do teste: " + motivo):
+                with self.assertRaisesRegex(AssertionError, "^%s$" % falha, msg="a exceção deixou de valer, tire do teste: " + motivo):
                     faz(tela, *dados)
             else:
                 faz(tela, *dados)

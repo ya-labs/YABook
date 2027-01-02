@@ -11,7 +11,7 @@
     "./skills/yabook/agents/provador-real.md",
     "./skills/yabook/agents/revisor-as-cegas.md"
   ],
-  "hooks": "./hooks/claude.json",
+  "hooks": ["./hooks/claude.json", "./hooks/mod.json"],
   "author": {
     "name": "Nícolas Machado Cardoso"
   }

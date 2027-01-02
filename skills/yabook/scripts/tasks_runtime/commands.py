@@ -552,14 +552,14 @@ class Tasks:
         if prazo:
             data["prazo"] = parse_date(prazo)
         self._asker(data)
-        origin = self._caller()
+        origin, request = self._caller(), data.pop("pedido", None)  # a chave do pedido que criou fica no evento, não no card
         if "frente_dona" not in data:  # None, de quem cria sem ser o autor, deixa o card sem dona
             data.update(self.front_owner(origin or {}))
         with self.store.lock():
             if data.get("dependencias"):
                 dependencies.validate(tree.index_of(self.store.list()), data)
             revision = self.store.save(data, body)
-        self._event("criar", origin, tarefa=identifier, tipo=tipo, coluna=column)
+        self._event("criar", origin, tarefa=identifier, tipo=tipo, coluna=column, **(dict(pedido=request, revisao=revision) if request else {}))
         return dict(id=identifier, revision=revision, coluna=column)
 
     def moved(self, old, column, **fields):

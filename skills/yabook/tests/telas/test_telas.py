@@ -136,7 +136,7 @@ class TelasTest(unittest.TestCase):
         self.web.esperar(FECHADO, "o card fechar")
         self.assertEqual(self.web.js(foco), self.base.id["caixa"])
         self.web.tecla("3", alt=True)
-        self.web.ver("Pegar agora")
+        self.web.ver("Pôr uma tarefa neste dia")
 
     def test_arrastar_o_card_e_salvar_grava_a_coluna(self):
         self.web.clicar("#edicao button", "Editar")
@@ -203,7 +203,8 @@ class TelasTest(unittest.TestCase):
 
     def test_voltar_do_navegador_nao_deixa_o_card_sobre_outra_tela(self):
         self.ir("Uso e atividade")
-        self.web.clicar(".pegar-agora button", "Corrigir o caixa")
+        self.web.clicar(".semana-abas button", "Atividade")
+        self.web.clicar("#conteudo .link, #conteudo .card", "Corrigir o caixa")
         self.web.ver("Relacionamentos", "#painel")
         self.web.js("history.back()")
         self.web.ver("Quadro de tarefas", "#visao-titulo")
@@ -601,6 +602,7 @@ class TelasTest(unittest.TestCase):
                          " [...screens].some(([p, e]) => p.includes(t) && e.data !== undefined))", "as abas lidas por trás")
 
     ROTINAS = ".semana-abas button", "Rotinas"
+    HOJE = "!!document.querySelector('.hj-dia small')"
     NOVA = "Pintar o balcão?"
 
     def decidir_por_fora(self):
@@ -610,8 +612,8 @@ class TelasTest(unittest.TestCase):
         self.ir("Uso e atividade")
         self.web.clicar(*self.ROTINAS)
         self.web.ver("Testar a vitrine azul?")
-        self.web.clicar(".semana-abas button", "Limites")
-        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
+        self.web.clicar(".semana-abas button", "Hoje")
+        self.web.esperar(self.HOJE, "a aba Hoje")
         self.esperar_leitura_por_tras()
         self.atrasar("/api/rotinas", 1.5)
         antes = self.web.js("app.estado.revisao")
@@ -623,7 +625,7 @@ class TelasTest(unittest.TestCase):
 
     def test_dois_cliques_na_aba_durante_a_releitura_mostram_o_dado_novo(self):
         self.ir("Uso e atividade")
-        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
+        self.web.esperar(self.HOJE, "a aba Hoje")
         self.esperar_leitura_por_tras()
         self.atrasar("/api/rotinas", 1.5)
         antes = self.web.js("app.estado.revisao")
@@ -648,7 +650,7 @@ class TelasTest(unittest.TestCase):
 
     def test_a_leitura_por_tras_respeita_o_limite_guardado(self):
         self.ir("Uso e atividade")
-        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
+        self.web.esperar(self.HOJE, "a aba Hoje")
         self.esperar_leitura_por_tras()
         self.web.js("screens.delete([...screens.keys()].find((k) => k.includes('rotinas'))); for (let i = 0; screens.size < 40; i++) screens.set('/api/historico?' + i, {}); render()")
         self.web.esperar("[...screens.keys()].some((k) => k.includes('rotinas'))", "as Rotinas lidas de novo")
@@ -656,11 +658,10 @@ class TelasTest(unittest.TestCase):
         self.assertLessEqual(self.web.js("screens.size"), 40)
 
     # Semana e ficha
-    def test_semana_mostra_limites_atividade_e_rotinas(self):
+    def test_semana_mostra_hoje_rotinas_e_atividade(self):
         self.ir("Uso e atividade")
-        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
-        self.web.ver("@3 Corrigir o caixa", ".pegar-agora")
-        self.web.ver("Prazo: @2 Trocar a vitrine", ".plano-card.hoje")
+        self.web.esperar(self.HOJE, "a aba Hoje")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.semana-abas button')].map((no) => no.textContent)"), ["Hoje", "Atividade", "Rotinas"])
         self.web.clicar(".semana-abas button", "Rotinas")
         self.web.ver("Testar a vitrine azul?")
         self.web.clicar("#conteudo button", "Já decidi")
@@ -686,7 +687,7 @@ class TelasTest(unittest.TestCase):
     def test_o_clique_na_aba_responde_antes_do_servidor_e_vale_o_ultimo(self):
         self.atrasar("/api/semana?", 3)
         self.ir("Uso e atividade")
-        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
+        self.web.esperar(self.HOJE, "a aba Hoje")
         self.web.clicar(".semana-abas button", "Atividade")
         self.web.esperar(self.marcada("Atividade") + " && !!document.querySelector('#conteudo .carregando')",
                          "a aba marcada e o Carregando", 1)
@@ -1211,20 +1212,19 @@ class TelasTest(unittest.TestCase):
         self.web.esperar("screens.get('/api/semana?t').data?.n === 2", "a leitura nova valer")
 
     def test_leitura_nova_aparece_com_o_foco_num_campo_sem_perder_o_texto(self):
-        self.web.js("""(() => { window.feitos = 3; const pedir = window.fetch; setPref("semana.contas", "1");
-          window.fetch = async (url, options) => {
-            const resposta = await pedir(url, options);
-            if (!String(url).startsWith("/api/plano")) return resposta;
-            const dados = await resposta.json();
-            dados.concluidos = { dias: 7, do_plano: window.feitos, fora_do_plano: 0 };
-            return new Response(JSON.stringify(dados));
-          }; })()""")
-        self.web.js("location.hash = 'semana'; 0")
-        self.web.ver("3 do plano", "#conteudo")
-        self.web.escrever("[data-focus=conta-nova]", "Trabalho")
-        self.web.js("feitos = 8; generation += 1; render(true); 0")
-        self.web.ver("8 do plano", "#conteudo")
-        self.assertEqual(self.web.js("[document.activeElement.dataset.focus, document.activeElement.value]"), ["conta-nova", "Trabalho"])
+        campo = "[document.activeElement.id, document.activeElement.value]"
+        self.web.clicar("#alternar-filtros")
+        self.web.clicar(".quadro-ocultas summary")  # campo dentro do que é redesenhado
+        self.web.escrever("#quadro-ocultas-busca", "caixa")
+        self.base.tarefas().add("tarefa", "Limpar a caixa", coluna="andamento")
+        self.web.esperar("[...document.querySelectorAll('.quadro-ocultas-lista')].some((no) => no.textContent.includes('Limpar a caixa'))", "o card novo na lista")
+        self.assertEqual(self.web.js(campo), ["quadro-ocultas-busca", "caixa"])
+        self.web.js("location.hash = 'historico'; 0")  # tela que guarda a leitura e confere por trás
+        self.web.ver("Limpar a caixa", "#conteudo")
+        self.web.escrever("#filtro", "caixa")
+        self.base.tarefas().add("tarefa", "Pintar a caixa", coluna="andamento")
+        self.web.ver("Pintar a caixa", "#conteudo")
+        self.assertEqual(self.web.js(campo), ["filtro", "caixa"])
 
     def test_aviso_de_falha_continua_ao_trocar_a_aba_de_materiais_e_sai_sozinho(self):
         self.web.js("location.hash = 'materiais'; 0")

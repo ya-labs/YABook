@@ -19,6 +19,11 @@ from background import read_many
 from . import tree
 from .store import atomic_write
 
+try:
+    import continuacao
+except ImportError:  # plugins separados: sem a troca de conversa
+    continuacao = None
+
 FOLDER = "agentes"
 CALLS = ("local", "chamadas.jsonl")
 CALL_WINDOW = 15  # segundos entre o hook e a CLI
@@ -269,6 +274,12 @@ def app_records(folders):
     return found
 
 
+def _in_app(texts, conversation):
+    """Algum chat do aplicativo tem, ou teve, esta conversa."""
+    return any(conversation == data.get("cliSessionId") or conversation in (data.get("priorCliSessionIds") or ())
+               for data in _app_records(texts, conversation))
+
+
 def _app_texts():
     return [text for _, text in app_records(app_folders())]
 
@@ -304,6 +315,8 @@ def _earlier_conversations(conversation, texts=None):
         if any(data.get("cliSessionId") == old and data.get("sessionId") not in own and not index_only(data, old)
                for data in _app_records(texts, old)):
             del left[old]
+    if continuacao and not _in_app(texts, conversation):  # o vínculo da troca (#1327) só vale fora do aplicativo
+        return continuacao.fora(conversation)
     return sorted(left, key=left.get, reverse=True)
 
 
@@ -315,6 +328,9 @@ def current_conversations(conversations):
             new = data.get("cliSessionId")
             if isinstance(new, str) and new != old and old in _earlier_conversations(new, texts):
                 found[old] = new
+        if continuacao and old not in found and not _in_app(texts, old) and (new := continuacao.seguinte(old)) \
+                and not _in_app(texts, new):  # fora do aplicativo, só o vínculo da troca (#1327)
+            found[old] = new
     return found
 
 

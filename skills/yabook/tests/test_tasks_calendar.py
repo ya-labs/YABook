@@ -114,6 +114,19 @@ class CalendarTest(unittest.TestCase):
         self.assertEqual([read["fontes"][name]["ocultos"] for name in ("prazos", "lembretes", "decisoes", "rotinas")], [2, 2, 3, 1])
         self.assertEqual((len(read["rotinas"]), len(self.read(machine="trabalho")["prazos"])), (1, 2))
 
+    def test_cards_without_a_date_bring_only_what_this_computer_shows(self):
+        add = lambda title, **extra: self.tasks.add("tarefa", title, descricao="x", **extra)["id"]
+        free = add("Comprar terra")
+        add("Com data", prazo="2026-12-31")
+        add("Pronta", coluna="concluido")
+        add("Tela do estoque", demanda="99123")
+        add("Avisar sobre 99123")
+        add("Texto guardado", refs=["confidencial:texto"])
+        with mock.patch.object(self.store, "terms", ["99123"]):
+            read = calendar_data.reading(self.store, dict(machine="casa"), "2026-12-28", "2027-01-03", lambda: None, lambda data: bool(data.get("refs")), NOW)
+        self.assertEqual(read["sem_prazo"], [free])
+        self.assertEqual(read["fontes"]["prazos"], dict(lido=True, ocultos=0))
+
     def test_one_source_failing_does_not_stop_the_others(self):
         self.tasks.add("tarefa", "Comprar terra", descricao="x", prazo="2026-12-30")
         lists = dict(rotinas=(routines, "listing"), lembretes=(reminders, "dated"), limites=(plan, "usage"), frentes=(calendar_data.fronts, "listing"))

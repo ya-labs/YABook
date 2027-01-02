@@ -352,7 +352,7 @@ class PaineisTest(unittest.TestCase):
         self.web.clicar("[data-modo=dir]")
         self.assertEqual((self.caixa(), self.web.js(area)), ([1040, 0, 400, 900], [esquerda, direita - 400]))
         self.web.clicar("[data-modo=esq]")
-        self.assertEqual((self.caixa(), self.web.js(area)), ([esquerda, 0, 400, 900], [esquerda + 400, direita]))
+        self.assertEqual((self.caixa(), self.web.js(area)), ([esquerda, 0, 384, 900], [esquerda + 384, direita]))  # para 12 antes do botão de ocultar
         self.web.clicar("#pn-agentes [data-fechar]")
         self.assertEqual(self.web.js(area), [esquerda, direita])
 
@@ -1480,7 +1480,7 @@ class PaineisTest(unittest.TestCase):
         janela.clicar("#pn-decisoes .pn-menu button", "Voltar para o Tasks")
         self.web.esperar("document.getElementById('pn-decisoes')?.checkVisibility()", "as Decisões voltarem à vista")
         self.assertTrue(self.web.js("document.getElementById('pn-agentes').hidden"))
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility()).textContent"), "Mostrar painéis1")
+        self.assertEqual(self.web.js("document.querySelector('.pn-olho').getAttribute('aria-label')"), "Mostrar painéis: 1 oculto")
 
     def test_recarregar_devolve_o_painel_ao_modo_de_antes(self):
         self.web.clicar("#pn-agentes [data-modo=esq]")

@@ -1,7 +1,7 @@
 /* Painéis do Tasks (@1137): a moldura e a lista do painel Agentes. Só as cores do tema, que estão no app.css.
    O conteúdo segue a largura do painel, nunca a da janela. */
 .pn { --chao: light-dark(var(--tema-pagina), var(--tema-nav)); --fundo: var(--chao);
-  container: painel / inline-size; position: fixed; box-sizing: border-box; padding-bottom: var(--pn-faixa-do-botao, 0px); display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chao); color: var(--texto); font-size: 13.5px; line-height: 1.5; }
+  container: painel / inline-size; position: fixed; box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chao); color: var(--texto); font-size: 13.5px; line-height: 1.5; }
 .pn:focus { outline: none; }
 .pn[hidden], .pn [hidden], .pn-zona[hidden], .pn-previa[hidden] { display: none !important; }
 .pn[data-onde="livre"] { border: 1px solid var(--tema-linha-forte); border-radius: 14px; box-shadow: var(--sombra-elevada); }
@@ -75,42 +75,53 @@
 .pn-recado { position: fixed; z-index: 40; bottom: calc(20px + var(--pn-mensagem, 0px)); left: 50%; max-width: calc(100% - 32px); padding: 9px 14px; border: 1px solid var(--tema-linha-forte); border-radius: 9px; background: var(--tema-superficie); color: var(--texto); box-shadow: var(--sombra-elevada); font-size: 12.5px; translate: -50% 0; opacity: 0; visibility: hidden; transition: opacity .18s, visibility .18s; pointer-events: none; }
 .pn-recado.visivel { opacity: 1; visibility: visible; }
 .pn-atalho { gap: 8px; }
-.pn-olho { gap: 7px; min-height: 36px; padding: 0 14px; border: 1px solid var(--tema-linha-forte); border-radius: 18px; background: var(--tema-superficie); color: var(--texto); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* O botão de ocultar e mostrar (#1427): no centro da janela, sempre no mesmo lugar. Fica acima do card e abaixo dos avisos e dos diálogos. */
+.pn-olho { position: fixed; z-index: 32; top: 19px; left: 50%; display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 152px; height: 34px; margin-left: -76px; padding: 0; border: 1px solid var(--tema-linha-forte); border-radius: 17px; background: var(--tema-superficie); color: var(--tema-texto); font-size: 12.5px; white-space: nowrap; cursor: pointer; }
 .pn-olho:hover { background: color-mix(in oklab, var(--texto) 7%, var(--tema-superficie)); }
-.pn-olho[hidden], .pn-faixa[hidden] { display: none; }
-.pn-olho svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-
-/* Embaixo, o ocultar e, com o card por cima da barra, o mostrar: acima dos painéis e do card, abaixo dos avisos e do que abre em janela própria. */
-body > .pn-olho { position: fixed; z-index: 32; box-shadow: var(--sombra-elevada); }
-:root[data-olho="embaixo"] .conteudo:not(.quadro-ativo, [data-view="conversas"]) { padding-bottom: calc(24px + var(--pn-fim)); }
-:root[data-olho="embaixo"] .painel { padding-bottom: calc(24px + var(--pn-pe)); }  /* o card vai até o fim da janela */
-:root[data-olho="embaixo"] :is(.quadro .itens, .chat-mensagens, .chats-lista) { padding-bottom: var(--pn-fim); }
-:root[data-olho="embaixo"] .ir-filhos { bottom: var(--pn-pe); }
-:root[data-olho="embaixo"] .feedback { bottom: var(--pn-pe); }
-:root[data-olho="embaixo"] .pn-recado { bottom: calc(var(--pn-pe) + var(--pn-mensagem, 0px)); }
-@media (max-width: 1365px) {  /* os avisos da direita chegam ao centro */
-  :root[data-olho="embaixo"] .conteudo :is(.mapa-aviso, .doc-velha) { bottom: var(--pn-pe); }
-  :root[data-olho="embaixo"] .aviso-lembrete { bottom: calc(var(--pn-pe) + 52px); }
+.pn-olho[aria-disabled="true"] { border-color: var(--tema-linha); background: var(--tema-superficie); color: var(--tema-texto-3); cursor: default; }
+.pn-olho svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 1399px) {
+  .pn-olho { width: 44px; margin-left: -22px; }
+  .pn-olho > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (min-width: 761px) {
+  body:has(> .pn-olho) .projeto { box-sizing: border-box; min-height: 68px; }
+  body:has(> .pn-olho) .projeto-titulo { overflow: hidden; }
+  body:has(> .pn-olho) .projeto h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  body:has(> .pn-olho) .projeto-titulo > div { min-width: 0; }
+  body:has(> .pn-olho) .projeto-acoes { gap: 8px; margin-left: auto; }
+  .projeto.sem-icone .visao-icone { display: none; }
+  .projeto.so-icone .projeto-titulo > div { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :root:has(.pn[data-onde="fixo"]:not([hidden])) .data-atual { display: none; }  /* o fixo estreita a barra */
+  body:has(> .pn-olho) .chats-topo { min-height: 56px; margin-top: -8px; margin-bottom: -4px; }
+  body:has(> .pn-olho) .chats-topo.em-linha { flex-wrap: wrap; row-gap: 10px; padding-top: 8px; }
+  body:has(> .pn-olho) .chats-topo.abaixo { padding-top: 58px; }  /* nem os recortes cabem num dos lados */
+  .chats-topo.em-linha > .chats-barra { flex: 1 0 100%; order: 9; }
+}
+/* Celular: a navegação toma o alto da tela, e o botão fica embaixo. O que rola passa dele. */
+@media (max-width: 760px) {
+  :root { --pn-pe: 54px; }
+  :root[data-visao="quadro"] { --pn-pe: 104px; }  /* acima do trilho das colunas */
+  .pn-olho { top: auto; bottom: calc(var(--pn-pe) - 42px); box-shadow: var(--sombra-elevada); }
+  :root:not([data-paineis]) .pn-olho { visibility: hidden; }
+  :root[data-paineis] :is(.conteudo:not(.quadro-ativo, [data-view="conversas"]), .painel) { padding-bottom: calc(24px + var(--pn-pe)); }
+  :root[data-paineis] :is(.quadro .itens, .chat-mensagens, .chats-lista) { padding-bottom: var(--pn-pe); }
+  :root[data-paineis] :is(.ir-filhos, .feedback, .conteudo .mapa-aviso, .conteudo .doc-velha) { bottom: var(--pn-pe); }
+  :root[data-paineis] .pn-recado { bottom: calc(var(--pn-pe) + var(--pn-mensagem, 0px)); }
+  :root[data-paineis] .aviso-lembrete { bottom: calc(var(--pn-pe) + 52px); }
 }
 
-/* Mostrar: no centro da barra de cima, sem ocupar lugar nela; em "linha", desce para a própria. */
-.projeto, .chats-topo { position: relative; }
-.pn-faixa { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: inherit; pointer-events: none; }
-.pn-olho { pointer-events: auto; }
-/* No vão do cabeçalho de um painel, quando eles tomam a tela toda. */
-.pn-olho[data-cabeca] { gap: 6px; min-height: 30px; padding: 0 12px; box-shadow: none; font-size: 12.5px; }
-.pn-olho[data-cabeca="curto"] .pn-olho-nome { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.pn-faixa:is([data-modo="curto"], [data-modo="linha"]) .pn-olho-nome { display: none; }
-.pn-faixa[data-modo="linha"] { position: static; flex: 0 0 100%; order: 9; padding: 0; }
-.pn-faixa[data-modo="linha"] .pn-olho-nome { display: inline; }
-:is(.projeto, .chats-topo):has(> .pn-faixa[data-modo="linha"]) { flex-wrap: wrap; row-gap: 8px; }
-.projeto:has(> .pn-faixa[data-modo="linha"]) > .projeto-titulo { flex: 1 1 0; min-width: 0; }
+/* Nas telas Agentes, Calendário e Uso e atividade a busca sobe para a linha do título, num dos lados do botão, ou vira uma lupa. O lugar é medido no paineis.js. */
+.barra-filtro.sobe { height: 0; min-height: 0; margin: 0; }
+.barra-filtro.sobe .filtro { position: fixed; z-index: 2; top: 19px; left: calc(50% - 118px); width: 236px; max-width: none; height: 34px; min-height: 0; box-sizing: border-box; }
+.barra-filtro.sobe .contador { display: none; }
+.barra-filtro.com-lupa:not(.aberta) .filtro { visibility: hidden; }
+.barra-filtro.aberta .filtro { z-index: 33; }
+.pn-lupa { position: fixed; z-index: 2; top: 19px; width: 34px; height: 34px; min-height: 34px; }
+.pn-lupa[hidden] { display: none; }
+.pn-lupa.ativa { border-color: var(--tema-marca); }
+.pn-lupa svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 
-/* Nas telas Agentes e Calendário a busca sobe para a linha do título: aqui ela para antes dos botões dos painéis ou, sem largura, fica na linha dela. */
-@media (min-width: 1101px) {
-  :root[data-visao="agentes"] .projeto:has(.pn-atalho) + .barra-filtro, :root[data-visao="prazos"] .projeto:has(.pn-atalho) + .barra-filtro:not(.editando) { margin-top: clamp(-52px, (950px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 950px) * 999, 450px); }
-  :root[data-visao="agentes"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro, :root[data-visao="prazos"][data-paineis="ocultos"] .projeto:has(.pn-atalho) + .barra-filtro:not(.editando) { margin-top: clamp(-52px, (1010px - 100%) * 999, 0px); padding-right: clamp(0px, (100% - 1010px) * 999, min(var(--busca-meio, 640px), 50% - 28px) + 98px); }
-}
 /* Sem largura para o nome, como entre dois painéis fixos: fica o ícone, e o nome continua para o leitor de tela. */
 .projeto.apertado .pn-atalho { width: 34px; padding: 0; justify-content: center; }
 .projeto.apertado .pn-atalho > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

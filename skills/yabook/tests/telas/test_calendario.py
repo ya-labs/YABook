@@ -151,7 +151,7 @@ class CalendarioTest(unittest.TestCase):
         self.web.tamanho(largura, altura)
         self.web.chamar("Emulation.setEmulatedMedia", features=[dict(name="prefers-color-scheme", value=tema), dict(name="prefers-reduced-motion", value="reduce")])
 
-    def abrir(self, espera=".cl-card"):
+    def abrir(self, espera=".cl-mi"):
         self.web.abrir("about:blank")
         self.web.abrir(self.base.url + "#prazos")
         self.web.esperar("document.querySelector(%r)" % espera, "o calendário")
@@ -160,23 +160,27 @@ class CalendarioTest(unittest.TestCase):
     def texto(self, seletor):
         return self.web.js("(document.querySelector(%r)?.innerText || '').replace(/\\s+/g, ' ').trim()" % seletor)
 
-    def dia(self, linha, n):
-        """O texto da célula do dia `n` da semana (0 é segunda) em `.cl-auto` ou `.cl-fazer`."""
-        return self.web.js("document.querySelectorAll('%s')[%d].innerText.replace(/\\s+/g, ' ').trim()" % (linha, n))
+    def dia(self, dia):
+        """O texto do dia no mês."""
+        return self.web.js("document.querySelector('.cl-num[data-dia=\"%s\"]').parentElement.innerText.replace(/\\s+/g, ' ').trim()" % dia)
 
-    # Semana
-    def test_a_semana_separa_o_que_roda_sozinho_do_que_ha_para_fazer(self):
+    def folha(self, dia):
+        """O texto do dia inteiro, na folha que o clique nele abre."""
+        self.web.clicar(".cl-num[data-dia='%s']" % dia)
+        self.web.esperar("document.querySelector('#painel.aberto .cl-folha')", "a folha do dia")
+        return self.texto("#painel")
+
+    # O alto
+    def test_a_preferencia_antiga_de_semana_abre_o_mes(self):
         self.abrir()
-        self.assertEqual(self.texto(".cl-periodo"), "28 dez a 3 jan")
-        self.assertEqual(self.texto(".cl-todo"), "Todo dia 6h às 23h30 Provar as receitas 7h Regar 8h Conferir o adubo 23h Apagar as luzes a cada 5 min Vigiar a estufa")
-        self.assertEqual([self.dia(".cl-auto", n) for n in range(7)], ["Contar as sementes Rodou, 10h 4 registradas", "Provar as receitas Sem registro, 6h às 23h30 3 registradas", "Conferir o adubo Falhou, 8h03",
-                         "Claude pessoal, 5 horas Renovação prevista para 1h Virar a compostagem Vai rodar, 14h", "Resumo da horta Desligada no computador, 9h", "Claude pessoal Renovação prevista para 16h", ""])
-        self.assertEqual(self.dia(".cl-fazer", 0), "Nenhum card ou lembrete")
-        self.assertEqual(self.dia(".cl-fazer", 2), "Sem dona 22h Limpar o forno Aguardando registro, 22h Sem dona Trocar a torneira Vence hoje")
-        self.assertIn("ver mais 3", self.dia(".cl-fazer", 5))
-        self.web.ver("cards e lembretes; as etapas dos planos ainda não aparecem aqui")
+        self.web.js("setPref('calendario.visao', 'semana')")
+        self.abrir()
+        self.assertEqual((self.texto(".cl-periodo"), self.pedidos[-1]), ("Janeiro de 2027", ("2026-12-28", "2027-01-31")))
+        self.assertNotRegex(self.texto(".cl"), "Semana|Precisam de você|Abrir Decisões")
+        self.web.tecla("s")
+        self.assertEqual(self.texto(".cl-periodo"), "Janeiro de 2027")
 
-    def test_o_alto_diz_o_que_falta_hoje_o_atrasado_e_so_as_decisoes_da_equipe(self):
+    def test_o_alto_diz_o_que_falta_hoje_e_o_atrasado(self):
         self.abrir()
         hoje = self.texto(".cl-hoje")
         self.assertIn("quarta, 30 de dezembro · 1 falhou, 2 marcadas, 1 registrada", hoje)
@@ -184,37 +188,32 @@ class CalendarioTest(unittest.TestCase):
             self.assertIn(texto, hoje)
         self.assertNotIn("Regar", hoje)
         self.assertIn("Conferir o adubo Último registro: falhou, 30/12 às 8h03", self.texto(".cl-atraso"))
-        self.assertTrue(self.texto(".cl-voce").startswith("Precisam de você 3 Abrir Decisões"))
         self.web.clicar(".cl-atraso .cl-mais")
         self.web.ver("Comprar terra Atrasado 8 dias", "#painel")
         self.web.ver("Ligar para o viveiro Atrasado 4 dias", "#painel")
 
     def test_a_tela_nunca_diz_que_renovou_ou_que_esta_rodando(self):
         self.abrir()
-        for tecla in ("s", "m"):
-            self.web.tecla(tecla)
-            self.web.esperar("!document.querySelector('.cl-osso')", "a leitura")
-            self.assertNotRegex(self.texto(".cl"), r"Renovou|Rodando|Como começa")
+        self.assertNotRegex(self.texto(".cl"), r"Renovou|Rodando|Como começa")
 
     def test_a_decisao_abre_direto(self):
         self.abrir()
         self.web.js("window.pedida = null; window.showDecision = (chave) => { window.pedida = chave; }; 0")
-        self.web.clicar(".cl-voce .cl-v", "Pode trocar o portão do jardim?")
-        self.assertEqual(self.web.js("window.pedida"), "a2")
+        self.folha("2027-01-02")
+        self.web.clicar("#painel .cl-card", "Plantar limão ou laranja?")
+        self.assertEqual(self.web.js("window.pedida"), "a1")
 
     # Mês
-    def test_o_mes_abre_no_que_a_semana_termina_e_as_setas_andam_entre_os_dias(self):
+    def test_o_mes_abre_no_que_a_semana_de_hoje_termina_e_as_setas_andam_entre_os_dias(self):
         self.abrir()
-        self.web.clicar(".contexto-opcao", "Mês")
         self.web.esperar("document.querySelectorAll('.cl-mi').length > 20", "o mês")
         self.assertEqual((self.texto(".cl-periodo"), self.pedidos[-1]), ("Janeiro de 2027", ("2026-12-28", "2027-01-31")))
-        celula = lambda dia: self.web.js("document.querySelector('.cl-num[data-dia=\"%s\"]').parentElement.innerText.replace(/\\s+/g, ' ').trim()" % dia)
-        self.assertEqual(celula("2026-12-29"), "29 1 sem registro, 3 registradas")
-        self.assertEqual(celula("2027-01-04"), "4 5 marcadas")
-        self.assertIn("1 falhou, 2 marcadas, 1 registrada", celula(HOJE))
-        self.assertEqual(celula("2027-01-01"), "1 jan 4 marcadas, 1 desligada")
-        self.assertIn("…escolher o lugar", celula("2027-01-02"))
-        self.assertIn("ver mais", celula("2027-01-02"))
+        self.assertEqual(self.dia("2026-12-29"), "29 1 sem registro, 3 registradas")
+        self.assertEqual(self.dia("2027-01-04"), "4 5 marcadas")
+        self.assertIn("1 falhou, 2 marcadas, 1 registrada", self.dia(HOJE))
+        self.assertEqual(self.dia("2027-01-01"), "1 jan 4 marcadas, 1 desligada")
+        self.assertIn("…escolher o lugar", self.dia("2027-01-02"))
+        self.assertIn("ver mais", self.dia("2027-01-02"))
         self.web.js("document.querySelector('.cl-num[data-dia=\"2027-01-30\"]').focus()")
         foco = lambda: self.web.js("document.activeElement.dataset.dia")
         self.web.tecla("ArrowUp")
@@ -229,49 +228,53 @@ class CalendarioTest(unittest.TestCase):
         self.web.esperar("document.getElementById('painel').hidden", "a folha fechar")
         self.assertEqual(foco(), "2027-02-06")
 
-    def test_o_teclado_troca_periodo_e_visao(self):
+    def test_o_teclado_troca_o_mes(self):
         self.abrir()
-        for tecla, titulo in (("ArrowRight", "4 a 10 jan de 2027"), ("ArrowLeft", "28 dez a 3 jan"), ("ArrowLeft", "21 a 27 dez"), ("t", "28 dez a 3 jan"), ("m", "Janeiro de 2027"), ("ArrowRight", "Fevereiro de 2027"),
-                              ("ArrowLeft", "Janeiro de 2027"), ("ArrowLeft", "Dezembro de 2026"), ("s", "30 nov a 6 dez")):
+        for tecla, titulo in (("ArrowRight", "Fevereiro de 2027"), ("ArrowLeft", "Janeiro de 2027"), ("ArrowLeft", "Dezembro de 2026"), ("t", "Janeiro de 2027")):
             self.web.tecla(tecla)
             self.assertEqual(self.texto(".cl-periodo"), titulo, tecla)
 
     # Detalhe e filtros
     def test_o_detalhe_diz_o_registro_e_a_conferencia_e_devolve_o_foco(self):
         self.abrir()
-        self.web.js("document.querySelector('.cl-chip[data-item=\"r:regar\"]').focus()")
-        self.web.tecla("Enter")
-        self.web.ver("Regar", "#painel")
+        self.folha(HOJE)
+        self.web.clicar("#painel .cl-lin", "Regar")
+        self.web.ver("Todo dia, às 7h", "#painel")
         folha = self.texto("#painel")
         for texto in ("Todo dia, às 7h", "Rodou atrasada, 30/12 às 9h40", "Ligada, conferida em 30/12 às 20h"):
             self.assertIn(texto, folha)
         self.assertNotIn("Como começa", folha)
         self.web.tecla("Escape")
-        self.web.esperar("document.activeElement.dataset.item === 'r:regar'", "o foco voltar")
+        self.web.js("document.querySelector('.cl-atraso [data-item=\"r:adubo\"]').focus()")
+        self.web.tecla("Enter")
+        self.web.ver("O saco estava vazio", "#painel")
+        self.web.tecla("Escape")
+        self.web.esperar("document.activeElement.dataset.item === 'r:adubo'", "o foco voltar")
 
     def test_os_filtros_contam_o_que_nao_diz_a_frente_ou_o_lugar(self):
         self.abrir()
         self.web.escolher(".cl-barra select", "+Cozinha")
-        self.assertEqual(self.texto(".cl-todo"), "Todo dia 6h às 23h30 Provar as receitas")
+        self.assertIn("Provar as receitas", self.texto(".cl-hoje"))
+        self.assertNotIn("Apagar as luzes", self.texto(".cl-hoje"))
         self.assertRegex(self.texto(".cl-pe"), r"\d+ itens fora do filtro; 2 deles não dizem a frente ou o lugar\.")
         self.web.escolher(".cl-barra select", "Sem dona")
-        self.assertIn("Limpar o forno", self.dia(".cl-fazer", 2))
+        self.assertIn("Limpar o forno", self.dia(HOJE))
         self.web.escolher(".cl-barra select", "Todas as frentes")
         self.web.clicar(".contexto-opcao", "Casa")
-        self.assertIn("Podar a roseira", self.dia(".cl-fazer", 3))
+        self.assertIn("Podar a roseira", self.dia("2026-12-31"))
         self.web.clicar(".contexto-opcao", "Trabalho")
-        self.assertNotIn("Podar a roseira", self.dia(".cl-fazer", 3))
+        self.assertNotIn("Podar a roseira", self.dia("2026-12-31"))
 
     # Estados
     def test_carregando_mostra_a_estrutura_e_a_falha_deixa_tentar(self):
         self.demora, self.falhar = 1, True
         self.abrir(".cl-osso")
-        self.assertEqual(self.web.js("document.querySelectorAll('.cl-dia').length"), 7)
+        self.assertEqual(self.web.js("document.querySelectorAll('.cl-num').length"), 35)
         self.web.ver("O Tasks não respondeu. Tente de novo.")
         self.web.js("window.retryLater = () => {}; clearTimeout(retries.calendario?.timer); 0")  # o clique é da pessoa: a tela não pode voltar antes
         self.demora, self.falhar = 0, False
         self.web.clicar(".cl-falha button", "Tentar de novo")
-        self.web.esperar("document.querySelector('.cl-card')", "a leitura nova")
+        self.web.esperar("document.querySelector('.cl-mi')", "a leitura nova")
         self.assertTrue(all("/api/calendario" in erro for erro in self.web.erros), self.web.erros)
         self.web.erros.clear()
 
@@ -284,18 +287,18 @@ class CalendarioTest(unittest.TestCase):
         self.abrir(".cl-aviso")
         self.assertIn("Sem leitura: rotinas, cards e frentes. O Tasks não respondeu. Tente de novo.", self.texto(".cl-aviso"))
         self.assertNotRegex(self.texto(".cl"), "Nenhum card ou lembrete|Nada mais|Nada atrasado")
-        self.assertIn("Renovação prevista para 16h", self.texto(".cl"))
+        self.assertIn("Claude pessoal: renovação prevista", self.texto(".cl"))
 
     def test_decisoes_ainda_sendo_lidas_nao_seguram_o_resto_nem_parecem_vazias(self):
         def mudar(dados):
             if len(self.pedidos) < 2:
                 dados["fontes"]["decisoes"].update(lido=False, lendo=True)
                 dados["decisoes"] = []
+            dados["prazos"] = []
         self.mudar = mudar
         self.abrir()
-        self.assertEqual(self.web.js("document.querySelectorAll('.cl-voce .cl-osso').length"), 2)
-        self.assertNotRegex(self.texto(".cl"), "Nenhuma decisão|não foram lidas|Sem leitura")
-        self.web.ver("Pode trocar o portão do jardim?", ".cl-voce")
+        self.assertNotRegex(self.texto(".cl"), "não foram lidas|Sem leitura|Plantar limão")
+        self.web.ver("Plantar limão ou laranja?", ".cl-mes")
 
     def test_card_sem_id_aparece_sem_link(self):
         def mudar(dados):
@@ -304,7 +307,7 @@ class CalendarioTest(unittest.TestCase):
         self.mudar = mudar
         self.abrir()
         for titulo in ("Lavar o tanque", "Varrer a varanda", "Avisar o vizinho"):
-            self.web.clicar(".cl-hoje .cl-mais, .cl-fazer .cl-mais")
+            self.folha(HOJE)
             self.web.clicar("#painel .cl-card", titulo)
             self.web.ver("Quando Hoje", "#painel")
             self.assertEqual(self.web.js("[document.getElementById('painel-titulo').innerText, !!document.querySelector('#painel [data-card]')]"), [titulo, False])
@@ -322,7 +325,7 @@ class CalendarioTest(unittest.TestCase):
         self.web.js("window.retryLater = () => {}; clearTimeout(retries.calendario?.timer); 0")  # o clique é da pessoa: a tela não pode voltar antes
         self.mudar = lambda dados: None
         self.web.clicar(".cl-falha button", "Tentar de novo")
-        self.web.esperar("document.querySelector('.cl-card')", "a leitura")
+        self.web.esperar("document.querySelector('.cl-mi')", "a leitura")
         self.mudar = nenhuma
         self.web.js("location.hash = 'quadro'; 0")
         self.web.esperar("document.querySelector('.quadro')", "o quadro")
@@ -348,18 +351,18 @@ class CalendarioTest(unittest.TestCase):
         self.mudar = mudar
         self.abrir()
         self.web.escolher(".cl-barra select", "+Cozinha")
-        self.assertEqual(self.texto(".cl-todo"), "Todo dia 6h às 23h30 Provar as receitas")
+        self.assertIn("Provar as receitas", self.texto(".cl-hoje"))
+        self.assertNotIn("Apagar as luzes", self.texto(".cl-hoje"))
         self.assertIsNone(self.web.js("localStorage.getItem('yabook.calendario.frente')"))
         self.web.js("document.activeElement.blur(); 0")  # dentro da lista, a seta troca a opção
         self.web.tecla("ArrowRight")
         self.web.esperar("!document.querySelector('.cl-osso')", "a outra leitura")
-        self.assertEqual(self.texto(".cl-todo"), "Todo dia 6h às 23h30 Provar as receitas")
         self.assertIn("Provar as receitas", self.texto(".cl-hoje"))
+        self.assertNotIn("Apagar as luzes", self.texto(".cl-hoje"))
         self.web.tecla("t")
         self.web.escolher(".cl-barra select", "Todas as frentes")
-        self.assertEqual(self.web.js("document.querySelector('.cl-voce .cl-v').tagName"), "DIV")
-        self.assertIn("Regar", self.dia(".cl-fazer", 0))
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.cl-card.dele')].filter((no) => no.innerText.includes('Regar')).length"), 0)
+        self.assertIn("Regar", self.dia("2026-12-28"))
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.cl-mi.dele')].filter((no) => no.innerText.includes('Regar')).length"), 0)
 
     def test_a_vez_atrasada_ou_em_outro_dia_mostra_a_hora_real_e_a_prevista(self):
         def mudar(dados):
@@ -370,15 +373,15 @@ class CalendarioTest(unittest.TestCase):
             dados["fontes"]["lembretes"]["ilegiveis"] = 1
         self.mudar = mudar
         self.abrir()
-        self.assertIn("Fechar a estufa Rodou: ter 23h50, prevista para 0h10", self.dia(".cl-auto", 2))
-        self.assertIn("Podar a cerca viva Rodou atrasada: ter 11h, prevista para 9h", self.dia(".cl-auto", 0))
+        self.assertIn("Fechar a estufa Rodou: ter 23h50, prevista para 0h10", self.folha(HOJE))
+        self.assertIn("Podar a cerca viva Rodou atrasada: ter 11h, prevista para 9h", self.folha("2026-12-28"))
         self.web.ver("1 lembrete tem data que não se lê.")
 
     # Revisão do PR 1321
     def ir(self, *teclas):
         for tecla in teclas:
             self.web.tecla(tecla)
-        self.web.esperar("!document.querySelector('.cl-sem .cl-osso, .cl-mes .cl-osso')", "a leitura")
+        self.web.esperar("!document.querySelector('.cl-mes .cl-osso')", "a leitura")
 
     def visivel(self, sim):
         self.web.js("Object.defineProperty(document, 'hidden', { get: () => %s, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); 0" % ("false" if sim else "true"))
@@ -388,15 +391,17 @@ class CalendarioTest(unittest.TestCase):
 
     def test_item_sem_id_abre_ele_mesmo_com_dois_periodos_na_tela(self):
         def mudar(dados):
+            if dados["inicio"] == "2027-02-01":
+                dados["prazos"].append(prazo("sopa2", 26, "Testar a sopa de ervilha", "2027-02-12"))
             for item in dados["prazos"] + dados["lembretes"]:
                 item["id"] = None
-            dados["decisoes"][2].update(prazo="2027-01-13")
+            dados["decisoes"][2].update(prazo="2027-02-13")
             for item in dados["decisoes"]:
                 item["chave"] = None
         self.mudar = mudar
         self.abrir()
-        self.ir("ArrowRight", "ArrowRight")
-        for onde, titulo in ((".cl-fazer .cl-card", "Testar a sopa de abóbora"), (".cl-fazer .cl-card", "Qual receita vai para o almoço?")):
+        self.ir("ArrowRight")
+        for onde, titulo in ((".cl-mi", "Testar a sopa de ervilha"), (".cl-mi", "Qual receita vai para o almoço?")):
             self.web.clicar(onde, titulo)
             self.web.esperar("!document.getElementById('painel').hidden", "a folha")
             self.assertEqual(self.texto("#painel-titulo"), titulo)
@@ -422,14 +427,14 @@ class CalendarioTest(unittest.TestCase):
         self.pedidos.clear()
         self.visivel(True)
         self.web.ver("Lido às 23h40.", ".cl-pe")
-        self.assertEqual(sorted(self.pedidos), [("2026-12-28", "2027-01-03"), ("2027-01-04", "2027-01-10")])
+        self.assertEqual(sorted(self.pedidos), [("2026-12-28", "2027-01-03"), ("2027-02-01", "2027-02-28")])
         self.assertNotIn("Apagar as luzes", self.texto(".cl-hoje"))
 
     def test_o_alto_que_falhou_avisa_em_outro_periodo_e_volta_sozinho(self):
         self.falhar = {"2026-12-28"}
         self.abrir(".cl-falha")
         self.ir("ArrowRight")
-        self.web.ver("Hoje, Atrasado e Precisam de você não foram lidos. O Tasks não respondeu. Tente de novo.", ".cl-aviso")
+        self.web.ver("Hoje e Atrasado não foram lidos. O Tasks não respondeu. Tente de novo.", ".cl-aviso")
         self.falhar = False
         self.web.ver("quarta, 30 de dezembro", ".cl-hoje")
         self.assertEqual(self.web.js("document.querySelectorAll('.cl-aviso').length"), 0)
@@ -440,12 +445,12 @@ class CalendarioTest(unittest.TestCase):
         self.abrir()
         self.web.clicar(".contexto-opcao", "Casa")
         self.assertEqual(self.texto(".cl-atraso"), "Atrasado 1 fora do filtro")
-        self.assertEqual(self.dia(".cl-fazer", 2), "1 fora do filtro")
-        self.assertEqual(self.dia(".cl-fazer", 0), "Nenhum card ou lembrete")
-        self.assertIn("6 itens fora do filtro; nenhum diz a frente ou o lugar.", self.texto(".cl-pe"))
-        self.web.clicar(".cl-dia[data-dia='%s']" % HOJE)
-        self.web.ver("1 fora do filtro", "#painel")
+        self.assertIn("7 itens fora do filtro; nenhum diz a frente ou o lugar.", self.texto(".cl-pe"))
+        self.assertIn("1 fora do filtro", self.folha(HOJE))
         self.web.tecla("Escape")
+        self.assertIn("Nenhum card ou lembrete", self.folha("2026-12-28"))
+        self.web.tecla("Escape")
+        self.web.js("document.activeElement.blur()")  # com o foco num dia, a seta anda entre os dias
         self.ir("ArrowRight")
         self.assertIn("2 itens fora do filtro", self.texto(".cl-pe"))  # fora do período aberto: o atrasado e o de hoje
 
@@ -461,21 +466,19 @@ class CalendarioTest(unittest.TestCase):
                 for item in dados["rotinas"] + dados["prazos"] + dados["lembretes"] + dados["decisoes"]:
                     item.update(frente=None, sem_dona=False)
             self.mudar = mudar
-            self.abrir(".cl-cel")
+            self.abrir(".cl-md")
             self.assertTrue(self.web.js("document.querySelector('.cl-barra select')?.value"), escolha)
             self.assertNotRegex(self.texto(".cl"), "Nada atrasado|Nada mais marcado")
-            self.assertIn("fora do filtro", self.dia(".cl-fazer", 2))
+            self.assertIn("fora do filtro", self.texto(".cl-pe"))
             self.web.clicar(".cl-barra .botao", "Limpar filtro")
-            self.assertIn("Limpar o forno", self.dia(".cl-fazer", 2))
+            self.assertIn("Limpar o forno", self.dia(HOJE))
             self.assertNotIn("Limpar filtro", self.texto(".cl-barra"))
 
     def test_o_pe_conta_a_rotina_uma_vez(self):
         self.mudar = lambda dados: dados.update(rotinas=[item for item in dados["rotinas"] if item["id"] in ("provar", "vigiar")], vezes=[vez for vez in dados["vezes"] if vez["rotina"] == "provar"],
                                                 prazos=[], lembretes=[], limites=[], decisoes=[])
-        self.abrir(".cl-cel")
+        self.abrir(".cl-md")
         self.web.clicar(".contexto-opcao", "Casa")
-        self.assertIn("1 item fora do filtro, que não diz a frente ou o lugar.", self.texto(".cl-pe"))
-        self.ir("m")
         self.assertIn("1 item fora do filtro, que não diz a frente ou o lugar.", self.texto(".cl-pe"))
 
     def test_aba_escondida_nao_pede(self):
@@ -524,7 +527,7 @@ class CalendarioTest(unittest.TestCase):
         self.abrir()
         self.mudar = lambda dados: dados["prazos"].append(prazo("novo", 77, "Regular o portão", "2026-12-29"))
         self.base.tarefas().edit(self.base.id["pessoal"], dict(prazo="2026-12-29"))
-        self.web.ver("Regular o portão", ".cl-sem")
+        self.web.ver("Regular o portão", ".cl-mes")
 
     def test_sem_a_parte_agentes_nao_ha_aviso_de_falha(self):
         def mudar(dados):
@@ -553,9 +556,8 @@ class CalendarioTest(unittest.TestCase):
     def test_em_tela_baixa_nenhum_cartao_fica_cortado(self):
         self.tamanho_e_tema(1366, 630, "dark")
         self.abrir()
-        medidas = self.web.js("[...document.querySelectorAll('.cl-fazer .cl-card, .cl-auto .cl-lin, .cl-t, .cl-v')].map((no) => [no.innerText.slice(0, 20), no.getBoundingClientRect().bottom, no.scrollWidth - no.clientWidth])")
+        medidas = self.web.js("[...document.querySelectorAll('.cl-t, .cl-v')].map((no) => [no.innerText.slice(0, 20), no.getBoundingClientRect().bottom, no.scrollWidth - no.clientWidth])")
         self.assertEqual([item for item in medidas if item[1] > 630 or item[2] > 0], [])
-        self.assertLessEqual(self.web.js("document.querySelector('.cl-fazer').getBoundingClientRect().bottom"), 630)
 
     def test_a_busca_vale_para_cards_lembretes_rotinas_e_decisoes(self):
         self.abrir()
@@ -563,9 +565,9 @@ class CalendarioTest(unittest.TestCase):
             self.web.js("(() => { const campo = document.getElementById('filtro'); campo.value = %r; campo.dispatchEvent(new Event('input', { bubbles: true })); })()" % texto)
             self.web.esperar("document.querySelector('.cl-barra').innerText.includes('Limpar filtro')", "a busca")
         self.assertTrue(self.web.js("document.getElementById('filtro').checkVisibility()"))
-        for texto, onde, achado in (("torneira", ".cl-fazer", "Trocar a torneira"), ("@21", ".cl-fazer", "escolher o lugar"), ("roseira", ".cl-fazer", "Podar a roseira"), ("compostagem", ".cl-auto", "Virar a compostagem"), ("limão", ".cl-fazer", "Plantar limão")):
+        for texto, achado in (("torneira", "Trocar a torneira"), ("@21", "escolher o lugar"), ("roseira", "Podar a roseira"), ("compostagem", "1 marcada"), ("limão", "Plantar limão")):
             buscar(texto)
-            self.web.esperar("(() => { const nos = [...document.querySelectorAll('.cl-cel .cl-card, .cl-cel .cl-lin')]; return nos.length === 1 && nos[0].closest('%s') && nos[0].innerText.includes('%s'); })()" % (onde, achado), texto)
+            self.web.esperar("(() => { const nos = [...document.querySelectorAll('.cl-mi')]; return nos.length && nos.every((no) => no.innerText.includes('%s')); })()" % achado, texto)
             self.assertIn("fora do filtro", self.texto(".cl-atraso"))
         self.web.clicar(".cl-barra .botao", "Limpar filtro")
         self.assertEqual(self.web.js("document.getElementById('filtro').value"), "")
@@ -577,8 +579,8 @@ class CalendarioTest(unittest.TestCase):
         for (const achada of no.data.matchAll(/[\\p{L}\\d]+/gu)) { faixa.setStart(no, achada.index); faixa.setEnd(no, achada.index + achada[0].length); if (new Set([...faixa.getClientRects()].map((r) => Math.round(r.top))).size > 1) ruins.push(achada[0]); } }
       return ruins; })()"""
     SAEM = """(() => { const tela = document.getElementById('conteudo'), fim = tela.getBoundingClientRect().left + tela.clientWidth, ruins = tela.scrollWidth > tela.clientWidth ? ['a tela'] : [];
-      for (const no of document.querySelectorAll('.cl-barra *, .cl-topo *, .cl-faixa *, .cl-todo, .cl-sem, .cl-mes')) if (no.checkVisibility() && no.getBoundingClientRect().right > fim + 1) ruins.push(no.className || no.tagName);
-      for (const no of document.querySelectorAll('.cl-dia, .cl-t, .cl-bloco > header, .cl-cel, .cl-card, .cl-md')) if (no.scrollWidth > no.clientWidth + 1) ruins.push('passa de ' + no.className);
+      for (const no of document.querySelectorAll('.cl-barra *, .cl-topo *, .cl-mes')) if (no.checkVisibility() && no.getBoundingClientRect().right > fim + 1) ruins.push(no.className || no.tagName);
+      for (const no of document.querySelectorAll('.cl-t, .cl-bloco > header, .cl-md')) if (no.scrollWidth > no.clientWidth + 1) ruins.push('passa de ' + no.className);
       return ruins; })()"""
 
     def test_com_painel_fixo_ao_lado_nenhuma_palavra_parte_e_nada_sai_da_borda(self):
@@ -589,16 +591,12 @@ class CalendarioTest(unittest.TestCase):
             self.web.js("Paineis.mesa.padrao(); 0")
             for painel, modo in modos.items():
                 self.web.js("Paineis.mesa.abrir('%s', { modo: '%s' }); 0" % (painel, modo))
-            for tecla in ("s", "m"):
-                with self.subTest(largura=largura, modos=modos, visao=tecla):
-                    self.web.js("document.getElementById('conteudo').focus(); 0")
-                    self.ir(tecla)
-                    self.web.js("new Promise((fim) => setTimeout(fim, 400))")
-                    self.assertEqual((self.web.js(self.PARTIDAS), self.web.js(self.SAEM)), ([], []))
-                    hoje = self.web.js("(() => { const r = document.querySelector('.cl [aria-current=date]').getBoundingClientRect(), t = document.querySelector('.cl-sem, .cl-mes').getBoundingClientRect(); return r.left >= t.left - 1 && r.right <= t.right + 1; })()")
-                    self.assertTrue(hoje, "o dia de hoje está à vista")
-            self.web.js("Paineis.mesa.padrao(); document.getElementById('conteudo').focus(); 0")
-            self.web.tecla("s")
+            with self.subTest(largura=largura, modos=modos):
+                self.web.js("new Promise((fim) => setTimeout(fim, 400))")
+                self.assertEqual((self.web.js(self.PARTIDAS), self.web.js(self.SAEM)), ([], []))
+                hoje = self.web.js("(() => { const r = document.querySelector('.cl [aria-current=date]').getBoundingClientRect(), t = document.querySelector('.cl-mes').getBoundingClientRect(); return r.left >= t.left - 1 && r.right <= t.right + 1; })()")
+                self.assertTrue(hoje, "o dia de hoje está à vista")
+            self.web.js("Paineis.mesa.padrao(); 0")
 
     def test_a_falha_do_periodo_aberto_volta_sozinha(self):
         with self.subTest("já lida"):
@@ -612,7 +610,7 @@ class CalendarioTest(unittest.TestCase):
             self.falhar = True
             self.abrir(".cl-falha")
             self.falhar = False
-            self.web.esperar("document.querySelector('.cl-card')", "a leitura voltar sozinha")
+            self.web.esperar("document.querySelector('.cl-mi')", "a leitura voltar sozinha")
         self.web.erros.clear()
 
     def test_falha_do_periodo_aberto_para_em_tres_e_a_mudanca_no_quadro_tenta_de_novo(self):
@@ -630,25 +628,6 @@ class CalendarioTest(unittest.TestCase):
         self.web.esperar("!document.querySelector('.cl-aviso')", "o aviso sair com a mudança no quadro")
         self.web.erros.clear()
 
-    def test_muitas_rotinas_de_todo_dia_ficam_numa_linha_e_os_cartoes_inteiros(self):
-        def mudar(dados):
-            dados["rotinas"] += [rotina("td%d" % n, "Rotina diária número %d" % n, "todo-dia 1%d:00" % n) for n in range(7)] + [rotina("r%d" % n, "Rotina de exemplo número %d" % n, "qui 10:00") for n in range(5)]
-            dados["vezes"] += [dict(rotina="r%d" % n, data="2026-12-31", hora="10:00", ate="", estado="marcada", vez=None, rodou_em=None, resultado="") for n in range(5)]
-            dados["prazos"] += [prazo("z%d" % n, 40 + n, LONGO, "2026-12-31") for n in range(5)]
-            dados["lembretes"] = []
-        self.mudar = mudar
-        self.tamanho_e_tema(1366, 630, "dark")
-        self.abrir()
-        self.web.js("new Promise((fim) => setTimeout(fim, 200))")
-        self.assertLessEqual(self.web.js("document.querySelector('.cl-todo').offsetHeight"), 34)
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.cl-fazer .cl-card, .cl-fazer .cl-mais')].map((no) => [no.innerText.slice(0, 20), no.getBoundingClientRect().bottom]).filter(([, fim]) => fim > 630)"), [])
-        vistas = self.web.js("[...document.querySelectorAll('.cl-chip')].filter((no) => no.checkVisibility({ visibilityProperty: true })).length")
-        self.assertEqual(self.texto(".cl-todo .cl-mais"), "ver mais %d" % (12 - vistas))
-        self.web.clicar(".cl-todo .cl-mais")
-        self.web.esperar("document.querySelectorAll('#painel .cl-lin').length === 12", "as doze na folha")
-        self.web.clicar("#painel .cl-lin", "Rotina diária número 6")
-        self.web.ver("Todo dia, às 16h", "#painel")
-
     def test_a_contagem_de_hoje_aparece_inteira(self):
         for largura, altura in ((1366, 630), (1366, 900), (1920, 1080)):
             self.tamanho_e_tema(largura, altura, "dark")
@@ -664,27 +643,24 @@ class CalendarioTest(unittest.TestCase):
         self.mudar = mudar
         for largura, altura in ((1366, 630), (1920, 1080)):
             self.tamanho_e_tema(largura, altura, "dark")
-            self.abrir(".cl-cel, .cl-md")
-            for tecla in ("s", "m"):
-                self.web.tecla(tecla)
-                self.web.esperar("!document.querySelector('.cl-osso')", "a leitura")
-                self.assertLessEqual(self.web.js("(() => { const m = document.getElementById('conteudo'); return m.scrollWidth - m.clientWidth; })()"), 0, (largura, tecla))
+            self.abrir()
+            self.assertLessEqual(self.web.js("(() => { const m = document.getElementById('conteudo'); return m.scrollWidth - m.clientWidth; })()"), 0, largura)
         self.web.clicar(".cl-num[data-dia='2026-12-31']")
         self.web.ver("Rotina de exemplo número 8", "#painel")
 
     def test_dia_vazio(self):
         self.mudar = lambda dados: dados.update(prazos=[], rotinas=[], vezes=[], lembretes=[], limites=[], decisoes=[])
-        self.abrir(".cl-cel")
-        for texto in ("Nada mais marcado para hoje.", "Nada atrasado.", "Nenhuma decisão espera por você."):
+        self.abrir(".cl-md")
+        for texto in ("Nada mais marcado para hoje.", "Nada atrasado."):
             self.web.ver(texto)
-        self.assertEqual(self.web.js("document.querySelectorAll('.cl-fazer .cl-vazio').length"), 7)
+        self.assertEqual(self.web.js("document.querySelectorAll('.cl-mi').length"), 0)
 
     def test_a_atualizacao_do_quadro_nao_rele_nem_tira_o_foco_a_rolagem_e_o_detalhe(self):
         self.tamanho_e_tema(1366, 630, "dark")
         self.abrir()
-        self.web.clicar(".cl-card", "escolher o lugar")
+        self.web.clicar(".cl-mi", "escolher o lugar")
         self.web.ver("Abrir card @21", "#painel")
-        self.web.js("document.getElementById('conteudo').scrollTop = 120; window.no = document.querySelector('.cl-card'); no.focus({ preventScroll: true }); 0")
+        self.web.js("document.getElementById('conteudo').scrollTop = 120; window.no = document.querySelector('.cl-mi'); no.focus({ preventScroll: true }); 0")
         lidas, antes = len(self.pedidos), self.web.js("app.estado.revisao")
         rolagem = self.web.js("document.getElementById('conteudo').scrollTop")
         self.base.tarefas().edit(self.base.id["pessoal"], dict(proximo_passo="Medir a parede"))
@@ -698,13 +674,14 @@ class CalendarioTest(unittest.TestCase):
         self.web.esperar("document.querySelector('.quadro')", "o quadro")
         self.demora = 1
         demora = self.web.js("""new Promise((pronto) => { const t = performance.now(); location.hash = 'prazos';
-          const olhar = () => document.querySelector('.cl-card') ? pronto(performance.now() - t) : requestAnimationFrame(olhar); olhar(); })""")
+          const olhar = () => document.querySelector('.cl-mi') ? pronto(performance.now() - t) : requestAnimationFrame(olhar); olhar(); })""")
         print("já lida: %d ms" % demora)
         self.assertLess(demora, 300)
 
     def test_uso_e_atividade_guarda_a_aba_rotinas(self):
         self.abrir()
-        self.web.clicar(".cl-faixa .cl-mais", "Ver rotinas")
+        self.web.clicar(".cl-atraso .cl-v", "Conferir o adubo")
+        self.web.clicar("#painel .botao", "Ver rotinas")
         self.web.ver("Testar a vitrine azul?", ".rotinas")
         self.assertEqual(self.texto("#visao-titulo"), "Uso e atividade")
 
@@ -723,16 +700,11 @@ class CalendarioTest(unittest.TestCase):
         for tema in ("dark", "light"):
             self.tamanho_e_tema(1920, 1080, tema)
             self.abrir()
-            self.web.clicar(".cl-fazer .cl-card")
+            self.web.clicar(".cl-mi:not(.rot)")
             self.web.ver("Quando", "#painel")
-            for tecla in ("s", "m"):
-                self.web.js("document.getElementById('conteudo').focus()")
-                self.web.tecla(tecla)
-                self.web.esperar("!document.querySelector('.cl-osso')", "a leitura")
-                pior = self.web.js(medir)
-                print("contraste", tema, tecla, pior)
-                self.assertGreaterEqual(pior[0], 4.5, pior)
-            self.web.tecla("s")
+            pior = self.web.js(medir)
+            print("contraste", tema, pior)
+            self.assertGreaterEqual(pior[0], 4.5, pior)
 
 
 if __name__ == "__main__":
