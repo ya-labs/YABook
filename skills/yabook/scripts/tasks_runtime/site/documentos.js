@@ -185,12 +185,12 @@
   function lerLista() {
     return D.lendo ||= chatRequest("/api/docs").then((lista) => {
       const texto = JSON.stringify(lista);
-      D.erro = null;
+      Object.assign(D, { erro: null, boa: new Date().toISOString() });
       if (texto === D.texto) return;
       Object.assign(D, { texto, lista, versao: D.versao + 1, porCaminho: new Map((lista.paginas || []).map((p) => [p.caminho, p])), lugares: lista.ligado ? lugaresDe(lista) : [] });
       D.buscas.clear();
       for (const pagina of D.paginas.values()) pagina.corpo = pagina.partes = null;  // o que cada link abre depende da lista
-    }, (error) => { D.erro = error; }).finally(() => { D.lida = Date.now(); D.lendo = null; if (dentro) { conferir(); desenhar(); } });
+    }, (error) => { D.erro = error; }).finally(() => { D.lida = Date.now(); D.lendo = null; retryLater("documentos", D.erro, () => { if (dentro && !document.hidden) lerLista(); }); if (dentro) { conferir(); desenhar(); } });
   }
 
   // O texto fica guardado enquanto a data da página não muda; página fora da lista não tem data ali e é relida.
@@ -509,7 +509,7 @@
       if (!foco && tinha && !tela.contains(document.activeElement)) porChave(tinha)?.focus({ preventScroll: true });
       const velha = $(".doc-velha");
       velha.hidden = !(D.erro && D.lista);
-      velha.textContent = velha.hidden ? "" : "Não consegui conferir se algo mudou. O que está na tela é a última leitura.";
+      velha.textContent = velha.hidden ? "" : "Não consegui conferir se algo mudou. O que está na tela foi lido " + when(D.boa) + ".";
     }
     $(".doc-limpa").hidden = !E.busca;
     $("kbd").hidden = !!E.busca;
@@ -700,7 +700,7 @@
     }, true);
     const virou = () => { if (dentro && !document.hidden) { conferir(); desenhar(); } };  // "hoje" virou "ontem"
     setInterval(virou, 60000);
-    document.addEventListener("visibilitychange", virou);
+    document.addEventListener("visibilitychange", () => { if (D.erro && dentro && !document.hidden) lerLista(); virou(); });
     // A primeira leitura das páginas é a mais demorada: adianta para quem já usa a tela; nos outros, o servidor fica leve.
     if (!SNAPSHOT && pref("documentos.usa", "")) (window.requestIdleCallback || setTimeout)(() => { if (!D.lista) lerLista(); }, { timeout: 4000 });
   });

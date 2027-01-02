@@ -40,12 +40,13 @@ function daysUntil(iso) {
 }
 
 // Telas com leitura própria: mostram na hora o último conteúdo e conferem por trás.
-const KEPT = /^\/api\/(ficha|semana|plano|metricas|materiais|historico|estimativa|rotinas|revisoes)(\?|$)/;
+const KEPT = /^\/api\/(ficha|semana|plano|metricas|materiais|historico|estimativa|rotinas|revisoes|revisao\/[^?]+)(\?|$)/;
 const KEPT_AGE = 30000;  // nem toda origem avisa que mudou
 const REFRESH_GAP = 8000, BACKGROUND_GAP = 30000;  // avisos seguidos de gravação viram uma releitura
 const screens = new Map();  // caminho -> { data, text, mark, at, pending, started, error }
 let screenReads = new Set();  // o que a tela atual pediu
 let generation = 0;  // sobe a cada estado lido e a cada gravação desta página
+const readings = {};  // chave -> { view, at, error, again, what }: a última leitura de quem guarda o próprio dado
 
 // Depois de gravar, a tela mostra o que ficou: nada guardado vale, nem o lido durante a gravação.
 function forgetScreens() {
@@ -104,17 +105,31 @@ async function readAhead(view, paths) {
   } catch (error) { /* o clique na aba mostra o erro */ } finally { ahead = null; }
 }
 
+const failureText = (error) => error instanceof TypeError ? "o servidor não respondeu" : error.message;
+
+// Quem guarda o próprio dado diz aqui se a leitura deu certo. Se não deu, o que está na tela fica, com o aviso, e a leitura
+// volta sozinha, com espera crescente. `view`: a tela que avisa; null, todas. `what`: o começo do aviso de quem nunca foi lido.
+function readDone(key, view, error, again, what = "") {
+  const entry = readings[key] ||= {};
+  Object.assign(entry, { view, again, what, error: error ? failureText(error) : null });
+  if (!error) entry.at = Date.now();
+  warnStale();
+  retryLater("leitura:" + key, Boolean(error), () => { if (!document.hidden) again(); });  // escondida, a volta à aba relê
+}
+
 // O conteúdo guardado continua na tela, mas quem olha precisa saber que ele não pôde ser conferido.
 function warnStale() {
-  const failed = [...screenReads].map((path) => screens.get(path)).find((entry) => entry?.error);
+  const view = currentView();
+  const failed = [...[...screenReads].map((path) => screens.get(path)).filter((entry) => entry?.at), ...Object.values(readings).filter((entry) => (!entry.view || entry.view === view) && (entry.at || (entry.what && VIEWS[view].semEstado)))]
+    .filter((entry) => entry.error).sort((a, b) => (a.at || 0) - (b.at || 0))[0];  // a hora é a do dado mais velho
   let warning = document.getElementById("leitura-falhou");
   if (!failed) return warning?.remove();
   if (!warning) {
     warning = h("p", { id: "leitura-falhou", class: "aviso erro leitura-falhou", role: "alert" });
     document.getElementById("conteudo").before(warning);
   }
-  const at = new Date(failed.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
-  const text = `Não foi possível atualizar (${failed.error}). Você está vendo os dados lidos às ${at}.`;
+  const at = failed.at && new Date(failed.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+  const text = (failed.what ? `${failed.what}: ${failed.error}.` : `Não foi possível atualizar (${failed.error}).`) + (at ? ` Você está vendo os dados lidos às ${at}.` : "");
   if (warning.textContent !== text) warning.textContent = text;
 }
 
@@ -131,22 +146,42 @@ function rereadScreen(path, entry) {
     warnStale();
     if (read.changed && currentView() === view) return redrawKept();
   }, (error) => {
-    entry.error = error instanceof TypeError ? "o servidor não respondeu" : error.message;
+    entry.error = failureText(error);
     warnStale();
     retryLater(key, true, () => { if (screens.get(path) === entry && screenReads.has(path) && !document.hidden) rereadScreen(path, entry); });
   });
 }
 
-function rereadFailed() {
+// Sem nada guardado para mostrar, quem desenha diz o que faltou, e a tela pede de novo sozinha.
+async function firstRead(path, entry) {
+  const key = "tela:" + path;
+  try {
+    const { data } = await readScreen(path, entry);
+    if (retries[key]) retryLater(key, false);
+    return data;
+  } catch (error) {
+    entry.error = failureText(error);
+    retryLater(key, true, () => { if (screens.get(path) === entry && screenReads.has(path) && !document.hidden) redrawKept(); });
+    throw error;
+  }
+}
+
+// Na volta à aba e a cada minuto: o que falhou e o que passou do prazo, porque nem toda origem avisa que mudou.
+function rereadOld() {
   if (document.hidden) return;
-  for (const path of screenReads) if (screens.get(path)?.error) rereadScreen(path, screens.get(path));
+  const entries = [...screenReads].map((path) => [path, screens.get(path)]).filter(([, entry]) => entry);
+  for (const [path, entry] of entries) {
+    if (entry.data !== undefined && (entry.error || (!app.refreshTimer && Date.now() - entry.at > KEPT_AGE))) rereadScreen(path, entry);
+  }
+  if (entries.some(([, entry]) => entry.data === undefined && entry.error)) redrawKept();
+  for (const entry of Object.values(readings)) if (entry.error) entry.again();
 }
 
 async function api(path) {
   if (!SNAPSHOT && KEPT.test(path)) {
     const entry = keptEntry(path);
     screenReads.add(path);
-    if (entry.data === undefined) return (await readScreen(path, entry)).data;
+    if (entry.data === undefined) return firstRead(path, entry);
     if (!reading(entry) && (entry.error || entry.mark !== generation || Date.now() - entry.at > KEPT_AGE)) rereadScreen(path, entry);
     return entry.data;
   }
@@ -2602,9 +2637,11 @@ async function loadChats() {
     if (request !== state.request) return;
     state.items = items;
     state.error = null;
+    readDone("conversas", "conversas");
   } catch (error) {
     if (request !== state.request) return;
     state.error = error.message;
+    readDone("conversas", "conversas", error, () => { if (currentView() === "conversas") loadChats(); });
   }
   drawChats();
   for (const view of state.views.values()) loadChatMessages(view);
@@ -2716,10 +2753,18 @@ function drawChatHead(view, chat, read) {
 }
 
 async function loadChatMessages(view) {
+  const key = "mensagens:" + view.key;
   let data;
   try {
     data = await chatRequest(`/api/conversas/mensagens?agente=${encodeURIComponent(view.chat.agente)}&conversa=${encodeURIComponent(view.chat.conversa)}`);
+    readDone(key, currentView());
   } catch (error) {
+    readDone(key, currentView(), error, () => {
+      if (view.body.isConnected) return loadChatMessages(view);
+      delete readings[key];  // a coluna foi fechada
+      warnStale();
+    });
+    if (readings[key].at) return;  // as mensagens já lidas continuam na tela
     data = { disponivel: false, turnos: [], motivo: error.message };
   }
   const working = view.chat.estado === "trabalhando", mark = JSON.stringify([data, working]);
@@ -3122,7 +3167,9 @@ function epicOf(task, map) {
 // Estimativa × tempo registrado: horas registradas das tarefas concluídas por size, para calibrar a escala.
 async function estimateSection() {
   let data;
-  try { data = await api("/api/estimativa"); } catch (e) { data = null; }
+  try { data = await api("/api/estimativa"); } catch (error) {
+    return SNAPSHOT ? null : h("p", { class: "aviso erro", role: "alert" }, "Não foi possível ler a comparação com a estimativa: " + failureText(error));
+  }
   if (!data || !Array.isArray(data.por_size)) return null;  // a Ficha segue mesmo sem a comparação
   const updateRule = async (rule, acao) => {
     try {
@@ -3649,11 +3696,11 @@ function mapTeam() {
   const team = app.mapaEquipe = app.mapaEquipe || {};
   if (!SNAPSHOT && !(Date.now() - team.em < 15000)) {
     team.em = Date.now();
-    mapRead("/api/tela-agentes", (data) => { team.dados = data; });
+    mapRead("/api/tela-agentes", (data) => { Object.assign(team, { dados: data, semDados: data.falhou, dadosDe: data.lido_em }); }, () => { team.semDados = true; });
     mapRead("/api/tela-agentes/esperas", (data) => { team.esperas = data.esperas; team.falhou = data.falhou; team.lido = data.lido_em; },
       () => { team.falhou = true; });
   }
-  return { crew: (team.dados || app.equipe?.dados)?.coordenadores || [], waits: team.esperas, falhou: team.falhou, lido: team.lido };
+  return { crew: (team.dados || app.equipe?.dados)?.coordenadores || [], waits: team.esperas, falhou: team.falhou || team.semDados, lido: [team.falhou && team.lido, team.semDados && team.dadosDe].filter(Boolean).sort()[0] };
 }
 
 async function mapRead(path, keep, failed = () => {}) {
@@ -3861,6 +3908,7 @@ async function loadDecisionAlert() {
   let on = null;
   try { on = (await chatRequest("/api/avisos/decisoes")).ligado; } catch { /* a dica do botão diz que não leu; o clique mostra o motivo */ }
   if (read !== decisionAlert.reads) return;  // a pessoa mudou a chave, ou há leitura mais nova
+  retryLater("aviso-decisoes", on === null, () => { if (!document.hidden && [...decisionAlert.buttons].some((button) => button.offsetParent)) loadDecisionAlert(); });
   decisionAlert.on = on;
   paintDecisionAlert();
 }
@@ -3887,15 +3935,16 @@ async function toggleDecisionAlert() {
 
 async function loadDecisions() {
   if (SNAPSHOT || app.decisoesCarregando) return app.decisoesCarregando;
-  const marked = app.decisoesMarcadas;
+  const marked = app.decisoesMarcadas, again = () => loadDecisions().then(() => { if (currentView() === "perguntas") render(); });
   app.decisoesCarregando = chatRequest("/api/decisoes").then((data) => {
+    readDone("decisoes", "perguntas");
     if (app.decisoesMarcando || app.decisoesMarcadas !== marked) { app.decisoesIgnorada = true; return; }  // a lista é de antes da marca
     app.decisoesIgnorada = false;
     app.decisoes = { itens: data.decisoes, conferindo: data.conferindo, lido_em: data.lido_em, atualizando: data.atualizando, falhou: data.falhou };
     // as entregas chegam depois, e o guardado é relido por trás
-    retryLater("decisoes", data.conferindo || data.atualizando || data.falhou, () => loadDecisions().then(() => { if (currentView() === "perguntas") render(); }));
+    retryLater("decisoes", data.conferindo || data.atualizando || data.falhou, again);
   },
-    (error) => { app.decisoes = { itens: app.decisoes?.itens || [], erro: error.message }; }).finally(() => { app.decisoesCarregando = null; });
+    (error) => { app.decisoes = { itens: app.decisoes?.itens || [], erro: error.message }; readDone("decisoes", "perguntas", error, again); }).finally(() => { app.decisoesCarregando = null; });
   await app.decisoesCarregando;
   if (app.estado) renderTabs();
 }
@@ -3919,12 +3968,12 @@ function loadTeam() {
     screenRead("/api/tela-agentes", (data) => { reading.erro = ""; arrive("dados")(data); }, failed("dados")).catch((error) => arrive("erro")(error.message)),
     screenRead("/api/tela-agentes/esperas", (data) => { reading.comCoordenadores = data.com_coordenadores; arrive("esperas")(data.esperas); }, failed("esperas"))
       .catch(() => arrive("esperas")(reading.esperas || [])),
-    api("/api/uso").then((usage) => { failed("uso")(false, new Date().toISOString()); arrive("uso")(usage); }, () => { failed("uso")(true); arrive("uso")(reading.uso || null); }),
+    screenRead("/api/uso", (usage) => { failed("uso")(false, new Date().toISOString()); arrive("uso")(usage); }, failed("uso")).catch(() => arrive("uso")(reading.uso || null)),
   ]);
   // O resto depois, um de cada vez: juntos, os pedidos pesados se atrasam no mesmo processo.
   reading.tudo = [
     () => screenRead("/api/tela-agentes/conversas", (data) => arrive("conversas")(data.conversas), failed("conversas")),
-    () => screenRead("/api/tela-agentes/entregas", (data) => arrive("entregas")(data.entregas)),
+    () => screenRead("/api/tela-agentes/entregas", (data) => arrive("entregas")(data.entregas), failed("entregas")),
   ].reduce((before, next) => before.then(next).catch(() => {}), reading.primeira)
     .finally(() => { reading.andando = false; reading.em = Date.now(); });
   return reading;
@@ -4073,7 +4122,7 @@ function teamModel(data, found, reading) {
     talks: text || app.equipeConversas ? talks : usual.slice(0, TEAM_TALKS) };
 }
 
-const TEAM_PARTS = { dados: "os agentes", esperas: "as perguntas", uso: "o uso", conversas: "as conversas" };
+const TEAM_PARTS = { dados: "os agentes", esperas: "as perguntas", uso: "o uso", conversas: "as conversas", entregas: "as entregas" };
 
 // Leitura que falhou: diz o que não veio e a hora do que está sendo mostrado.
 function teamNote(reading) {
@@ -4666,7 +4715,7 @@ async function renderDecisions() {
   const shown = [...now, ...later, ...groups.filter(([key]) => key === app.decisoesGrupo).flatMap(([, , list]) => list), ...(app.decisoesFim?.has("entregas") ? local : [])].filter(canChoose);
   app.contagem = now.length;
   return h("section", { "aria-label": "Decisões" },
-    erro ? h("p", { class: "aviso erro", role: "alert" }, "Não foi possível atualizar: " + erro) : null,
+    erro && !readings.decisoes?.at ? h("p", { class: "aviso erro", role: "alert" }, "Não foi possível ler as decisões: " + erro) : null,
     readNote(app.decisoes, "decisoes-lido"),
     shown.length || local.length || app.decisoesEscolha ? decisionPicker(shown) : null,
     all("Esperando você", now),
@@ -6161,9 +6210,11 @@ async function loadQueue(redraw = true) {
     }
     state.data = data;
     state.error = null;
+    readDone("fila", "fila");
   } catch (error) {
     if (request !== state.request) return;
     state.error = error.message;
+    readDone("fila", "fila", error, () => { if (currentView() === "fila") loadQueue(); });
   }
   const mark = JSON.stringify((state.data?.trabalhos || []).map((job) => [job.card, job.situacao]).concat([[state.data?.programa]]));
   const changed = mark !== state.mark;
@@ -6244,7 +6295,7 @@ function drawQueue() {
   const absent = !data || (data.programa === "ausente" && !data.trabalhos.length);
   state.body.hidden = absent;
   fill(state.now, data?.agora ? drawWorking(data, absent) : null);
-  fill(state.empty, state.error ? h("div", { class: "aviso erro", role: "alert" }, "Não foi possível atualizar a fila: " + state.error) : null,
+  fill(state.empty, state.error && !data ? h("div", { class: "aviso erro", role: "alert" }, "Não foi possível ler a fila: " + state.error) : null,
     !data && !state.error ? loadingState() : absent && data ? (data.agora?.filas?.length
       ? h("p", { class: "vazio" }, "A fila desta máquina ainda não aceita pedidos por aqui: a tela só mostra o que ela está fazendo.")
       : emptyState("Nenhuma fila neste computador", "Os trabalhos aparecem aqui quando o programa da fila rodar nesta máquina.")) : null);
@@ -6320,8 +6371,18 @@ function leaveNote() {
 async function loadNotes() {
   const notes = app.notas;
   const request = notes.pedido = (notes.pedido || 0) + 1;
-  const items = (await api("/api/anotacoes")).anotacoes;
+  let items;
+  try {
+    items = (await api("/api/anotacoes")).anotacoes;
+  } catch (error) {
+    if (notes === app.notas && request === notes.pedido) {
+      readDone("anotacoes", "anotacoes", error, () => { if (currentView() === "anotacoes") loadNotes().catch(() => {}); });
+      drawNotesList();
+    }
+    throw error;
+  }
   if (notes !== app.notas || request !== notes.pedido) return;
+  readDone("anotacoes", "anotacoes");
   notes.itens = items;
   drawNotesList();
   if (currentView() === "anotacoes") document.getElementById("contagem").textContent = String(app.contagem);
@@ -6342,7 +6403,8 @@ function drawNotesList() {
       onclick: () => { if (leaveNote()) openNote(item.id).catch((error) => announce(error.message)); } },
       h("strong", {}, item.nome),
       h("span", { class: "vazio" }, `${when(item.atualizada)} · ${item.versoes} ${item.versoes === 1 ? "versão" : "versões"}`))))
-    : h("li", { class: "vazio" }, search ? "Nenhuma anotação com essa busca." : "Nenhuma anotação ainda."));
+    : h("li", { class: "vazio" }, search ? "Nenhuma anotação com essa busca." : readings.anotacoes?.at ? "Nenhuma anotação ainda."
+      : readings.anotacoes?.error ? "Não foi possível ler as anotações: " + readings.anotacoes.error : "Lendo as anotações…"));
 }
 
 async function openNote(id) {
@@ -7103,7 +7165,7 @@ function detailKey(node) {
 async function render(updating) {
   if (app.draggingTrack) { app.renderHeld = true; return; }  // trocar o Quadro agora soltaria o trilho da mão
   // Tela com dados próprios desenha sem esperar o estado do quadro; o que depende dele entra depois.
-  if (!app.estado && !(VIEWS[currentView()].semEstado && !SNAPSHOT)) return;
+  if (!app.estado && !(VIEWS[currentView()].semEstado && !SNAPSHOT)) return readings.estado?.error && stateFailed();
   const request = app.renderRequest = (app.renderRequest || 0) + 1;
   const savedFocus = rememberControl();
   renderTabs();
@@ -7220,8 +7282,9 @@ async function render(updating) {
   } catch (error) {
     if (request !== app.renderRequest) return;
     window.Documentos?.sair();
+    app.viewPronta = part;  // a nova tentativa troca o erro pelo conteúdo, sem passar por "Carregando"
     main.replaceChildren(h("div", { class: "aviso erro", role: "alert" }, h("p", {}, "Não foi possível carregar esta visão: " + error.message),
-      h("button", { class: "botao", type: "button", onclick: render }, "Tentar novamente")));
+      h("button", { class: "botao", type: "button", "data-focus": "tentar", onclick: () => { app.viewPronta = null; render(); } }, "Tentar novamente")));
   } finally {
     clearTimeout(loading);
     if (request === app.renderRequest) main.setAttribute("aria-busy", "false");
@@ -7311,6 +7374,15 @@ function refresh() {
   return app.refreshing;
 }
 
+// O quadro nunca foi lido, e a tela não tem o que mostrar sem ele.
+function stateFailed() {
+  const main = document.getElementById("conteudo");
+  window.Documentos?.sair();  // a busca está dentro dela
+  main.setAttribute("aria-busy", "false");
+  main.replaceChildren(h("div", { class: "aviso erro", role: "alert" }, h("p", {}, "Falha ao ler as tarefas: " + readings.estado.error),
+    h("button", { class: "botao", type: "button", onclick: refresh }, "Tentar novamente")));
+}
+
 async function readState() {
   const request = app.refreshRequest = (app.refreshRequest || 0) + 1;
   const team = !SNAPSHOT && currentView() === "agentes" ? loadTeam() : null;
@@ -7321,7 +7393,7 @@ async function readState() {
     if (early) await render();
     const state = await reading;
     if (request !== app.refreshRequest) return app.refreshing;
-    retryLater("estado", false);
+    readDone("estado", null);
     const first = !app.estado;
     app.estado = state;
     if (first) document.dispatchEvent(new Event("yabook:quadro"));  // o painel que abriu antes dele desenha de novo
@@ -7340,13 +7412,10 @@ async function readState() {
     importLocalBoardFilters();
   } catch (error) {
     if (request !== app.refreshRequest) return app.refreshing;
-    const main = document.getElementById("conteudo");
-    window.Documentos?.sair();  // a busca está dentro dela
-    main.setAttribute("aria-busy", "false");
-    main.replaceChildren(h("div", { class: "aviso erro", role: "alert" }, h("p", {}, "Falha ao ler as tarefas: " + error.message),
-      h("button", { class: "botao", type: "button", onclick: refresh }, "Tentar novamente")));
-    // com a aba escondida, a volta a ela relê
-    retryLater("estado", !SNAPSHOT, () => { if (document.hidden) app.atrasado = true; else refresh(); });
+    readDone("estado", null, error, refresh, "Falha ao ler as tarefas");
+    if (!app.estado) return VIEWS[currentView()].semEstado && !SNAPSHOT ? undefined : stateFailed();
+    generation += 1;  // o resto da tela não espera o quadro: o que ela lê por conta própria continua em dia
+    await redrawKept();
   }
 }
 
@@ -7625,7 +7694,8 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("visibilitychange", refreshChangeTimes);
   document.addEventListener("visibilitychange", teamBack);
   document.addEventListener("visibilitychange", backToTab);
-  document.addEventListener("visibilitychange", rereadFailed);
+  document.addEventListener("visibilitychange", rereadOld);
+  setInterval(rereadOld, 60000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && [...decisionAlert.buttons].some((button) => button.offsetParent)) loadDecisionAlert(); });
   refresh().then(openFromLink);
   listen();
