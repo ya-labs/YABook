@@ -460,6 +460,8 @@ class Board:
         shown = entries[-limit:]
         for entry in shown:
             entry["pendente"] = entry["id"] in pending
+            for key in ("pedido", "revisao"):  # só servem para reconhecer o envio repetido
+                entry.pop(key, None)
         return dict(total=len(entries), pendentes=len(pending), eventos=list(reversed(shown)))
 
     def reminders(self):

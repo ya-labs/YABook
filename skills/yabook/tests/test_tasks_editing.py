@@ -127,6 +127,13 @@ class EditingTest(unittest.TestCase):
         self.assertEqual(len(cards), 1)
         self.assertEqual({result["aplicadas"][0]["revision"] for result in results}, {cards[0]["revision"]})
         self.assertNotIn("pedido", cards[0]["data"])
+        created = self.store.get(cards[0]["data"]["id"])["revision"]
+        Tasks(self.store, self.cfg).edit(cards[0]["data"]["id"], dict(titulo="Regar os vasos da varanda"))
+        again = editing.save(self.store, self.cfg, body)["aplicadas"][0]
+        self.assertEqual((again["titulo"], again["revision"]), ("Regar os vasos da varanda", created))
+        with self.assertRaises(Conflict):  # desfazer com a revisão da criação não passa por cima da edição
+            editing.save(self.store, self.cfg, dict(tarefas=[dict(id=again["id"], revision=again["revision"], arquivar="Desfeito")]))
+        Tasks(self.store, self.cfg).edit(again["id"], dict(titulo="Regar os vasos"))
         event = next(item for item in events.read_all(self.root) if item.get("pedido"))
         self.assertNotIn("Regar", str(event.get("titulo", "")) + event["pedido"])
         editing.save(self.store, self.cfg, dict(criar=[dict(titulo="Regar os vasos", pedido="0f8a1c2e-0002")]))

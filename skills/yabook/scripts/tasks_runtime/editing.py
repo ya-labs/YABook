@@ -146,7 +146,7 @@ def save(store, cfg, body):
         plan = _validate(store, cfg, tasks, changes, columns, complements)
         created = [_new_card(store, item) for item in created]
         # Sob a mesma trava que grava: dois pedidos iguais ao mesmo tempo também criam um card só.
-        sent = {e["pedido"]: e["tarefa"] for e in events.read_all(store.root, months=2) if e.get("pedido")} if any(item["pedido"] for item in created) else {}
+        sent = {e["pedido"]: (e["tarefa"], e.get("revisao")) for e in events.read_all(store.root, months=2) if e.get("pedido")} if any(item["pedido"] for item in created) else {}
         tasks.merge_confirmed = True  # a validação acima já conferiu o PR de cada conclusão
         tasks.dependencies_confirmed = True
         by_day = {}
@@ -180,13 +180,13 @@ def save(store, cfg, body):
                                 campos=sorted(set(item["campos"]) | set(item["unset"]) - {"coluna", "ordem"}),
                                 registro=bool(item["registro"] or item["arquivar"])))
         for item in created:
-            if sent.get(item["pedido"]) and store.exists(sent[item["pedido"]]):
-                task = store.get(sent[item["pedido"]])
-                identifier, revision = task["data"]["id"], task["revision"]
+            identifier, revision = sent.get(item["pedido"], (None, None))
+            if identifier and store.exists(identifier):  # a revisão é a da criação: Desfazer não passa por cima de quem editou depois
+                item["titulo"] = store.get(identifier)["data"]["titulo"]
             else:
                 identifier, revision = (added := tasks.add("tarefa", **item))["id"], added["revision"]
                 if item["pedido"]:
-                    sent[item["pedido"]] = identifier
+                    sent[item["pedido"]] = (identifier, revision)
             applied.append(dict(acao="criada", id=identifier, titulo=item["titulo"], revision=revision))
         if plan["colunas"]:
             quadro = fmt.loads((store.root / "quadro.yml").read_text(encoding="utf-8"))

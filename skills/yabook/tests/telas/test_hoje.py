@@ -18,7 +18,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import Exemplo
 from navegador import Navegador, encontrar
-from tasks_runtime import calendar_data, editing
+from tasks_runtime import calendar_data, editing, reminders, routines
 from tasks_runtime.commands import Tasks
 
 HOJE = "2027-01-12"
@@ -264,6 +264,30 @@ class HojeTest(Tela):
                 self.web.clicar(".hj-tarde button", "Regar os vasos")
                 self.web.esperar("document.querySelector('#painel.aberto .cl-folha')?.textContent.includes('Sem registro')", "a folha da rotina")
 
+    def test_rotina_da_pessoa_que_falhou_hoje_diz_e_continua_na_fila(self):
+        for resultado, diz in (("Faltou água", "Rotina · falhou. Faltou água"), ("", "Rotina · falhou")):
+            with self.subTest(resultado=resultado):
+                def mudar(dados):
+                    falha = dict(vez="vz-1", data=HOJE + " 09:50", estado="falhou", resultado=resultado)
+                    self.rotina_da_pessoa(dados, ultima=falha, ultima_falha=falha)
+                    dados["vezes"][-7].update(estado="falhou", vez="vz-1", rodou_em=HOJE + " 09:50", resultado=resultado)
+                self.mudar = mudar
+                self.abrir()
+                self.assertIn(diz, self.textos(".hj-tarefa .hj-sub"))
+                self.assertEqual(self.textos(".hj-tarde h3"), ["Atrasado 2"])
+
+    def test_rotina_da_pessoa_que_falhou_em_outro_dia_entra_em_atrasado(self):
+        def mudar(dados):
+            self.vazio(dados, ("sem_atraso",))
+            falha = dict(vez="vz-1", data="2027-01-11 12:10", estado="falhou", resultado="Faltou água")
+            self.rotina_da_pessoa(dados, ultima=falha, ultima_falha=falha)
+            dados["vezes"] = [vez for vez in dados["vezes"] if vez["rotina"] != "vasos"]
+        self.mudar = mudar
+        self.abrir()
+        self.assertEqual(self.faixa()[0], "1 atrasada")
+        self.assertEqual(self.textos(".hj-tarde .hj-sub"), ["Rotina · falhou segunda, 11. Faltou água"])
+        self.assertEqual(self.textos(".hj-livre strong"), ["Fora as atrasadas, hoje está livre"])
+
     def test_sem_as_rotinas_o_dia_sem_nada_nao_e_livre(self):
         def mudar(dados):
             dados["fontes"]["rotinas"]["lido"], dados["rotinas"], dados["vezes"] = False, [], []
@@ -338,6 +362,19 @@ class HojeTest(Tela):
           olha.observe(document.getElementById('conteudo'), { childList: true, subtree: true }); document.querySelector('#abas [data-view=semana]').click();
           setTimeout(() => { olha.disconnect(); fim([vazios, document.querySelectorAll('.hj-tarefa').length]); }, 600); })""")
         self.assertEqual(vazios, [0, 5])
+        self.assertEqual(len(self.pedidos), antes + 2)  # o que foi adiantado aparece na hora, e a aba confere por trás
+
+    def test_leitura_adiantada_ainda_em_curso_serve_sem_segundo_pedido(self):
+        self.abrir()
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url + "#quadro")
+        self.web.esperar("document.querySelector('.quadro .card')", "o quadro")
+        self.web.js("new Promise((f) => setTimeout(f, 700))")
+        antes, self.demora = len(self.pedidos), 1
+        self.web.js("document.querySelector('#abas [data-view=semana]').dispatchEvent(new PointerEvent('pointerover', {bubbles: true})); new Promise((f) => setTimeout(f, 200))")
+        self.web.js("document.querySelector('#abas [data-view=semana]').click(); 0")
+        self.pronta()
+        self.assertEqual(len(self.textos(".hj-tarefa")), 5)
         self.assertEqual(len(self.pedidos), antes + 1)
 
     # Falha e leitura
@@ -541,6 +578,72 @@ class PorTest(Tela):
         self.web.tecla("Enter")
         self.web.esperar("document.querySelector('.hj-tarefa.nova')", "a outra tarefa")
         self.assertEqual(len(self.titulos("Regar os vasos")), 2)
+
+    def nomes(self):
+        return self.textos(".hj-nome")
+
+    def lembrar(self, texto="Ligar para a loja"):
+        return reminders.create(self.base.base.root, "casa", texto, "maquina:casa", due=self.hoje, store=self.base.base)["id"]
+
+    def reabrir(self, espera):
+        self.web.clicar(".semana-abas button", "Hoje")
+        self.web.esperar(espera, "a aba Hoje com a leitura nova")
+
+    def test_lembrete_concluido_aqui_nao_volta_ao_reabrir_a_aba(self):
+        self.lembrar()
+        self.abrir(1440, 900)
+        self.assertIn("Ligar para a loja", self.nomes())
+        id = next(item["id"] for item in reminders.dated(self.base.base.root, "casa"))
+        self.web.clicar(".semana-abas button", "Rotinas")
+        self.web.js("postReminder({ acao: 'concluir', id: '%s' }).then(() => 0)" % id)
+        self.assertEqual(reminders.dated(self.base.base.root, "casa"), [])
+        self.web.clicar(".semana-abas button", "Hoje")
+        self.assertNotIn("Ligar para a loja", self.nomes())  # nem por um instante
+        self.pronta()
+        self.assertNotIn("Ligar para a loja", self.nomes())
+
+    def test_gravacao_de_outro_programa_aparece_ao_reabrir_e_com_a_aba_aberta(self):
+        raiz = self.base.base.root
+        routines.define(self.base.base, "casa", "Regar os vasos", "todo-dia 00:00-23:59", "pessoa")
+        self.lembrar()
+        self.abrir(1440, 900)
+        self.assertEqual({"Regar os vasos", "Ligar para a loja"} - set(self.nomes()), set())
+        self.web.clicar(".semana-abas button", "Rotinas")
+        routines.register(self.base.base, "casa", "Regar os vasos", "Feito")
+        self.reabrir("document.querySelector('.hj-dia small') && ![...document.querySelectorAll('.hj-nome')].some((no) => no.textContent === 'Regar os vasos')")
+        self.assertIn("Ligar para a loja", self.nomes())
+        reminders.conclude(raiz, "casa", next(item["id"] for item in reminders.dated(raiz, "casa")))
+        self.web.esperar("![...document.querySelectorAll('.hj-nome')].some((no) => no.textContent === 'Ligar para a loja')", "a aba aberta perceber", 20)
+
+    def test_resposta_antiga_que_chega_depois_da_gravacao_nao_vale(self):
+        id = self.lembrar()
+        self.web.js("location.hash = 'quadro'; 0")
+        self.web.esperar("document.querySelector('.quadro .card')", "o quadro")
+        self.web.js("new Promise((f) => setTimeout(f, 600))")
+        # a primeira leitura sai do servidor antes da gravação e fica presa no caminho
+        self.rede("async (caminho, pedir) => { const r = await pedir(); if (caminho.startsWith('/api/calendario') && !window.soltar) await new Promise((f) => { window.soltar = f; }); return r; }")
+        self.web.js("Hoje.adiantar(); 0")
+        self.web.esperar("window.soltar", "a leitura presa")
+        self.web.js("postReminder({ acao: 'concluir', id: '%s' }).then(() => 0)" % id)
+        self.web.js("location.hash = 'semana'; 0")
+        self.pronta()
+        self.assertNotIn("Ligar para a loja", self.nomes())
+        self.web.js("window.soltar(); new Promise((f) => setTimeout(f, 300))")
+        self.assertNotIn("Ligar para a loja", self.nomes())
+
+    def test_repetir_depois_de_outra_edicao_nao_deixa_desfazer_por_cima(self):
+        self.rede("async (caminho, pedir) => { const r = await pedir(); if (caminho === '/api/salvar') throw new TypeError('rede caiu'); return r; }")
+        self.por("Regar os vasos")
+        self.web.tecla("Enter")
+        self.erro()
+        id = self.titulos("Regar os vasos")[0]["id"]
+        self.tarefas.edit(id, dict(descricao="Só os da varanda."))
+        self.rede("(caminho, pedir) => pedir()")
+        self.web.tecla("Enter")
+        self.web.esperar("document.querySelector('#feedback button')", "o desfazer")
+        self.desfazer("O card mudou depois. Nada foi desfeito.")
+        self.assertNotEqual(self.card(id)["coluna"], "arquivado")
+        self.web.erros.clear()  # o navegador registra a recusa do servidor
 
     def test_commit_que_demora_grava_e_avisa_sem_erro(self):
         correr = subprocess.run

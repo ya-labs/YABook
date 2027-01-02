@@ -3,13 +3,13 @@
 "use strict";
 
 (() => {
-  const { soma, hoje: relogio, dm, maiuscula, acertar, nadaLido, prazosDoQuadro, comProblema, itensDe, daRotina, abrirItem } = window.Calendario.pecas;
+  const { soma, hoje: relogio, dm, maiuscula, acertar, nadaLido, comProblema, itensDe, daRotina, abrirItem } = window.Calendario.pecas;
   let agora = "";  // o dia do desenho em curso: uma conta só, e a mesma em toda a tela
   const hoje = () => agora || relogio();
   const DIAS = 7, LINHAS = 2, SO_ATRASADAS = 4, TENTATIVAS = 3, NO_POR = 6, ADIANTADA = 10000;
   const FALHA = "O Tasks não respondeu. Elas continuam guardadas.";
   const SINAIS = { rodou: ["check", "rodou"], rodou_atrasada: ["check", "rodou atrasada"], falhou: ["fechar", "falhou"], sem_registro: ["ajuda", "sem registro"], aguardando: [null, "aguardando registro"], desligada: ["pausa", "desligada"] };
-  const ui = { no: null, dia: "", dados: null, falhou: false, lendo: null, prazos: null, tentativas: 0, todas: false, nova: "", itens: new Map(), por: null, inicio: "", quando: 0, envio: null };
+  const ui = { no: null, dia: "", dados: null, falhou: false, lendo: null, leitura: null, tentativas: 0, todas: false, nova: "", itens: new Map(), por: null, inicio: "", quando: 0, envio: null, texto: "", avisos: 0, lida: -1 };
 
   const abaAberta = () => currentView() === "semana" && weekTab() === "hoje";
   const dias = () => Array.from({ length: DIAS }, (_, n) => soma(hoje(), n));
@@ -19,35 +19,41 @@
   const buscando = () => Boolean((app.busca || "").trim());
 
   // Leitura -----------------------------------------------------------------
+  // Sobe a cada gravação desta página, a cada estado lido e a cada aviso de mudança: a leitura que começou antes não vale mais.
+  const versao = () => generation + ui.avisos;
   function ler(porTras = false) {
     if (document.hidden) return Promise.resolve();
+    if (ui.lendo?.versao === versao() && ui.inicio === hoje()) return ui.leitura;  // já em curso, e nada mudou depois dela
     if (!porTras) ui.tentativas = 0;
-    const inicio = ui.inicio = hoje(), vez = ui.lendo = {};  // a resposta de um pedido antigo não passa por cima da nova
-    ui.prazos = prazosDoQuadro();
-    return chatRequest(`/api/calendario?inicio=${inicio}&fim=${soma(inicio, DIAS - 1)}`).then((dados) => {
-      if (vez !== ui.lendo) return;
+    const inicio = ui.inicio = hoje(), vez = ui.lendo = { versao: versao() };  // a resposta de um pedido antigo não passa por cima da nova
+    ui.versao = vez.versao;
+    let igual = false;
+    const velha = () => vez !== ui.lendo || vez.versao !== versao();
+    return ui.leitura = chatRequest(`/api/calendario?inicio=${inicio}&fim=${soma(inicio, DIAS - 1)}`).then((dados) => {
+      if (velha()) return;
+      const falhava = ui.falhou, texto = JSON.stringify({ ...dados, agora: "" });
       ui.falhou = nadaLido(dados) || dados.hoje !== inicio && inicio === hoje();  // o servidor em outro dia não serve, e a tela não espera para sempre
-      if (!ui.falhou) Object.assign(ui, { dados: acertar(dados), quando: Date.now() });
-    }, () => { if (vez === ui.lendo) ui.falhou = true; }).finally(() => {
+      igual = !falhava && !ui.falhou && texto === ui.texto;
+      if (!ui.falhou) Object.assign(ui, { dados: acertar(dados), quando: Date.now(), texto, lida: vez.versao });
+    }, () => { if (!velha()) ui.falhou = true; }).then(() => {
       if (vez !== ui.lendo) return;
       ui.lendo = null;
+      if (vez.versao !== versao()) return abaAberta() ? ler(true) : undefined;  // gravaram durante a leitura
       const falta = ui.falhou || !ui.dados || ["prazos", "lembretes", "rotinas"].some((nome) => !ui.dados.fontes[nome].lido);
       retryLater("hoje", falta && ui.tentativas < TENTATIVAS, () => { if (abaAberta()) { ui.tentativas += 1; ler(true); } });
       if (!abaAberta() || !ui.no) return;
       if (inicio !== hoje()) ler(true);  // o dia virou durante a leitura
-      desenhar();
+      if (!igual) desenhar();
     });
   }
-  // Lida há pouco, no mesmo dia e com os mesmos prazos: serve para abrir a aba.
-  const recente = () => Boolean(lida()) && !ui.falhou && Date.now() - ui.quando < ADIANTADA && prazosDoQuadro() === ui.prazos;
+  const recente = () => Boolean(lida()) && !ui.falhou && Date.now() - ui.quando < ADIANTADA && ui.lida === versao();
   // Quem está para abrir a aba já pede a leitura: ela entra com as tarefas, num desenho só.
   function adiantar() {
-    if (!SNAPSHOT && app.estado && !ui.no?.isConnected && !ui.lendo && !recente()) ui.leitura = ler();
+    if (!SNAPSHOT && app.estado && !ui.no?.isConnected && !recente()) ler();
   }
-  // A virada do dia e o prazo que mudou no quadro pedem outra leitura.
+  // A virada do dia e qualquer mudança nos dados pedem outra leitura.
   function conferir() {
-    if (ui.lendo) return;
-    if (ui.inicio !== hoje() || prazosDoQuadro() !== ui.prazos) ler(true);
+    if (ui.inicio !== hoje() || ui.versao !== versao()) ler(true);
   }
   // A leitura de ontem não serve: as contas do dia seriam as do dia errado.
   const lida = () => (ui.dados?.hoje === hoje() ? ui.dados : null);
@@ -56,10 +62,11 @@
   function arrumar(dados) {
     const cards = new Map(app.estado.tarefas.map((card) => [card.id, card])), busca = (app.busca || "").trim().toLowerCase(), todos = itensDe(dados);
     const acha = ({ titulo, card }) => !busca || cards.has(card?.id) && filtered([cards.get(card.id)]).length > 0 || [titulo, card?.numero && "@" + card.numero, card?.titulo].filter(Boolean).join(" ").toLowerCase().includes(busca);
-    // Rotina que espera a pessoa é tarefa, até ter registro de feita. A atrasada fica só em Atrasado.
-    const daPessoa = (rotina) => ["pessoa", "pedido"].includes(rotina.quem), passou = (rotina) => (daPessoa(rotina) && rotina.situacao === "ativa" && rotina.atrasada) || "";
+    // Rotina que espera a pessoa é tarefa, até ter registro de feita. A que falhou hoje fica na fila; a de outro dia e a sem registro, só em Atrasado.
+    const daPessoa = (rotina) => ["pessoa", "pedido"].includes(rotina.quem), falhouHoje = new Set(todos.filter((item) => item.e === "falhou" && item.dia === dados.hoje).map((item) => item.rotina));
+    const passou = (rotina) => daPessoa(rotina) && comProblema(rotina) && !(rotina.ultima_falha && falhouHoje.has(rotina)), quando = (rotina) => rotina.ultima_falha?.data || rotina.atrasada;
     const minha = (item) => item.tipo === "rotina" && daPessoa(item.rotina) && !["rodou", "rodou_atrasada"].includes(item.e) && !(item.e === "sem_registro" && passou(item.rotina));
-    const passadas = dados.rotinas.filter(passou).map((rotina) => ({ ...daRotina(rotina), dia: rotina.atrasada.slice(0, 10), hora: rotina.atrasada.slice(11), passou: true }));
+    const passadas = dados.rotinas.filter(passou).map((rotina) => ({ ...daRotina(rotina), dia: quando(rotina).slice(0, 10), hora: quando(rotina).slice(11), passou: true }));
     // Com hora, pela hora; depois o que vence no dia; depois o que não diz hora.
     const ordem = (item) => (item.hora ? "0" + item.hora : item.tipo === "card" ? "1" : "2");
     const tarefas = [...passadas, ...todos.filter((item) => ["card", "lembrete"].includes(item.tipo) || minha(item))].filter(acha).sort((a, b) => ordem(a).localeCompare(ordem(b)));
@@ -91,9 +98,11 @@
   function linha(item, passo) {
     const [marca, nome] = frente(item, 36), hora = item.hora ? shortHour(item.hora) : item.tipo === "card" ? (item.dia === hoje() ? "vence hoje" : "vence no dia") : "sem hora";
     return h("li", { "data-chave": item.k }, h("button", { ...abre(item), class: "hj-tarefa" + (item.card?.id && item.card.id === ui.nova ? " nova" : "") }, h("span", { class: "hj-hora" + (item.hora ? "" : " sem") }, hora), marca,
-      h("span", { class: "hj-txt" }, h("span", { class: "hj-nome" }, item.titulo), h("span", { class: "hj-sub" }, nome)),
+      h("span", { class: "hj-txt" }, h("span", { class: "hj-nome" }, item.titulo), h("span", { class: "hj-sub" }, nome, falhou(item) ? [" · ", h("em", {}, "falhou"), motivo(item)] : null)),
       h("span", { class: "hj-passo" }, passo ? [h("span", { class: "sr-only" }, "Próximo passo: "), h("span", {}, passo)] : null), icon("adiante", "hj-seta")));
   }
+  // Rotina que falhou, com o motivo que a leitura trouxer.
+  const falhou = (item) => item.tipo === "rotina" && item.e === "falhou", motivo = (item, resultado = item.vez ? item.vez.resultado : item.rotina.ultima_falha?.resultado) => (resultado ? ". " + resultado : "");
   const lista = (itens, passo) => h("ul", { class: "hj-lista" }, itens.map((item) => linha(item, passo(item))));
   const rotulo = (itens, passo) => (itens.some(passo) ? h("span", { class: "hj-rot", "aria-hidden": "true" }, "Próximo passo") : null);
 
@@ -113,7 +122,7 @@
     return h("section", { class: "hj-tarde" + (so ? " so" : ""), "data-chave": "tarde", "aria-label": "Atrasado" }, h("h3", {}, `Atrasado ${tarde.length}`),
       h("ul", {}, tarde.slice(0, ate).map((item) => {
         const [marca, nome] = frente(item, 28);
-        return h("li", { "data-chave": item.k }, h("button", abre(item), marca, h("span", { class: "hj-txt" }, h("span", { class: "hj-nome" }, item.titulo), h("span", { class: "hj-sub" }, nome + " · ", h("em", {}, "desde " + (item.dia === hoje() ? "hoje" + (item.hora ? ", " + shortHour(item.hora) : "") : desde(item.dia)))))));
+        return h("li", { "data-chave": item.k }, h("button", abre(item), marca, h("span", { class: "hj-txt" }, h("span", { class: "hj-nome" }, item.titulo), h("span", { class: "hj-sub" }, nome + " · ", h("em", {}, (falhou(item) ? "falhou " : "desde ") + (item.dia === hoje() ? "hoje" + (item.hora ? ", " + shortHour(item.hora) : "") : desde(item.dia))), falhou(item) ? motivo(item) : null))));
       })), resto > 0 ? h("button", { type: "button", class: "hj-mais", "data-acao": "todas", "data-focus": "hj-todas" }, resto === 1 ? "Ver a outra" : `Ver as outras ${resto}`) : null);
   }
 
@@ -351,11 +360,13 @@
   // demorar. Vindo de outra tela, a aba troca na hora e a leitura entra depois.
   const chegando = (event) => { if (event.target.closest?.('#abas [data-view="semana"]') && weekTab() === "hoje") adiantar(); };
   for (const sinal of ["pointerover", "focusin"]) document.addEventListener(sinal, chegando);
-  window.Hoje = { esperando: pronta, adiantar, render() {
+  window.Hoje = { esperando: pronta, adiantar, mudou: () => { ui.avisos += 1; }, render() {
     if (!ui.no) criar();
     if (!ui.no.isConnected) {
       Object.assign(ui, { dia: hoje(), nova: "", todas: false });
-      if (!ui.lendo && !recente()) ui.leitura = ler();
+      // O que já foi lido só adianta o desenho: a aba sempre confere por trás. Se algo mudou desde então, nem isso.
+      if (ui.lida !== versao()) Object.assign(ui, { dados: null, texto: "" });
+      ler();
       if (ui.lendo && !lida() && !ui.falhou && document.querySelector("#conteudo > .carregando")) return ui.leitura.then(pronta);
     } else conferir();
     return pronta();

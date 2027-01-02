@@ -29,7 +29,7 @@
 .hj-tarde li > button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: 9px; background: none; color: var(--tema-texto); text-align: left; cursor: pointer; }
 .hj-tarde li > button:hover { background: color-mix(in oklab, rgb(var(--c-red)) 12%, transparent); }
 .hj-tarde .hj-nome { font-size: 14px; }
-.hj-tarde em { color: rgb(var(--c-red)); font-style: normal; }
+.hj-sub em { color: rgb(var(--c-red)); font-style: normal; }
 .hj-mais { grid-column: 2; justify-self: start; margin: 0 10px 4px; padding: 4px 0; border: 0; background: none; color: var(--tema-texto-2); font-size: 12.5px !important; cursor: pointer; }
 .hj-mais:hover { color: var(--tema-texto); }
 

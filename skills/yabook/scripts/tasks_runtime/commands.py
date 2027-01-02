@@ -559,7 +559,7 @@ class Tasks:
             if data.get("dependencias"):
                 dependencies.validate(tree.index_of(self.store.list()), data)
             revision = self.store.save(data, body)
-        self._event("criar", origin, tarefa=identifier, tipo=tipo, coluna=column, **(dict(pedido=request) if request else {}))
+        self._event("criar", origin, tarefa=identifier, tipo=tipo, coluna=column, **(dict(pedido=request, revisao=revision) if request else {}))
         return dict(id=identifier, revision=revision, coluna=column)
 
     def moved(self, old, column, **fields):

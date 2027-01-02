@@ -7226,6 +7226,7 @@ async function backgroundReads() {
 
 // Aba escondida só anota que mudou e relê quando voltar.
 function changedOutside() {
+  window.Hoje?.mudou();
   if (app.editando) {
     app.pendente = true;
     if (document.hidden) app.atrasado = true;
