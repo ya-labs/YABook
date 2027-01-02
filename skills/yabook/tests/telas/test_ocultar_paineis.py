@@ -17,32 +17,12 @@ from test_paineis import AGENTES
 
 CAIXAS = "Object.fromEntries([...document.querySelectorAll('.pn:not([hidden])')].map((no) => { const r = no.getBoundingClientRect(); return [no.id, [...[r.left, r.top, r.width, r.height].map(Math.round), no.dataset.onde, no.dataset.lado, no.style.zIndex]]; }))"
 AREA = "(() => { const r = document.querySelector('.area-trabalho').getBoundingClientRect(); return [r.left, r.right].map(Math.round); })()"
-OLHO = "(() => { const nos = [...document.querySelectorAll('.pn-olho')].filter((no) => no.checkVisibility()); return nos.length ? nos.map((no) => [no.className.match(/pn-(ocultar|voltar)/)[1], no.getAttribute('aria-label') || no.innerText.trim(), no.title, no.lastElementChild.innerText.trim()]) : null; })()"
+OLHO = "(() => { const no = document.querySelector('.pn-olho'); return [no.innerText.trim(), no.getAttribute('aria-label'), no.title, no.getAttribute('aria-disabled')]; })()"
 # Tudo o que não pode ficar debaixo do botão à vista: a barra de cima, o trilho do Quadro e os painéis.
 COBERTOS = """(() => {
-  const botao = [...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility()), b = botao.getBoundingClientRect(), bate = (r) => r.width && r.height && r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom;
-  const nos = document.querySelectorAll('.visao-icone, #visao-titulo, .projeto-acoes > *, .barra-filtro *, .chats-topo > button, .chats-recortes, .chat-aba, .borda-aviso, .pn, .navegacao');
-  return [...nos].filter((no) => no.checkVisibility() && bate(no.getBoundingClientRect())).map((no) => no.id || no.className || no.tagName);
-})()"""
-CENTRO = "(() => { const nav = document.querySelector('.navegacao').offsetWidth, r = [...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility()).getBoundingClientRect(); return (r.left + r.right) / 2 - ((nav < innerWidth / 2 ? nav : 0) + innerWidth) / 2; })()"
-# Com tudo rolado até o fim, o texto que ainda fica atrás do botão de ocultar: esse ninguém consegue ler.
-PRESOS = """(() => {
-  const raiz = document.getElementById('conteudo'), b = document.querySelector('.pn-ocultar').getBoundingClientRect(), presos = [];
-  for (const no of [...raiz.querySelectorAll('*'), raiz]) if (no.scrollHeight > no.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(no).overflowY)) no.scrollTop = no.scrollHeight;
-  const passeio = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
-  while (passeio.nextNode()) {
-    const texto = passeio.currentNode, dono = texto.parentElement;
-    if (!texto.data.trim() || !dono.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
-    const faixa = document.createRange();
-    faixa.selectNodeContents(texto);
-    for (const r of faixa.getClientRects()) {
-      if (r.width < 2 || r.left >= b.right || b.left >= r.right || r.top >= b.bottom || b.top >= r.bottom) continue;
-      let corte = dono, visto = true;  // o que a própria caixa já corta não está atrás do botão
-      for (; corte && corte !== raiz.parentElement; corte = corte.parentElement) if (getComputedStyle(corte).overflowY !== 'visible' && r.top >= corte.getBoundingClientRect().bottom - 2) visto = false;
-      if (visto) presos.push(texto.data.trim().slice(0, 40));
-    }
-  }
-  return presos;
+  const botao = document.querySelector('.pn-olho'), b = botao.getBoundingClientRect(), bate = (r) => r.width && r.height && r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom;
+  const nos = document.querySelectorAll('.visao-icone, #visao-titulo, .projeto-acoes > *, .barra-filtro *, .chats-topo > *, .borda-aviso, .pn, .navegacao, .painel');
+  return [...nos].filter((no) => no.checkVisibility({ visibilityProperty: true }) && bate(no.getBoundingClientRect())).map((no) => no.id || no.className || no.tagName);
 })()"""
 # Um temporizador dispara sem o arquivo na pilha: guarda a pilha de quem o ligou, para saber de quem é a leitura.
 QUEM_LE = """(() => {
@@ -58,36 +38,20 @@ QUEM_LE = """(() => {
   window.loadDecisions = async () => { if (/painel-decisoes\\.js|paineis\\.js/.test(new Error().stack + window.ligou)) window.leituras++; else window.doApp++; };
   window.loadDecisionAlert = async () => { window.leituras++; };
 })()"""
-# O que está de fato atrás do botão à vista, entre os controles e textos dos painéis e do card.
-ATRAS = """(() => {
-  const b = [...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility()).getBoundingClientRect();
-  return [...document.querySelectorAll('.pn:not([hidden]) .pn-corpo :is(button, a, input, p, small)')].filter((no) => no.checkVisibility({ visibilityProperty: true })).filter((no) => {
-    const r = no.getBoundingClientRect(), x = Math.max(r.left, b.left), y = Math.max(r.top, b.top), fx = Math.min(r.right, b.right), fy = Math.min(r.bottom, b.bottom);
-    if (fx - x < 1 || fy - y < 1) return false;
-    for (let corte = no.parentElement; corte && !corte.matches('.pn'); corte = corte.parentElement) if (getComputedStyle(corte).overflowY !== 'visible' && y >= corte.getBoundingClientRect().bottom - 1) return false;
-    return true;
-  }).map((no) => (no.className || no.tagName) + ': ' + no.innerText.slice(0, 40));
-})()"""
-LUGAR = "(() => { const r = [...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility()).getBoundingClientRect(); return [(r.left + r.right) / 2, r.top].map(Math.round); })()"
-NO_TOPO = "Boolean(document.querySelector('.pn-voltar').closest('.projeto'))"
-OCULTAR = [["ocultar", "Ocultar painéis", "Ocultar painéis (\\)", "Ocultar painéis"]]
+LUGAR = "(() => { const r = document.querySelector('.pn-olho').getBoundingClientRect(); return [(r.left + r.right) / 2, r.top, r.width, r.height]; })()"
+VAZIO = "Nenhum painel aberto. Abra Agentes, Decisões ou Mapa."
 
 
-NA_CABECA = "Boolean(document.querySelector('.pn-ocultar').dataset.cabeca)"
-# Título e botões do cabeçalho dos painéis que o botão cobre.
-SOBRE_A_CABECA = """(() => {
-  const b = document.querySelector('.pn-ocultar').getBoundingClientRect();
-  return [...document.querySelectorAll('.pn:not([hidden]) .pn-cab > *')].filter((no) => no.offsetWidth).filter((no) => {
-    const texto = document.createRange();
-    texto.selectNodeContents(no);
-    const r = no.matches('.pn-nome') ? texto.getBoundingClientRect() : no.getBoundingClientRect();
-    return r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom;
-  }).map((no) => no.className);
-})()"""
+def lugar(largura):
+    """Onde o botão fica: no centro da janela, a 19 do topo; só o ícone abaixo de 1400."""
+    return [largura / 2, 19, 152 if largura >= 1400 else 44, 34]
+
+
+OCULTAR = ["Ocultar painéis", "Ocultar painéis", "Ocultar painéis (\\)", "false"]
 
 
 def mostrar(total):
-    return [["voltar", "Mostrar painéis: %d oculto%s" % (total, "s" * (total > 1)), "Mostrar painéis (\\)", str(total)]]
+    return ["Mostrar painéis", "Mostrar painéis: %d oculto%s" % (total, "s" * (total > 1)), "Mostrar painéis (\\)", "false"]
 
 
 @unittest.skipUnless(encontrar(), "Chrome, Edge ou Chromium não encontrado; aponte YABOOK_NAVEGADOR")
@@ -132,12 +96,19 @@ class OcultarPaineisTest(unittest.TestCase):
     def olho(self):
         return self.web.js(OLHO)
 
+    def conferir(self, oculto=0):
+        """Ocultar ou mostrar, no mesmo lugar de sempre e sem cobrir nada."""
+        largura = self.web.js("innerWidth")
+        self.assertEqual(self.olho(), mostrar(oculto) if oculto else OCULTAR)
+        if largura > 760:
+            self.assertEqual((self.web.js(LUGAR), self.web.js(COBERTOS)), (lugar(largura), []))
+
     def ida_e_volta(self):
         """Oculta, passa pela Equipe, recarrega e mostra: tudo no mesmo lugar."""
         livre, caixas = self.area_livre, self.web.js(CAIXAS)
         self.web.clicar(".pn-olho")
         self.assertEqual((self.web.js(CAIXAS), self.web.js(AREA), self.olho()), ({}, livre, mostrar(len(caixas))))
-        self.assertTrue(self.web.js("document.activeElement.matches('.pn-voltar')"))
+        self.assertTrue(self.web.js("document.activeElement.matches('.pn-olho')"))
         self.web.js("location.hash = 'equipe'")
         self.web.esperar("currentView() === 'equipe'", "a tela Equipe")
         self.assertEqual((self.web.js(CAIXAS), self.web.js(AREA), self.olho()), ({}, livre, mostrar(len(caixas))))
@@ -146,7 +117,7 @@ class OcultarPaineisTest(unittest.TestCase):
         self.assertEqual((self.web.js(CAIXAS), self.web.js(AREA), self.olho()), ({}, livre, mostrar(len(caixas))))
         self.web.clicar(".pn-olho")
         self.assertEqual((self.web.js(CAIXAS), self.olho()), (caixas, OCULTAR))
-        self.assertTrue(self.web.js("document.activeElement.matches('.pn-ocultar')"))
+        self.assertTrue(self.web.js("document.activeElement.matches('.pn-olho')"))
 
     def test_ida_e_volta_com_um_e_dois_paineis_soltos_e_encaixados(self):
         for largura in (1366, 1920):
@@ -154,7 +125,7 @@ class OcultarPaineisTest(unittest.TestCase):
                 with self.subTest(largura=largura, modos=modos):
                     self.web.tamanho(largura)
                     self.web.js("Paineis.mesa.padrao()")
-                    self.assertIsNone(self.olho())  # nenhum aberto nem oculto: o botão não aparece
+                    self.assertEqual(self.olho(), ["Mostrar painéis", "Mostrar painéis. " + VAZIO, VAZIO, "true"])  # no lugar, desabilitado
                     self.area_livre = self.web.js(AREA)
                     self.abrir(**modos)
                     self.assertEqual(len(self.web.js(CAIXAS)), len(modos))
@@ -227,7 +198,7 @@ class OcultarPaineisTest(unittest.TestCase):
         self.web.js("loadDecisions()")  # a releitura do app.js, que antes caía aqui por acaso
         self.assertEqual(self.web.js("new Promise((fim) => setTimeout(() => fim(window.leituras), 2500))"), 0)
         self.assertGreaterEqual(self.web.js("window.doApp"), 1)
-        visto = self.web.js("([...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility()).click(), [document.querySelector('#pn-agentes').innerText.includes('Obra'), document.querySelectorAll('.dc-item').length > 0])")
+        visto = self.web.js("(document.querySelector('.pn-olho').click(), [document.querySelector('#pn-agentes').innerText.includes('Obra'), document.querySelectorAll('.dc-item').length > 0])")
         self.assertEqual(visto, [True, True])
         self.web.esperar("window.leituras > 0", "a leitura nova")
 
@@ -239,7 +210,7 @@ class OcultarPaineisTest(unittest.TestCase):
         self.web.js("document.activeElement.blur()")
         self.web.tecla("\\")
         self.assertEqual(self.olho(), mostrar(1))
-        self.assertTrue(self.web.js("document.activeElement.matches('.pn-voltar')"))
+        self.assertTrue(self.web.js("document.activeElement.matches('.pn-olho')"))
         self.web.tecla("\\")
         self.assertEqual(self.olho(), OCULTAR)
 
@@ -262,7 +233,7 @@ class OcultarPaineisTest(unittest.TestCase):
                 self.web._mouse(tipo, x, y, button="left", clickCount=vez)
 
     def nas_telas(self, largura, modos):
-        """Em cada tela do menu: os dois botões no lugar, clicáveis, sem cobrir nada, e a última linha à vista."""
+        """Em cada tela do menu: o botão no mesmo lugar, clicável, antes e depois do clique, sem cobrir nada."""
         self.web.tamanho(largura)
         self.do_servidor()
         self.web.js("setPref('conversas.recorte', 'tudo')")
@@ -273,29 +244,25 @@ class OcultarPaineisTest(unittest.TestCase):
                 with self.subTest(largura=largura, modo=modo, tela=tela):
                     self.ir(tela)
                     caixas = self.web.js(CAIXAS)
-                    self.assertEqual(self.olho(), OCULTAR)
-                    self.assertEqual(self.web.js(COBERTOS), [])
-                    self.assertEqual(self.web.js(PRESOS), [])
-                    if largura > 800 and modo != dict(agentes="dir", decisoes="livre"):
-                        self.assertLessEqual(abs(self.web.js(CENTRO)), 1)
+                    self.conferir()
                     self.web.clicar(".pn-olho")
-                    self.assertEqual((self.web.js(CAIXAS), self.olho()), ({}, mostrar(len(caixas))))
-                    self.assertEqual(self.web.js(COBERTOS), [])
-                    self.assertLessEqual(abs(self.web.js(CENTRO)), 1)
+                    self.assertEqual(self.web.js(CAIXAS), {})
+                    self.conferir(oculto=len(caixas))
                     self.web.clicar(".pn-olho")
-                    self.assertEqual((self.web.js(CAIXAS), self.olho()), (caixas, OCULTAR))
-
-    def test_telas_800(self):
-        self.nas_telas(800, [dict(agentes="livre"), dict(decisoes="dir")])
-
-    def test_telas_800_na_esquerda(self):
-        self.nas_telas(800, [dict(decisoes="esq")])
+                    self.assertEqual(self.web.js(CAIXAS), caixas)
+                    self.conferir()
 
     def test_telas_1366(self):
         self.nas_telas(1366, [dict(agentes="livre"), dict(decisoes="dir")])
 
-    def test_telas_1366_na_esquerda(self):
-        self.nas_telas(1366, [dict(decisoes="esq")])
+    def test_telas_1366_na_esquerda_e_dos_dois_lados(self):
+        self.nas_telas(1366, [dict(decisoes="esq"), dict(agentes="esq", decisoes="dir")])
+
+    def test_telas_1440(self):
+        self.nas_telas(1440, [dict(agentes="livre"), dict(decisoes="dir")])
+
+    def test_telas_1440_na_esquerda_e_dos_dois_lados(self):
+        self.nas_telas(1440, [dict(decisoes="esq"), dict(agentes="esq", decisoes="dir")])
 
     def test_telas_1920(self):
         self.nas_telas(1920, [dict(agentes="livre"), dict(decisoes="dir")])
@@ -303,21 +270,61 @@ class OcultarPaineisTest(unittest.TestCase):
     def test_telas_1920_na_esquerda_e_dos_dois_lados(self):
         self.nas_telas(1920, [dict(decisoes="esq"), dict(agentes="esq", decisoes="dir")])
 
-    def test_em_janela_baixa_a_ultima_linha_de_cada_tela_rola_ate_aparecer(self):
-        self.web.tamanho(1366, 520)
+    def test_sem_painel_o_botao_fica_no_lugar_desabilitado_e_diz_o_que_fazer(self):
         self.do_servidor()
-        self.web.js("setPref('conversas.recorte', 'tudo')")
-        self.abrir(decisoes="dir")
-        sem_folga = []
-        for tela in self.web.js("menuOrder()"):
+        for largura in (1920, 1440, 1366):
+            self.web.tamanho(largura)
+            for tela in self.web.js("menuOrder()"):
+                with self.subTest(largura=largura, tela=tela):
+                    self.ir(tela)
+                    self.assertEqual((self.web.js(LUGAR), self.web.js(COBERTOS)), (lugar(largura), []))
+        self.web.clicar(".pn-olho")
+        self.assertEqual(self.web.js("[document.querySelector('.pn-recado.visivel').textContent, document.activeElement.matches('.pn-olho')]"), [VAZIO, True])  # continua alcançável pelo teclado e pelo leitor de tela
+        self.assertEqual(self.web.js(CAIXAS), {})
+
+    def test_painel_largo_ou_solto_em_cima_do_botao_sai_da_frente(self):
+        for largura in (1920, 1440, 1366):
+            self.web.tamanho(largura)
+            for modo, quer in (("esq", dict(lf=1000)), ("dir", dict(lf=1000)), ("livre", dict(x=largura // 2 - 200, y=0, l=400, a=600)), ("livre", dict(x=100, y=0, l=largura - 200, a=900))):
+                with self.subTest(largura=largura, modo=modo, quer=quer):
+                    self.web.js("Paineis.mesa.padrao()")
+                    self.abrir(agentes=modo)
+                    self.web.js("(() => { const mesa = JSON.parse(localStorage['yabook.mesa']); Object.assign(mesa.p.agentes, %s); localStorage['yabook.mesa'] = JSON.stringify(mesa); })()" % json.dumps(quer))
+                    self.recarregar()
+                    self.conferir()
+                    x, y, l, a = self.web.js(CAIXAS)["pn-agentes"][:4]
+                    self.assertTrue(l >= 340 and a >= 300 and y + a <= 900, (x, y, l, a))
+
+    def test_abaixo_de_761_o_botao_fica_embaixo_e_nada_do_painel_passa_atras(self):
+        for altura in (900, 600):
+            self.web.tamanho(400, altura)
+            for painel in ("agentes", "decisoes"):
+                for modo in ("livre", "dir"):
+                    with self.subTest(altura=altura, painel=painel, modo=modo):
+                        self.web.js("Paineis.mesa.padrao()")
+                        self.abrir(**{painel: modo})
+                        self.assertEqual(self.web.js(COBERTOS), [])
+                        x, topo, *_ = self.web.js(LUGAR)
+                        self.assertEqual((x, topo > altura - 110), (200, True))
+                        self.web.clicar(".pn-olho")
+                        self.assertEqual(self.web.js(LUGAR)[:2], [x, topo])
+                        self.web.clicar(".pn-olho")
+
+    def test_busca_que_sobe_para_a_barra_vira_lupa_sem_largura(self):
+        self.do_servidor()
+        for tela in ("agentes", "prazos"):
+            self.web.tamanho(1920)
+            self.ir(tela)
             with self.subTest(tela=tela):
-                self.ir(tela)
-                self.assertEqual(self.web.js(PRESOS), [])
-                # Sem a folga no fim, a mesma conferência acha texto preso: ela não passa por acaso.
-                self.web.js("(() => { const no = document.createElement('style'); no.id = 'semfolga'; no.textContent = '#conteudo, #conteudo :is(.itens, .chat-mensagens, .chats-lista) { padding-bottom: 0 !important; }'; document.head.append(no); })()")
-                sem_folga += self.web.js(PRESOS)
-                self.web.js("document.getElementById('semfolga').remove()")
-        self.assertTrue(sem_folga)
+                self.assertEqual(self.web.js("[document.querySelector('.pn-lupa').hidden, document.querySelector('.barra-filtro .filtro').getBoundingClientRect().right < document.querySelector('.pn-olho').getBoundingClientRect().left]"), [True, True])
+                self.web.tamanho(1366)
+                self.web.esperar("!document.querySelector('.pn-lupa').hidden", "a lupa")
+                self.web.js("document.activeElement.blur()")
+                for abrir in (lambda: self.web.clicar(".pn-lupa"), lambda: self.web.tecla("/")):
+                    abrir()
+                    self.assertTrue(self.web.js("document.activeElement.id === 'filtro' && document.activeElement.checkVisibility({ visibilityProperty: true })"))
+                    self.web.js("document.activeElement.blur()")
+                    self.assertFalse(self.web.js("document.getElementById('filtro').checkVisibility({ visibilityProperty: true })"))
 
     def test_fundo_solido_no_claro_e_no_escuro(self):
         self.abrir(agentes="livre")
@@ -325,46 +332,31 @@ class OcultarPaineisTest(unittest.TestCase):
             self.web.chamar("Emulation.setEmulatedMedia", features=[dict(name="prefers-color-scheme", value=tema)])
             for _ in range(2):
                 with self.subTest(tema=tema, botao=self.olho()[0][0]):
-                    cores = self.web.js("(() => { const estilo = getComputedStyle([...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility())), tela = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }); return [estilo.backgroundColor, estilo.color].map((cor) => { tela.clearRect(0, 0, 1, 1); tela.fillStyle = cor; tela.fillRect(0, 0, 1, 1); return [...tela.getImageData(0, 0, 1, 1).data]; }); })()")
+                    cores = self.web.js("(() => { const estilo = getComputedStyle(document.querySelector('.pn-olho')), tela = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }); return [estilo.backgroundColor, estilo.color].map((cor) => { tela.clearRect(0, 0, 1, 1); tela.fillStyle = cor; tela.fillRect(0, 0, 1, 1); return [...tela.getImageData(0, 0, 1, 1).data]; }); })()")
                     self.assertEqual([cor[3] for cor in cores], [255, 255])
                     luz = [sum(peso * (v / 3294.6 if v <= 10 else ((v / 255 + .055) / 1.055) ** 2.4) for peso, v in zip((.2126, .7152, .0722), cor)) for cor in cores]
                     self.assertGreater((max(luz) + .05) / (min(luz) + .05), 4.5)
                 self.web.clicar(".pn-olho")
         self.web.chamar("Emulation.setEmulatedMedia", features=[])
 
-    def test_painel_no_caminho_desloca_o_botao_o_minimo(self):
-        self.web.tamanho(1366)
-        self.abrir(agentes="livre")
-        casa = "(() => { const r = document.querySelector('.pn-ocultar').getBoundingClientRect(); return [r.left, r.top].map(Math.round); })()"
-        antes = self.web.js(casa)
-        self.web.js("(() => { const mesa = JSON.parse(localStorage['yabook.mesa']); Object.assign(mesa.p.agentes, { x: 600, y: 300, a: 600, l: 400 }); localStorage['yabook.mesa'] = JSON.stringify(mesa); })()")
-        self.recarregar()
-        self.web.js("new Promise((fim) => setTimeout(fim, 500))")
-        depois = self.web.js(casa)
-        self.assertEqual(self.web.js(COBERTOS), [])
-        self.assertEqual(depois[1], antes[1])
-        self.assertNotEqual(depois[0], antes[0])
-        self.assertLessEqual(abs(depois[0] - antes[0]), 300)
-
     def test_botao_acima_do_card_e_do_painel_e_abaixo_do_dialogo(self):
         self.abrir(agentes="livre")
         self.web.js("openTask(%s)" % json.dumps(self.base.id["vitrine"]))
         self.web.esperar("document.getElementById('painel').classList.contains('aberto')", "o card abrir")
         self.web.js("new Promise((fim) => setTimeout(fim, 500))")
-        self.web._ponto(".pn-ocultar", None)  # falha se o card o cobre
-        fim = self.web.js("(() => { const no = document.getElementById('painel'); no.scrollTop = no.scrollHeight; const b = document.querySelector('.pn-ocultar').getBoundingClientRect(); return [...no.querySelectorAll('button, a, input, textarea, select, p')].filter((um) => um.checkVisibility()).filter((um) => { const r = um.getBoundingClientRect(); return r.width && r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom; }).map((um) => um.outerHTML.slice(0, 80)); })()")
+        self.web._ponto(".pn-olho", None)  # falha se o card o cobre
+        fim = self.web.js("(() => { const no = document.getElementById('painel'); no.scrollTop = no.scrollHeight; const b = document.querySelector('.pn-olho').getBoundingClientRect(); return [...no.querySelectorAll('button, a, input, textarea, select, p')].filter((um) => um.checkVisibility()).filter((um) => { const r = um.getBoundingClientRect(); return r.width && r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom; }).map((um) => um.outerHTML.slice(0, 80)); })()")
         self.assertEqual(fim, [])
         self.web.js("(() => { const no = document.createElement('dialog'); no.className = 'visualizador'; document.body.append(no); no.showModal(); })()")
-        self.assertFalse(self.web.js("(() => { const r = document.querySelector('.pn-ocultar').getBoundingClientRect(); return document.querySelector('.pn-ocultar').contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)); })()"))
+        self.assertFalse(self.web.js("(() => { const r = document.querySelector('.pn-olho').getBoundingClientRect(); return document.querySelector('.pn-olho').contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)); })()"))
 
     def test_avisos_de_baixo_nao_ficam_um_sobre_o_outro(self):
         self.web.tamanho(1366)
         self.abrir(agentes="livre")
         self.web.js("Paineis.mesa.dizer('Um aviso dos painéis', true); announce('Uma mensagem do rodapé'); new Promise((fim) => setTimeout(fim, 100))")
-        caixas = self.web.js("['.pn-recado', '#feedback', '.pn-ocultar'].map((nome) => { const r = document.querySelector(nome).getBoundingClientRect(); return [r.top, r.bottom, r.height]; })")
+        caixas = self.web.js("['.pn-recado', '#feedback'].map((nome) => { const r = document.querySelector(nome).getBoundingClientRect(); return [r.top, r.bottom, r.height]; })")
         self.assertTrue(all(caixa[2] for caixa in caixas))
         self.assertLessEqual(caixas[0][1], caixas[1][0])
-        self.assertLessEqual(caixas[1][1], caixas[2][0])
 
     def test_na_tela_agentes_a_busca_nao_cobre_os_botoes(self):
         self.ir("agentes")
@@ -374,12 +366,12 @@ class OcultarPaineisTest(unittest.TestCase):
                     self.web.tamanho(largura)
                     self.web.js("Paineis.mesa.padrao()")
                     self.abrir(**modos)
-                    juntos = self.web.js("(() => { const busca = document.querySelector('.barra-filtro .filtro').getBoundingClientRect(); return [...document.querySelectorAll('.projeto h1, .projeto-acoes > :not([hidden])')].filter((no) => { const r = no.getBoundingClientRect(); return r.left < busca.right && busca.left < r.right && r.top < busca.bottom && busca.top < r.bottom; }).map((no) => no.className || no.id || no.tagName); })()")
+                    juntos = self.web.js("(() => { const busca = (document.querySelector('.pn-lupa:not([hidden])') || document.querySelector('.barra-filtro .filtro')).getBoundingClientRect(); return [...document.querySelectorAll('.projeto h1, .projeto-acoes > :not([hidden])')].filter((no) => { const r = no.getBoundingClientRect(); return r.left < busca.right && busca.left < r.right && r.top < busca.bottom && busca.top < r.bottom; }).map((no) => no.className || no.id || no.tagName); })()")
                     self.assertEqual(juntos, [])
 
     def test_topo_com_os_tres_botoes_nada_se_cobre_em_nenhuma_tela(self):
         # O título conta pelo texto; o painel que passa por cima, sem largura para fixar, não conta.
-        juntos = """(() => { const nos = [...document.querySelectorAll('.projeto h1, .projeto-acoes > *, .barra-filtro .filtro, .barra-filtro > button, .chats-topo > :not(.pn-faixa)')].filter((no) => no.checkVisibility() && no.getBoundingClientRect().width > 1);
+        juntos = """(() => { const nos = [...document.querySelectorAll('.projeto:not(.so-icone) h1, .projeto-acoes > *, .barra-filtro .filtro, .barra-filtro > button, .chats-topo > *')].filter((no) => no.checkVisibility({ visibilityProperty: true }) && no.getBoundingClientRect().width > 1);
           const caixas = nos.map((no) => { const r = no.getBoundingClientRect(); if (no.tagName !== "H1") return r; const faixa = document.createRange(); faixa.selectNodeContents(no); return faixa.getBoundingClientRect(); });
           const nome = (no) => no.id || no.className || no.tagName, ruins = [];
           nos.forEach((no, i) => { const a = caixas[i]; if (a.left < -1 || a.right > innerWidth + 1) ruins.push(nome(no) + " fora da tela");
@@ -404,22 +396,6 @@ class OcultarPaineisTest(unittest.TestCase):
                         self.web.js("Paineis.mesa.tudo(); new Promise((fim) => setTimeout(fim, 80))")
                         self.assertEqual((self.web.js(juntos), self.web.js(COBERTOS)), ([], []))
                         self.web.js("Paineis.mesa.tudo()")
-
-    def test_em_conversas_o_mostrar_ganha_linha_se_as_abas_passam_do_centro(self):
-        self.do_servidor()
-        self.web.js("setPref('conversas.recorte', 'tudo')")
-        self.abrir(agentes="livre")
-        self.web.clicar(".pn-olho")
-        self.ir("conversas")
-        self.web.ver("Medidas da vitrine", ".chats-barra")
-        for largura, modo in ((1920, "inteiro"), (1366, "linha"), (480, "linha")):
-            with self.subTest(largura=largura):
-                self.web.tamanho(largura)
-                self.web.js("new Promise((fim) => setTimeout(fim, 300))")
-                self.assertEqual(self.web.js("document.querySelector('.pn-faixa').dataset.modo"), modo)
-                self.assertEqual(self.web.js(COBERTOS), [])
-        self.web.clicar(".pn-olho")
-        self.assertEqual(list(self.web.js(CAIXAS)), ["pn-agentes"])
 
     def test_clique_duplo_termina_como_comecou(self):
         self.web.tamanho(1366)
@@ -451,7 +427,7 @@ class OcultarPaineisTest(unittest.TestCase):
                 self.web.js("window.alvo = document.querySelector(%s); window.alvo.focus()" % json.dumps(alvo))
                 self.assertTrue(self.web.js("document.activeElement === window.alvo"))
                 self.web.tecla("\\")
-                self.assertTrue(self.web.js("document.activeElement.matches('.pn-voltar')"))
+                self.assertTrue(self.web.js("document.activeElement.matches('.pn-olho')"))
                 self.web.tecla("\\")
                 self.assertTrue(self.web.js("document.activeElement === window.alvo"))
         self.web.js("window.alvo = document.getElementById('abrir-planos'); window.alvo.focus()")  # fora dos painéis, nem sai
@@ -463,7 +439,7 @@ class OcultarPaineisTest(unittest.TestCase):
         self.web.tecla("\\")
         self.web.js("window.alvo.remove()")
         self.web.tecla("\\")
-        self.assertTrue(self.web.js("document.activeElement.matches('.pn-ocultar')"))
+        self.assertTrue(self.web.js("document.activeElement.matches('.pn-olho')"))
 
     def test_decisao_aberta_que_sai_enquanto_oculta_avisa_ao_mostrar(self):
         self.abrir(decisoes="livre")
@@ -480,9 +456,9 @@ class OcultarPaineisTest(unittest.TestCase):
     def test_mostrar_tira_o_aviso_de_ocultos(self):
         self.abrir(agentes="livre")
         aviso = "(() => { const no = document.querySelector('.pn-recado'); return no.classList.contains('visivel') && no.textContent; })()"
-        for trazer in ("[...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility()).click()", "Paineis.mesa.abrir('agentes')"):
+        for trazer in ("document.querySelector('.pn-olho').click()", "Paineis.mesa.abrir('agentes')"):
             with self.subTest(trazer=trazer):
-                self.web.js("[...document.querySelectorAll('.pn-olho')].find((no) => no.checkVisibility()).click()")
+                self.web.js("document.querySelector('.pn-olho').click()")
                 self.assertIn("Painéis ocultos", self.web.js(aviso))
                 self.web.js(trazer)
                 self.assertFalse(self.web.js(aviso))
@@ -504,33 +480,18 @@ class OcultarPaineisTest(unittest.TestCase):
                 self.abrir(agentes="livre")
                 caixas = self.web.js(CAIXAS)
                 self.abrir_card()
-                self.web.clicar(".pn-ocultar")  # clicar confere, com elementFromPoint, que nada cobre o meio do botão
+                self.web.clicar(".pn-olho")  # clicar confere, com elementFromPoint, que nada cobre o meio do botão
                 self.assertEqual((self.web.js(CAIXAS), self.web.js("document.getElementById('painel').hidden")), ({}, False))
                 self.assertEqual(self.olho(), mostrar(1))
-                self.assertFalse(self.web.js(NO_TOPO))
-                self.assertGreater(self.web.js(LUGAR)[1], 700)
-                self.assertTrue(self.web.js("document.activeElement.matches('.pn-voltar')"))
-                self.web._ponto(".pn-voltar", None)
-                self.web.clicar(".pn-voltar")
+                self.assertEqual(self.web.js(COBERTOS), [] if largura > 760 else ["painel"])  # no celular o card toma a tela, e o botão fica por cima do fim dele
+                self.assertTrue(self.web.js("document.activeElement.matches('.pn-olho')"))
+                self.web._ponto(".pn-olho", None)
+                self.web.clicar(".pn-olho")
                 self.assertEqual((self.web.js(CAIXAS), self.olho()), (caixas, OCULTAR))
-                self.assertTrue(self.web.js("document.activeElement.matches('.pn-ocultar')"))
-                self.web.clicar(".pn-ocultar")
+                self.assertTrue(self.web.js("document.activeElement.matches('.pn-olho')"))
+                self.web.clicar(".pn-olho")
                 self.fechar_card()
-                self.assertTrue(self.web.js(NO_TOPO))
-                self.web._ponto(".pn-voltar", None)
-                self.assertEqual(self.web.js("document.documentElement.dataset.olho || ''"), "")
-
-    def test_card_que_nao_cobre_o_mostrar_o_deixa_na_barra(self):
-        self.web.tamanho(1920)
-        self.abrir(agentes="livre")
-        self.web.clicar(".pn-ocultar")
-        self.web.js("setPref('card.largura', '400')")
-        self.abrir_card()
-        self.assertTrue(self.web.js(NO_TOPO))
-        self.web._ponto(".pn-voltar", None)
-        self.web.js("app.cardLargura = 1100; placePanel()")  # alargado até cobrir o botão: ele desce
-        self.web.esperar("!(%s)" % NO_TOPO, "o botão descer")
-        self.web._ponto(".pn-voltar", None)
+                self.web._ponto(".pn-olho", None)
 
     def test_tecla_com_card_aberto(self):
         for largura in (400, 1366):
@@ -543,8 +504,8 @@ class OcultarPaineisTest(unittest.TestCase):
                 self.web.js("document.activeElement.blur()")
                 self.web.tecla("\\")
                 self.assertEqual((self.web.js(CAIXAS), self.olho()), ({}, mostrar(1)))
-                self.web._ponto(".pn-voltar", None)
-                self.assertTrue(self.web.js("document.activeElement.matches('.pn-voltar')"))
+                self.web._ponto(".pn-olho", None)
+                self.assertTrue(self.web.js("document.activeElement.matches('.pn-olho')"))
                 self.web.tecla("\\")
                 self.assertEqual((self.web.js(CAIXAS), self.olho()), (caixas, OCULTAR))
                 self.assertFalse(self.web.js("document.getElementById('painel').hidden"))
@@ -557,9 +518,9 @@ class OcultarPaineisTest(unittest.TestCase):
         self.web.tecla("\\")
         self.web.js("openTask(%s)" % json.dumps(self.base.id["vitrine"]))
         self.web.esperar("document.querySelector('#painel.aberto .painel-principal')", "o card abrir")
-        self.web.js("document.querySelector('.pn-voltar').focus()")
+        self.web.js("document.querySelector('.pn-olho').focus()")
         self.web.tecla("\\")
-        self.assertTrue(self.web.js("document.activeElement.matches('.pn-ocultar')"))
+        self.assertTrue(self.web.js("document.activeElement.matches('.pn-olho')"))
 
     def test_quem_digita_no_card_nao_perde_o_campo_nem_o_rascunho(self):
         for largura in (400, 1366):
@@ -578,7 +539,7 @@ class OcultarPaineisTest(unittest.TestCase):
                 antes = self.web.js(estado)
                 self.assertTrue(antes[0])
                 self.assertIn("meio do texto", antes[1])
-                for botao in (".pn-ocultar", ".pn-voltar"):
+                for botao in (".pn-olho", ".pn-olho"):
                     self.web.clicar(botao)
                     self.assertEqual(self.web.js(estado), antes)
                 self.web.tecla("\\")  # digitando, a tecla é texto
@@ -589,98 +550,11 @@ class OcultarPaineisTest(unittest.TestCase):
         self.abrir(agentes="livre")
         self.web.clicar("[aria-label='Buscar em agentes']")
         self.web.chamar("Input.insertText", text="pint")
-        self.web.clicar(".pn-ocultar")
-        self.assertTrue(self.web.js("document.activeElement.matches('.pn-voltar')"))
-        self.web.clicar(".pn-voltar")
+        self.web.clicar(".pn-olho")
+        self.assertTrue(self.web.js("document.activeElement.matches('.pn-olho')"))
+        self.web.clicar(".pn-olho")
         self.assertEqual(self.web.js("[document.activeElement.closest('.ap-busca') !== null, document.activeElement.value]"), [True, "pint"])
 
-    def test_painel_que_toma_a_tela_guarda_a_faixa_do_botao(self):
-        for altura in (900, 600):
-            self.web.tamanho(400, altura)
-            for painel in ("agentes", "decisoes"):
-                for modo in ("livre", "dir"):
-                    with self.subTest(altura=altura, painel=painel, modo=modo):
-                        self.web.js("Paineis.mesa.padrao()")
-                        self.abrir(**{painel: modo})
-                        if painel == "decisoes":
-                            self.web.clicar(".dc-item[data-chave=piso] .dc-alvo")
-                            self.web.ver("Deixar para depois", ".dc-uma")
-                            self.web.js("window.chega.piso?.('Uma linha longa da resposta.\\n\\n'.repeat(40))")  # o conteúdo cresce com o painel já aberto
-                        lugar = self.web.js(LUGAR)
-                        for fracao in (0, .3, .6, 1):
-                            self.web.js("(() => { for (const no of document.querySelectorAll('.pn:not([hidden]) *')) if (no.scrollHeight > no.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(no).overflowY)) no.scrollTop = (no.scrollHeight - no.clientHeight) * %s; return new Promise((fim) => setTimeout(fim, 60)); })()" % fracao)
-                            self.assertEqual((self.web.js(ATRAS), self.web.js(LUGAR)), ([], lugar))  # nada atrás, e o botão parado
-                        self.web._ponto(".pn-ocultar", None)
-
-    def test_paineis_na_largura_toda_usam_a_altura_e_o_botao_vai_para_a_barra(self):
-        no_topo = "Boolean(document.querySelector('.pn-ocultar').closest('.projeto'))"
-        faixas = "[...document.querySelectorAll('.pn:not([hidden])')].map((no) => parseFloat(getComputedStyle(no).paddingBottom))"
-        self.web.tamanho(1317, 800)
-        self.abrir(agentes="livre", mapa="livre", decisoes="livre")
-        self.web.js("""(() => { const mesa = JSON.parse(localStorage['yabook.mesa']), x = document.querySelector('.navegacao').offsetWidth, l = Math.floor((innerWidth - x) / 3);
-          ['decisoes', 'mapa', 'agentes'].forEach((id, n) => Object.assign(mesa.p[id], { x: x + n * l, y: 100, l, a: 700 })); localStorage['yabook.mesa'] = JSON.stringify(mesa); })()""")
-        self.recarregar()
-        self.web.esperar(no_topo, "o botão ir para a barra")
-        self.assertEqual((self.web.js(faixas), self.web.js(COBERTOS), self.web.js("document.documentElement.dataset.olho || ''")), ([0, 0, 0], [], ""))
-        self.web.clicar(".pn-ocultar")
-        self.assertEqual((self.web.js(CAIXAS), self.olho()), ({}, mostrar(3)))
-        self.web.clicar(".pn-voltar")
-        self.assertTrue(self.web.js(no_topo))
-        self.web.clicar("#pn-mapa [data-fechar]")  # abriu lugar no fim da tela: ele desce
-        self.web.esperar("!(%s)" % no_topo, "o botão descer")
-        self.assertEqual(self.web.js(COBERTOS), [])
-
-    def cobrir_tudo(self, largura, menu="compacta", decisoes=None):
-        """Decisões e Agentes fixos nos lados e o Mapa solto entre eles, do topo ao fim da tela."""
-        self.web.tamanho(largura, 698)
-        self.web.js("Paineis.mesa.padrao()")
-        self.web.js("if (document.documentElement.dataset.nav !== '%s') document.getElementById('compactar').click()" % menu)
-        self.abrir(decisoes="esq", agentes="dir", mapa="livre")
-        self.web.js("""(() => { const mesa = JSON.parse(localStorage['yabook.mesa']), lado = (id) => document.getElementById('pn-' + id).getBoundingClientRect();
-          const x = lado('decisoes').right + 4; Object.assign(mesa.p.mapa, { x, y: 0, l: lado('agentes').left - x - 4, a: innerHeight });
-          localStorage['yabook.mesa'] = JSON.stringify(mesa); })()""")
-        self.recarregar()
-        self.web.esperar(NA_CABECA, "o botão ir para o cabeçalho de um painel")
-
-    def test_paineis_por_cima_da_barra_deixam_o_botao_no_cabecalho_perto_do_meio(self):
-        for menu, largura in (("compacta", 1317), ("compacta", 1373), ("expandida", 1600), ("compacta", 1920)):
-            with self.subTest(menu=menu, largura=largura):
-                self.cobrir_tudo(largura, menu)
-                self.assertEqual(self.web.js("[...document.querySelectorAll('.pn:not([hidden])')].map((no) => [parseFloat(getComputedStyle(no).paddingBottom), Math.round(no.getBoundingClientRect().bottom) >= innerHeight - 10])"), [[0, True]] * 3)
-                self.assertEqual((self.web.js(SOBRE_A_CABECA), self.web.js("document.documentElement.dataset.olho || ''")), ([], ""))
-                self.assertLessEqual(abs(self.web.js(CENTRO)), 260)
-                antes = self.web.js(LUGAR)
-                self.web.js("dispatchEvent(new Event('resize')); new Promise((fim) => setTimeout(fim, 300))")
-                self.assertEqual(self.web.js(LUGAR), antes)  # a mesma conta dá a mesma resposta
-                self.web.clicar(".pn-ocultar")
-                self.assertEqual((self.web.js(CAIXAS), self.olho(), self.web.js(COBERTOS)), ({}, mostrar(3), []))
-                self.assertLessEqual(abs(self.web.js(LUGAR)[0] - antes[0]), 1)  # o mostrar fica debaixo do mouse
-                self.assertTrue(self.web.js("Boolean(document.elementFromPoint(%d, %d).closest('.pn-voltar'))" % (antes[0], antes[1] + 15)))
-                self.web.clicar(".pn-voltar")
-                self.assertEqual((self.web.js(LUGAR), self.web.js(NA_CABECA)), (antes, True))
-
-    def test_no_cabecalho_o_botao_desvia_do_titulo_que_cresce_e_volta_ao_centro_ao_recarregar(self):
-        self.cobrir_tudo(1373)
-        self.web.js("(() => { const cab = document.elementsFromPoint(...(() => { const r = document.querySelector('.pn-ocultar').getBoundingClientRect(); return [r.left + 5, r.top + 5]; })()).map((no) => no.closest('.pn')).find(Boolean); cab.querySelector('.pn-conta').textContent = ' 12345678901234567890'; })()")
-        self.web.js("new Promise((fim) => setTimeout(fim, 300))")
-        self.assertEqual((self.web.js(SOBRE_A_CABECA), self.web.js(NA_CABECA)), ([], True))
-        self.web.clicar(".pn-ocultar")
-        self.recarregar()
-        self.assertEqual((self.olho(), self.web.js(COBERTOS)), (mostrar(3), []))
-        self.assertLessEqual(abs(self.web.js(CENTRO)), 1)
-
-    def test_painel_escondido_atras_do_card_nao_desvia_o_botao(self):
-        self.web.tamanho(400)
-        self.abrir(agentes="livre")
-        self.web.js("(() => { const mesa = JSON.parse(localStorage['yabook.mesa']); Object.assign(mesa.p.agentes, { x: 20, y: 560, a: 340, l: 360 }); localStorage['yabook.mesa'] = JSON.stringify(mesa); })()")
-        self.recarregar()
-        desviado = self.web.js(LUGAR)
-        self.abrir_card()
-        com_painel = self.web.js(LUGAR)
-        self.assertGreater(com_painel[1], desviado[1])
-        self.web.clicar(".pn-ocultar")
-        self.assertEqual(abs(self.web.js(LUGAR)[1] - com_painel[1]) <= 1, True)
-        self.assertLessEqual(abs(com_painel[0] - 200), 1)
 
 
 if __name__ == "__main__":

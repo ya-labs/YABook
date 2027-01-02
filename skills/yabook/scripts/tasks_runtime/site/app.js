@@ -2867,7 +2867,7 @@ function closePanel(restoreFocus = true) {
 // Lugar e largura do card (@1189) --------------------------------------------------
 // O card abre do lado oposto ao painel de onde veio o clique; vindo de fora dos painéis, oposto ao de Agentes. A posição
 // deles é lida na hora (`.pn`, de paineis.js). Sem CARD_MIN de espaço livre, o card cobre a borda do painel; nunca o empurra.
-const CARD_MIN = 380, CARD_MAX = 1200;
+const CARD_MIN = 380, CARD_MAX = 1200, CARD_SIDE = 600;  // CARD_SIDE: o menor card que, sem largura escolhida, ainda fica ao lado do botão dos painéis
 const CARD_WIDTH = { card: 940, folha: 500 };  // `folha`: os detalhes de um agente, o uso e os recados (`teamPanel`)
 const usualWidth = () => CARD_WIDTH[document.getElementById("painel").dataset.tipo];
 
@@ -2878,8 +2878,17 @@ function chosenCardWidth() {
   return width >= CARD_MIN && width <= CARD_MAX ? width : null;
 }
 
-// { lado, inicio, fim } do espaço do card. Sem painel à vista, o lado direito inteiro.
+// O espaço do card sem o botão de ocultar painéis, que fica parado (#1427): ao lado dele ou, se aí não cabe a largura que a pessoa escolheu ou ficaria estreito, abaixo da barra de cima.
 function panelSpace() {
+  const space = { ...freeSpace(), topo: 0 }, button = document.querySelector(".pn-olho")?.getBoundingClientRect();
+  if (!button?.width || space.fim <= button.left || space.inicio >= button.right) return space;
+  const beside = space.lado === "dir" ? { inicio: Math.max(space.inicio, button.right + 16) } : { fim: Math.min(space.fim, button.left - 16) };
+  const room = (beside.fim ?? space.fim) - (beside.inicio ?? space.inicio), chosen = app.cardLargura === undefined ? chosenCardWidth() : app.cardLargura;
+  return room >= Math.min(chosen ?? Math.min(CARD_SIDE, usualWidth() ?? CARD_MIN), space.fim - space.inicio) ? { ...space, ...beside } : { ...space, topo: button.bottom + 8 };
+}
+
+// { lado, inicio, fim } do espaço do card. Sem painel à vista, o lado direito inteiro.
+function freeSpace() {
   const total = document.documentElement.clientWidth;
   const boards = [...document.querySelectorAll(".pn:not([hidden])")];
   if (!boards.length) return { lado: "dir", inicio: 0, fim: total, sozinho: true };
@@ -2907,14 +2916,14 @@ function placePanel() {
   if (NARROW()) {  // no celular o card ocupa a tela toda
     handle?.remove();
     delete panel.dataset.lado;
-    for (const name of ["left", "right", "width", "max-width", "--painel-fora"]) panel.style.removeProperty(name);
+    for (const name of ["left", "right", "top", "width", "max-width", "--painel-fora"]) panel.style.removeProperty(name);
     return;
   }
-  const { lado, inicio, fim, sozinho } = panelSpace(), room = Math.floor(fim - inicio), card = panel.dataset.tipo in CARD_WIDTH;
+  const { lado, inicio, fim, topo, sozinho } = panelSpace(), room = Math.floor(fim - inicio), livre = freeSpace(), sobra = Math.floor(livre.fim - livre.inicio), card = panel.dataset.tipo in CARD_WIDTH;
   const width = Math.min(app.cardLargura === undefined ? chosenCardWidth() ?? usualWidth() : app.cardLargura ?? usualWidth(), room);
   panel.dataset.lado = lado;
   Object.assign(panel.style, { left: lado === "esq" ? inicio + "px" : "auto", right: lado === "dir" ? document.documentElement.clientWidth - fim + "px" : "auto",
-    width: card ? width + "px" : "", maxWidth: room + "px" });
+    top: topo ? topo + "px" : "", width: card ? width + "px" : "", maxWidth: room + "px" });
   // Encostado na janela, entra por fora dela; entre a navegação e um painel, só desliza um pouco, sem passar por cima.
   panel.style.setProperty("--painel-fora", sozinho ? "100%" : lado === "esq" ? "-24px" : "24px");
   if (!card) return handle?.remove();
@@ -2922,8 +2931,9 @@ function placePanel() {
     handle = cardHandle();
     panel.after(handle);
   }
+  handle.style.top = topo + "px";
   handle.style.left = (lado === "esq" ? inicio + width : fim - width) + "px";
-  for (const [name, value] of [["now", width], ["min", Math.min(CARD_MIN, room)], ["max", Math.min(CARD_MAX, room)]]) handle.setAttribute("aria-value" + name, Math.round(value));
+  for (const [name, value] of [["now", width], ["min", Math.min(CARD_MIN, room)], ["max", Math.min(CARD_MAX, sobra)]]) handle.setAttribute("aria-value" + name, Math.round(value));
 }
 
 // A borda do lado solto, como a dos painéis: arrastar, setas (Shift anda mais) e duplo clique para o padrão.
@@ -2934,7 +2944,7 @@ function cardHandle() {
   const sign = () => (document.getElementById("painel").dataset.lado === "esq" ? 1 : -1);
   // Encostar no limite da janela não é escolher uma largura menor: vale a que a pessoa já tinha.
   const wanted = (asked, before) => {
-    const { inicio, fim } = panelSpace(), width = Math.round(Math.max(CARD_MIN, Math.min(CARD_MAX, asked)));
+    const { inicio, fim } = freeSpace(), width = Math.round(Math.max(CARD_MIN, Math.min(CARD_MAX, asked)));
     return width >= Math.floor(fim - inicio) && (before ?? usualWidth()) >= width ? before : width;
   };
   const save = () => {
@@ -7546,6 +7556,7 @@ document.addEventListener("keydown", (event) => {
       if (!leaveCard()) return;
       closePanel(false);
     }
+    document.querySelector(".pn-lupa:not([hidden])")?.click();  // sem largura para o campo, ele abre por cima
     filter.focus(); filter.select();
   } else if (event.key === "?") { event.preventDefault(); showShortcuts(); }
 });

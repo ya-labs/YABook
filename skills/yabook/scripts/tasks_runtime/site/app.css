@@ -2334,15 +2334,7 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 /* Tela Agentes: o desenho "Ficha" (#1067). Conteúdo de até 1280 px no centro; a busca divide a linha do título. */
 .conteudo[data-view="agentes"] { padding: 0; scrollbar-gutter: stable both-edges; container: agentes / inline-size; }
 :root[data-visao="agentes"] .projeto { width: min(1280px, 100% - 56px); margin-inline: auto; padding: 18px 0 14px; }
-@media (min-width: 1101px) {
-  :root[data-visao="agentes"] .barra-filtro, :root[data-visao="prazos"] .barra-filtro:not(.editando) { width: min(1280px, 100% - 56px); min-height: 36px; margin: -52px auto 14px; padding-right: 137px; pointer-events: none; }
-  :root[data-visao="prazos"] .barra-filtro:not(.editando) { width: calc(100% - 56px); --busca-meio: 100%; }  /* o Calendário usa a largura toda */
-  :root:is([data-visao="agentes"], [data-visao="prazos"]) .projeto { margin-bottom: 4px; }
-  :root:is([data-visao="agentes"], [data-visao="prazos"]) .barra-filtro .contador { display: none; }
-  :root[data-visao="agentes"] .barra-filtro .filtro, :root[data-visao="prazos"] .barra-filtro:not(.editando) .filtro { flex: none; width: 280px; margin-left: auto; pointer-events: auto; }
-  :root[data-visao="agentes"] .barra-filtro > :not(.filtro) { margin-left: 0; }
-}
-@media (min-width: 1101px) and (max-width: 1520px) { :root[data-visao="agentes"] .barra-filtro, :root[data-visao="prazos"] .barra-filtro:not(.editando) { margin-bottom: 16px; } :root[data-visao="agentes"] .barra-filtro .filtro, :root[data-visao="prazos"] .barra-filtro:not(.editando) .filtro { width: 236px; } }
+:root:is([data-visao="agentes"], [data-visao="prazos"]) .projeto { margin-bottom: 4px; }
 .agt-tela { width: min(1280px, 100% - 36px); margin-inline: auto; padding-bottom: 48px; font-size: 13.5px; line-height: 1.5; }
 .agt-tela [hidden] { display: none !important; }
 :is(.agt-tela, .agt-topo, .agt-corpo) :where(h2, h3, p, ul, ol) { margin: 0; padding: 0; list-style: none; }
