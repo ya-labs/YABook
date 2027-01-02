@@ -5629,6 +5629,7 @@ const VIEWS = {
     parte: () => SNAPSHOT ? "" : weekTab(),
     esperando: () => !SNAPSHOT && weekTab() === "hoje" ? window.Hoje.esperando() : h("section", {}, SNAPSHOT ? null : weekTabs(weekTab()), loadingState()),
     adiante(estado) {
+      if (weekTab() !== "hoje") window.Hoje.adiantar();
       const ref = app.semana || estado.hoje, day = app.rotinas || estado.hoje;
       return ["/api/semana?data=" + ref, "/api/ficha?semana=1&data=" + ref, "/api/rotinas?data=" + day];
     },
@@ -7986,7 +7987,7 @@ function renderToolbar() {
     h("span", { class: "selo cor-orange" }, count ? `${count} ${count === 1 ? "alteração" : "alterações"} no rascunho` : "Modo Editar"),
     draftExitButton({ id: "descartar" }, count),
     h("button", { id: "salvar", class: "botao primario", type: "button", disabled: !count || !!app.salvando, onclick: saveDraft }, icon("salvar"), app.salvando ? "Salvando…" : "Salvar"),
-  ] : ["anotacoes", "agentes", "documentos", "mapa", "testes", "semana"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
+  ] : ["anotacoes", "agentes", "documentos", "mapa", "testes"].includes(currentView()) || currentView() === "semana" && weekTab() === "hoje" ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
   if (!app.editando && currentView() === "perguntas") {
     if (!app.avisoDecisoes) app.avisoDecisoes = decisionAlertButton("botao-icone");
     if (!bar.contains(app.avisoDecisoes)) loadDecisionAlert();

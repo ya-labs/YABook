@@ -2,8 +2,9 @@
 
 Três abas: **Hoje**, que abre primeiro, **Atividade** e [**Rotinas**](rotinas.md).
 
-- **Hoje:** sete dias a partir de hoje. No dia escolhido, os [lembretes](lembretes.md) com hora, os cards
-  que vencem e os lembretes sem hora, nesta ordem; ao lado, o que roda sozinho. O atrasado só aparece em hoje.
+- **Hoje:** sete dias a partir de hoje. No dia escolhido, os [lembretes](lembretes.md) e as rotinas da
+  pessoa com hora, os cards que vencem e o que não tem hora, nesta ordem; ao lado, as rotinas do agente.
+  O atrasado só aparece em hoje. Rotina da pessoa com registro de feita sai da lista.
 - **Pôr uma tarefa neste dia** dá o prazo a um card sem data ou cria um card, com frente opcional.
   Desfazer tira o prazo ou arquiva o criado; se alguém mexeu no card depois, nada muda.
 - **Calendário** é outra tela, com o mês.

@@ -1211,6 +1211,21 @@ class TelasTest(unittest.TestCase):
         self.web.js("soltar[1](2); soltar[0](1); 0")
         self.web.esperar("screens.get('/api/semana?t').data?.n === 2", "a leitura nova valer")
 
+    def test_leitura_nova_aparece_com_o_foco_num_campo_sem_perder_o_texto(self):
+        campo = "[document.activeElement.id, document.activeElement.value]"
+        self.web.clicar("#alternar-filtros")
+        self.web.clicar(".quadro-ocultas summary")  # campo dentro do que é redesenhado
+        self.web.escrever("#quadro-ocultas-busca", "caixa")
+        self.base.tarefas().add("tarefa", "Limpar a caixa", coluna="andamento")
+        self.web.esperar("[...document.querySelectorAll('.quadro-ocultas-lista')].some((no) => no.textContent.includes('Limpar a caixa'))", "o card novo na lista")
+        self.assertEqual(self.web.js(campo), ["quadro-ocultas-busca", "caixa"])
+        self.web.js("location.hash = 'historico'; 0")  # tela que guarda a leitura e confere por trás
+        self.web.ver("Limpar a caixa", "#conteudo")
+        self.web.escrever("#filtro", "caixa")
+        self.base.tarefas().add("tarefa", "Pintar a caixa", coluna="andamento")
+        self.web.ver("Pintar a caixa", "#conteudo")
+        self.assertEqual(self.web.js(campo), ["filtro", "caixa"])
+
     def test_aviso_de_falha_continua_ao_trocar_a_aba_de_materiais_e_sai_sozinho(self):
         self.web.js("location.hash = 'materiais'; 0")
         self.web.esperar("document.getElementById('conteudo').getAttribute('aria-busy') === 'false'", "os materiais")

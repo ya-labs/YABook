@@ -440,5 +440,5 @@
     else conferir();
     desenhar();
     return ui.no;
-  }, pecas: { soma, hoje, dm, maiuscula, acertar, nadaLido, prazosDoQuadro, comProblema, itensDe, abrirItem } };  // a aba Hoje (hoje.js) usa as mesmas contas
+  }, pecas: { soma, hoje, dm, maiuscula, acertar, nadaLido, prazosDoQuadro, comProblema, itensDe, daRotina, abrirItem } };  // a aba Hoje (hoje.js) usa as mesmas contas
 })();

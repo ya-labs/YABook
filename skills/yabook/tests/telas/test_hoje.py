@@ -7,6 +7,7 @@
 import copy
 import datetime
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -17,7 +18,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import Exemplo
 from navegador import Navegador, encontrar
-from tasks_runtime import calendar_data
+from tasks_runtime import calendar_data, editing
 from tasks_runtime.commands import Tasks
 
 HOJE = "2027-01-12"
@@ -132,6 +133,7 @@ class HojeTest(Tela):
         if self.falhar:
             raise ValueError("falha inventada")
         dados = leitura(self.ids, inicio, fim, self.extras)
+        dados["sem_prazo"] = [item["data"]["id"] for item in self.base.base.list() if not item["data"].get("prazo") and item["data"]["tipo"] != "pergunta"]
         self.mudar(dados)
         return dados
 
@@ -213,6 +215,131 @@ class HojeTest(Tela):
         self.assertEqual(linhas[1], ["11/01", "Cópia de segurança", "falhou", None])
         self.assertEqual(linhas[-1][2], "desligada")
 
+    def rotina_da_pessoa(self, dados, quem="pessoa", **extra):
+        """Acrescenta uma rotina diária da pessoa às 12h: a de hoje e a dos dias seguintes."""
+        dados["rotinas"].append(rotina("vasos", "Regar os vasos", "12:00", quem=quem, quem_nome="Você", **extra))
+        for n in range(7):
+            dados["vezes"].append(dict(rotina="vasos", data=soma(HOJE, n), hora="12:00", ate="", estado="vai" if n else "marcada", vez=None, rodou_em=None, resultado=""))
+
+    def test_rotina_da_pessoa_entra_na_fila_na_hora_dela_e_conta_no_dia(self):
+        for quem in ("pessoa", "pedido"):
+            with self.subTest(quem=quem):
+                self.mudar = lambda dados: self.rotina_da_pessoa(dados, quem)
+                self.abrir()
+                self.assertEqual(self.faixa(), ["6 tarefas", "3 tarefas", "1 tarefa", "4 tarefas", "1 tarefa", "1 tarefa", "2 tarefas"])
+                self.assertEqual(self.textos(".hj-hora"), ["9h30", "11h", "12h", "15h", "vence hoje", "sem hora"])
+                self.assertNotIn("Regar os vasos", self.textos(".hj-sozinho .n"))
+        self.web.clicar(".hj-tarefa", "Regar os vasos")
+        self.web.esperar("document.querySelector('#painel.aberto .cl-folha')?.closest('#painel').textContent.includes('Regar os vasos')", "a folha da rotina")
+
+    def test_rotina_da_pessoa_sozinha_no_dia_nao_deixa_ele_livre(self):
+        def mudar(dados):
+            self.vazio(dados, ("sem_atraso",))
+            self.rotina_da_pessoa(dados)
+        self.mudar = mudar
+        self.abrir()
+        self.assertEqual(self.faixa()[0], "1 tarefa")
+        self.assertEqual(self.textos(".hj-livre"), [])
+
+    def test_rotina_da_pessoa_ja_feita_nao_e_pendente(self):
+        def mudar(dados):
+            self.rotina_da_pessoa(dados)
+            dados["vezes"][-7].update(estado="rodou", vez="vz-1", rodou_em=HOJE + " 09:50")
+        self.mudar = mudar
+        self.abrir()
+        self.assertEqual(self.faixa()[:2], ["5 tarefas", "3 tarefas"])
+        self.assertNotIn("Regar os vasos", self.textos(".hj-nome"))
+
+    def test_rotina_da_pessoa_sem_registro_entra_em_atrasado_uma_vez_so(self):
+        for atrasada, desde in (("2027-01-11 12:00", "desde segunda, 11"), (HOJE + " 08:00", "desde hoje, 8h")):
+            with self.subTest(atrasada=atrasada):
+                def mudar(dados):
+                    self.rotina_da_pessoa(dados, atrasada=atrasada)
+                    dados["vezes"].append(dict(dados["vezes"][-1], data=atrasada[:10], hora=atrasada[11:], estado="sem_registro"))
+                self.mudar = mudar
+                self.abrir()
+                self.assertEqual(self.textos(".hj-tarde h3"), ["Atrasado 3"])
+                self.assertEqual(self.textos(".hj-tarde em")[0], desde)
+                self.assertEqual(self.faixa()[0], "6 tarefas")  # a das 12h continua na fila
+                self.web.clicar(".hj-tarde button", "Regar os vasos")
+                self.web.esperar("document.querySelector('#painel.aberto .cl-folha')?.textContent.includes('Sem registro')", "a folha da rotina")
+
+    def test_sem_as_rotinas_o_dia_sem_nada_nao_e_livre(self):
+        def mudar(dados):
+            dados["fontes"]["rotinas"]["lido"], dados["rotinas"], dados["vezes"] = False, [], []
+        self.mudar = mudar
+        self.abrir()
+        self.assertEqual(self.faixa()[:3], ["5 tarefas", "2 tarefas", "–"])
+        self.assertEqual(self.textos(".hj-recado"), [])
+        self.web.clicar(".hj-dia", "Qui")
+        self.assertEqual(self.textos(".hj-livre strong"), ["Não deu para ler as rotinas"])
+
+    # Virada do dia
+    def virar(self, dias=1):
+        """O relógio da página e o da leitura passam para a meia-noite e pouco do dia seguinte."""
+        novo = soma(HOJE, dias)
+        self.mudar = lambda dados: dados.update(hoje=novo, agora=novo + " 00:01")
+        self.web.js("""(() => { const Antes = Date, passo = Antes.parse("%sT00:01:00-03:00") - Antes.now();
+          window.Date = class extends Antes { constructor(...a) { if (a.length) super(...a); else super(Antes.now() + passo); } static now() { return Antes.now() + passo; } }; })()""" % novo)
+        return novo
+
+    def test_virada_do_dia_rele_e_mantem_o_dia_escolhido(self):
+        self.abrir()
+        self.web.clicar(".hj-dia", "Sex")
+        novo = self.virar()
+        self.web.esperar("document.querySelector('.hj-dia.hoje').dataset.dia === '%s' && !document.querySelector('.hj .cl-osso')" % novo, "o dia novo")
+        self.assertEqual(self.pedidos[-1], (novo, soma(novo, 6)))
+        self.assertEqual(self.textos(".hj-tit h2"), ["Para fazer na sexta, 15"])
+        self.web.clicar(".hj-dia", "Seg")
+        self.assertEqual(self.textos(".hj-tit h2"), ["Para fazer na segunda, 18"])
+
+    def test_clicar_num_dia_logo_depois_da_virada_nao_prende_no_esqueleto(self):
+        self.abrir()
+        self.web.clicar(".hj-dia", "Sex")
+        novo = self.virar()
+        self.web.js("document.querySelector('.hj-dia[data-dia=\"2027-01-18\"]').click()")
+        self.web.esperar("document.querySelector('.hj-tit h2')?.textContent === 'Para fazer na segunda, 18'", "o dia clicado")
+        self.assertEqual(self.pedidos[-1], (novo, soma(novo, 6)))
+
+    def test_dia_escolhido_que_passou_volta_para_hoje(self):
+        self.abrir()
+        self.web.clicar(".hj-dia", "Qua")
+        novo = self.virar(2)
+        self.web.esperar("document.querySelector('.hj-dia[aria-pressed=true]')?.dataset.dia === '%s'" % novo, "hoje de novo")
+
+    def test_por_aberto_na_virada_grava_o_dia_que_o_titulo_diz(self):
+        for dia, titulo in ((None, "Pôr hoje"), ("Qua", "Pôr hoje"), ("Sex", "Pôr na sexta, 15")):
+            with self.subTest(dia=dia):
+                self.abrir()
+                if dia:
+                    self.web.clicar(".hj-dia", dia)
+                self.web.js("document.querySelector('[data-acao=por]').click()")
+                novo = self.virar()
+                self.web.esperar("document.querySelector('.hj-dia.hoje').dataset.dia === '%s' && !document.querySelector('.hj .cl-osso')" % novo, "o dia novo")
+                self.assertEqual(self.textos(".hj-por h3"), [titulo])
+                nome = "Podar a roseira %s" % (dia or "hoje")
+                self.web.js("(() => { const no = document.querySelector('.hj-por input'); no.value = '%s'; no.dispatchEvent(new Event('input')); document.querySelector('.hj-novo .op').click(); })()" % nome)
+                self.web.esperar("!document.querySelector('.hj-por') && document.querySelector('#feedback button')", "gravar")
+                card = next(item["data"] for item in self.base.base.list() if item["data"]["titulo"] == nome)
+                self.assertEqual(str(card["prazo"]), "2027-01-15" if dia == "Sex" else novo)
+                self.mudar = lambda dados: None
+
+    def test_passar_pelo_menu_adianta_a_leitura_e_a_aba_abre_num_desenho_so(self):
+        self.abrir()
+        self.web.js("location.hash = 'quadro'; 0")
+        self.web.esperar("document.querySelector('.quadro .card')", "o quadro")
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url + "#quadro")
+        self.web.esperar("document.querySelector('.quadro .card')", "o quadro")
+        antes = len(self.pedidos)
+        self.web.js("document.querySelector('#abas [data-view=semana]').dispatchEvent(new PointerEvent('pointerover', {bubbles: true})); new Promise((f) => setTimeout(f, 700))")
+        self.assertEqual(len(self.pedidos), antes + 1)
+        vazios = self.web.js("""new Promise((fim) => { let vazios = 0; const olha = new MutationObserver(() => { vazios += Boolean(document.querySelector('.hj .cl-osso')); });
+          olha.observe(document.getElementById('conteudo'), { childList: true, subtree: true }); document.querySelector('#abas [data-view=semana]').click();
+          setTimeout(() => { olha.disconnect(); fim([vazios, document.querySelectorAll('.hj-tarefa').length]); }, 600); })""")
+        self.assertEqual(vazios, [0, 5])
+        self.assertEqual(len(self.pedidos), antes + 1)
+
     # Falha e leitura
     def test_falha_de_leitura_diz_e_tenta_de_novo(self):
         self.falhar = True
@@ -260,9 +387,11 @@ class HojeTest(Tela):
     def test_hoje_e_a_primeira_aba_e_a_padrao(self):
         self.abrir()
         self.assertEqual(self.textos(".semana-abas button")[0], "Hoje")
+        self.assertEqual(self.textos("#edicao button"), [])
         self.web.clicar(".semana-abas button", "Rotinas")
         self.web.ver("Rotinas")
         self.assertEqual(self.web.js("document.querySelector('.filtro').hidden"), True)
+        self.assertEqual(self.textos("#edicao button"), ["Editar"])  # abre o rascunho de onde a pessoa está
         self.web.clicar(".semana-abas button", "Hoje")
         self.pronta()
         self.assertEqual(len(self.textos(".hj-tarefa")), 5)
@@ -382,7 +511,108 @@ class PorTest(Tela):
         novo = next(item["data"]["id"] for item in self.base.base.list() if item["data"]["titulo"] == "Regar os vasos")
         self.tarefas.edit(novo, dict(descricao="Só os da varanda."))
         self.desfazer("O card mudou depois. Nada foi desfeito.")
+        self.web.erros.clear()  # o navegador registra a recusa do servidor
         self.assertEqual(self.card(novo)["descricao"], "Só os da varanda.")
+
+    def titulos(self, titulo):
+        return [item["data"] for item in self.base.base.list() if item["data"]["titulo"] == titulo]
+
+    def rede(self, regra):
+        """`regra(caminho, pedir)` responde no lugar do `fetch` da página."""
+        self.web.js("window.__rede ||= window.fetch; window.fetch = (caminho, opcoes) => (%s)(String(caminho), () => window.__rede(caminho, opcoes)); 0" % regra)
+
+    def erro(self):
+        self.web.esperar("document.querySelector('.hj-por .hj-erro:not([hidden])')", "o erro na janela")
+
+    def test_resposta_perdida_e_envio_repetido_nao_criam_dois_cards(self):
+        self.rede("async (caminho, pedir) => { const r = await pedir(); if (caminho === '/api/salvar') throw new TypeError('rede caiu'); return r; }")
+        self.por("Regar os vasos")
+        self.web.tecla("Enter")
+        self.erro()
+        self.assertEqual(self.web.js("document.querySelector('.hj-por input').value"), "Regar os vasos")
+        self.assertEqual(len(self.titulos("Regar os vasos")), 1)
+        self.rede("(caminho, pedir) => pedir()")
+        self.web.tecla("Enter")
+        self.web.esperar("document.querySelector('.hj-tarefa.nova')?.textContent.includes('Regar os vasos')", "a tarefa criada")
+        self.assertEqual(len(self.titulos("Regar os vasos")), 1)
+        self.desfazer()
+        self.assertEqual(self.titulos("Regar os vasos")[0]["coluna"], "arquivado")
+        self.por("Regar os vasos")  # outro envio, de propósito: é outro card
+        self.web.tecla("Enter")
+        self.web.esperar("document.querySelector('.hj-tarefa.nova')", "a outra tarefa")
+        self.assertEqual(len(self.titulos("Regar os vasos")), 2)
+
+    def test_commit_que_demora_grava_e_avisa_sem_erro(self):
+        correr = subprocess.run
+
+        def demora(comando, *args, **opcoes):
+            if "commit" in comando:
+                raise subprocess.TimeoutExpired(comando, 20)
+            return correr(comando, *args, **opcoes)
+        subprocess.run(["git", "init", "-q", str(self.base.base.root)], check=True)
+        with patch.object(editing.subprocess, "run", demora):
+            self.por("Regar os vasos")
+            self.web.tecla("Enter")
+            self.web.esperar("document.getElementById('feedback').textContent.includes('mas o commit falhou')", "o aviso")
+        self.assertEqual(len(self.titulos("Regar os vasos")), 1)
+
+    def test_clicar_fora_durante_a_gravacao_nao_perde_o_erro_nem_o_texto(self):
+        self.rede("(caminho, pedir) => caminho === '/api/salvar' ? new Promise((_, falha) => { window.cair = () => falha(new TypeError('rede caiu')); }) : pedir()")
+        self.por("Regar os vasos")
+        self.web.tecla("Enter")
+        self.web.esperar("window.cair", "a gravação em curso")
+        self.web._mouse("mousePressed", 400, 800, button="left", clickCount=1)
+        self.web._mouse("mouseReleased", 400, 800, button="left", clickCount=1)
+        self.web.tecla("Escape")
+        self.web.js("window.cair()")
+        self.erro()
+        self.assertIn("rede caiu", self.textos(".hj-erro")[0])
+        self.assertEqual(self.web.js("document.querySelector('.hj-por input').value"), "Regar os vasos")
+
+    def test_desfazer_arquiva_o_criado_mesmo_com_a_releitura_falhando(self):
+        self.rede("(caminho, pedir) => caminho === '/api/salvar' ? pedir() : Promise.reject(new TypeError('sem rede'))")
+        self.por("Regar os vasos")
+        self.web.tecla("Enter")
+        self.web.esperar("document.querySelector('#feedback button')", "o desfazer")
+        self.desfazer()
+        self.assertEqual(self.titulos("Regar os vasos")[0]["coluna"], "arquivado")
+
+    def test_desfazer_que_nao_gravou_diz_que_nao_desfez(self):
+        self.por("Regar os vasos")
+        self.web.tecla("Enter")
+        self.web.esperar("document.querySelector('#feedback button')", "o desfazer")
+        self.rede("(caminho, pedir) => caminho === '/api/salvar' ? Promise.reject(new TypeError('sem rede')) : pedir()")
+        self.desfazer("Não foi desfeito. sem rede")
+        self.assertNotEqual(self.titulos("Regar os vasos")[0]["coluna"], "arquivado")
+
+    def test_por_nao_oferece_o_que_nao_aparece_neste_pc(self):
+        self.tarefas.add("tarefa", "Conferir o pedido da loja", coluna="andamento", demanda="90417")
+        bloqueado = self.tarefas.add("tarefa", "Conferir a lista guardada", coluna="andamento", refs=["confidencial:lista"])["id"]
+        self.assertTrue(bloqueado)
+        self.abrir(1440, 900)
+        self.por("Conferir")
+        self.web.js("new Promise((f) => setTimeout(f, 500))")
+        self.assertEqual(self.textos(".hj-por .hj-ops .op"), [])
+        self.por_texto("botão")
+        self.assertEqual(self.textos(".hj-por .hj-ops .op"), ["Trocar o texto do botão"])
+
+    def por_texto(self, texto):
+        self.web.js("(() => { const no = document.querySelector('.hj-por input'); no.value = '%s'; no.dispatchEvent(new Event('input')); })()" % texto)
+
+    def test_tab_fica_na_janela_e_esc_devolve_o_foco(self):
+        self.por("Regar")
+        dentro = "document.querySelector('.hj-por').contains(document.activeElement)"
+        vistos = set()
+        for _ in range(8):
+            self.web.tecla("Tab")
+            self.assertTrue(self.web.js(dentro))
+            vistos.add(self.web.js("document.activeElement.tagName"))
+        self.assertEqual(vistos, {"INPUT", "BUTTON", "SELECT"})
+        for _ in range(5):
+            self.web.tecla("Tab", shift=True)
+            self.assertTrue(self.web.js(dentro))
+        self.web.tecla("Escape")
+        self.assertEqual(self.web.js("[!document.querySelector('.hj-por'), document.activeElement.dataset.acao]"), [True, "por"])
 
     def test_esc_e_clicar_fora_fecham_sem_gravar(self):
         self.por("Regar")
