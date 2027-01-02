@@ -5,11 +5,11 @@ import { spawnSync } from 'node:child_process'
 let vez = 0
 async function abrir(ambiente = { HOME: '/h' }, muda = {}) {
   const { register } = await import(`./troca.mjs?${vez++}`) // o estado do mod é do arquivo: cada caso usa um novo
-  const m = { ambiente, hooks: {}, relogios: [], agora: 1e6, conversa: 'antiga', mudou: 1, rascunho: '', limpou: 0, etapa: false, passos: [], enviados: [], visto: '', noPasso: {}, resposta: {}, turnos: 0, gravacao: 'x', pasta: '/', ...muda }
+  const m = { ambiente, hooks: {}, relogios: [], agora: 1e6, conversa: 'antiga', mudou: 1, rascunho: '', limpou: 0, etapa: false, passos: [], enviados: [], visto: '', noPasso: {}, resposta: {}, turnos: 0, sinais: [], gravacao: 'x', pasta: '/', ...muda }
   const $ = {
     plugin: { root: '/p' },
     env: { get: async n => ambiente[n], set: async (n, v) => { ambiente[n] = v; return {} } },
-    fs: { exists: async c => { m.visto ||= c; return c.endsWith('.etapa') ? m.etapa : true }, stat: async () => ({ mtimeMs: m.mudou }) },
+    fs: { exists: async c => { m.visto ||= c; return c.endsWith('.etapa') ? m.etapa : true }, stat: async () => ({ mtimeMs: m.mudou }), write: async c => void m.sinais.push(c), remove: async c => void m.sinais.push(`-${c}`) },
     clock: { now: async () => m.agora, every: (ms, f) => { const r = { ms, f }; m.relogios.push(r); return { cancel() { m.relogios.splice(m.relogios.indexOf(r), 1) } } }, after: (ms, f) => void f() },
     session: { id: async () => m.conversa, turns: async () => m.turnos, info: async () => ({ transcriptPath: m.gravacao }), cwd: async () => m.pasta, usage: async () => ({ context: { tokens: 1 } }) },
     agent: { list: async () => [] },
@@ -163,6 +163,13 @@ const vezes = (m, motivo) => m.passos.filter(p => p[0] === 'gatilho' && p[1].mot
   await noite(12 * 60); assert.equal(vezes(m, 'frio'), 1)
   await m.evento('prompt.submit', { text: 'bom dia', origin: { kind: 'human' } }); await parou(m)
   await noite(60); assert.equal(vezes(m, 'frio'), 2)
+}
+{ // a cada minuto, só ligada, diz que o chat está aberto; ao fechar, tira o sinal
+  const m = await abrir()
+  await minuto(m, 1); await minuto(m, 1); assert.deepEqual(m.sinais, ['s.vivo', 's.vivo'])
+  await m.evento('session.end', { reason: 'other' }); assert.equal(m.sinais.pop(), '-s.vivo')
+  m.resposta.situacao = { ligado: false }; m.mudou = 2
+  await minuto(m, 1); await m.evento('session.end', { reason: 'other' }); assert.equal(m.sinais.length, 2)
 }
 { // ligada depois da última resposta, e a pessoa saiu do chat: a pausa também conta
   const m = await abrir()
