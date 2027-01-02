@@ -101,6 +101,8 @@ HISTORICO = 30
 HORA = 3_600
 TURNOS = 6  # automáticos por hora num chat; mais que isso sem ninguém ler é repetição
 LIMITE = "este chat já abriu %d turnos automáticos na última hora sem mensagem da pessoa; escreva nele para continuar já" % TURNOS
+# O início do chat reaberto manda confirmar a tarefa com a pessoa; medido: o bilhete dizia `sim` só por isso.
+TAREFA_CONFERIDA = "Confirmar com a pessoa qual é a tarefa ativa, como o aviso do início pede, não conta como espera: o programa já a conferiu no Tasks. "
 NAO_SABE = "não dá para saber se há algo em segundo plano"
 VIVO = 150  # segundos sem sinal do mod até dar o chat por fechado
 SEGUROU = 500  # linhas guardadas em motivos.jsonl
@@ -1139,7 +1141,7 @@ def proximo(dados):
                     _tirar(chat, pedido, "recusou", DESLIGADA)
             return dict(acao="avisar", motivo=DESLIGADA)
         if not _preparar(chat, conversa, dados, pedido, estado):
-            numero = pedir(conversa, _pedido_de_bilhete(dados), por=conversa, tipo="acordar", endereco=dados.get("endereco"),
+            numero = pedir(conversa, _pedido_de_bilhete(dados, TAREFA_CONFERIDA), por=conversa, tipo="acordar", endereco=dados.get("endereco"),
                            gatilho=pedido["gatilho"], coordenador=pedido["coordenador"], ts=pedido["ts"])
             with _trava(_nome(chat)):
                 _mudar(chat, bilhete=dict(id=numero, ts=time.time()))
@@ -1360,11 +1362,11 @@ def _fim_de_etapa(chat):
     return Path(str(_sinal(chat)) + ".etapa")
 
 
-def _pedido_de_bilhete(dados):
+def _pedido_de_bilhete(dados, nota=""):
     from tasks_runtime import tokens
     return ("Esta conversa vai ser trocada por uma nova (%d mil tokens), que recebe o que você escrever agora. %s, depois a linha exata "
-            "`%snão`, ou `%ssim` se algo ainda depende de resposta ou ok da pessoa, e no fim a linha de sempre, que com `não` é `%s`. Não use ferramenta, não grave arquivo e não pergunte "
-            "nada: o programa recolhe a resposta." % ((tokens.current(dados.get("transcript"))[0] or 0) // 1000, PEDE_PARTE, ESPERA, ESPERA, CONCLUIDA))
+            "`%snão`, ou `%ssim` se algo ainda depende de resposta ou ok da pessoa, e no fim a linha de sempre, que com `não` é `%s`. %sNão use ferramenta, não grave arquivo e não pergunte "
+            "nada: o programa recolhe a resposta." % ((tokens.current(dados.get("transcript"))[0] or 0) // 1000, PEDE_PARTE, ESPERA, ESPERA, CONCLUIDA, nota))
 
 
 def gatilho(dados):

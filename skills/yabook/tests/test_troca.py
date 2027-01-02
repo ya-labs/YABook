@@ -1222,7 +1222,7 @@ class CoordenadorTest(TrocaBase):
     def test_whole_path_asks_the_note_once_and_clears(self):
         self.assertIn("ainda não limpou", self.clean()[1])
         text = self.turn()
-        self.assertIn(troca.PEDE_PARTE, text); self.assertIn("não é da pessoa", text.casefold())
+        self.assertIn(troca.PEDE_PARTE, text); self.assertIn(troca.TAREFA_CONFERIDA, text); self.assertIn("não é da pessoa", text.casefold())
         self.assertIn("escrevendo o bilhete", self.clean(so_ver=True)[1])
         self.reply(PARTE)
         found = self.check(); self.assertEqual(found["acao"], "limpar", found)
